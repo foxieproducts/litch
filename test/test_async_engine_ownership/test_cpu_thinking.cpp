@@ -738,6 +738,25 @@ bool CapturedSlotLit(const Session& session, uint8_t square,
     return true;
 }
 
+bool CapturedPieceKeepsOwner(const Session& session, const uint8_t square,
+                             const uint8_t sameOwnerSquare) {
+    const auto semantic = session.SemanticFrame().board[square][1U];
+    const auto reference = session.SemanticFrame().board[sameOwnerSquare][1U];
+    if (CueEnergy(reference) == 0U ||
+        (CueEnergy(semantic) != 0U && !CueSameHue(semantic, reference))) return false;
+    const auto ledCount = session.PhysicalFrame().led_count;
+    const auto revision = ledCount == 300U ? hardware::BoardRevision::V3_3S3
+        : ledCount == 224U ? hardware::BoardRevision::V2S3 : hardware::BoardRevision::V3S3;
+    const auto targets = hardware::MapSemanticSquareLedTargets(
+        revision, square, hardware::SquareLedSlot::Piece, session.HallRotate());
+    if (targets.count == 0U) return false;
+    for (uint8_t i = 0U; i < targets.count; ++i) {
+        const auto mapped = session.PhysicalFrame().pixels[targets.indices[i]];
+        if (CueEnergy(mapped) != 0U && !CueSameHue(mapped, reference)) return false;
+    }
+    return true;
+}
+
 bool CapturedSquareLit(const Session& session, uint8_t square, bool lit = true) {
     return CapturedSlotLit(session, square, hardware::SquareLedSlot::Square0, lit) &&
            CapturedSlotLit(session, square, hardware::SquareLedSlot::Square2, lit);
@@ -817,7 +836,7 @@ bool CapturedStatusRed(const Session& session) {
 bool CapturedRemovalCue(const Session& session,uint8_t square){
     const auto left=session.SemanticFrame().board[square][0U],right=session.SemanticFrame().board[square][2U];
     if(!CueEqual(left,right) || left.r==0U || std::abs(int(left.g)*5-int(left.r)*2)>10 ||
-        left.b!=0U || left.w!=0U || !CapturedSlotLit(session,square,hardware::SquareLedSlot::Piece,false))return false;
+        left.b!=0U || left.w!=0U)return false;
     virtual_litch_color firstMapped{};bool haveMapped=false;
     for(const auto slot:{hardware::SquareLedSlot::Square0,hardware::SquareLedSlot::Square2}){
         const auto targets=hardware::MapSemanticSquareLedTargets(hardware::BoardRevision::V3S3,square,slot,session.HallRotate());
@@ -2720,14 +2739,19 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
                   "current c3d5 Hint exposes White source and neutral corners through actual V3RGBW mapping");
     Checkpoint(results, session, engine, RUN, "human-Hint-ready", "lift-white-knight-c3");
     uint16_t sourceLow = UINT16_MAX, sourceHigh = 0U;
-    bool captureVisible = true; uint16_t captureLow = UINT16_MAX, captureHigh = 0U;
+    bool captureVisible = true, captureOwnColor = true, capturePieceLit = false, capturePieceDark = false;
+    uint16_t captureLow = UINT16_MAX, captureHigh = 0U;
     for (uint8_t frame = 0U; frame <= 9U; ++frame) {
         const auto targets = hardware::MapSemanticSquareLedTargets(
             hardware::BoardRevision::V3S3, 42U, hardware::SquareLedSlot::Piece, false);
         const uint16_t energy = CueEnergy(session.PhysicalFrame().pixels[targets.indices[0U]]);
         sourceLow = std::min(sourceLow, energy); sourceHigh = std::max(sourceHigh, energy);
         const bool removal = CapturedRemovalCue(session, 27U);
-        captureVisible = captureVisible && removal && CapturedSlotLit(session,27U,hardware::SquareLedSlot::Piece,false);
+        captureVisible = captureVisible && removal && CapturedPieceKeepsOwner(session,27U,4U);
+        const auto victimPiece = session.SemanticFrame().board[27U][1U];
+        capturePieceLit = capturePieceLit || CueEnergy(victimPiece) > 0U;
+        capturePieceDark = capturePieceDark || CueEnergy(victimPiece) == 0U;
+        captureOwnColor = captureOwnColor && CapturedPieceKeepsOwner(session,27U,4U);
         const uint16_t intensity = session.SemanticFrame().board[27U][0U].r;
         captureLow = std::min(captureLow,intensity); captureHigh = std::max(captureHigh,intensity);
         results.Check(session.TryGetHintMoveSquares(hintFrom, hintTo) &&
@@ -2737,8 +2761,9 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
         CapturedCueCheckpoint(session, RUN, removal ? "c3-source-d5-removal-on" : "c3-source-d5-removal-off");
         if (frame != 9U) (void)session.Advance(100U);
     }
-    results.Check(sourceLow == 0U && sourceHigh > 0U && captureVisible && captureHigh > captureLow,
-                  "White Hint source fully blinks while Black d5 Piece LEDs stay zero and paired amber rails strike above a dim floor");
+    results.Check(sourceLow == 0U && sourceHigh > 0U && captureVisible && captureHigh > captureLow &&
+                      captureOwnColor && capturePieceLit && capturePieceDark,
+                  "White Hint source blinks while occupied Black d5 fades in its own hue above the paired amber rails");
     results.Check(Observe(session, LIFT) && session.State().selected_square == 42U,
                   "captured raw Hall prefix lifts the actual White knight atc3");
     results.Check((session.State().physical_occupied_mask & (UINT64_C(1) << 42U)) == 0ULL &&
@@ -2954,14 +2979,19 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
     const auto readyCorners = CapturedCorners(session);
     const uint32_t readyCueAt = session.NowMs();
     uint16_t hintLow = UINT16_MAX, hintHigh = 0U;
-    bool hintRemovalVisible = true; uint16_t hintRemovalLow = UINT16_MAX, hintRemovalHigh = 0U;
+    bool hintRemovalVisible = true, hintPieceOwnColor = true, hintPieceLit = false, hintPieceDark = false;
+    uint16_t hintRemovalLow = UINT16_MAX, hintRemovalHigh = 0U;
     for (uint8_t frame = 0U; frame <= 9U; ++frame) {
         const auto targets = hardware::MapSemanticSquareLedTargets(
             hardware::BoardRevision::V3S3, 27U, hardware::SquareLedSlot::Piece, false);
         const uint16_t energy = CueEnergy(session.PhysicalFrame().pixels[targets.indices[0U]]);
         hintLow = std::min(hintLow, energy); hintHigh = std::max(hintHigh, energy);
         const bool removal = CapturedRemovalCue(session, 21U);
-        hintRemovalVisible = hintRemovalVisible && removal && CapturedSlotLit(session,21U,hardware::SquareLedSlot::Piece,false);
+        hintRemovalVisible = hintRemovalVisible && removal && CapturedPieceKeepsOwner(session,21U,4U);
+        const auto victimPiece = session.SemanticFrame().board[21U][1U];
+        hintPieceLit = hintPieceLit || CueEnergy(victimPiece) > 0U;
+        hintPieceDark = hintPieceDark || CueEnergy(victimPiece) == 0U;
+        hintPieceOwnColor = hintPieceOwnColor && CapturedPieceKeepsOwner(session,21U,4U);
         const uint16_t intensity = session.SemanticFrame().board[21U][0U].r;
         hintRemovalLow = std::min(hintRemovalLow,intensity); hintRemovalHigh = std::max(hintRemovalHigh,intensity);
         results.Check(session.TryGetHintMoveSquares(from, to) && from == 27U && to == 21U &&
@@ -2972,8 +3002,9 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
         if (frame != 9U) (void)session.Advance(100U);
     }
     results.Check(hintLow == 0U && hintHigh > 0U && hintRemovalVisible && hintRemovalHigh > hintRemovalLow &&
+                      hintPieceOwnColor && hintPieceLit && hintPieceDark &&
                       !SameCapturedCorners(readyCorners, CapturedCorners(session)),
-                  "real Hint keeps the CPU source blink, dark victim Piece pair, breathing removal brackets and bounded corner acknowledgement");
+                  "real Hint keeps the source blink and amber brackets while occupied Black f6 fades in its own color");
     const auto checkRetiredHintCorners = [&] {
         constexpr auto topology = hardware::BoardLedTopologyFor(hardware::BoardRevision::V3S3);
         for (const auto index : modules::PlayerCornerLedIndices(modules::UiOwner::P1)) {

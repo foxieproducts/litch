@@ -821,8 +821,7 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
             modules::ControlActionState::UndoPending;
     if (!buttonEvent.litchcraftEntryArbitrated && playFaceChordAvailable &&
         buttonEvent.event == fxe::Button::Event::Press &&
-        (modules::IsXButton(buttonEvent.button) ||
-         modules::IsOButton(buttonEvent.button)) &&
+        modules::IsOButton(buttonEvent.button) &&
         modules::EvaluateNewGameGuidance(m_snapshot).active) {
         m_controlFeedback.Trigger(
             modules::ControlFeedbackAction::NewGameGuidancePulse,

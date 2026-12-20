@@ -13,6 +13,7 @@
 #include "modules/async_think_worker.hpp"
 #include "modules/control_led_feedback.hpp"
 #include <litch_max/chess_notation.hpp>
+#include <litch_max/chess_strings.hpp>
 #include "modules/edge_led_constants.hpp"
 #include "modules/edge_led_cue.hpp"
 #include "modules/game_persistence_coordinator.hpp"
@@ -41,6 +42,27 @@ uint64_t Bit(uint8_t square) { return UINT64_C(1) << square; }
 uint16_t Energy(virtual_litch_color c) { return c.r + c.g + c.b + c.w; }
 bool Equal(virtual_litch_color a, virtual_litch_color b) {
     return a.r == b.r && a.g == b.g && a.b == b.b && a.w == b.w;
+}
+template <typename Color, typename OwnerColor>
+bool SameRgbHue(Color color, OwnerColor owner) {
+    if ((owner.r | owner.g | owner.b) == 0U) return false;
+    if ((color.r | color.g | color.b) == 0U) return false;
+    const uint8_t a[]{color.r,color.g,color.b}, b[]{owner.r,owner.g,owner.b};
+    uint8_t colorDominant = 0U, ownerDominant = 0U;
+    for (uint8_t i=0U;i<3U;++i) {
+        if (a[i] > a[colorDominant]) colorDominant = i;
+        if (b[i] > b[ownerDominant]) ownerDominant = i;
+        if (b[i] == 0U && a[i] != 0U) return false;
+    }
+    if (colorDominant != ownerDominant) return false;
+    const uint16_t energy = static_cast<uint16_t>(a[0]) + a[1] + a[2];
+    if (energy >= 24U) for (uint8_t i=0U;i<3U;++i) for (uint8_t j=0U;j<3U;++j) {
+        const int ownerOrder = static_cast<int>(b[i]) - b[j];
+        const int colorOrder = static_cast<int>(a[i]) - a[j];
+        if (ownerOrder >= 12 && colorOrder < 0) return false;
+        if (ownerOrder <= -12 && colorOrder > 0) return false;
+    }
+    return true;
 }
 bool Rotated(const runtime::VirtualLitchSession& s) {
     return modules::ComputeSquareRotate(s.BoardRotate(), s.FirstPlayerIsP2());
@@ -112,6 +134,35 @@ bool EmptyPieceTargets(const runtime::VirtualLitchSession& s, uint8_t square) {
         (s.PhysicalFrame().led_count == 300U ? hardware::BoardRevision::V3_3S3 : hardware::BoardRevision::V3S3), square, hardware::SquareLedSlot::Piece, Rotated(s));
     for (uint8_t target = 0U; target < targets.count; ++target)
         if (Energy(s.PhysicalFrame().pixels[targets.indices[target]]) != 0U) return false;
+    return true;
+}
+bool CapturedPieceKeepsOwner(const runtime::VirtualLitchSession& s,
+                             const uint8_t square, const bool black) {
+    const auto semantic = s.SemanticFrame().board[square][1U];
+    const auto home = s.HomeStateSnapshot();
+    const char* fen = home.fen;
+    uint8_t ownerKing = 64U;
+    for (uint8_t candidate = 0U; candidate < 64U; ++candidate) {
+        char piece = 0;
+        if (litch_max::TryGetFenPieceAtSquare(fen, candidate, piece) &&
+            piece == (black ? 'k' : 'K')) { ownerKing = candidate; break; }
+    }
+    if (ownerKing >= 64U) return false;
+    const auto reference = s.SemanticFrame().board[ownerKing][1U];
+    const bool dark = Energy(semantic) == 0U;
+    if (!dark && !SameRgbHue(semantic, reference)) return false;
+    const auto targets = hardware::MapSemanticSquareLedTargets(
+        s.PhysicalFrame().led_count == 300U ? hardware::BoardRevision::V3_3S3
+                                            : hardware::BoardRevision::V3S3,
+        square, hardware::SquareLedSlot::Piece, Rotated(s));
+    if (targets.count != 2U) return false;
+    for (uint8_t i = 0U; i < targets.count; ++i) {
+        const auto mapped = s.PhysicalFrame().pixels[targets.indices[i]];
+        // At minimum board brightness the physical map can quantize a dimmed
+        // channel to zero; the semantic frame still carries the owner color.
+        if (dark ? Energy(mapped) != 0U
+                 : Energy(mapped) != 0U && !SameRgbHue(mapped, reference)) return false;
+    }
     return true;
 }
 modules::UiOwner Owner(const runtime::VirtualLitchSession& s, bool black = false) {
@@ -759,15 +810,20 @@ void EnPassantRemovalBeforeLandingJourney() {
     for (const bool held : {false, true}) {
         if (held) Check(Observe(s, occupancy & ~Bit(26U)), run, "raw source-first c5 pickup keeps victim-removal action");
         const auto initialLeft = Emitter(s, 19U, 0U), initialRight = Emitter(s, 19U, 2U);
-        bool targetTravel = false;
+        bool targetTravel = false, victimPieceLit = false, victimPieceDark = false;
         for (uint8_t sample = 0U; sample < 58U; ++sample) {
-            Check(EmptyPieceTargets(s, 19U) && EmptyPieceTargets(s, 27U), run,
-                  "both actual d6 target emitters and d5 captured-victim emitters stay dark while removal is pending");
+            const auto victimPiece = s.SemanticFrame().board[27U][1U];
+            victimPieceLit = victimPieceLit || Energy(victimPiece) > 0U;
+            victimPieceDark = victimPieceDark || Energy(victimPiece) == 0U;
+            Check(EmptyPieceTargets(s, 19U) && CapturedPieceKeepsOwner(s, 27U, true), run,
+                  "empty d6 landing stays dark while both occupied d5 victim emitters use Black's own color");
             targetTravel = targetTravel || !Equal(initialLeft, Emitter(s, 19U, 0U)) ||
                 !Equal(initialRight, Emitter(s, 19U, 2U));
             Check(s.Advance(20U) == VIRTUAL_LITCH_OK, run, "sample one directed pass while EP removal retains priority");
         }
         Check(targetTravel, run, "pending EP capture still reaches its actual destination with directional Square LEDs alone");
+        Check(victimPieceLit && victimPieceDark, run,
+              "each EP pending phase samples both the victim's own-color fade and dark half-cycle");
         Checkpoint(s, run, held ? "source-held-victim-pending" : "victim-pending", "remove-d5-victim", "accepted", Bit(26U)|Bit(27U)|Bit(19U));
     }
     const uint64_t lifted = occupancy & ~Bit(26U) & ~Bit(27U);
@@ -784,7 +840,7 @@ void EnPassantRemovalBeforeLandingJourney() {
     }
     Check(top && bottom && Observe(s, lifted | Bit(19U)) && s.Advance(3000U) == VIRTUAL_LITCH_OK &&
               s.UndoHistoryMoveCount() == 1U && s.State().correction_mask == 0ULL && EmptyPieceTargets(s, 27U), run,
-          "EP landing alternates then commits once with off-destination victim still dark");
+          "EP landing alternates then commits once after the off-destination victim's own-color pulse");
     Checkpoint(s, run, "EP-acknowledged", "Black-to-play", "accepted", Bit(27U)|Bit(19U));
 }
 
@@ -898,6 +954,7 @@ void CaptureEdgeBlockedBracketJourney(const RemovalFadeCase profile) {
     const uint32_t start=s.State().now_ms;
     bool strike=false,floor=false,nearHead=false,farHead=false,routeCleared=false;
     bool shortGap=false,longRest=false,seenStrike=false;
+    bool victimPieceLit=false,victimPieceDark=false;
     uint8_t strikeFrames=0U,floorFrames=0U,dimRun=0U;
     uint8_t brightestMappedStrike=0U,brightestMappedRest=0U;
     uint32_t previousFrame=s.PhysicalFrame().frame_sequence;
@@ -907,9 +964,12 @@ void CaptureEdgeBlockedBracketJourney(const RemovalFadeCase profile) {
         const auto close=[](int x,int y){return std::abs(x-y)<=2;};
         const bool isStrike=close(left.r,255) && close(left.g,101);
         const bool isFloor=close(left.r,63) && close(left.g,25);
-        Check(EmptyPieceTargets(s,24U) && Equal(left,right) && left.b==0U && left.w==0U &&
+        Check(CapturedPieceKeepsOwner(s,24U,true) && Equal(left,right) && left.b==0U && left.w==0U &&
             (isStrike||isFloor),run,
-            "both victim rails show synchronized amber strikes or their dim amber rest while Piece LEDs stay dark");
+            "both victim rails stay synchronized while both occupied Piece emitters retain the black victim's own color");
+        const auto victimPiece = AllSquarePixels(s,24U).semantic[1U];
+        victimPieceLit = victimPieceLit || Energy(victimPiece) > 0U;
+        victimPieceDark = victimPieceDark || Energy(victimPiece) == 0U;
         Check(Equal(target.mapped[0U],target.mapped[3U]) && Energy(target.mapped[0U])>0U &&
             target.mapped[0U].b==0U && target.mapped[0U].w==0U,run,
             "both actual V3.3 rails remain synchronized and visible at every pulse and floor checkpoint");
@@ -942,17 +1002,21 @@ void CaptureEdgeBlockedBracketJourney(const RemovalFadeCase profile) {
             "occupied neighbor keeps every rail and both Piece identities; only global current scaling may vary");
         if(sample%20U==0U)Checkpoint(s,run,"edge-warm-removal","remove-a5-victim-or-hide-Hint","accepted",Bit(24U)|Bit(25U)|Bit(48U));
     }
-    Check(strike && floor && strikeFrames>=22U && floorFrames>=90U && shortGap && longRest,run,
+    Check(strike && floor && strikeFrames>=22U && floorFrames>=90U && shortGap && longRest &&
+              victimPieceLit && victimPieceDark,run,
         "paired 120ms amber strikes are separated by 120ms dim then an extended 840ms dim rest");
     Check(nearHead && farHead && routeCleared,run,
         "capture Hint crosses both empty route cells and clears behind the head while the victim remains warm");
-    Check(Setting(s,"MINIMAL_ANIMATIONS","true") && s.Advance(20U)==VIRTUAL_LITCH_OK,run,"Minimal freezes both victim rails orange");
+    Check(Setting(s,"MINIMAL_ANIMATIONS","true") && s.Advance(20U)==VIRTUAL_LITCH_OK,run,"Minimal freezes victim rails and own-color Piece emitters");
     const auto still=AllSquarePixels(s,24U);
     Check(still.semantic[0].r==255U && std::abs(int(still.semantic[0].g)-85)<=2 && still.semantic[0].b==0U &&
-        Equal(still.semantic[0],still.semantic[2]) && EmptyPieceTargets(s,24U) &&
+        Equal(still.semantic[0],still.semantic[2]) && CapturedPieceKeepsOwner(s,24U,true) &&
+        Energy(still.semantic[1U])>0U &&
         EmptyPieceTargets(s,32U) && EmptyPieceTargets(s,40U) && s.Advance(650U)==VIRTUAL_LITCH_OK,run,
-        "Minimal is static orange on both rails with both actual victim Piece LEDs zero");
+        "Minimal is static orange on both rails with the occupied victim in its own steady color and empty route LEDs dark");
     const auto later=AllSquarePixels(s,24U);
+    Check(SameSquarePixels(still,later),run,
+        "Minimal keeps both victim Piece emitters steady across the 500 ms capture-color period");
     if(!currentLimit && profile.brightness<256U) {
         Check(brightestMappedStrike>still.mapped[0U].r,run,
             "actual removal strikes use spare output headroom to exceed steady Minimal brightness");
@@ -1351,10 +1415,14 @@ void KnightCaptureJourney(bool cpu, bool sourceFirst, bool firstP2, bool rotate)
         "real legal knight capture, Hall and existing Hint or CPU owner enter mandatory victim removal");
     const auto pending=[&]() {
         bool longLeg=false,elbow=false,routeCleared=false;
+        bool victimPieceLit=false,victimPieceDark=false;
         for(uint8_t sample=0U;sample<85U;++sample) {
             const auto left=Emitter(s,18U,0U),right=Emitter(s,18U,2U);
-            Check(EmptyPieceTargets(s,18U) && Equal(left,right) && left.r>0U && left.b==0U && left.w==0U,run,
-                "pending victim keeps both actual Piece LEDs dark and its synchronized warm side rails visible");
+            const auto victimPiece=s.SemanticFrame().board[18U][1U];
+            victimPieceLit=victimPieceLit || Energy(victimPiece)>0U;
+            victimPieceDark=victimPieceDark || Energy(victimPiece)==0U;
+            Check(CapturedPieceKeepsOwner(s,18U,!cpu) && Equal(left,right) && left.r>0U && left.b==0U && left.w==0U,run,
+                "pending victim keeps its own color on both mapped Piece LEDs while synchronized warm rails remain visible");
             const auto transit=AllSquarePixels(s,27U),corner=AllSquarePixels(s,19U);
             const bool longNow=Energy(transit.mapped[1U])+Energy(transit.mapped[2U])>0U;
             const bool elbowNow=Energy(corner.mapped[1U])+Energy(corner.mapped[2U])>0U;
@@ -1365,8 +1433,8 @@ void KnightCaptureJourney(bool cpu, bool sourceFirst, bool firstP2, bool rotate)
             routeCleared=routeCleared || (EmptyPieceTargets(s,27U) && EmptyPieceTargets(s,19U));
             Check(s.Advance(20U)==VIRTUAL_LITCH_OK,run,"sample one physical L pass while awaiting Hall removal");
         }
-        Check(longLeg && elbow && routeCleared,run,
-            "pending capture keeps its moving L route through both empty cells without relighting the victim's Piece LEDs");
+        Check(longLeg && elbow && routeCleared && victimPieceLit && victimPieceDark,run,
+            "pending capture keeps its L route and observes both the victim's 250 ms fade and dark half-cycle");
     };
     pending();
     Checkpoint(s,run,"warm-victim-L-active","remove-the-captured-piece","accepted",Bit(35U)|Bit(27U)|Bit(19U)|Bit(18U));
@@ -1409,7 +1477,8 @@ void KnightCaptureJourney(bool cpu, bool sourceFirst, bool firstP2, bool rotate)
         const auto home=s.HomeStateSnapshot();
         Check(!s.IsUndoActionPending() && s.State().interaction_phase==static_cast<uint8_t>(runtime::ChessInteractionPhase::ExecutingPlan) &&
             s.State().required_action==static_cast<uint8_t>(runtime::RequiredPhysicalAction::LiftPrimary) &&
-            home.physicalMoveValid && home.physicalFromSquare==35U && home.physicalToSquare==18U && EmptyPieceTargets(s,18U),run,
+            home.physicalMoveValid && home.physicalFromSquare==35U && home.physicalToSquare==18U &&
+            CapturedPieceKeepsOwner(s,18U,false),run,
             "completed CPU Undo retires its return prompts and admits the same real CPU capture with warm removal guidance");
     } else {
         Check(EmptyPieceTargets(s,27U)&&EmptyPieceTargets(s,19U)&&Energy(Emitter(s,18U,1U))>0U&&Energy(Emitter(s,18U,3U))>0U,run,
@@ -1609,7 +1678,7 @@ void CaptureFirstGuidanceJourney(const CaptureCase& position, bool rotate) {
     const auto minimalEpLanding=AllSquarePixels(s,19U);
     Check(EmptyPieceTargets(s, position.victim) && s.Advance(4500U) == VIRTUAL_LITCH_OK &&
               SameSquarePixels(minimalVictim, AllSquarePixels(s, position.victim)),
-          position.name, "Minimal leaves the unchosen victim socket steady with its Piece LEDs dark over a full selection cycle");
+          position.name, "Minimal keeps the physically empty victim socket dark over a full selection cycle");
     for(uint8_t sq=0U;sq<64U;++sq) if((position.capturers&Bit(sq))!=0ULL)
         Check(SameSquarePixels(minimalSources[sq],AllSquarePixels(s,sq)),position.name,
               "Minimal keeps each legal capturer invitation steady across a full selection cycle");
@@ -2432,13 +2501,24 @@ void DirectedTravelUsesActualMoverPalette() {
                 context.minimalAnimations = false;
                 context.physicalOcc64 |= Bit(target);
                 context.hintCaptureSquare = target;
+                snapshot.board.enginePiecesValid = true;
+                snapshot.board.enginePieces[source] = black ? 'r' : 'R';
+                snapshot.board.enginePieces[target] = black ? 'P' : 'p';
+                snapshot.interaction.cpuMovePromptElapsedMs = 1500U;
+                snapshot.interaction.lastInteractionElapsedMs = 1500U;
+                context.pendingCaptureSquareValid = true;
+                context.pendingCaptureSquare = target;
                 board = legalBoard(); board[target].left = board[target].right = modules::RGB_WHITE;
+                const auto victim = black ? context.p1PieceRgb : context.p2PieceRgb;
+                modules::SetPiecePair(board[target], victim);
                 ApplyDirectedMoveLanding(context, board);
                 Check(same(board[target].left, modules::RGB_WHITE) &&
                           same(board[target].right, modules::RGB_WHITE) &&
-                          same(board[target].top, modules::RGB_BLACK) &&
-                          same(board[target].bottom, modules::RGB_BLACK), run,
-                      "occupied WHITE victim and dark Piece LEDs retain removal ownership");
+                          SameRgbHue(board[target].top, victim) &&
+                          SameRgbHue(board[target].bottom, victim) &&
+                          (board[target].top.r | board[target].top.g | board[target].top.b) != 0U &&
+                          (board[target].bottom.r | board[target].bottom.g | board[target].bottom.b) != 0U, run,
+                      "occupied victim overrides landing White rails with its own exact owner color");
             }
         }
     }
@@ -2681,6 +2761,8 @@ void RemovalFadeRefinementSupportingControl(){
     ComposeContext context; context.snapshot = &contextSnapshot;context.in=&inputs;
     context.physicalOcc64=Bit(27U);context.renderIntent.hintPromptVisible=true;context.hintMoveValid=true;
     context.hintCaptureSquare=27U;
+    context.p1PieceRgb={235U,20U,40U};context.p2PieceRgb={12U,70U,232U};
+    contextSnapshot.board.enginePiecesValid=true;contextSnapshot.board.enginePieces[27U]='p';
     for(const uint8_t alpha:{1U,128U,255U})for(const uint32_t age:{0U,1U,119U,120U,239U,240U,359U,360U,1199U,1200U,UINT32_MAX-1U,UINT32_MAX}){
         context.hintRefinementAlpha255=alpha;contextSnapshot.render.hintFeedbackTimingValid=true;
         contextSnapshot.render.hintFeedbackElapsedMs=age;
@@ -2693,10 +2775,14 @@ void RemovalFadeRefinementSupportingControl(){
         const bool dim=phase>=360U || (phase>=120U && phase<240U);
         const int expectedR=(dim?63:255)*int(alpha)/255;
         const int expectedG=(dim?25:101)*int(alpha)/255;
+        const auto piece=board[27U].top;
+        const uint32_t piecePhase=age%500U;
+        const bool pieceKeepsOwner=(piece.r|piece.g|piece.b)==0U || SameRgbHue(piece,context.p2PieceRgb);
+        const bool fadeHasReachedBlack=piecePhase<250U || (piece.r|piece.g|piece.b)==0U;
         Check(left.r==right.r && left.g==right.g && left.b==right.b && close(left.r,expectedR) && close(left.g,expectedG) && left.b==0U &&
-            modules::RoundedPieceAverage(board[27U]).r==0U && PhysicalRemovalSquareMask(context)==Bit(27U) &&
+            pieceKeepsOwner && fadeHasReachedBlack && PhysicalRemovalSquareMask(context)==Bit(27U) &&
             tapMask==(dim?0ULL:Bit(27U)),run,
-            "refinement scales paired amber strikes and dim rest while retaining persistent ownership and strike-only accent across clock wrap");
+            "refinement preserves amber ownership while the occupied Black victim fades in its own hue then reaches black at 250 ms");
     }
     context.minimalAnimations=true;context.hintRefinementAlpha255=255U;
     contextSnapshot.render.hintFeedbackElapsedMs=0U;
@@ -2706,8 +2792,10 @@ void RemovalFadeRefinementSupportingControl(){
     Check(minimalTapMask==0ULL && PhysicalRemovalSquareMask(context)==Bit(27U) &&
         minimal[27U].left.r==255U && std::abs(int(minimal[27U].left.g)-85)<=2 &&
         minimal[27U].left.b==0U && minimal[27U].right.r==minimal[27U].left.r &&
-        minimal[27U].right.g==minimal[27U].left.g,run,
-        "Minimal retains ordinary steady orange ownership and never requests the strike accent");
+        minimal[27U].right.g==minimal[27U].left.g &&
+        SameRgbHue(minimal[27U].top,context.p2PieceRgb) &&
+        SameRgbHue(minimal[27U].bottom,context.p2PieceRgb),run,
+        "Minimal retains steady orange brackets plus the occupied victim's own steady color");
     context.minimalAnimations=false;context.undoPromptActive=true;modules::BoardLedFrame restored{};
     restored[27U].left=modules::RGB_RED;restored[27U].right=modules::RGB_BLUE;modules::SetPiecePair(restored[27U],modules::RGB_GREEN);
     const uint64_t restoredTapMask=ApplyPhysicalRemovalBrackets(context,restored);
@@ -2922,7 +3010,7 @@ void CpuLastMoveCaptureHintJourney(bool automatic, bool minimal, bool firstP2,
         Check(heldPeak && heldRest,run,"changing Hall observations do not freeze the retained victim cue");
     }
     const auto first = AllSquarePixels(session, 27U);
-    bool railsAgree = true, victimPieceDark = true, steady = true;
+    bool railsAgree = true, victimPieceOwned = true, victimPieceLit = false, victimPieceDark = false, steady = true;
     bool wasBright = false;
     unsigned brightStarts = 0U;
     uint8_t dimmest = 255U, brightest = 0U;
@@ -2931,8 +3019,9 @@ void CpuLastMoveCaptureHintJourney(bool automatic, bool minimal, bool firstP2,
         const auto left = pixels.mapped[0U], right = pixels.mapped[3U];
         railsAgree = railsAgree && Equal(left, right) && left.r > 0U &&
             left.r >= left.g && left.g > 0U && left.b == 0U && left.w == 0U;
-        victimPieceDark = victimPieceDark && Energy(pixels.semantic[1U]) == 0U &&
-            Energy(pixels.mapped[1U]) == 0U && Energy(pixels.mapped[2U]) == 0U;
+        victimPieceOwned = victimPieceOwned && CapturedPieceKeepsOwner(session,27U,true);
+        victimPieceLit = victimPieceLit || Energy(pixels.semantic[1U]) > 0U;
+        victimPieceDark = victimPieceDark || Energy(pixels.semantic[1U]) == 0U;
         steady = steady && SameSquarePixels(first, pixels);
         const bool bright = pixels.semantic[0U].r > 200U;
         if (bright && !wasBright) ++brightStarts;
@@ -2942,14 +3031,14 @@ void CpuLastMoveCaptureHintJourney(bool automatic, bool minimal, bool firstP2,
         if (sample != 120U) Check(session.Advance(20U) == VIRTUAL_LITCH_OK, run,
                                   "sample actual victim emitters through two full cue cycles");
     }
-    Check(railsAgree && victimPieceDark, run,
-          "both mapped victim rails agree while both occupied Piece LEDs remain dark");
+    Check(railsAgree && victimPieceOwned && victimPieceLit && (minimal ? !victimPieceDark : victimPieceDark), run,
+          "both mapped rails agree while the occupied Black victim shows its own color and the configured animation mode");
     Check(minimal ? steady : brightStarts >= 4U && brightest > dimmest, run,
           minimal ? "Minimal keeps the victim's steady removal cue"
                   : "the last-move overlap retains repeated amber strikes and a dim rest");
     std::printf("[CPU_LAST_CAPTURE] run=%s bright_starts=%u mapped_red_min=%u mapped_red_max=%u "
-                "victim_piece_dark=%u minimal_steady=%u next=remove-d5-or-lift-e4\n",
-                run, brightStarts, dimmest, brightest, victimPieceDark, steady);
+                "victim_piece_owned=%u victim_lit=%u victim_dark=%u minimal_steady=%u next=remove-d5-or-lift-e4\n",
+                run, brightStarts, dimmest, brightest, victimPieceOwned, victimPieceLit, victimPieceDark, steady);
     Checkpoint(session, run, "hinted-victim-overlap", "remove-d5-or-lift-e4", "accepted", Bit(11U)|Bit(27U)|Bit(36U));
 
     const uint8_t firstLift = sourceFirst ? 36U : 27U;
@@ -2957,17 +3046,20 @@ void CpuLastMoveCaptureHintJourney(bool automatic, bool minimal, bool firstP2,
     occupied &= ~Bit(firstLift);
     Check(Observe(session, occupied), run, "first capture pickup reaches the real Hall reducer");
     if (sourceFirst) {
-        bool heldBright = false, heldDim = false, heldPieceDark = true;
+        bool heldBright = false, heldDim = false, heldPieceLit = false, heldPieceDark = false, heldPieceOwned = true;
         for (uint16_t sample = 0U; sample <= 120U; ++sample) {
             const auto pixels = AllSquarePixels(session, 27U);
             heldBright = heldBright || pixels.semantic[0U].r > 200U;
             heldDim = heldDim || pixels.semantic[0U].r < 100U;
-            heldPieceDark = heldPieceDark && Energy(pixels.mapped[1U]) == 0U && Energy(pixels.mapped[2U]) == 0U;
+            heldPieceLit = heldPieceLit || Energy(pixels.semantic[1U]) > 0U;
+            heldPieceDark = heldPieceDark || Energy(pixels.semantic[1U]) == 0U;
+            heldPieceOwned = heldPieceOwned && CapturedPieceKeepsOwner(session,27U,true);
             if (sample != 120U) Check(session.Advance(20U) == VIRTUAL_LITCH_OK && Observe(session, occupied), run,
                 "stationary Hall samples while holding the capturer do not restart the cue");
         }
-        Check(heldPieceDark && (minimal || (heldBright && heldDim)), run,
-              "held capturer retains animated removal rails and a dark victim pair");
+        Check(heldPieceOwned && heldPieceLit && (minimal ? !heldPieceDark : heldPieceDark) &&
+                  (minimal || (heldBright && heldDim)), run,
+              "held capturer retains removal rails and the occupied Black victim's own-color pulse");
     }
     occupied &= ~Bit(secondLift);
     Check(Observe(session, occupied), run, "both capture pickups are observed");
@@ -3027,15 +3119,18 @@ void CpuCaptureThenRecaptureHintJourney(bool automatic) {
     if (!hinted) return;
     for (bool held : {false,true}) {
         if (held) { occupied &= ~Bit(27U); Check(Observe(session,occupied),run,"hold capturer"); }
-        bool bright=false,dim=false,dark=true;
+        bool bright=false,dim=false,victimLit=false,victimDark=false,victimOwned=true;
         for (uint16_t sample=0U; sample<=120U; ++sample) {
             const auto pixels=AllSquarePixels(session,20U);
             bright=bright || pixels.semantic[0U].r>200U;
             dim=dim || (pixels.semantic[0U].r>0U && pixels.semantic[0U].r<100U);
-            dark=dark && Energy(pixels.mapped[1U])==0U && Energy(pixels.mapped[2U])==0U;
+            victimLit=victimLit || Energy(pixels.semantic[1U])>0U;
+            victimDark=victimDark || Energy(pixels.semantic[1U])==0U;
+            victimOwned=victimOwned && CapturedPieceKeepsOwner(session,20U,true);
             if(sample!=120U) Check(session.Advance(20U)==VIRTUAL_LITCH_OK && Observe(session,occupied),run,"sample stationary recapture");
         }
-        Check(bright && dim && dark,run,"CPU capture destination retains repeated removal animation and dark victim pair");
+        Check(bright && dim && victimLit && victimDark && victimOwned,run,
+              "CPU capture destination retains amber rails and the black victim's own 250 ms fade / 250 ms dark cycle");
     }
 }
 
@@ -3277,9 +3372,14 @@ void ReportedLateHintJourney() {
     if (victimPresent) {
         const auto victim = AllSquarePixels(s, analyzedTo);
         const auto rail = victim.mapped[0U];
-        Check(EmptyPieceTargets(s, analyzedTo) && Equal(rail, victim.mapped[3U]) &&
+        char victimPiece=0;
+        const bool victimIdentity=litch_max::TryGetFenPieceAtSquare(
+            s.HomeStateSnapshot().fen,analyzedTo,victimPiece);
+        const bool victimBlack=victimPiece>='a' && victimPiece<='z';
+        Check(victimIdentity && CapturedPieceKeepsOwner(s,analyzedTo,victimBlack) &&
+                  Equal(rail, victim.mapped[3U]) &&
                   rail.r > rail.g && rail.g > 0U && rail.b == 0U && rail.w == 0U,
-              run, "both actual victim rails request removal while both landing emitters stay dark");
+              run, "both actual victim rails request removal while its occupied Piece pair keeps its FEN owner's color");
     } else {
         Check(Energy(Piece(s, analyzedTo)) > 0U, run, "the quiet target shows the physical landing cue");
     }
@@ -3551,7 +3651,7 @@ void PinnedCaptureJourney(bool victimFirst) {
         const auto left = s.SemanticFrame().board[4U][0U];
         const auto right = s.SemanticFrame().board[4U][2U];
         Check(Equal(left, right) && left.r > 0U && left.g <= left.r && left.b == 0U &&
-                  EmptyPieceTargets(s, 4U),
+                  CapturedPieceKeepsOwner(s,4U,true),
               run, "visible capture Hint keeps its synchronized warm removal rails during the king warning");
         Checkpoint(s, run, "pinned-mover-held-Hint-removal", "remove-e8-pinner", "accepted", Bit(4U)|Bit(52U)|Bit(60U));
         occupancy &= ~Bit(4U);

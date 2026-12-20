@@ -47,6 +47,7 @@ void GameStateMachine::ApplyResetOptions(const uint32_t nowMs, const ResetOption
     m_activeSettleDurationMs = 0;
     m_humanSettleActive = false;
     m_activeHumanSettleRequiresO = false;
+    ClearQuietSettleContinuation();
 
     ClearCpuMove();
     m_cpuExecution.illegalMask = 0;

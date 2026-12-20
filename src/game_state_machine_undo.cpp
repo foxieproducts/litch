@@ -35,6 +35,7 @@ bool GameStateMachine::TryGetCastlingRookPromptMove(uint8_t& outRookFrom, uint8_
 }
 
 void GameStateMachine::CancelCurrentMove() {
+    ClearQuietSettleContinuation();
     m_settleTimer.Stop();
     m_activeSettleDurationMs = 0U;
     m_cpuExecution.moveSettleActive = false;

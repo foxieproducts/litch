@@ -239,9 +239,9 @@ int main() {
               undoRestoredMover.r > undoRestoredMover.b,
           "capture undo: restored mover keeps P1 hue through restore overlay");
 
-    // A directed CPU capture may be performed source-first even though the
-    // victim is still on the destination. Until placement progress is
-    // recorded, the pending victim remains detected but its Piece LEDs are off.
+    // A directed CPU capture may be performed source-first while the victim
+    // remains detected. Its own P1 color now fades independently of the CPU
+    // mover's directed cue until the physical removal is observed.
     sm.Reset();
     fxe::ManualMillis::SetNowMs(0U);
     static constexpr uint8_t CPU_FROM = 12U; // e7 rook
@@ -270,8 +270,8 @@ int main() {
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledFrame, edgeFrame, gridFrame);
     CheckRgbEq(PieceLedAtSquare(ledFrame, CPU_TO),
-               modules::RGB_BLACK,
-               "directed capture: pending victim Piece LEDs are zero until physically removed");
+               expectedP1Piece,
+               "directed capture: pending white victim begins its own-color fade, not the CPU mover color");
     Check(!RgbEq(PieceLedAtSquare(ledFrame, CPU_TO), expectedP2Piece),
           "directed capture: victim does not borrow CPU mover color");
 

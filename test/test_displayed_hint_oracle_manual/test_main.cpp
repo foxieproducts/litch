@@ -13,7 +13,9 @@
 #include "modules/classic_search_config.hpp"
 #include "modules/duck_game_persistence.hpp"
 #include "modules/game_persistence_coordinator.hpp"
+#include "modules/player_end_palette.hpp"
 #include "modules/settings_store.hpp"
+#include "modules/ui_color_wheel.hpp"
 
 namespace {
 using Session = runtime::VirtualLitchSession;
@@ -193,11 +195,28 @@ bool HeldDestinationMatches(Session& board, const Position& position, uint64_t o
     const auto lit = [](virtual_litch_color c) { return c.r || c.g || c.b || c.w; };
     if (victim != NO_DUCK) {
         const auto amber = [](virtual_litch_color c) { return c.r > c.g && c.g && !c.b && !c.w; };
-        const auto dark = [&](virtual_litch_color c) { return !lit(c); };
+        char victimPiece = 0;
+        if (!litch_max::TryGetFenPieceAtSquare(position.fen, victim, victimPiece)) return false;
+        const bool victimBlack = victimPiece >= 'a' && victimPiece <= 'z';
+        const auto expectedColor = modules::ui_color_wheel::WheelToRgb(victimBlack
+            ? modules::player_end_palette::P2_END_DEFAULT_WHEEL
+            : modules::player_end_palette::P1_END_DEFAULT_WHEEL);
+        const auto ownerColor = [&](virtual_litch_color c) {
+            if (!lit(c)) return false;
+            const uint8_t expected[]{expectedColor.r,expectedColor.g,expectedColor.b};
+            const uint8_t actual[]{c.r,c.g,c.b};
+            uint8_t expectedDominant=0U,actualDominant=0U;
+            for (uint8_t i=1U;i<3U;++i) {
+                if (expected[i]>expected[expectedDominant]) expectedDominant=i;
+                if (actual[i]>actual[actualDominant]) actualDominant=i;
+            }
+            return expectedDominant==actualDominant;
+        };
         if (!awaitFrame(21U, [&] {
-                return slotMatches(victim, Slot::Square0, amber) && slotMatches(victim, Slot::Square2, amber) &&
-                       slotMatches(victim, Slot::Piece, dark);
-            })) return false;
+                return slotMatches(victim, Slot::Square0, amber) &&
+                       slotMatches(victim, Slot::Square2, amber);
+            }) || !awaitFrame(21U, [&] { return slotMatches(victim, Slot::Piece, ownerColor); }))
+            return false;
         held &= ~(UINT64_C(1) << victim);
         if (board.ObserveHallMask(held) != VIRTUAL_LITCH_OK) return false;
     }

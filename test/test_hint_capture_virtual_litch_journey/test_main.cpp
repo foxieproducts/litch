@@ -74,11 +74,8 @@ bool RemovalCue(const runtime::VirtualLitchSession& s,uint8_t victim){
     const auto left=s.SemanticFrame().board[victim][0U],right=s.SemanticFrame().board[victim][2U];
     const bool palette = Eq(left, {255U, 101U, 0U, 0U}) ||
         Eq(left, {64U, 25U, 0U, 0U}) || Eq(left, {255U, 85U, 0U, 0U});
-    if (!palette || left.b != 0U || left.w != 0U || !Eq(left,right) ||
-        !Eq(s.SemanticFrame().board[victim][1U],{})) return false;
+    if (!palette || left.b != 0U || left.w != 0U || !Eq(left,right)) return false;
     const auto revision=s.PhysicalFrame().led_count==300U?hardware::BoardRevision::V3_3S3:hardware::BoardRevision::V3S3;
-    const auto pieces=hardware::MapSemanticSquareLedTargets(revision,victim,hardware::SquareLedSlot::Piece,Rotate(s));
-    for(uint8_t i=0U;i<pieces.count;++i)if(!Eq(s.PhysicalFrame().pixels[pieces.indices[i]],{}))return false;
     for(const auto slot:{hardware::SquareLedSlot::Square0,hardware::SquareLedSlot::Square2}){
         const auto semantic=s.SemanticFrame().board[victim][static_cast<uint8_t>(slot)];
         const auto mapped=RemovalSide(s,victim,slot);
@@ -171,6 +168,9 @@ void Journey(const Position& p) {
     test_support::BoundedHintSession humanFixture(config), cpuFixture(config);
     auto& human = humanFixture.session; auto& cpu = cpuFixture.session;
     Check(Prepare(human, p) && Prepare(cpu, p), p.name, "external FEN plus mapped Hall occupancy enters real play");
+    Check(Setting(human, "P1_PIECE_WHEEL", "37") && Setting(human, "P2_PIECE_WHEEL", "193") &&
+              Setting(cpu, "P1_PIECE_WHEEL", "37") && Setting(cpu, "P2_PIECE_WHEEL", "193"),
+          p.name, "non-default player piece palettes are active for both Hint and CPU journeys");
     const auto ordinaryBoard=human.SemanticFrame();
     const auto ordinaryPhysical=human.PhysicalFrame();
     Check(Setting(cpu, "VS_CPU_PLAYER", p.black ? "2" : "1") && Setting(cpu, "VS_CPU_LEVEL", "3"),
@@ -185,13 +185,23 @@ void Journey(const Position& p) {
 
     const auto firstHuman = Square(human, p.victim);
     const auto firstCpu = Square(cpu, p.victim);
+    const auto firstHumanPiece = human.SemanticFrame().board[p.victim][1U];
+    const auto firstCpuPiece = cpu.SemanticFrame().board[p.victim][1U];
+    const auto configuredVictimPiece = ordinaryBoard.board[p.victim][1U];
     Check(Eq(firstHuman, {255U, 101U, 0U, 0U}) &&
               Eq(firstCpu, {255U, 101U, 0U, 0U}),
           p.name, "the first shown Hint and CPU removal cues begin with an amber strike");
+    Check(configuredVictimPiece.r != 0U || configuredVictimPiece.g != 0U ||
+              configuredVictimPiece.b != 0U,
+          p.name, "the captured piece has a configured player color");
+    Check(Eq(firstHumanPiece, firstCpuPiece) &&
+              (firstHumanPiece.r != 0U || firstHumanPiece.g != 0U || firstHumanPiece.b != 0U),
+          p.name, "Hint and directed capture show the same configured victim-side color");
     const uint32_t humanStart = human.State().now_ms;
     const uint32_t cpuStart = cpu.State().now_ms;
     std::array<virtual_litch_color, 2> cpuColors{};
-    bool varied = false, matches = true, victimDark = true, physicalMatches = true;
+    bool varied = false, matches = true, pieceFadeMatches = true, physicalMatches = true;
+    bool pieceReachedZero = false, pieceResetAfterZero = false;
     bool floor = false, wasStrike = false;
     unsigned strikeStarts = 0U;
     uint8_t normalPeak = 0U;
@@ -210,17 +220,34 @@ void Journey(const Position& p) {
         matches = matches && Eq(Square(human, p.victim), expected);
         physicalMatches = physicalMatches && Eq(RemovalSide(human,p.victim,hardware::SquareLedSlot::Square0),RemovalSide(cpu,p.victim,hardware::SquareLedSlot::Square0)) &&
             Eq(RemovalSide(human,p.victim,hardware::SquareLedSlot::Square2),RemovalSide(cpu,p.victim,hardware::SquareLedSlot::Square2));
-        victimDark = victimDark && Eq(human.SemanticFrame().board[p.victim][1], {}) &&
-            Eq(cpu.SemanticFrame().board[p.victim][1], {});
+        const auto humanPiece = human.SemanticFrame().board[p.victim][1U];
+        const auto cpuPiece = cpu.SemanticFrame().board[p.victim][1U];
+        pieceFadeMatches = pieceFadeMatches && Eq(humanPiece, cpuPiece);
+        const bool pieceIsDark = Eq(humanPiece, {}) && Eq(cpuPiece, {});
+        if (pieceIsDark) pieceReachedZero = true;
+        else if (pieceReachedZero && i >= 10U) pieceResetAfterZero = true;
         for (const auto* board : {&human, &cpu}) {
             const auto revision = board->PhysicalFrame().led_count == 300U
                 ? hardware::BoardRevision::V3_3S3 : hardware::BoardRevision::V3S3;
             const auto targets = hardware::MapSemanticSquareLedTargets(revision, p.victim,
                 hardware::SquareLedSlot::Piece, Rotate(*board));
-            for (uint8_t target = 0U; target < targets.count; ++target)
-                victimDark = victimDark && Eq(board->PhysicalFrame().pixels[targets.indices[target]], {});
+            Check(targets.count == 2U, p.name, "both physical victim Piece targets are mapped");
+            const auto top = targets.count == 2U
+                ? board->PhysicalFrame().pixels[targets.indices[0U]] : virtual_litch_color{};
+            const auto bottom = targets.count == 2U
+                ? board->PhysicalFrame().pixels[targets.indices[1U]] : virtual_litch_color{};
+            physicalMatches = physicalMatches && targets.count == 2U && Eq(top, bottom);
+            const bool logicalPieceDark = Eq(board->SemanticFrame().board[p.victim][1U], {});
+            if (logicalPieceDark) {
+                Check(Eq(top, {}) && Eq(bottom, {}), p.name,
+                      "both mapped victim Piece emitters are black during the fade hold");
+            }
+            if (i == 0U || i == 10U || i == 20U) {
+                Check(top.r != 0U || top.g != 0U || top.b != 0U || top.w != 0U,
+                      p.name, "both mapped victim Piece emitters show the configured color at each fade reset");
+            }
             Check(RemovalCue(*board,p.victim),p.name,
-                  "both actual square emitters carry synchronized warm flashes and visible floor, with both Piece LEDs zero");
+                  "both actual square emitters carry synchronized warm flashes and visible floor independently of victim Piece LEDs");
             Check(board->PhysicalFrame().applied_led_current_ma <= currentBudget,
                   p.name, "capture palette remains inside the configured physical current budget");
 
@@ -257,7 +284,10 @@ void Journey(const Position& p) {
         dimConfig.brightness_scale_256 = modules::brightness_scale_policy::NEAR_DARK_SCALE256;
         test_support::BoundedHintSession dimFixture(dimConfig);
         auto& dim = dimFixture.session;
-        Check(Prepare(dim,p) && TapHint(dim,p.black) && dim.Advance(600U)==VIRTUAL_LITCH_OK,
+        const bool dimPrepared = Prepare(dim,p) && Setting(dim,"P1_PIECE_WHEEL","37") &&
+            Setting(dim,"P2_PIECE_WHEEL","193") && dim.Advance(0U)==VIRTUAL_LITCH_OK;
+        const auto dimConfiguredVictim = dim.SemanticFrame().board[p.victim][1U];
+        Check(dimPrepared && TapHint(dim,p.black) && dim.Advance(600U)==VIRTUAL_LITCH_OK,
               p.name,"actual Hint scene uses production near-dark output scale");
         uint8_t lowPeak = 0U, lowFloor = 255U;
         for (unsigned sample=0U; sample<24U; ++sample) {
@@ -282,11 +312,21 @@ void Journey(const Position& p) {
               p.name, "near-dark strike exceeds the steady ordinary amber reference and retains a nonzero rest");
         Check(Eq(minimal, {255U,85U,0U,0U}), p.name,
               "Minimal uses the steady orange semantic capture color");
+        const auto minimalPiece = dim.SemanticFrame().board[p.victim][1U];
+        const auto keepsPalette = [&](const virtual_litch_color color) {
+            return (dimConfiguredVictim.r == 0U ? color.r == 0U : color.r != 0U) &&
+                (dimConfiguredVictim.g == 0U ? color.g == 0U : color.g != 0U) &&
+                (dimConfiguredVictim.b == 0U ? color.b == 0U : color.b != 0U) &&
+                (dimConfiguredVictim.w == 0U ? color.w == 0U : color.w != 0U);
+        };
+        Check(keepsPalette(minimalPiece), p.name,
+              "Minimal keeps the captured piece's own configured color steady");
         for(unsigned sample=0U;sample<6U;++sample){
             dim.Advance(200U);
             Check(Eq(Square(dim,p.victim),minimal)&&RemovalCue(dim,p.victim) &&
-                      Eq(RemovalSide(dim,p.victim,hardware::SquareLedSlot::Square0),lowOrdinary),p.name,
-                  "Minimal keeps actual occupied victim rails steady and Piece LEDs off");
+                      Eq(RemovalSide(dim,p.victim,hardware::SquareLedSlot::Square0),lowOrdinary) &&
+                      keepsPalette(dim.SemanticFrame().board[p.victim][1U]),p.name,
+                  "Minimal keeps actual occupied victim rails and configured Piece color steady");
         }
 
         auto headroomConfig = config;
@@ -337,7 +377,8 @@ void Journey(const Position& p) {
     Check(varied && matches && strikeStarts >= 2U && floor, p.name,
           "Hint and CPU share two amber strikes followed by the sustained dim rest");
     Check(physicalMatches, p.name, "V3 physical mapping matches CPU removal feedback after end/orientation mapping");
-    Check(victimDark, p.name, "BOTH actual victim Piece emitters stay zero throughout suggested and mandatory removal");
+    Check(pieceFadeMatches && pieceReachedZero && pieceResetAfterZero, p.name,
+          "both Hint and directed victim Piece LEDs fade dark and reset on the shared 500 ms cadence");
     uint8_t replayFrom = 64U, replayTo = 64U;
     Check(TapHint(human, p.black) && !human.HintDisplayRequested(),
           p.name, "second O tap hides manual capture guidance with Coaching disabled");
@@ -346,7 +387,7 @@ void Journey(const Position& p) {
           p.name, "third tap reveals the same current-position capture suggestion");
     human.Advance(300U);
     Check(RemovalCue(human, p.victim), p.name,
-          "replayed Hint retains victim-removal guidance and keeps the actual victim Piece emitters dark");
+          "replayed Hint retains the independent victim-removal rail guidance");
     if (!p.black) for (const uint8_t neighbor : {35U,37U})
         Check(Eq(human.SemanticFrame().board[neighbor][0U],ordinaryBoard.board[neighbor][0U]) &&
             Eq(human.SemanticFrame().board[neighbor][2U],ordinaryBoard.board[neighbor][2U]),p.name,
@@ -535,6 +576,11 @@ void Journey(const Position& p) {
         human.Advance(50U);
     }
     Check(!staleRemoval, p.name, "completed move has no stale removal blink through a full cadence");
+    const auto humanSeatedPiece = human.SemanticFrame().board[p.victim][1U];
+    Check(p.to == p.victim
+              ? !Eq(humanSeatedPiece, configuredVictimPiece)
+              : Eq(humanSeatedPiece, {}),
+          p.name, "completed Hint capture never leaves the victim pulse on a seated mover");
     Checkpoint(human, p.name, "complete-after-expiry", p.victim, "next-player-move");
 
     // These two fixtures share mcu-max's legacy rules position. The comparison
@@ -567,6 +613,10 @@ void Journey(const Position& p) {
           p.name, "CPU capture commits once with no correction after acknowledgement expiry");
     const auto cpuSeated = Square(cpu, p.to);
     const auto cpuPiece = cpu.SemanticFrame().board[p.to][1];
+    Check(p.to == p.victim
+              ? !Eq(cpuPiece, configuredVictimPiece)
+              : Eq(cpu.SemanticFrame().board[p.victim][1U], {}),
+          p.name, "completed capture has no stale victim pulse on the seated mover");
     std::printf("[CPU_CAPTURE_COMPLETED] run=%s t=%u phase=%u action=%u occupied=%016llx "
                 "destination=%u square=%u,%u,%u piece=%u,%u,%u red_retired=%u next=next-player-move\n",
                 p.name, cpu.State().now_ms, cpu.State().interaction_phase, cpu.State().required_action,

@@ -7,7 +7,9 @@
 #include "foxie_embedded/millis.hpp"
 #include "hardware/neopixel_led_renderer.hpp"
 #include "modules/engine_derived_state.hpp"
+#include "modules/led_render_policy.hpp"
 #include "modules/settings_store.hpp"
+#include "modules/ui_color_wheel.hpp"
 #include "runtime/game_state_machine.hpp"
 #include "runtime/interaction_model_snapshot_builder.hpp"
 
@@ -47,6 +49,16 @@ void Check(const bool cond, const char* msg) {
 
 bool RgbEq(const modules::Rgb a, const modules::Rgb b) {
     return a.r == b.r && a.g == b.g && a.b == b.b;
+}
+
+modules::Rgb ExpectedCapturedPiece(const modules::Rgb configured, const uint32_t elapsedMs) {
+    constexpr uint32_t PERIOD_MS = 500U, FADE_MS = 250U;
+    const uint32_t phase = elapsedMs % PERIOD_MS;
+    const uint16_t fade = phase >= FADE_MS ? 0U :
+        static_cast<uint16_t>((FADE_MS - phase) * 256U / FADE_MS);
+    return modules::ScaleRgbSaturatingBy256(
+        modules::ScaleRgbSaturatingBy256(configured, fade),
+        modules::led_render_policy::COMPOSER_GLOBAL_BRIGHTNESS_BOOST_SCALE256);
 }
 
 } // namespace
@@ -214,6 +226,8 @@ int main() {
         modules::SettingsStoreConfig config; config.path = "build/test_capture_task_stationary.json";
         modules::SettingsStore settings(config); (void)settings.Load();
         scene.settings = modules::led_frame_composer::CaptureComposeSettings(settings);
+        const auto configuredVictim=modules::ui_color_wheel::WheelToRgb(
+            static_cast<uint8_t>(settings.ReadValue("P2_PIECE_WHEEL",0U)));
         scene.physicalOccupiedMask = occupancy;
         auto& game = scene.scene.emplace<firmware::GameLedPresentation>();
         game.interaction = runtime::CaptureInteractionModelPresentation(sm, snapshot);
@@ -229,10 +243,14 @@ int main() {
             const auto pixel=firmware::LedAnimationTaskTestPeer::Square(task,victim);
             const bool bright=(age%1200U)<120U || ((age%1200U)>=240U && (age%1200U)<360U);
             const modules::Rgb expected=bright ? modules::Rgb{255U,101U,0U} : modules::Rgb{64U,25U,0U};
+            const auto expectedVictim=ExpectedCapturedPiece(configuredVictim,age);
             sawBright=sawBright || bright; sawDim=sawDim || !bright;
+            if(age==0U) Check((expectedVictim.r!=0U||expectedVictim.g!=0U||expectedVictim.b!=0U)&&
+                RgbEq(pixel.top,expectedVictim)&&RgbEq(pixel.bottom,expectedVictim),
+                "capture starts with the configured victim color on both physical emitters");
             Check(RgbEq(pixel.left, expected) && RgbEq(pixel.right, expected) &&
-                RgbEq(pixel.top,{}) && RgbEq(pixel.bottom,{}),
-                "retained and republished CPU-last-move victim follows absolute double-tap timing");
+                RgbEq(pixel.top,expectedVictim) && RgbEq(pixel.bottom,expectedVictim),
+                "retained and republished victim keeps independent amber timing and a 500 ms piece fade");
             Check(((firmware::LedAnimationTaskTestPeer::CaptureTaps(task)&victimBit)!=0ULL)==bright,
                 "tap accent follows the same independent-owner clock");
         }
@@ -253,8 +271,10 @@ int main() {
             const auto pixel=firmware::LedAnimationTaskTestPeer::Square(task,victim);
             const bool bright=(age%1200U)<120U || ((age%1200U)>=240U && (age%1200U)<360U);
             const modules::Rgb expected=bright ? modules::Rgb{255U,101U,0U} : modules::Rgb{64U,25U,0U};
-            Check(RgbEq(pixel.left,expected) && RgbEq(pixel.right,expected),
-                  "replayed fresh publications cannot restart the independent victim pulse");
+            Check(RgbEq(pixel.left,expected) && RgbEq(pixel.right,expected) &&
+                  RgbEq(pixel.top,ExpectedCapturedPiece(configuredVictim,age)) &&
+                  RgbEq(pixel.bottom,ExpectedCapturedPiece(configuredVictim,age)),
+                  "replayed fresh publications preserve independent amber timing and captured-piece fade");
         }
         // A capture already in progress denies a competing publisher. When
         // the retained scene is admitted after a long scheduling gap, sample
@@ -271,8 +291,10 @@ int main() {
         firmware::LedAnimationFrameResult delayed;
         firmware::LedAnimationTaskTestPeer::Render(task, delayed);
         auto square = firmware::LedAnimationTaskTestPeer::Square(task,victim);
-        Check(RgbEq(square.left, {64U,25U,0U}) && RgbEq(square.right, square.left),
-              "missed render slots resume directly at the current removal-rest phase");
+        Check(RgbEq(square.left, {64U,25U,0U}) && RgbEq(square.right, square.left) &&
+              RgbEq(square.top,ExpectedCapturedPiece(configuredVictim,9000U)) &&
+              RgbEq(square.bottom,ExpectedCapturedPiece(configuredVictim,9000U)),
+              "missed render slots resume both independent cues at their current absolute phases");
         modules::BleIdentifyPresentation identify;
         identify.Start(7U, {0U,0U,255U}, false, 600U, 10000U);
         scene.identify = identify.Capture(); scene.capturedAtMs=10000U;
@@ -284,7 +306,8 @@ int main() {
         firmware::LedAnimationTaskTestPeer::Render(task, afterIdentify);
         square = firmware::LedAnimationTaskTestPeer::Square(task,victim);
         Check(RgbEq(square.left, {255U,101U,0U}) && RgbEq(square.right,square.left) &&
-                  RgbEq(square.top,{}) && RgbEq(square.bottom,{}),
+                  RgbEq(square.top,ExpectedCapturedPiece(configuredVictim,9600U)) &&
+                  RgbEq(square.bottom,ExpectedCapturedPiece(configuredVictim,9600U)),
               "expired Identify restores the running removal cue from the retained scene");
     }
 

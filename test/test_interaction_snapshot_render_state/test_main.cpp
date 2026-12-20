@@ -30,6 +30,24 @@ bool RgbEq(const modules::Rgb lhs, const modules::Rgb rhs) {
     return lhs.r == rhs.r && lhs.g == rhs.g && lhs.b == rhs.b;
 }
 
+uint16_t RgbEnergy(const modules::Rgb color) {
+    return static_cast<uint16_t>(color.r) + color.g + color.b;
+}
+
+bool SameOwnerHue(const modules::Rgb color, const modules::Rgb owner) {
+    if (RgbEnergy(owner) == 0U) return false;
+    if (RgbEnergy(color) == 0U) return true;
+    const uint8_t a[]{color.r,color.g,color.b}, b[]{owner.r,owner.g,owner.b};
+    for (uint8_t i=0U;i<3U;++i) {
+        if ((a[i] == 0U) != (b[i] == 0U)) return false;
+        for (uint8_t j=0U;j<3U;++j) {
+            const int delta=static_cast<int>(a[i])*b[j]-static_cast<int>(a[j])*b[i];
+            if (delta < -510 || delta > 510) return false;
+        }
+    }
+    return true;
+}
+
 void TestTurnRetargetContinuity() {
     using Turn = runtime::TurnIndicatorPresentation;
     fxe::ManualMillis::SetNowMs(UINT32_MAX - 350U);
@@ -82,10 +100,12 @@ void TestPublishedCaptureHintOnLastMove() {
     sm.SetHintMoveSquares(36U, VICTIM);
     modules::EngineDerivedState derived;
     derived.sideToMove = modules::SideToMove::White;
-    const auto snapshot = runtime::BuildInteractionModelSnapshot({
+    auto snapshot = runtime::BuildInteractionModelSnapshot({
         .stateMachine = &sm, .derived = &derived,
         .authoritativeFen = "4k3/8/8/3p4/4P3/8/8/4K3 w - d6 0 2",
     });
+    // The normal builder parses all piece identities from the authoritative
+    // FEN; keep this retained publication on that production path.
     Check(snapshot.render.hintCaptureSquare == VICTIM &&
               snapshot.render.blackLastMoveValid && snapshot.render.blackLastMoveToSquare == VICTIM,
           "captured publication carries both the last move and the next capture victim");
@@ -96,7 +116,9 @@ void TestPublishedCaptureHintOnLastMove() {
     (void)settings.Load();
     struct Sample { uint32_t age; bool bright; };
     constexpr Sample samples[] = {{0U,true},{119U,true},{120U,false},{239U,false},
-        {240U,true},{359U,true},{360U,false},{1199U,false},{1200U,true}};
+        {240U,true},{250U,true},{359U,true},{360U,false},{1199U,false},{1200U,true}};
+    uint16_t pieceAtStart = 0U, pieceAtHalfFade = 0U, pieceBeforeBlack = UINT16_MAX;
+    bool victimPieceOwner = true;
     for (const auto sample : samples) {
         // Deliberately leave the game publication untouched: this is how the
         // independent hardware animation task samples a captured snapshot.
@@ -111,22 +133,37 @@ void TestPublishedCaptureHintOnLastMove() {
         modules::led_frame_composer::Compose(inputs, board, edge, grid,
             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &removal, nullptr, nullptr, &taps);
         const auto& square = board[VICTIM];
+        const auto blackOwner = board[4U].top;
+        const uint16_t pieceEnergy = RgbEnergy(square.top);
+        victimPieceOwner = victimPieceOwner && SameOwnerHue(square.top, blackOwner) &&
+            SameOwnerHue(square.bottom, blackOwner) && RgbEq(square.top, square.bottom);
+        if (sample.age == 0U) pieceAtStart = pieceEnergy;
+        if (sample.age == 119U) pieceAtHalfFade = pieceEnergy;
+        if (sample.age == 239U) pieceBeforeBlack = pieceEnergy;
+        if (sample.age == 250U) Check(pieceEnergy == 0U,
+            "captured Black victim reaches black after the 250 ms own-color fade");
         const modules::Rgb expected = sample.bright ? modules::Rgb{255U,101U,0U}
                                                     : modules::Rgb{64U,25U,0U};
         Check(removal == VICTIM_BIT && (taps == VICTIM_BIT) == sample.bright,
               "a retained publication keeps removal ownership and advances tap ownership");
         Check(RgbEq(square.left, expected) && RgbEq(square.right, expected) &&
-                  RgbEq(square.top, {}) && RgbEq(square.bottom, {}),
-              "last-move overlap cannot replace the synchronized capture rails or dark victim pair");
+                  SameOwnerHue(square.top, blackOwner) && SameOwnerHue(square.bottom, blackOwner) &&
+                  RgbEq(square.top, square.bottom),
+              "last-move overlap preserves synchronized rails and the occupied Black victim's own-color fade");
         for (const bool rotate : {false, true}) {
             const auto mapped = hardware::MapSemanticBoardFrame(
                 {hardware::BoardRevision::V3_3S3, rotate, false}, board);
             const uint16_t base = runtime::MapSquareIndex(VICTIM, rotate) * 4U;
             Check(RgbEq(mapped[base], expected) && RgbEq(mapped[base + 2U], expected) &&
-                      RgbEq(mapped[base + 1U], {}) && RgbEq(mapped[base + 3U], {}),
-                  "V3.3 mapping preserves capture ownership of all four victim emitters after rotation");
+                      SameOwnerHue(mapped[base + 1U], blackOwner) &&
+                      SameOwnerHue(mapped[base + 3U], blackOwner) &&
+                      RgbEq(mapped[base + 1U], mapped[base + 3U]),
+                  "V3.3 mapping preserves rails and the victim's matching own-color Piece pair after rotation");
         }
     }
+    Check(pieceAtStart > pieceAtHalfFade && pieceAtHalfFade > pieceBeforeBlack && pieceBeforeBlack > 0U &&
+              victimPieceOwner,
+          "retained snapshot keeps the Black victim hue while its Piece pair fades to black over 250 ms");
 }
 
 void TestHintRemovalClockAcrossRefinements() {
@@ -170,8 +207,15 @@ void TestHintRemovalClockAcrossRefinements() {
             &removal,nullptr,nullptr,&taps);
         Check((removal & (1ULL << square)) != 0ULL && ((taps & (1ULL << square)) != 0ULL) == expectTap,
               "displayed victim keeps its own clock through the independent snapshot sampler");
-        Check(RgbEq(board[square].top,{}) && RgbEq(board[square].bottom,{}),
-              "displayed victim piece emitters stay dark");
+        const char victimPiece=published.snapshot.board.enginePieces[square];
+        const char ownerKing=(victimPiece>='a' && victimPiece<='z') ? 'k' : 'K';
+        uint8_t ownerSquare=64U;
+        for(uint8_t candidate=0U;candidate<64U;++candidate)
+            if(published.snapshot.board.enginePieces[candidate]==ownerKing) { ownerSquare=candidate; break; }
+        const auto owner=ownerSquare<64U?board[ownerSquare].top:modules::RGB_BLACK;
+        Check(ownerSquare<64U && SameOwnerHue(board[square].top,owner) &&
+                  SameOwnerHue(board[square].bottom,owner) && RgbEq(board[square].top,board[square].bottom),
+              "displayed occupied victim keeps its actual FEN owner's hue as the retained clock advances");
     };
     Render(1720U,20U,false); // Same-victim midpoint remains visible at its existing rest phase.
     fxe::ManualMillis::SetNowMs(1900U); sm.SetHintMoveSquares(27U,18U); published=Capture();

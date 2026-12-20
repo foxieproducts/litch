@@ -427,15 +427,47 @@ uint64_t ComposeBoard(const ComposeContext& ctx,
         // Setup guidance is intentionally the final square-layer projection:
         // correction and placement prompts are composed above, and otherwise
         // can make the two sides of this instruction indistinguishable.
-        constexpr uint16_t HOME_SQUARE_SCALE256 = 176U;
+        constexpr uint16_t HOME_SQUARE_SCALE256 = 64U;
         constexpr uint8_t MISSING_SQUARE_GREEN_ALPHA = 208U;
+        constexpr uint64_t HOME_ROWS = UINT64_C(0xFFFF00000000FFFF);
+        constexpr uint16_t RETURNED_PIECE_DIM_SCALE256 = 138U;
+        constexpr uint16_t RETURNED_PIECE_BRIGHT_SCALE256 = 198U;
+        // Keep this in phase with ControlLedFeedback's persistent X/O pulse.
+        // A returned piece breathes in the inverse phase to distinguish it
+        // from the stationary home-row guidance around the board.
+        const uint16_t greenPulseScale256 = ctx.minimalAnimations ? 18U :
+            modules::animation::SampleValue(
+                {ctx.nowMs}, modules::animation::LED_FRAME_TOKENS.newGameGuidancePulse);
+        const auto& pulseCurve =
+            modules::animation::LED_FRAME_TOKENS.newGameGuidancePulse.curve;
+        const uint16_t pulseRange = static_cast<uint16_t>(
+            pulseCurve.maxValue - pulseCurve.minValue);
+        const uint16_t greenPulseProgress = static_cast<uint16_t>(
+            greenPulseScale256 - pulseCurve.minValue);
+        const uint16_t returnedPieceScale256 = static_cast<uint16_t>(
+            RETURNED_PIECE_BRIGHT_SCALE256 -
+            (greenPulseProgress *
+             (RETURNED_PIECE_BRIGHT_SCALE256 - RETURNED_PIECE_DIM_SCALE256) /
+             pulseRange));
         for (uint8_t square = 0U; square < 64U; ++square) {
             const uint64_t bit = UINT64_C(1) << square;
-            if ((ctx.newGameGuidance.extraStartingSquares & bit) != 0ULL) {
-                outLedFrame[square].left = ScaleRgbSaturating(
-                    outLedFrame[square].left, HOME_SQUARE_SCALE256);
-                outLedFrame[square].right = ScaleRgbSaturating(
-                    outLedFrame[square].right, HOME_SQUARE_SCALE256);
+            if ((HOME_ROWS & bit) != 0ULL) {
+                const auto side = square >= 48U
+                    ? modules::LitchMaxEngine::PieceSide::White
+                    : modules::LitchMaxEngine::PieceSide::Black;
+                const modules::UiOwner owner = OwnerForPieceSide(
+                    side, ctx.firstPlayerIsP2);
+                const modules::Rgb homeRgb = ScaleRgbSaturating(
+                    PieceRgbForOwner(ctx, owner), HOME_SQUARE_SCALE256);
+                outLedFrame[square].left = homeRgb;
+                outLedFrame[square].right = homeRgb;
+
+                if ((ctx.newGameGuidance.extraStartingSquares & bit) != 0ULL) {
+                    ApplyToBoardSquare(outLedFrame[square], BoardLedSlots::PiecePair,
+                        ScaleRgbSaturating(PieceRgbForOwner(ctx, owner),
+                                           returnedPieceScale256),
+                        255U, modules::animation::BlendMode::Replace);
+                }
             } else if ((ctx.newGameGuidance.missingMiddleSquares & bit) != 0ULL) {
                 ApplyToBoardSquare(outLedFrame[square], BoardLedSlots::SquarePair,
                     modules::RGB_GREEN, MISSING_SQUARE_GREEN_ALPHA,

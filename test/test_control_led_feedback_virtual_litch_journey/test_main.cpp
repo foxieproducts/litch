@@ -11,6 +11,7 @@
 #include "modules/litchcraft_frame_stream.hpp"
 
 #include "hardware/status_led_chain_profile.hpp"
+#include "hardware/board_led_output_mapping.hpp"
 #include "hardware/user_input_timing.hpp"
 #include "modules/control_led_feedback.hpp"
 #include "virtual_litch_session.hpp"
@@ -71,6 +72,15 @@ unsigned Energy(virtual_litch_color c) { return unsigned(c.r)+c.g+c.b; }
 bool Neutral(virtual_litch_color c) { return c.r != 0U && c.r == c.g && c.g == c.b; }
 bool SameControlColor(virtual_litch_color a, virtual_litch_color b) {
     return a.r == b.r && a.g == b.g && a.b == b.b && a.w == b.w;
+}
+bool SameScaledHue(virtual_litch_color a, virtual_litch_color b) {
+    const uint32_t totalA = uint32_t(a.r) + a.g + a.b + a.w;
+    const uint32_t totalB = uint32_t(b.r) + b.g + b.b + b.w;
+    return totalA != 0U && totalB != 0U &&
+        uint32_t(a.r) * totalB == uint32_t(b.r) * totalA &&
+        uint32_t(a.g) * totalB == uint32_t(b.g) * totalA &&
+        uint32_t(a.b) * totalB == uint32_t(b.b) * totalA &&
+        uint32_t(a.w) * totalB == uint32_t(b.w) * totalA;
 }
 void RunCraftHistoryAvailabilityJourney() {
     Fixture f;
@@ -432,6 +442,165 @@ void RunCpuCoachingOwnershipJourney(const bool rotate) {
     }
 }
 
+void RunNewGameGuidanceHomePulseJourney(const bool rotate) {
+    test_support::BoundedHintSession fixture(Fixture::Config(rotate));
+    auto& board = fixture.session;
+    constexpr uint64_t opening = UINT64_C(0xFFFF00000000FFFF);
+    constexpr uint8_t e2 = 52U;
+    constexpr uint8_t e4 = 36U;
+    constexpr uint8_t a2 = 48U;
+    const auto physicalSquare = [rotate](const uint8_t logical) {
+        return modules::MapSquareToPhysical(logical, rotate);
+    };
+    const auto rawBit = [&physicalSquare](const uint8_t logical) {
+        return UINT64_C(1) << physicalSquare(logical);
+    };
+    const auto rawMask = [&rawBit](const uint64_t logicalMask) {
+        uint64_t raw = 0ULL;
+        for (uint8_t square = 0U; square < 64U; ++square) {
+            if ((logicalMask & (UINT64_C(1) << square)) != 0ULL) {
+                raw |= rawBit(square);
+            }
+        }
+        return raw;
+    };
+    const auto physicalControl = [&board](const uint8_t owner, const Role role) {
+        const bool p2 = owner == VIRTUAL_LITCH_OWNER_P2;
+        const uint16_t index = static_cast<uint16_t>(256U +
+            hardware::V3_3PhysicalIndexForControl(p2, role));
+        return board.PhysicalFrame().pixels[index];
+    };
+    const auto advanceToExtreme = [&board](const bool peak) {
+        const auto& token = modules::animation::LED_FRAME_TOKENS.newGameGuidancePulse;
+        uint8_t targetValue = peak ? 0U : 255U;
+        for (uint32_t elapsed = 0U; elapsed <= token.phase.periodMs; ++elapsed) {
+            const uint8_t value = modules::animation::SampleValue({elapsed}, token);
+            targetValue = peak ? std::max(targetValue, value)
+                               : std::min(targetValue, value);
+        }
+        uint32_t bestDelta = 0U;
+        for (uint32_t delta = 1U; delta <= token.phase.periodMs; ++delta) {
+            const uint8_t value = modules::animation::SampleValue(
+                {board.State().now_ms + delta}, token);
+            if (value == targetValue) {
+                bestDelta = delta;
+                break;
+            }
+        }
+        Check(bestDelta != 0U && board.Advance(bestDelta) == VIRTUAL_LITCH_OK,
+              "virtual reset pulse advances to a distinct control extreme");
+    };
+
+    board.ObserveBootHallMask(0ULL);
+    board.Advance(3000U);
+    const uint64_t rawOpening = rawMask(opening);
+    Check(board.ObserveHallMask(rawOpening) == VIRTUAL_LITCH_OK,
+          "home pulse journey observes opening through the mapped Hall frame");
+    board.Advance(3000U);
+    Check(board.ObserveHallMask(rawOpening & ~rawBit(e2)) == VIRTUAL_LITCH_OK,
+          "home pulse journey lifts the white e2 pawn");
+    board.Advance(300U);
+    Check(board.ObserveHallMask((rawOpening & ~rawBit(e2)) | rawBit(e4)) ==
+              VIRTUAL_LITCH_OK,
+          "home pulse journey completes e2-e4 through the mapped Hall frame");
+    board.Advance(2200U);
+    const uint64_t postMove = (opening & ~(UINT64_C(1) << e2)) |
+                              (UINT64_C(1) << e4);
+    Check(board.State().expected_occupied_mask == postMove,
+          "real accepted move becomes the reset-guidance reference");
+    Check(board.ObserveHallMask(rawMask(opening & ~(UINT64_C(1) << a2))) ==
+              VIRTUAL_LITCH_OK,
+          "home pulse journey returns the pawn and leaves one home square vacant");
+    board.Advance(2200U);
+    Check(board.State().expected_occupied_mask == postMove &&
+              board.State().physical_occupied_mask ==
+                  (opening & ~(UINT64_C(1) << a2)),
+          "reset guidance retains old game state while presenting partial home setup");
+
+    const auto physicalSquareLed = [&board, rotate](
+        const uint8_t square, const hardware::SquareLedSlot slot) {
+        const hardware::BoardRevision revision = board.PhysicalFrame().led_count == 300U
+            ? hardware::BoardRevision::V3_3S3
+            : hardware::BoardRevision::V3S3;
+        const auto targets = hardware::MapSemanticSquareLedTargets(
+            revision, square, slot, rotate);
+        virtual_litch_color total{};
+        for (uint8_t index = 0U; index < targets.count; ++index) {
+            const auto color = board.PhysicalFrame().pixels[targets.indices[index]];
+            total.r = static_cast<uint8_t>(std::min<unsigned>(
+                255U, unsigned(total.r) + color.r));
+            total.g = static_cast<uint8_t>(std::min<unsigned>(
+                255U, unsigned(total.g) + color.g));
+            total.b = static_cast<uint8_t>(std::min<unsigned>(
+                255U, unsigned(total.b) + color.b));
+            total.w = static_cast<uint8_t>(std::min<unsigned>(
+                255U, unsigned(total.w) + color.w));
+        }
+        return total;
+    };
+    const auto physicalPairMatches = [&board, rotate](
+        const uint8_t square, const hardware::SquareLedSlot slot) {
+        const hardware::BoardRevision revision = board.PhysicalFrame().led_count == 300U
+            ? hardware::BoardRevision::V3_3S3
+            : hardware::BoardRevision::V3S3;
+        const auto targets = hardware::MapSemanticSquareLedTargets(
+            revision, square, slot, rotate);
+        return targets.count == 2U && SameControlColor(
+            board.PhysicalFrame().pixels[targets.indices[0]],
+            board.PhysicalFrame().pixels[targets.indices[1]]);
+    };
+    const auto returnedHome = physicalSquareLed(e2, hardware::SquareLedSlot::Piece);
+    const auto untouchedHome = physicalSquareLed(56U, hardware::SquareLedSlot::Piece);
+    const auto homeRing = physicalSquareLed(56U, hardware::SquareLedSlot::Square0);
+    const auto missingMiddle = physicalSquareLed(e4, hardware::SquareLedSlot::Square0);
+    Check(Energy(homeRing) < Energy(missingMiddle) && missingMiddle.g > missingMiddle.r,
+          "mapped home rows stay dimmer than the stronger green middle hint");
+    Check(Energy(returnedHome) != 0U && Energy(untouchedHome) != 0U &&
+              physicalPairMatches(e2, hardware::SquareLedSlot::Piece) &&
+              physicalPairMatches(56U, hardware::SquareLedSlot::Piece),
+          "returned and untouched home pieces remain visibly owner-colored");
+    Check(Energy(physicalSquareLed(a2, hardware::SquareLedSlot::Square0)) != 0U &&
+              Energy(physicalSquareLed(a2, hardware::SquareLedSlot::Square2)) != 0U,
+          "mapped vacant home square retains both colored rail emitters");
+
+    advanceToExtreme(false);
+    const auto greenTroughPiece = physicalSquareLed(e2, hardware::SquareLedSlot::Piece);
+    const auto greenTroughUntouched = physicalSquareLed(56U, hardware::SquareLedSlot::Piece);
+    const auto greenTroughUntouchedSemantic = board.SemanticFrame().board[56U][1U];
+    const bool greenTroughPieceEmittersMatch =
+        physicalPairMatches(e2, hardware::SquareLedSlot::Piece);
+    std::array<virtual_litch_color, 4U> greenTroughControls{};
+    size_t controlIndex = 0U;
+    for (const uint8_t owner : {VIRTUAL_LITCH_OWNER_P1, VIRTUAL_LITCH_OWNER_P2}) {
+        greenTroughControls[controlIndex++] = physicalControl(owner, Role::X);
+        greenTroughControls[controlIndex++] = physicalControl(owner, Role::O);
+    }
+    advanceToExtreme(true);
+    const auto greenPeakPiece = physicalSquareLed(e2, hardware::SquareLedSlot::Piece);
+    const auto greenPeakUntouched = physicalSquareLed(56U, hardware::SquareLedSlot::Piece);
+    const auto greenPeakUntouchedSemantic = board.SemanticFrame().board[56U][1U];
+    controlIndex = 0U;
+    for (const uint8_t owner : {VIRTUAL_LITCH_OWNER_P1, VIRTUAL_LITCH_OWNER_P2}) {
+        const auto x = physicalControl(owner, Role::X);
+        const auto o = physicalControl(owner, Role::O);
+        Check(Energy(x) > Energy(greenTroughControls[controlIndex]) &&
+                  Energy(o) > Energy(greenTroughControls[controlIndex + 1U]) &&
+                  SameControlColor(x, o),
+              "both physical green controls rise together at their mapped peak");
+        controlIndex += 2U;
+    }
+    Check(Energy(greenTroughPiece) > Energy(greenPeakPiece),
+          "mapped returned piece dims opposite both physical green controls");
+    Check(SameControlColor(greenTroughUntouchedSemantic, greenPeakUntouchedSemantic) &&
+              SameScaledHue(greenTroughUntouched, greenPeakUntouched),
+          "untouched mapped home piece stays steady after allowing current scaling");
+    Check(greenTroughPieceEmittersMatch &&
+              physicalPairMatches(e2, hardware::SquareLedSlot::Piece) &&
+              Energy(physicalSquareLed(a2, hardware::SquareLedSlot::Square0)) != 0U &&
+              Energy(physicalSquareLed(a2, hardware::SquareLedSlot::Square2)) != 0U,
+          "both returned-piece emitters and both vacant-ring rails use mapped physical targets");
+}
+
 void RunPlayMenuJourney() {
     auto config=Fixture::Config(false);
     test_support::BoundedHintSession fixture(config);
@@ -771,4 +940,7 @@ void RunStoreHistoryJourney() {
 }
 }
 int main() { RunCraftHistoryAvailabilityJourney(); Run(false); Run(true); RunStoreHistoryJourney(); RunPlayMenuJourney(); RunV3ThinkingOverOrdinaryTurn();
-    RunCpuCoachingOwnershipJourney(false); RunCpuCoachingOwnershipJourney(true); return failures==0?0:1; }
+    RunCpuCoachingOwnershipJourney(false); RunCpuCoachingOwnershipJourney(true);
+    RunNewGameGuidanceHomePulseJourney(false);
+    RunNewGameGuidanceHomePulseJourney(true);
+    return failures==0?0:1; }

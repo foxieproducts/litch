@@ -340,14 +340,19 @@ void CpuJourney(bool black, bool rotate, bool swapped, bool capture = false,
     occupancy &= ~(UINT64_C(1) << from);
     Check(Observe(session, occupancy), run, "raw Hall source pickup accepted");
     if (capture && !targetFirst) {
-        const auto dark = [](virtual_litch_color c) { return (c.r | c.g | c.b | c.w) == 0U; };
-        bool victimDark = dark(session.SemanticFrame().board[to][1U]);
+        bool victimOwned = PieceHasOwner(session, to, !black);
         const auto targets = hardware::MapSemanticSquareLedTargets(hardware::BoardRevision::V3S3,
             to,hardware::SquareLedSlot::Piece,
             modules::ComputeSquareRotate(session.BoardRotate(),session.FirstPlayerIsP2()));
-        for(uint8_t i=0U;i<targets.count;++i) victimDark = victimDark && dark(session.PhysicalFrame().pixels[targets.indices[i]]);
-        Check(victimDark && targets.count == 2U, run,
-              "source-first mandatory capture keeps both actual victim Piece LEDs at zero until removal");
+        for(uint8_t i=0U;i<targets.count;++i) {
+            const auto piece=session.PhysicalFrame().pixels[targets.indices[i]];
+            victimOwned = victimOwned &&
+                ((piece.r | piece.g | piece.b | piece.w) == 0U ||
+                 (black ? piece.r > piece.g && piece.r > piece.b
+                        : piece.b > piece.r && piece.b > piece.g));
+        }
+        Check(victimOwned && targets.count == 2U, run,
+              "source-first capture keeps both victim emitters in its own color while removal is pending");
         Checkpoint(session, run, "victim-still-present", to, "remove-victim");
         occupancy &= ~(UINT64_C(1) << to);
         Check(Observe(session, occupancy), run, "victim removal acknowledged before mover placement");

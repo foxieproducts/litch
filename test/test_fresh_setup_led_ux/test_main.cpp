@@ -4,6 +4,7 @@
 
 #include "hardware/led_layout.hpp"
 #include "modules/led_frame_composer.hpp"
+#include "modules/animation_timing.hpp"
 #include "modules/settings_store.hpp"
 #include "modules/new_game_guidance.hpp"
 
@@ -16,6 +17,9 @@ constexpr uint8_t BLACK_CORRECT = 1U;
 constexpr uint8_t WHITE_MISSING = 52U;
 constexpr uint8_t EXTRA = 33U;
 constexpr uint8_t EXTRA_TWO = 34U;
+constexpr uint8_t RETURNED_WHITE_HOME = 52U;
+constexpr uint8_t RETURNED_WHITE_MIDDLE = 36U;
+constexpr uint8_t VACANT_WHITE_HOME = 48U;
 
 int g_failures = 0;
 
@@ -156,6 +160,138 @@ void Compose(
     modules::led_frame_composer::Compose(inputs, board, status, grid);
 }
 
+void CheckResetHomeColorGuidance(fxe::SettingsStore& settings) {
+    runtime::InteractionModelSnapshot reset;
+    reset.game.variant = modules::GameVariant::Classic;
+    reset.game.setupLifecycle = runtime::SetupLifecycle::Gameplay;
+    reset.render.whiteLastMoveValid = true;
+    reset.board.expectedOccupiedMask =
+        (INITIAL_CHESS_OCCUPANCY & ~(UINT64_C(1) << RETURNED_WHITE_HOME)) |
+        (UINT64_C(1) << RETURNED_WHITE_MIDDLE);
+    reset.board.physicalOccupiedMask =
+        INITIAL_CHESS_OCCUPANCY & ~(UINT64_C(1) << VACANT_WHITE_HOME);
+    reset.board.enginePiecesValid = true;
+    static constexpr char BLACK_BACK_RANK[8] = {
+        'r', 'n', 'b', 'q', 'k', 'b', 'n', 'r'};
+    static constexpr char WHITE_BACK_RANK[8] = {
+        'R', 'N', 'B', 'Q', 'K', 'B', 'N', 'R'};
+    for (uint8_t file = 0U; file < 8U; ++file) {
+        reset.board.enginePieces[file] = BLACK_BACK_RANK[file];
+        reset.board.enginePieces[static_cast<uint8_t>(8U + file)] = 'p';
+        reset.board.enginePieces[static_cast<uint8_t>(48U + file)] = 'P';
+        reset.board.enginePieces[static_cast<uint8_t>(56U + file)] =
+            WHITE_BACK_RANK[file];
+    }
+    reset.board.enginePieces[RETURNED_WHITE_HOME] = 0;
+    reset.board.enginePieces[RETURNED_WHITE_MIDDLE] = 'P';
+
+    const auto composeAt = [&](const uint32_t nowMs,
+                               const bool firstPlayerIsP2,
+                               const bool minimalAnimations,
+                               std::array<modules::Rgb, hardware::TOTAL_LED_COUNT>& board) {
+        settings.Doc()["MINIMAL_ANIMATIONS"] = minimalAnimations;
+        reset.system.nowMs = nowMs;
+        modules::led_frame_composer::ComposeInputs inputs;
+        inputs.settings = &settings;
+        inputs.interactionSnapshot = &reset;
+        inputs.firstPlayerIsP2 = firstPlayerIsP2;
+        std::array<modules::Rgb, modules::EDGE_LED_COUNT> status{};
+        std::array<modules::Rgb, 64> grid{};
+        modules::led_frame_composer::Compose(inputs, board, status, grid);
+    };
+
+    uint32_t greenTroughMs = 0U;
+    uint32_t greenPeakMs = 0U;
+    uint8_t greenTroughScale = 255U;
+    uint8_t greenPeakScale = 0U;
+    for (uint32_t elapsed = 0U; elapsed < 1800U; ++elapsed) {
+        const uint8_t sample = modules::animation::SampleValue(
+            {elapsed}, modules::animation::LED_FRAME_TOKENS.newGameGuidancePulse);
+        if (sample < greenTroughScale) {
+            greenTroughScale = sample;
+            greenTroughMs = elapsed;
+        }
+        if (sample > greenPeakScale) {
+            greenPeakScale = sample;
+            greenPeakMs = elapsed;
+        }
+    }
+    std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> early{};
+    std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> late{};
+    composeAt(greenTroughMs, false, false, early);
+    composeAt(greenPeakMs, false, false, late);
+
+    const modules::Rgb returnedEarly = LedAt(
+        early, RETURNED_WHITE_HOME, hardware::SquareLedSlot::Piece);
+    const modules::Rgb returnedLate = LedAt(
+        late, RETURNED_WHITE_HOME, hardware::SquareLedSlot::Piece);
+    Check(!IsBlack(returnedEarly) && Energy(returnedEarly) > Energy(returnedLate),
+          "returned home piece brightens at the green-control trough and dims at its peak");
+    Check(RgbEqual(LedAt(early, WHITE_CORRECT, hardware::SquareLedSlot::Piece),
+                   LedAt(late, WHITE_CORRECT, hardware::SquareLedSlot::Piece)),
+          "untouched home pieces stay steady during reset guidance");
+
+    bool allHomeSquaresColored = true;
+    for (uint8_t square = 0U; square < 64U; ++square) {
+        if (square >= 16U && square < 48U) continue;
+        const modules::Rgb left = LedAt(early, square, hardware::SquareLedSlot::Square0);
+        const modules::Rgb right = LedAt(early, square, hardware::SquareLedSlot::Square2);
+        allHomeSquaresColored = allHomeSquaresColored && !IsBlack(left) &&
+            RgbEqual(left, right);
+        const bool whiteSide = square >= 48U;
+        allHomeSquaresColored = allHomeSquaresColored &&
+            (whiteSide ? (left.r > left.g && left.r > left.b)
+                       : (left.g > left.r && left.b > left.r));
+    }
+    Check(allHomeSquaresColored,
+          "reset guidance lights all 32 home squares in their owning player's color");
+    Check(!IsBlack(LedAt(early, VACANT_WHITE_HOME,
+                         hardware::SquareLedSlot::Square0)),
+          "vacant home square keeps its player-color reset ring");
+
+    const modules::Rgb homeRing = LedAt(
+        early, WHITE_CORRECT, hardware::SquareLedSlot::Square0);
+    const modules::Rgb missingMiddle = LedAt(
+        early, RETURNED_WHITE_MIDDLE, hardware::SquareLedSlot::Square0);
+    Check(Energy(missingMiddle) > Energy(homeRing) && missingMiddle.g > missingMiddle.r,
+          "missing middle remains greener and brighter than the home-row cue");
+
+    std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> swapped{};
+    composeAt(0U, true, false, swapped);
+    const modules::Rgb swappedWhiteHome = LedAt(
+        swapped, WHITE_CORRECT, hardware::SquareLedSlot::Square0);
+    Check(swappedWhiteHome.g > swappedWhiteHome.r && swappedWhiteHome.b > swappedWhiteHome.r,
+          "home-row owner colors follow first-player end assignment");
+
+    std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> reducedEarly{};
+    std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> reducedLate{};
+    composeAt(0U, false, true, reducedEarly);
+    composeAt(900U, false, true, reducedLate);
+    Check(RgbEqual(LedAt(reducedEarly, RETURNED_WHITE_HOME,
+                         hardware::SquareLedSlot::Piece),
+                   LedAt(reducedLate, RETURNED_WHITE_HOME,
+                         hardware::SquareLedSlot::Piece)),
+          "Minimal Animations keeps the returned home piece steady");
+
+    reset.board.physicalOccupiedMask = reset.board.expectedOccupiedMask;
+    composeAt(greenTroughMs, false, false, early);
+    composeAt(greenPeakMs, false, false, late);
+    Check(IsBlack(LedAt(early, RETURNED_WHITE_HOME, hardware::SquareLedSlot::Piece)) &&
+              IsBlack(LedAt(late, RETURNED_WHITE_HOME, hardware::SquareLedSlot::Piece)),
+          "correcting the home mismatch retires the returned-piece pulse");
+    reset.board.expectedOccupiedMask = INITIAL_CHESS_OCCUPANCY;
+    reset.board.physicalOccupiedMask = INITIAL_CHESS_OCCUPANCY;
+    reset.board.enginePieces[RETURNED_WHITE_HOME] = 'P';
+    reset.board.enginePieces[RETURNED_WHITE_MIDDLE] = 0;
+    reset.render.whiteLastMoveValid = false;
+    composeAt(greenTroughMs, false, false, early);
+    composeAt(greenPeakMs, false, false, late);
+    Check(RgbEqual(LedAt(early, RETURNED_WHITE_HOME, hardware::SquareLedSlot::Piece),
+                   LedAt(late, RETURNED_WHITE_HOME, hardware::SquareLedSlot::Piece)),
+          "a new opening without prior move history does not inherit a reset pulse");
+    settings.Doc()["MINIMAL_ANIMATIONS"] = false;
+}
+
 void CheckReturnedStartingSquareGuidance() {
     runtime::InteractionModelSnapshot snapshot;
     snapshot.game.variant = modules::GameVariant::Classic;
@@ -215,6 +351,7 @@ int main() {
     settings.Doc()["WHITE_SQUARES_ON"] = false;
     settings.Doc()["P1_PIECE_WHEEL"] = 0U;
     settings.Doc()["P2_PIECE_WHEEL"] = 128U;
+    CheckResetHomeColorGuidance(settings);
 
     runtime::InteractionModelSnapshot fresh = MakeFreshSetupSnapshot();
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> freshBoard{};

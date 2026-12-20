@@ -19,6 +19,7 @@ void GameStateMachine::HandleBlockedHumanSettleObservation(
         m_humanSettleActive = false;
         m_renderState.settleSquare = INVALID_SQUARE;
         ClearValidDestMask();
+        ClearQuietSettleContinuation();
     }
     ReconcileHumanPlanAfterModal();
 }

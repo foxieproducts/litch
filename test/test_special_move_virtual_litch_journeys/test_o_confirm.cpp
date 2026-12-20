@@ -39,7 +39,7 @@ bool Equal(const virtual_litch_color a, const virtual_litch_color b) {
 bool WarmRemovalCue(const virtual_litch_semantic_frame& frame, const uint8_t square) {
     const auto& left = frame.board[square][0U];
     return Equal(left, frame.board[square][2U]) && left.r > 0U && left.r >= left.g &&
-           left.b == 0U && left.w == 0U && Equal(frame.board[square][1U], {});
+           left.b == 0U && left.w == 0U;
 }
 
 virtual_litch_config Config() {
@@ -194,11 +194,21 @@ void EnPassantCircleJourney() {
                    static_cast<uint8_t>(runtime::RequiredPhysicalAction::RemoveCapture) &&
                Equal(ownerColor, board.SemanticFrame().board[D6][1]));
     bool sawStrike = false, sawRest = false, heldCorrectly = true;
+    bool victimPieceLit = false, victimPieceDark = false;
     for (uint8_t sample = 0U; sample < 12U; ++sample) {
         const bool advanced = board.Advance(100U) == VIRTUAL_LITCH_OK;
         heldCorrectly = advanced && heldCorrectly &&
             Pending(fixture, before, 4U, beforeFen) &&
-            Equal(ownerColor, board.SemanticFrame().board[D6][1]);
+            Equal(ownerColor, board.SemanticFrame().board[D6][1]) &&
+            (((board.SemanticFrame().board[D5][1].r |
+               board.SemanticFrame().board[D5][1].g |
+               board.SemanticFrame().board[D5][1].b |
+               board.SemanticFrame().board[D5][1].w) == 0U) ||
+             SameOwnerHue(board.SemanticFrame().board[D5][1],
+                          board.SemanticFrame().board[4U][1]));
+        const auto victimPiece = board.SemanticFrame().board[D5][1];
+        victimPieceLit = victimPieceLit || (victimPiece.r | victimPiece.g | victimPiece.b | victimPiece.w) != 0U;
+        victimPieceDark = victimPieceDark || (victimPiece.r | victimPiece.g | victimPiece.b | victimPiece.w) == 0U;
         const auto rail = board.SemanticFrame().board[D5][0U];
         heldCorrectly = heldCorrectly && WarmRemovalCue(board.SemanticFrame(), D5);
         sawStrike = sawStrike || Equal(rail, {255U, 101U, 0U, 0U});
@@ -214,7 +224,7 @@ void EnPassantCircleJourney() {
                Pending(fixture, before, 4U, beforeFen));
     const bool waitedForRemoval = board.Advance(4000U) == VIRTUAL_LITCH_OK;
     Checkpoint(board, NAME, "captured-pawn-still-present+4000ms", "remove-pawn-d5",
-               waitedForRemoval && heldCorrectly && sawStrike && sawRest &&
+               waitedForRemoval && heldCorrectly && sawStrike && sawRest && victimPieceLit && victimPieceDark &&
                Pending(fixture, before, 4U, beforeFen));
     occupancy &= ~Bit(D5);
     Checkpoint(board, NAME, "remove-captured-pawn-d5", "press-O-or-relift-d6",

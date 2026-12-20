@@ -81,6 +81,7 @@ struct AnimationTokens {
     ValueToken stalemateShimmer{};
     ValueToken hintCauldronBreath{};
     ValueToken hintBrewAcknowledgment{};
+    ValueToken newGameGuidancePulse{};
 };
 
 inline constexpr AnimationTokens LED_FRAME_TOKENS{
@@ -113,6 +114,10 @@ inline constexpr AnimationTokens LED_FRAME_TOKENS{
     ValueToken{
         PhaseToken{150U, PlaybackMode::OneShot, 0U},
         CurveToken{Waveform::Breathe, 0U, 46U, 128U, 28U},
+    },
+    ValueToken{
+        PhaseToken{1800U, PlaybackMode::Loop, 0U},
+        CurveToken{Waveform::Breathe, 8U, 30U, 128U, 28U},
     },
 };
 

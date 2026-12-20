@@ -121,6 +121,15 @@ virtual_litch_color ControlColor(const runtime::VirtualLitchSession& session,
     return session.PhysicalFrame().pixels[index];
 }
 
+bool BrightGreenControlPair(const runtime::VirtualLitchSession& session,
+                            const bool p2) {
+    const auto isGreen = [](const virtual_litch_color color) {
+        return color.g > color.r && color.g > color.b;
+    };
+    return isGreen(ControlColor(session, hardware::ControlLedRole::X, p2)) &&
+        isGreen(ControlColor(session, hardware::ControlLedRole::O, p2));
+}
+
 uint32_t StatusEnergy(const runtime::VirtualLitchSession& session) {
     uint32_t energy = 0U;
     for (const auto color : session.SemanticFrame().status) {
@@ -654,7 +663,7 @@ void RunLegalReturnToHomeDoesNotGuideReset() {
           "a legal home-square move does not enter new-game guidance");
 }
 
-void RunSingleXGuidancePulse() {
+void RunXPressKeepsGuidanceGentle() {
     virtual_litch_config config{};
     virtual_litch_default_config(&config);
     config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
@@ -672,19 +681,77 @@ void RunSingleXGuidancePulse() {
     const bool dropped = Observe(session, occupancy);
     const uint32_t beforeX = ControlEnergy(session, hardware::ControlLedRole::X, false);
     const uint32_t beforeO = ControlEnergy(session, hardware::ControlLedRole::O, false);
+    const uint32_t beforeFarX = ControlEnergy(session, hardware::ControlLedRole::X, true);
+    const uint32_t beforeFarO = ControlEnergy(session, hardware::ControlLedRole::O, true);
     const uint8_t history = session.UndoHistoryMoveCount();
     Check(lifted && dropped && ButtonDown(session, Button::X, true) &&
               session.UndoHistoryMoveCount() == history &&
               session.State().expected_occupied_mask != occupancy,
           "single X remains an ordinary pending input without changing the held game");
-    Check(ControlEnergy(session, hardware::ControlLedRole::X, false) > beforeX &&
-              ControlEnergy(session, hardware::ControlLedRole::O, false) > beforeO &&
-              ControlEnergy(session, hardware::ControlLedRole::X, true) > 0U &&
-              ControlEnergy(session, hardware::ControlLedRole::O, true) > 0U,
-          "single X press brightens both green controls at both ends before replay");
+    Check(ControlEnergy(session, hardware::ControlLedRole::X, false) <= beforeX + 16U &&
+              ControlEnergy(session, hardware::ControlLedRole::O, false) <= beforeO + 16U &&
+              ControlEnergy(session, hardware::ControlLedRole::X, true) <= beforeFarX + 16U &&
+              ControlEnergy(session, hardware::ControlLedRole::O, true) <= beforeFarO + 16U,
+          "single X keeps gentle setup guidance without restarting a bright green pair pulse");
     Check(ButtonDown(session, Button::X, false) &&
               session.UndoHistoryMoveCount() == history,
           "single X release does not reset or discard the in-progress game");
+}
+
+void RunOrdinaryXUndoDoesNotStartSetupGuidance() {
+    virtual_litch_config config{};
+    virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    test_support::BoundedHintSession fixture(config);
+    auto& session = fixture.session;
+    uint64_t occupancy = OPENING;
+    Check(session.Reset() == VIRTUAL_LITCH_OK && Observe(session, occupancy) &&
+              session.Advance(2200U) == VIRTUAL_LITCH_OK &&
+              Move(session, occupancy, 52U, 36U) && // e2-e4
+              Move(session, occupancy, 12U, 28U),   // e7-e5
+          "prepare the ordinary e4 e5 position before the short physical X undo press");
+    const uint8_t initialHistory = session.UndoHistoryMoveCount();
+    const auto noSetupCue = [&] {
+        return !session.HomeStateSnapshot().freshSetup &&
+            !BrightGreenControlPair(session, false) &&
+            !BrightGreenControlPair(session, true);
+    };
+    Check(initialHistory == 2U && noSetupCue() &&
+              ButtonDown(session, Button::X, true) && !session.IsUndoActionPending() &&
+              session.UndoHistoryMoveCount() == initialHistory && noSetupCue(),
+          "mapped short X press stays ordinary without setup guidance");
+    Check(ButtonDown(session, Button::X, false) && session.IsUndoActionPending() &&
+              session.UndoHistoryMoveCount() == initialHistory && noSetupCue(),
+          "releasing X admits the normal Undo request without a green pair");
+
+    occupancy &= ~(UINT64_C(1) << 28U); // lift e5
+    const bool opponentPawnLifted = Observe(session, occupancy);
+    Check(opponentPawnLifted && session.IsUndoActionPending() && noSetupCue(),
+          "inverse-move lift stays under the ordinary Undo owner");
+    occupancy |= UINT64_C(1) << 12U; // return e7
+    const bool opponentPawnReturned = Observe(session, occupancy);
+    Check(opponentPawnReturned && session.Advance(2200U) == VIRTUAL_LITCH_OK &&
+              session.UndoHistoryMoveCount() == 1U &&
+              session.State().expected_occupied_mask == occupancy && noSetupCue(),
+          "returning e5 to e7 commits one ordinary Undo with no setup takeover");
+
+    Check(ButtonDown(session, Button::X, true) && !session.IsUndoActionPending() &&
+              noSetupCue() && ButtonDown(session, Button::X, false) &&
+              session.IsUndoActionPending() && noSetupCue(),
+          "a chained short X starts the next ordinary Undo without setup guidance");
+    occupancy &= ~(UINT64_C(1) << 36U); // lift e4
+    const bool whitePawnLifted = Observe(session, occupancy);
+    Check(whitePawnLifted && session.IsUndoActionPending() && noSetupCue(),
+          "the chained inverse-move lift remains ordinary correction");
+    occupancy |= UINT64_C(1) << 52U; // return e2
+    const bool whitePawnReturned = Observe(session, occupancy);
+    Check(whitePawnReturned && session.Advance(2200U) == VIRTUAL_LITCH_OK &&
+              session.UndoHistoryMoveCount() == 0U && occupancy == OPENING &&
+              session.State().expected_occupied_mask == occupancy &&
+              session.HomeStateSnapshot().freshSetup &&
+              !BrightGreenControlPair(session, false) &&
+              !BrightGreenControlPair(session, true),
+          "returning e4 to e2 completes chained Undo and opens setup without a reset pulse");
 }
 
 void Checkpoint(const runtime::VirtualLitchSession& session, const char* stage,
@@ -911,7 +978,8 @@ int main() {
     RunColdBootPartialAndFullRerackGuidance();
     RunColdReloadOlderPawnReturnGuidance();
     RunLegalReturnToHomeDoesNotGuideReset();
-    RunSingleXGuidancePulse();
+    RunXPressKeepsGuidanceGentle();
+    RunOrdinaryXUndoDoesNotStartSetupGuidance();
     RunNewGameSetupColors(false);
     RunNewGameSetupColors(true);
     std::printf("[NEW_GAME_SETUP_COLORS] failures=%d\n", g_failures);

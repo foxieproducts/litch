@@ -193,6 +193,7 @@ void GameStateMachine::ReconcileObservedMoveProgress(
         m_humanSettleActive = false;
         m_renderState.settleSquare = INVALID_SQUARE;
         ClearValidDestMask();
+        ClearQuietSettleContinuation();
     }
     if (!m_humanSettleActive && primaryHumanPlacementComplete) {
         StartSettling(after.plan.moveTo);

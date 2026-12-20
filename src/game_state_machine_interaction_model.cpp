@@ -22,6 +22,15 @@ void GameStateMachine::ReduceInteraction(
         event.type == ChessInteractionEventType::PlanCanceled ||
         event.type == ChessInteractionEventType::PlanRequested) {
         m_renderState.cpuLanding = {};
+        ClearQuietSettleContinuation();
+    }
+
+    // A remembered landing belongs to one uninterrupted pickup. Even the
+    // same occupancy can represent a different position after an import.
+    if (phase.tag != ChessInteractionPhase::PieceLifted ||
+        beforeTag != phase.tag || beforeSelection != phase.selectedSquare ||
+        event.type == ChessInteractionEventType::PositionAcknowledged) {
+        m_correctionSelection = {};
     }
 
     auto& reveal = m_renderState.legalDestinationReveal;
@@ -261,6 +270,8 @@ bool GameStateMachine::RestoreInteractionDurableState(
             m_chessInteractionModel, state)) {
         return false;
     }
+    ClearQuietSettleContinuation();
+    ClearValidDestMask();
     const uint32_t nowMs = fxe::Millis();
     m_chessInteractionModel.board.valid = true;
     m_chessInteractionModel.board.changedMask = 0ULL;

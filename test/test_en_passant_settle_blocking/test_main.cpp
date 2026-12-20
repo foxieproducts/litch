@@ -7,7 +7,9 @@
 #include "modules/engine_derived_state.hpp"
 #include "modules/led_frame_composer.hpp"
 #include "modules/litch_max_engine.hpp"
+#include "modules/led_render_policy.hpp"
 #include "modules/settings_store.hpp"
+#include "modules/ui_color_wheel.hpp"
 #include "runtime/clock.hpp"
 #include "runtime/game_state_machine.hpp"
 #include "../support/led_frame_composer_snapshot_adapter.hpp"
@@ -138,7 +140,7 @@ int main() {
           "clearing capture square exposes the action after expiry");
 
     // Renderer regression: after the mover reaches the empty en-passant target,
-    // the off-destination captured pawn must keep flashing until it is removed.
+    // the occupied off-destination victim keeps its own-color fade until removal.
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = "build/test_en_passant_settle_led.json";
     (void)std::remove(settingsConfig.path);
@@ -159,7 +161,6 @@ int main() {
     cpuCaptureSm.DebugSetPhysicalOccupancyMask(position.occupiedMask);
     Check(cpuCaptureSm.QueueCpuMove(28U, 21U, true, 29U, '\0'),
           "CPU capture comparison prompt queues");
-
     sm.Reset();
     sm.DebugSetExpectedPositionModel(position);
     sm.DebugSetPhysicalOccupancyMask(position.occupiedMask);
@@ -222,23 +223,63 @@ int main() {
         clock.SetNowMs(start + sample.offset);
         fxe::ManualMillis::SetNowMs(clock.NowMs());
         for (const auto* state : {&sm, &cpuCaptureSm}) {
-            const auto expectVictim = [&](const bool rotated, const bool p2) {
-                const auto leds = ComposeSquareLeds(*state, settings, 29U, rotated, p2, &renderEngine);
+            const auto expectVictim = [&](const bool rotated, const bool firstPlayerIsP2) {
+                const auto leds = ComposeSquareLeds(
+                    *state, settings, 29U, rotated, firstPlayerIsP2, &renderEngine);
+                const uint32_t victimPhase = (PERIOD_MS + sample.offset) % 500U;
+                const uint16_t fadeScale256 = victimPhase >= 250U ? 0U
+                    : static_cast<uint16_t>((250U - victimPhase) * 256U / 250U);
+                const uint8_t blackWheel = firstPlayerIsP2 ? 0U : 128U;
+                const modules::Rgb configuredPiece = modules::ui_color_wheel::WheelToRgb(blackWheel);
+                const modules::Rgb expectedPiece = modules::ScaleRgbSaturatingBy256(
+                    modules::ScaleRgbSaturatingBy256(configuredPiece, fadeScale256),
+                    modules::led_render_policy::COMPOSER_GLOBAL_BRIGHTNESS_BOOST_SCALE256);
                 if (!RgbEq(leds.left, sample.expected) || !RgbEq(leds.right, sample.expected) ||
-                    !RgbEq(leds.piece, modules::RGB_BLACK)) {
+                    !RgbEq(leds.piece, expectedPiece)) {
                     std::printf("[FAIL] f5 removal +%ums cpu=%u rotated=%u p2=%u "
-                                "expected=%u/%u/%u left=%u/%u/%u right=%u/%u/%u piece=%u/%u/%u\n",
-                                sample.offset, state == &cpuCaptureSm, rotated, p2,
+                                "expectedRails=%u/%u/%u victimPhase=%u fade=%u "
+                                "left=%u/%u/%u right=%u/%u/%u piece=%u/%u/%u expectedPiece=%u/%u/%u\n",
+                                sample.offset, state == &cpuCaptureSm, rotated, firstPlayerIsP2,
                                 sample.expected.r, sample.expected.g, sample.expected.b,
+                                victimPhase, fadeScale256,
                                 leds.left.r, leds.left.g, leds.left.b,
                                 leds.right.r, leds.right.g, leds.right.b,
-                                leds.piece.r, leds.piece.g, leds.piece.b);
+                                leds.piece.r, leds.piece.g, leds.piece.b,
+                                expectedPiece.r, expectedPiece.g, expectedPiece.b);
                     ++g_failures;
                 }
             };
             expectVictim(false, false);
             expectVictim(true, false);
             expectVictim(false, true);
+            expectVictim(true, true);
+        }
+    }
+
+    struct VictimSample { uint32_t ageMs; uint16_t fadeScale256; };
+    constexpr VictimSample VICTIM_SAMPLES[] = {
+        {0U, 256U}, {125U, 128U}, {250U, 0U}, {499U, 0U}, {500U, 256U},
+    };
+    for (const auto& sample : VICTIM_SAMPLES) {
+        clock.SetNowMs(promptStart + sample.ageMs);
+        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        for (const auto* state : {&sm, &cpuCaptureSm}) {
+            for (const bool rotated : {false, true}) {
+                for (const bool firstPlayerIsP2 : {false, true}) {
+                    const auto victim = ComposeSquareLeds(
+                        *state, settings, 29U, rotated, firstPlayerIsP2, &renderEngine);
+                    const uint8_t blackWheel = firstPlayerIsP2 ? 0U : 128U;
+                    const modules::Rgb configuredPiece =
+                        modules::ui_color_wheel::WheelToRgb(blackWheel);
+                    const modules::Rgb expectedPiece = modules::ScaleRgbSaturatingBy256(
+                        modules::ScaleRgbSaturatingBy256(configuredPiece,
+                                                         sample.fadeScale256),
+                        modules::led_render_policy::COMPOSER_GLOBAL_BRIGHTNESS_BOOST_SCALE256);
+                    const bool matchesExpected = RgbEq(victim.piece, expectedPiece);
+                    Check(matchesExpected,
+                          "occupied f5 victim follows its black-owner 250 ms fade and 250 ms dark phase");
+                }
+            }
         }
     }
 

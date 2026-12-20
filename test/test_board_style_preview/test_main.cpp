@@ -7,6 +7,7 @@
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/orientation.hpp"
 #include "modules/settle_animation_setting.hpp"
+#include "modules/ui_color_wheel.hpp"
 #include "runtime/chess_interaction_model.hpp"
 #include "runtime/interaction_model_snapshot_builder.hpp"
 #include "runtime/game_state_machine.hpp"
@@ -180,8 +181,10 @@ void PlacementReplayJourney(){
 
 }
 void QuietAndCapturePriorityJourney(){
-    test_support::BoundedHintSession fixture(Config());auto& s=fixture.session;
-    Check(Prepare(s),"quiet-anchor fixture ready");
+    test_support::BoundedHintSession fixture(Config()),ordinaryFixture(Config());
+    auto& s=fixture.session;auto& ordinary=ordinaryFixture.session;
+    Check(Prepare(s)&&Prepare(ordinary),"quiet-anchor and no-preview control fixtures ready");
+    Check(Align(ordinary,s.State().now_ms),"no-preview control shares the preview board clock");
     const auto quiet=s.SemanticFrame();
     Check(Set(s,"SETTLE_ANIM_STYLE","\"landing_flash\"")&&SameBoard(quiet,s.SemanticFrame()),
         "no shown Hint or moved piece preserves quiet output without invented demo geometry");
@@ -194,13 +197,18 @@ void QuietAndCapturePriorityJourney(){
         "Minimal mate preview retains actual static local policy instead of forcing animation");
     Check(s.Advance(1401U)==VIRTUAL_LITCH_OK&&SameBoard(minimalQuiet,s.SemanticFrame()),"Minimal mate preview expires at2s");
 
+    Check(Set(s,"MINIMAL_ANIMATIONS","false"),"capture cue exercises its regular 500ms piece fade");
     const char* captureFen="4k3/8/8/8/4q3/8/4R3/6K1 w - - 0 1";
     const uint64_t captureOcc=Bit(4U)|Bit(36U)|Bit(52U)|Bit(62U);
-    Check(s.Reset()==VIRTUAL_LITCH_OK&&s.LoadExternalFen(captureFen)&&Observe(s,captureOcc)&&s.Advance(2000U)==VIRTUAL_LITCH_OK,
-        "existing legal e2-e4 capture fixture enters through FEN and physical Hall input");
-    Check(s.SetButtonDown(VIRTUAL_LITCH_OWNER_P1,runtime::VirtualLitchPhysicalButton::O,true)==VIRTUAL_LITCH_OK&&
-        s.Advance(20U)==VIRTUAL_LITCH_OK&&s.SetButtonDown(VIRTUAL_LITCH_OWNER_P1,runtime::VirtualLitchPhysicalButton::O,false)==VIRTUAL_LITCH_OK&&
-        s.Advance(600U)==VIRTUAL_LITCH_OK,"raw O publishes capture Hint");
+    for(auto* board:{&s,&ordinary}) Check(board->Reset()==VIRTUAL_LITCH_OK&&
+        board->LoadExternalFen(captureFen)&&Observe(*board,captureOcc)&&board->Advance(2000U)==VIRTUAL_LITCH_OK,
+        "same legal e2-e4 capture fixture enters through FEN and physical Hall input");
+    const auto tapO=[](runtime::VirtualLitchSession& board){return
+        board.SetButtonDown(VIRTUAL_LITCH_OWNER_P1,runtime::VirtualLitchPhysicalButton::O,true)==VIRTUAL_LITCH_OK&&
+        board.Advance(20U)==VIRTUAL_LITCH_OK&&
+        board.SetButtonDown(VIRTUAL_LITCH_OWNER_P1,runtime::VirtualLitchPhysicalButton::O,false)==VIRTUAL_LITCH_OK&&
+        board.Advance(600U)==VIRTUAL_LITCH_OK;};
+    Check(tapO(s)&&tapO(ordinary),"raw O publishes the same capture Hint in preview and no-preview controls");
     uint8_t from=255U,to=255U;
     Check(s.TryGetHintMoveSquares(from,to)&&from==52U&&to==36U,"actual search supplies authoritative capture-removal target");
     const auto capture=s.SemanticFrame();
@@ -211,11 +219,36 @@ void QuietAndCapturePriorityJourney(){
         Set(s,"SETTLE_ANIM_STYLE","\"ripple\"")&&SameBoard(capture,s.SemanticFrame()),
         "suggested amber removal owns the board above checkmate and every non-None placement preview");
     const auto piece=hardware::MapSemanticSquareLedTargets(hardware::BoardRevision::V3_3S3,36U,hardware::SquareLedSlot::Piece,false);
+    const auto victimRgb=modules::ui_color_wheel::WheelToRgb(static_cast<uint8_t>(
+        s.SettingsForPersistenceTest().ReadValue("P2_PIECE_WHEEL",0U)));
     std::array<bool,60U> bright{};
+    std::array<bool,60U> victimVisible{};
+    unsigned victimColorSamples=0U,victimBlackSamples=0U;
     for(unsigned sample=0U;sample<bright.size();++sample){
-        Check(s.Advance(20U)==VIRTUAL_LITCH_OK,"required amber removal keeps its independent1200ms cadence");
-        for(uint8_t index=0U;index<piece.count;++index){const auto c=s.PhysicalFrame().pixels[piece.indices[index]];
-            Check(c.r==0U&&c.g==0U&&c.b==0U&&c.w==0U,"both physical capture victim piece emitters remain black above previews");}
+        Check(s.Advance(20U)==VIRTUAL_LITCH_OK&&ordinary.Advance(20U)==VIRTUAL_LITCH_OK,
+            "required amber removal keeps its independent 1200 ms cadence");
+        const auto pieceSemantic=s.SemanticFrame().board[36U][1U];
+        const auto ordinarySemantic=ordinary.SemanticFrame().board[36U][1U];
+        Check(Same(pieceSemantic,ordinarySemantic),
+            "optional previews leave the configured captured-piece color equal to the no-preview control");
+        bool litConfiguredVictim=true,blackVictim=true;
+        for(uint8_t index=0U;index<piece.count;++index){
+            const auto c=s.PhysicalFrame().pixels[piece.indices[index]];
+            const auto control=ordinary.PhysicalFrame().pixels[piece.indices[index]];
+            Check(Same(c,control),"both physical victim emitters match the no-preview control");
+            const bool black=c.r==0U&&c.g==0U&&c.b==0U&&c.w==0U;
+            blackVictim=blackVictim&&black;
+            litConfiguredVictim=litConfiguredVictim&&
+                (victimRgb.r==0U?c.r==0U:c.r!=0U)&&
+                (victimRgb.g==0U?c.g==0U:c.g!=0U)&&
+                (victimRgb.b==0U?c.b==0U:c.b!=0U)&&c.w==0U&&
+                (c.r!=0U||c.g!=0U||c.b!=0U);
+        }
+        Check(litConfiguredVictim||blackVictim,
+            "both physical victim emitters show only the configured captured-piece color or its black fade phase");
+        victimVisible[sample]=litConfiguredVictim;
+        victimColorSamples+=litConfiguredVictim?1U:0U;
+        victimBlackSamples+=blackVictim?1U:0U;
         const auto left=s.SemanticFrame().board[36U][0U],right=s.SemanticFrame().board[36U][2U];
         const bool peak=left.r==255U&&left.g==101U&&left.b==0U&&left.w==0U;
         const bool dim=left.r==64U&&left.g==25U&&left.b==0U&&left.w==0U;
@@ -223,6 +256,12 @@ void QuietAndCapturePriorityJourney(){
             "both capture rails retain the same exact bright or dim amber above every optional preview");
         bright[sample]=peak;
     }
+    Check(victimColorSamples>0U&&victimBlackSamples>0U,
+        "captured-piece color has visible and black phases within the 500 ms cycle");
+    bool victimPeriod=true;
+    for(unsigned sample=0U;sample<victimVisible.size()-25U;++sample)
+        victimPeriod=victimPeriod&&(victimVisible[sample]==victimVisible[sample+25U]);
+    Check(victimPeriod,"captured-piece fade repeats every 500 ms independently of the 1200 ms amber cadence");
     bool cadence=false;
     for(unsigned offset=0U;offset<bright.size();++offset){
         bool matches=true;

@@ -6,6 +6,10 @@
 
 namespace runtime {
 namespace {
+constexpr bool OneChangedSquare(const uint64_t mask) {
+    return mask != 0ULL && (mask & (mask - 1ULL)) == 0ULL;
+}
+
 uint8_t LastSquareInMask(const uint64_t mask) {
     uint8_t result = CHESS_INTERACTION_INVALID_SQUARE;
     for (uint8_t square = 0U; square < 64U; ++square) {
@@ -186,12 +190,38 @@ void GameStateMachine::ApplyBoardObservation(const uint64_t changedMask,
     const uint64_t expectedMask = restoringSettledDuckPlan
                                       ? before.plan.afterOccupiedMask
                                       : GetInteractionExpectedPosition().occupiedMask;
-    if (m_humanIllegalMask != 0ULL || m_captureReturnMask != 0ULL) {
-        // A marked selected source can only be a coalesced landing to lift.
-        const uint64_t selectedLanding =
-            before.tag == ChessInteractionPhase::PieceLifted &&
-                    before.selectedSquare < 64U
-                ? 1ULL << before.selectedSquare : 0ULL;
+    const uint64_t selectedLanding =
+        before.tag == ChessInteractionPhase::PieceLifted && before.selectedSquare < 64U
+            ? 1ULL << before.selectedSquare : 0ULL;
+    const uint8_t ep = m_chessInteractionModel.acknowledged.enPassantTargetSquare;
+    const uint64_t epTarget = ep < 64U ? 1ULL << ep : 0ULL;
+    const bool sameSelection = selectedLanding != 0ULL &&
+        m_correctionSelection.source == before.selectedSquare &&
+        m_correctionSelection.before == expectedMask;
+    // Prefer current legality. The fallback is private to this correction
+    // and may never replace a newer destination mask.
+    const uint64_t legal = sameSelection && !m_validDestMaskKnown
+        ? m_correctionSelection.legal : m_validDestMask;
+    const uint64_t quietTargets = legal & ~(expectedMask | epTarget);
+    const uint64_t placed = changedMask & occupiedMask & quietTargets;
+    const uint64_t pending = sameSelection
+        ? m_correctionSelection.pending & occupiedMask & quietTargets : 0ULL;
+    const uint64_t landing = placed | pending;
+    const bool correctedLanding =
+        m_humanIllegalMask != 0ULL && m_captureReturnMask == 0ULL &&
+        selectedLanding != 0ULL && OneChangedSquare(landing) &&
+        (m_humanIllegalMask & expectedMask) == 0ULL &&
+        occupiedMask == ((expectedMask & ~selectedLanding) | landing) &&
+        changedMask == (m_humanIllegalMask | placed);
+    if (correctedLanding) {
+        // The final board proves one legal move. The destination may have
+        // arrived in a separate scan before the last extra was lifted.
+        if (!m_validDestMaskKnown) SetValidDestMask(legal);
+        transitionChangedMask |= pending;
+        m_humanIllegalMask = 0ULL;
+        m_correctionSelection = {};
+        RestartIllegalFlashCadence();
+    } else if (m_humanIllegalMask != 0ULL || m_captureReturnMask != 0ULL) {
         if (before.tag == ChessInteractionPhase::Correction || IsDuckRelocationActive()) {
             ReduceInteractionBoardObservation(changedMask,
                                               occupiedMask,
@@ -202,9 +232,15 @@ void GameStateMachine::ApplyBoardObservation(const uint64_t changedMask,
                 ChessInteractionEvent::MakeCaptureProgressBoardObservation(
                     tMs, effectiveSequence, changedMask, occupiedMask));
         }
+        const bool orderedLanding = sameSelection &&
+            m_humanIllegalMask != 0ULL && m_captureReturnMask == 0ULL &&
+            m_correctionSelection.pending == 0ULL &&
+            OneChangedSquare(placed) && changedMask == placed &&
+            (occupiedMask & selectedLanding) == 0ULL;
         const uint64_t legalProgressMask =
             GetLegalProgressPhysicalMask(before) |
-            GetLegalProgressPhysicalMask(m_chessInteractionModel.phase);
+            GetLegalProgressPhysicalMask(m_chessInteractionModel.phase) |
+            (orderedLanding ? placed : 0ULL);
         const uint64_t newlyIncorrect =
             changedMask & (occupiedMask ^ expectedMask) &
             ~legalProgressMask;
@@ -225,6 +261,18 @@ void GameStateMachine::ApplyBoardObservation(const uint64_t changedMask,
         if (captureCorrected != 0ULL) {
             m_captureReturnMask &= ~captureCorrected;
             RestartCaptureReturnFlashCadence();
+        }
+        if (orderedLanding) {
+            m_correctionSelection.pending = placed;
+        } else if (newlyIncorrect != 0ULL || (pending == 0ULL && sameSelection)) {
+            m_correctionSelection.pending = 0ULL;
+        }
+        if (m_humanIllegalMask == 0ULL && m_captureReturnMask == 0ULL) {
+            if (sameSelection && !m_validDestMaskKnown && legal != 0ULL &&
+                occupiedMask == (expectedMask & ~selectedLanding)) {
+                SetValidDestMask(legal);
+            }
+            m_correctionSelection = {};
         }
         ReconcileHumanPlanAfterModal();
         return;
@@ -256,6 +304,9 @@ void GameStateMachine::ApplyBoardObservation(const uint64_t changedMask,
     if (coalescedLandings != 0ULL && deferredDuckDestination >= 64U) {
         // The observation has no temporal order. Retain the selected mover
         // and mark both landings until both are lifted, then accept chess first.
+        if (selectedLanding != 0ULL && m_validDestMaskKnown) {
+            m_correctionSelection = {m_validDestMask, expectedMask, 0ULL, before.selectedSquare};
+        }
         ReduceInteraction(ChessInteractionEvent::MakeModalBoardObservation(
             tMs, effectiveSequence, changedMask, occupiedMask));
         m_humanIllegalMask |= coalescedLandings;
@@ -291,10 +342,16 @@ void GameStateMachine::ApplyBoardObservation(const uint64_t changedMask,
         ~(m_validDestMask | selectedSourceMask | castleContinuation);
     if (before.tag == ChessInteractionPhase::PieceLifted &&
         m_validDestMaskKnown && invalidSequentialPlacement != 0ULL) {
+        // One scan cannot establish the order of competing landings.
+        // Require both to be lifted before accepting an explicit reseat.
+        const uint64_t correctionMask = invalidSequentialPlacement |
+            (chessObservation.changedMask & chessObservation.occupiedMask &
+             m_validDestMask & ~expectedMask);
+        m_correctionSelection = {m_validDestMask, expectedMask, 0ULL, before.selectedSquare};
         ReduceInteraction(
             ChessInteractionEvent::MakeCaptureProgressBoardObservation(
                 tMs, effectiveSequence, changedMask, occupiedMask));
-        m_humanIllegalMask |= invalidSequentialPlacement;
+        m_humanIllegalMask |= correctionMask;
         RestartIllegalFlashCadence();
         return;
     }
@@ -309,6 +366,40 @@ void GameStateMachine::ApplyBoardObservation(const uint64_t changedMask,
     bool settleProgressRegressed = false;
     if (m_humanSettleActive && IsHumanPlan(before) &&
         changedMask != 0ULL) {
+        const auto& plan = before.plan;
+        const uint64_t removed = changedMask & ~occupiedMask;
+        const uint64_t replacement = changedMask & occupiedMask;
+        const bool legalQuietSettleContinuation =
+            before.tag == ChessInteractionPhase::Settling &&
+            plan.kind == PhysicalTransitionKind::QuietMove &&
+            plan.relocationCount == 1U && !plan.removalRequired &&
+            !plan.restorationRequired && !plan.progress.actionAcknowledged &&
+            !m_activeHumanSettleRequiresO && m_settleTimer.IsActive() &&
+            !m_settleTimer.IsExpired() && m_humanIllegalMask == 0ULL &&
+            m_captureReturnMask == 0ULL && plan.moveFrom < 64U && plan.moveTo < 64U &&
+            (m_chessInteractionModel.acknowledged.kingMask & (1ULL << plan.moveFrom)) == 0ULL &&
+            m_quietSettleMoveFrom == plan.moveFrom && m_quietSettleMoveTo == plan.moveTo &&
+            m_quietSettleBeforeMask == plan.beforeOccupiedMask &&
+            removed == (1ULL << plan.moveTo) && OneChangedSquare(replacement) &&
+            (replacement & (plan.beforeOccupiedMask | epTarget)) == 0ULL &&
+            (replacement & m_quietSettleLegalDestMask) != 0ULL &&
+            occupiedMask == ((plan.beforeOccupiedMask & ~(1ULL << plan.moveFrom)) | replacement);
+        if (legalQuietSettleContinuation) {
+            // Reopen only this exact unconfirmed quiet selection, then let the
+            // normal reducer consume the accepted observation once. Retain its
+            // original engine legal destinations across this one handoff.
+            StartSettleAfterglow(m_renderState, before.plan.moveTo, true,
+                                 INVALID_SQUARE);
+            const uint64_t retainedLegalDestinations =
+                m_quietSettleLegalDestMask;
+            ReduceInteraction(
+                ChessInteractionEvent::MakePlanCanceled(before.plan.moveFrom));
+            m_settleTimer.Stop();
+            m_activeSettleDurationMs = 0U;
+            m_humanSettleActive = false;
+            m_renderState.settleSquare = INVALID_SQUARE;
+            SetValidDestMask(retainedLegalDestinations);
+        }
         if ((m_activeHumanSettleRequiresO || IsEnPassantSettleBlocked()) &&
             IsEarlyDuckLiftAllowed(before) &&
             chessObservation.changedMask == 0ULL) {
@@ -364,7 +455,8 @@ void GameStateMachine::ApplyBoardObservation(const uint64_t changedMask,
             !before.plan.progress.actionAcknowledged && before.plan.removalRequired &&
             before.plan.removalSquare == before.plan.moveTo &&
             chessObservation.occupiedMask == before.plan.beforeOccupiedMask;
-        settleProgressRegressed = canCancelDestinationRelift ||
+        settleProgressRegressed = legalQuietSettleContinuation ||
+                                  canCancelDestinationRelift ||
                                   enPassantCaptureRestored ||
                                   captureFullyRestored ||
                                   unclaimedCastleNoLongerComplete;

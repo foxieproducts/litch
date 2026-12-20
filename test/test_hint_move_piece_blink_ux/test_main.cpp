@@ -183,6 +183,75 @@ int main() {
         Check(!framesEqual(quietBoard, ledFrame), "required correction is visibly distinct from quiet board");
     }
 
+    // Capture prompts replace the static victim Piece color with one 250 ms
+    // linear fade, followed by 250 ms dark, resetting every 500 ms.
+    modules::LitchMaxEngine captureEngine;
+    Check(captureEngine.SetFen("4k3/8/8/8/4q3/8/4R3/6K1 w - - 0 1"),
+          "capture fade fixture parses");
+    derived.RefreshFromEngine(captureEngine);
+    sm.Reset();
+    constexpr uint8_t VICTIM_E4 = 36U;
+    constexpr uint64_t CAPTURE_OCC = (1ULL << 4U) | (1ULL << 36U) |
+        (1ULL << 52U) | (1ULL << 62U);
+    constexpr uint64_t WHITE_OCC = (1ULL << 52U) | (1ULL << 62U);
+    constexpr uint64_t BLACK_OCC = (1ULL << 4U) | (1ULL << 36U);
+    sm.SetExpectedOccupancyMask(CAPTURE_OCC);
+    sm.SetExpectedMoverAndOpponentOccupancyMasks(WHITE_OCC, BLACK_OCC);
+    sm.DebugSetPhysicalOccupancyMask(CAPTURE_OCC);
+    sm.SetHintMoveSquares(FROM_E2, VICTIM_E4);
+    auto captureSnapshot = test_support::BuildInteractionSnapshot(sm, derived, &captureEngine);
+    in.interactionSnapshot = &captureSnapshot;
+    modules::led_frame_composer::Compose(in, ledFrame, edgeFrame, gridFrame);
+    const modules::Rgb victimColor = PieceLedAtSquare(ledFrame, VICTIM_E4);
+    Check(victimColor.r != 0U || victimColor.g != 0U || victimColor.b != 0U,
+          "captured victim has its configured side color before the Hint");
+    captureSnapshot.render.hintDisplayRequested = true;
+    captureSnapshot.render.hintMoveValid = true;
+    captureSnapshot.render.hintMoveFromSquare = FROM_E2;
+    captureSnapshot.render.hintMoveToSquare = VICTIM_E4;
+    captureSnapshot.render.hintCaptureSquare = VICTIM_E4;
+    captureSnapshot.render.hintRemovalSquare = VICTIM_E4;
+    captureSnapshot.render.hintFeedbackTimingValid = true;
+    captureSnapshot.render.hintRemovalDelayMs = 0U;
+    modules::Rgb capturePeak{};
+    for (const uint32_t elapsed : {0U, 125U, 249U, 250U, 499U, 500U}) {
+        captureSnapshot.board.enginePiecesValid = elapsed != 125U;
+        captureSnapshot.render.hintRefinementActive = elapsed == 125U;
+        captureSnapshot.render.previousHintCaptureSquare = VICTIM_E4;
+        captureSnapshot.render.incomingHintCaptureSquare = VICTIM_E4;
+        captureSnapshot.system.nowMs = elapsed;
+        captureSnapshot.render.hintFeedbackElapsedMs = elapsed;
+        captureSnapshot.render.hintRemovalElapsedMs = elapsed;
+        in.interactionSnapshot = &captureSnapshot;
+        modules::led_frame_composer::Compose(in, ledFrame, edgeFrame, gridFrame);
+        const uint16_t scale = elapsed < 250U
+            ? static_cast<uint16_t>((250U - elapsed) * 256U / 250U) :
+              (elapsed < 500U ? 0U : 256U);
+        const auto actualPiece = PieceLedAtSquare(ledFrame, VICTIM_E4);
+        if (elapsed == 0U) {
+            capturePeak = actualPiece;
+            Check(actualPiece.g > 0U || actualPiece.r > 0U || actualPiece.b > 0U,
+                  "capture prompt peak keeps the victim's configured player color");
+            Check((victimColor.r == 0U || actualPiece.r > 0U) &&
+                      (victimColor.g == 0U || actualPiece.g > 0U) &&
+                      (victimColor.b == 0U || actualPiece.b > 0U),
+                  "capture fade preserves the victim palette hue");
+        } else if (elapsed == 125U) {
+            const auto half = modules::ScaleRgbSaturatingBy256(capturePeak, scale);
+            Check(actualPiece.r == half.r && actualPiece.g == half.g && actualPiece.b == half.b,
+                  "same-victim Hint refinement preserves the capture fade at 125 ms");
+        } else if (elapsed == 249U) {
+            Check(actualPiece.r <= 1U && actualPiece.g <= 1U && actualPiece.b <= 1U,
+                  "capture victim color reaches its fade floor at 249 ms");
+        } else if (elapsed < 500U) {
+            Check(RgbEq(actualPiece, modules::RGB_BLACK),
+                  "capture victim stays dark from 250 through 499 ms");
+        } else {
+            Check(RgbEq(actualPiece, capturePeak),
+                  "capture victim color resets to full at 500 ms");
+        }
+    }
+
     if (g_failures == 0) {
         return 0;
     }

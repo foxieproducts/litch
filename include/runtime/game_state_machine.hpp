@@ -422,6 +422,7 @@ class GameStateMachine {
     uint64_t GetValidDestMask() const { return m_validDestMask; }
     void SetValidDestMask(uint64_t mask);
     void ClearValidDestMask();
+    void ClearQuietSettleContinuation();
 
     // Reject the current pickup (or in-flight move) as an illegal interaction.
     // This marks the square as human-illegal (so the user is prompted to correct
@@ -739,6 +740,23 @@ class GameStateMachine {
     // placements outside this mask are treated as human-illegal.
     uint64_t m_validDestMask = 0;
     bool m_validDestMaskKnown = false;
+
+    // Legal quiet destinations are retained only for the exact unconfirmed
+    // human settle that began from this selected source. This allows a fast
+    // intermediate landing to continue to another known legal square without
+    // granting validity across a committed move, cancellation, or new game.
+    uint64_t m_quietSettleLegalDestMask = 0;
+    uint64_t m_quietSettleBeforeMask = 0;
+    uint8_t m_quietSettleMoveFrom = INVALID_SQUARE;
+    uint8_t m_quietSettleMoveTo = INVALID_SQUARE;
+    // Preserve the same selected-source legality while an off-route extra is
+    // being corrected, even if a coordinator clears the transient UI mask.
+    struct CorrectionSelection {
+        uint64_t legal = 0;
+        uint64_t before = 0;
+        uint64_t pending = 0;
+        uint8_t source = INVALID_SQUARE;
+    } m_correctionSelection{};
 
     uint8_t m_kingSafetyTriggerSquare = INVALID_SQUARE;
     uint8_t m_kingSafetyKingSquare = INVALID_SQUARE;

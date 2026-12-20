@@ -123,6 +123,204 @@ class TypedAtomicBoardInput final : public modules::IBoardInput {
     modules::BoardScanAttemptResult nextResult{};
 };
 
+constexpr uint64_t OPENING_OCCUPANCY = UINT64_C(0xFFFF00000000FFFF);
+
+void ConfigureScanState(runtime::GameStateMachine& state, const bool noSettling) {
+    state.Reset();
+    state.SetMoveConfirmPolicy(noSettling ? 0U : 300U, false);
+    runtime::ChessPositionState position;
+    position.occupiedMask = OPENING_OCCUPANCY;
+    position.moverOccupiedMask = OPENING_OCCUPANCY;
+    state.DebugSetExpectedPositionModel(position);
+    state.DebugSetPhysicalOccupancyMask(OPENING_OCCUPANCY);
+}
+
+void CheckDebouncedAtomicLanding(const uint8_t from, const uint8_t transient,
+                                 const uint8_t to, const char* label) {
+    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
+    fxe::ManualMillis::SetNowMs(1000U);
+    TypedAtomicBoardInput input(OPENING_OCCUPANCY);
+    hardware::ChessboardHardware board(input);
+    board.Resync();
+    runtime::GameStateMachine state;
+    ConfigureScanState(state, true);
+    runtime::AppEventQueue queue;
+    runtime::InteractionDispatcher dispatcher(state, queue);
+    Check(state.UsesInstantMoveConfirmation(), label);
+    constexpr auto mode =
+        hardware::ChessboardHardware::ObservationDispatchMode::DebouncedMoves;
+    const auto scan = [&](const uint64_t occupied) {
+        input.PushSuccessfulScan(occupied);
+        return board.AcceptAndDispatchScan(board.CaptureScanAttempt(), dispatcher, mode);
+    };
+
+    const uint64_t sourceLifted = OPENING_OCCUPANCY & ~(UINT64_C(1) << from);
+    Check(!scan(sourceLifted), "No Settling requires a second matching source-lift scan");
+    runtime::ManualClock clock(1000U);
+    clock.AdvanceMs(4U);
+    Check(!scan(sourceLifted) && state.GetLastBoardObservationSequence() == 0U,
+          "source-lift repeat below 5 ms remains provisional");
+    clock.AdvanceMs(1U);
+    Check(scan(sourceLifted) && state.GetLastBoardObservationSequence() == 1U &&
+              state.GetLastBoardObservationChangedMask() == (UINT64_C(1) << from) &&
+              board.GetSensorChangeCount() == 1U,
+          "No Settling accepts the stable source lift once at the 5 ms threshold");
+
+    const uint64_t transientMask = sourceLifted | (UINT64_C(1) << transient);
+    const uint64_t landedMask = sourceLifted | (UINT64_C(1) << to);
+    Check(!scan(transientMask), "one transient intermediate square is not accepted");
+    clock.AdvanceMs(4U);
+    Check(!scan(transientMask) && state.GetLastBoardObservationSequence() == 1U,
+          "intermediate repeat below 5 ms does not reach game logic");
+    Check(!scan(landedMask) && state.GetLastBoardObservationSequence() == 1U,
+          "combined intermediate-clear and destination scan starts fresh qualification");
+    clock.AdvanceMs(4U);
+    Check(!scan(landedMask) && state.GetLastBoardObservationSequence() == 1U,
+          "combined landing repeat below 5 ms remains provisional");
+    clock.AdvanceMs(1U);
+    Check(scan(landedMask) && state.GetLastBoardObservationSequence() == 2U &&
+              state.GetLastBoardObservationChangedMask() == (UINT64_C(1) << to) &&
+              state.GetLastBoardObservationOccupancyMask() == landedMask &&
+              board.GetSensorChangeCount() == 2U &&
+              !board.GetOccupied(transient),
+          "stable combined scan reaches game logic without accepting the transient square");
+    Check(!scan(landedMask) && state.GetLastBoardObservationSequence() == 2U &&
+              board.GetSensorChangeCount() == 2U,
+          "unchanged full scan does not dispatch or count phantom changes");
+}
+
+void CheckChangedOnlyAtomicAndSplitScans() {
+    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
+    fxe::ManualMillis::SetNowMs(2000U);
+    constexpr uint8_t from = 52U, to = 36U;
+    constexpr uint64_t landed =
+        (OPENING_OCCUPANCY & ~(UINT64_C(1) << from)) | (UINT64_C(1) << to);
+    TypedAtomicBoardInput atomicInput(OPENING_OCCUPANCY);
+    hardware::ChessboardHardware atomicBoard(atomicInput);
+    atomicBoard.Resync();
+    runtime::GameStateMachine atomicState;
+    ConfigureScanState(atomicState, false);
+    runtime::AppEventQueue atomicQueue;
+    runtime::InteractionDispatcher atomicDispatcher(atomicState, atomicQueue);
+    Check(!atomicState.UsesInstantMoveConfirmation(),
+          "ordinary timed mode uses ChangedOnly scan dispatch");
+    atomicInput.PushSuccessfulScan(landed);
+    Check(atomicBoard.AcceptAndDispatchScan(atomicBoard.CaptureScanAttempt(),
+              atomicDispatcher,
+              hardware::ChessboardHardware::ObservationDispatchMode::ChangedOnly) &&
+              atomicState.GetLastBoardObservationSequence() == 1U &&
+              atomicState.GetLastBoardObservationChangedMask() ==
+                  ((UINT64_C(1) << from) | (UINT64_C(1) << to)) &&
+              atomicBoard.GetSensorChangeCount() == 2U,
+          "one ChangedOnly clear/place scan dispatches its exact atomic pair");
+    atomicInput.PushSuccessfulScan(landed);
+    Check(!atomicBoard.AcceptAndDispatchScan(atomicBoard.CaptureScanAttempt(),
+              atomicDispatcher,
+              hardware::ChessboardHardware::ObservationDispatchMode::ChangedOnly) &&
+              atomicState.GetLastBoardObservationSequence() == 1U &&
+              atomicBoard.GetSensorChangeCount() == 2U,
+          "unchanged ChangedOnly scan does not redispatch the accepted move");
+
+    TypedAtomicBoardInput splitInput(OPENING_OCCUPANCY);
+    hardware::ChessboardHardware splitBoard(splitInput);
+    splitBoard.Resync();
+    runtime::GameStateMachine splitState;
+    ConfigureScanState(splitState, false);
+    runtime::AppEventQueue splitQueue;
+    runtime::InteractionDispatcher splitDispatcher(splitState, splitQueue);
+    const auto changedOnly = [&](const uint64_t occupied) {
+        splitInput.PushSuccessfulScan(occupied);
+        return splitBoard.AcceptAndDispatchScan(splitBoard.CaptureScanAttempt(),
+            splitDispatcher,
+            hardware::ChessboardHardware::ObservationDispatchMode::ChangedOnly);
+    };
+    Check(changedOnly(OPENING_OCCUPANCY & ~(UINT64_C(1) << from)) &&
+              splitState.GetLastBoardObservationSequence() == 1U &&
+              splitState.GetLastBoardObservationChangedMask() == (UINT64_C(1) << from) &&
+              changedOnly(landed) && splitState.GetLastBoardObservationSequence() == 2U &&
+              splitState.GetLastBoardObservationChangedMask() == (UINT64_C(1) << to) &&
+              splitBoard.GetSensorChangeCount() == 2U,
+          "ordinary timed split clear/place scans dispatch each exact changed square once");
+}
+
+void CheckChangedOnlyTransientLanding(const uint8_t from, const uint8_t transient,
+                                      const uint8_t to, const char* label) {
+    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
+    fxe::ManualMillis::SetNowMs(3000U);
+    TypedAtomicBoardInput input(OPENING_OCCUPANCY);
+    hardware::ChessboardHardware board(input);
+    board.Resync();
+    runtime::GameStateMachine state;
+    ConfigureScanState(state, false);
+    runtime::AppEventQueue queue;
+    runtime::InteractionDispatcher dispatcher(state, queue);
+    Check(!state.UsesInstantMoveConfirmation(), label);
+    constexpr auto mode =
+        hardware::ChessboardHardware::ObservationDispatchMode::ChangedOnly;
+    const auto scan = [&](const uint64_t occupied) {
+        input.PushSuccessfulScan(occupied);
+        return board.AcceptAndDispatchScan(board.CaptureScanAttempt(), dispatcher, mode);
+    };
+
+    const uint64_t sourceLifted = OPENING_OCCUPANCY & ~(UINT64_C(1) << from);
+    const uint64_t transientPlaced = sourceLifted | (UINT64_C(1) << transient);
+    const uint64_t landed = sourceLifted | (UINT64_C(1) << to);
+    Check(scan(sourceLifted) && state.GetLastBoardObservationSequence() == 1U &&
+              state.GetLastBoardObservationChangedMask() == (UINT64_C(1) << from),
+          "ChangedOnly records the actual source lift");
+    Check(scan(transientPlaced) && state.GetLastBoardObservationSequence() == 2U &&
+              state.GetLastBoardObservationChangedMask() == (UINT64_C(1) << transient),
+          "ChangedOnly records the transient intermediate placement");
+    Check(scan(landed) && state.GetLastBoardObservationSequence() == 3U &&
+              state.GetLastBoardObservationChangedMask() ==
+                  ((UINT64_C(1) << transient) | (UINT64_C(1) << to)) &&
+              state.GetLastBoardObservationOccupancyMask() == landed &&
+              board.GetSensorChangeCount() == 4U && !board.GetOccupied(transient) &&
+              board.GetOccupied(to),
+          "ChangedOnly atomic intermediate-clear and destination-place reaches game logic");
+    Check(!scan(landed) && state.GetLastBoardObservationSequence() == 3U &&
+              board.GetSensorChangeCount() == 4U,
+          "unchanged ChangedOnly landing does not redispatch");
+}
+
+void CheckChangedOnlySplitTransientLanding() {
+    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
+    fxe::ManualMillis::SetNowMs(4000U);
+    constexpr uint8_t from = 52U, transient = 44U, to = 36U;  // e2-e3-e4
+    TypedAtomicBoardInput input(OPENING_OCCUPANCY);
+    hardware::ChessboardHardware board(input);
+    board.Resync();
+    runtime::GameStateMachine state;
+    ConfigureScanState(state, false);
+    runtime::AppEventQueue queue;
+    runtime::InteractionDispatcher dispatcher(state, queue);
+    constexpr auto mode =
+        hardware::ChessboardHardware::ObservationDispatchMode::ChangedOnly;
+    const auto scan = [&](const uint64_t occupied) {
+        input.PushSuccessfulScan(occupied);
+        return board.AcceptAndDispatchScan(board.CaptureScanAttempt(), dispatcher, mode);
+    };
+    const uint64_t sourceLifted = OPENING_OCCUPANCY & ~(UINT64_C(1) << from);
+    const uint64_t transientPlaced = sourceLifted | (UINT64_C(1) << transient);
+    const uint64_t transientCleared = sourceLifted;
+    const uint64_t landed = sourceLifted | (UINT64_C(1) << to);
+    Check(scan(sourceLifted) && state.GetLastBoardObservationSequence() == 1U &&
+              state.GetLastBoardObservationChangedMask() == (UINT64_C(1) << from),
+          "split ChangedOnly trace starts with the e2 source lift");
+    Check(scan(transientPlaced) && state.GetLastBoardObservationSequence() == 2U &&
+              state.GetLastBoardObservationChangedMask() == (UINT64_C(1) << transient),
+          "split ChangedOnly trace records e3 placement");
+    Check(scan(transientCleared) && state.GetLastBoardObservationSequence() == 3U &&
+              state.GetLastBoardObservationChangedMask() == (UINT64_C(1) << transient) &&
+              !board.GetOccupied(transient),
+          "split ChangedOnly trace records e3 removal");
+    Check(scan(landed) && state.GetLastBoardObservationSequence() == 4U &&
+              state.GetLastBoardObservationChangedMask() == (UINT64_C(1) << to) &&
+              state.GetLastBoardObservationOccupancyMask() == landed &&
+              board.GetSensorChangeCount() == 4U && board.GetOccupied(to),
+          "split ChangedOnly trace records e4 placement as the final board event");
+}
+
 void CheckInstantScans(const bool cpu) {
     fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
     constexpr uint8_t from = 52U, to = 36U;  // e2-e4
@@ -191,6 +389,16 @@ void CheckInstantScans(const bool cpu) {
 
 int main() {
     std::puts("[CHESSBOARD_HARDWARE_SENSOR_QUEUE] start");
+    CheckChangedOnlyAtomicAndSplitScans();
+    CheckChangedOnlyTransientLanding(62U, 35U, 45U,
+        "ordinary g1-d4-f3 sequence uses ChangedOnly scans");
+    CheckChangedOnlyTransientLanding(52U, 44U, 36U,
+        "ordinary e2-e3-e4 sequence uses ChangedOnly scans");
+    CheckChangedOnlySplitTransientLanding();
+    CheckDebouncedAtomicLanding(62U, 35U, 45U,
+        "g1-d4-f3 scan sequence uses No Settling debounce");
+    CheckDebouncedAtomicLanding(52U, 44U, 36U,
+        "e2-e3-e4 scan sequence uses No Settling debounce");
     CheckInstantScans(false);
     CheckInstantScans(true);
 

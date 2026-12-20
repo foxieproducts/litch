@@ -3601,12 +3601,23 @@ void RunCpuCaptureCorrectionJourney(const bool tentativeEntry,
             hardware::SquareLedSlot::Square2);
         const auto piece = hardware::MapSemanticSquareLedTargets(
             hardware::BoardRevision::V3S3, TARGET, hardware::SquareLedSlot::Piece, false);
+        const auto victimPiece = PhysicalSquareColor(session.PhysicalFrame(), TARGET,
+            hardware::SquareLedSlot::Piece);
+        const auto blackKingPiece = PhysicalSquareColor(session.PhysicalFrame(), 7U,
+            hardware::SquareLedSlot::Piece);
+        const bool victimOwnColor = ColorEnergy(victimPiece) == 0U ||
+            SameOwnerHue(victimPiece, blackKingPiece);
+        bool mappedVictimOwnColor = victimOwnColor;
+        for (uint8_t i = 0U; i < piece.count; ++i) {
+            const auto mappedPiece = session.PhysicalFrame().pixels[piece.indices[i]];
+            mappedVictimOwnColor = mappedVictimOwnColor &&
+                (ColorEnergy(mappedPiece) == 0U || SameOwnerHue(mappedPiece, blackKingPiece));
+        }
         Check(ColorsEqual(left, right) && left.r > 0U && left.r >= left.g && left.b == 0U && left.w == 0U &&
                   piece.count == 2U &&
-                  ColorEnergy(session.PhysicalFrame().pixels[piece.indices[0U]]) == 0U &&
-                  ColorEnergy(session.PhysicalFrame().pixels[piece.indices[1U]]) == 0U &&
+                  mappedVictimOwnColor &&
                   !StatusIsFullRedFault(session.SemanticFrame()),
-              runName, "the restored victim has matching warm removal rails and both physical Piece LEDs dark");
+              runName, "the restored occupied victim keeps its own Black hue through the removal cue on both mapped Piece LEDs");
         checkpoint("g1-restored-old-proof-rejected", "remove-victim-d5");
         occupancy &= ~TARGET_MASK;
         observe("fresh-remove-d5", "place-rook-d5");

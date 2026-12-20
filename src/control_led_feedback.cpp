@@ -119,9 +119,8 @@ void ControlLedFeedback::Compose(const ControlLedFeedbackInputs& in,
         } else if (!menu && m_config.persistent &&
                    in.newGameGuidanceActive) {
             const uint16_t scale = in.minimalAnimations ? 18U :
-                animation::SampleValue({now}, {
-                    {1800U, animation::PlaybackMode::Loop, 0U},
-                    {animation::Waveform::Breathe, 8U, 30U, 128U, 28U}});
+                animation::SampleValue(
+                    {now}, animation::LED_FRAME_TOKENS.newGameGuidancePulse);
             const Rgb guide = ScaleRgbSaturatingBy256({0U, 255U, 0U}, scale);
             Set(out, bank, ControlRole::X, guide);
             Set(out, bank, ControlRole::O, guide);

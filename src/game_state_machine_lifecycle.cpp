@@ -401,6 +401,29 @@ void GameStateMachine::StartSettling(const uint8_t toSquare) {
     m_activeHumanSettleRequiresO = m_humanSettleRequiresO;
     m_renderState.settleSquare = toSquare;
 
+    const TaggedInteractionState& phase = m_chessInteractionModel.phase;
+    const bool eligibleQuietSettle =
+        phase.tag == ChessInteractionPhase::Settling &&
+        phase.plan.source == PhysicalTransitionSource::Human &&
+        phase.plan.kind == PhysicalTransitionKind::QuietMove &&
+        phase.plan.relocationCount == 1U && !phase.plan.removalRequired &&
+        !phase.plan.restorationRequired && !phase.plan.progress.actionAcknowledged &&
+        phase.plan.moveFrom < 64U && phase.plan.moveTo == toSquare;
+    if (!eligibleQuietSettle) {
+        ClearQuietSettleContinuation();
+    } else {
+        const bool sameSelection =
+            m_quietSettleMoveFrom == phase.plan.moveFrom &&
+            m_quietSettleBeforeMask == phase.plan.beforeOccupiedMask &&
+            (m_quietSettleLegalDestMask & (1ULL << toSquare)) != 0ULL;
+        if (!sameSelection) {
+            m_quietSettleMoveFrom = phase.plan.moveFrom;
+            m_quietSettleBeforeMask = phase.plan.beforeOccupiedMask;
+            m_quietSettleLegalDestMask = m_validDestMaskKnown ? m_validDestMask : 0ULL;
+        }
+        m_quietSettleMoveTo = toSquare;
+    }
+
     if (m_activeHumanSettleRequiresO) {
         m_activeSettleDurationMs = 0;
         m_settleTimer.Stop();
@@ -412,7 +435,6 @@ void GameStateMachine::StartSettling(const uint8_t toSquare) {
     m_renderState.settleAfterglowAbort = false;
     m_renderState.settleAnimStartEvent = !m_instantMoveConfirmation;
     m_renderState.settleVisualElapsed.Reset();
-    const TaggedInteractionState& phase = m_chessInteractionModel.phase;
     m_renderState.promotionArrivalSquare = phase.plan.promotionRequired
         ? toSquare : INVALID_SQUARE;
     m_renderState.settleMoverSideKnown =
@@ -451,6 +473,7 @@ void GameStateMachine::FinalizeMove() {
     m_activeSettleDurationMs = 0;
     m_humanSettleActive = false;
     m_interactionStartedFromMismatch = false;
+    ClearQuietSettleContinuation();
 
     const PhysicalTransitionPlan committedPlan =
         m_chessInteractionModel.phase.plan;

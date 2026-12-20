@@ -393,6 +393,7 @@ void PollButtonsAndDispatch() {
             (sys.gamePersistence.Litchcraft().IsEntryHoldActive() ||
              event.event == fxe::Button::Event::Press)) {
             if (event.event == fxe::Button::Event::Press &&
+                modules::IsOButton(event.button) &&
                 modules::EvaluateNewGameGuidance(
                     runtime::BuildInteractionModelSnapshot(sys)).active) {
                 sys.controlFeedback.Trigger(

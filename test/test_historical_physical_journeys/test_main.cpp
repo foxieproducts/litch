@@ -108,6 +108,7 @@ bool TapCircle(runtime::VirtualLitchSession& board, bool black = false) {
            board.Advance(20U) == VIRTUAL_LITCH_OK;
 }
 
+
 void IllegalEnPassant(const char* id, bool reversed, const char* policy) {
     const Case run(id);
     test_support::BoundedHintSession fixture(Config(reversed), nullptr, 1U);
@@ -158,7 +159,7 @@ enum class CastleOrder { KingFirst, RookFirst, Atomic };
 
 void NonPawnEnPassantCheck() {
     const Case run("HALL-NONPAWN-EP-CHECK");
-    test_support::BoundedHintSession fixture(Config(), nullptr, 1U);
+    test_support::BoundedHintSession fixture(Config());
     auto& board = fixture.session;
     // Developer's minimal recipe from ChessUp topic 3034, reconstructed here:
     // h2-h4 checks Kg5; Bc8-h3 must not remove that pawn as en passant.
@@ -229,7 +230,7 @@ void CastlingRecovery(const char* id, bool black, CastleOrder order) {
 
 void SlidingBishop(const char* id, const char* policy, uint32_t duration, bool expires) {
     const Case run(id);
-    test_support::BoundedHintSession fixture(Config(), nullptr, 1U);
+    test_support::BoundedHintSession fixture(Config());
     auto& board = fixture.session;
     // FIDE's Millennium evaluation described c1-g5 registering f4. The other
     // pieces and times below are explicit reconstructions of that failure class.
@@ -278,6 +279,276 @@ void SlidingBishop(const char* id, const char* policy, uint32_t duration, bool e
               board.State().side_to_move_black == 1U &&
               std::strstr(Fen(board).c_str(), "6B1") != nullptr,
               "only intended g5 landing enters history when confirmed in time");
+}
+
+void HintLandingAfterStrayCorrection() {
+    const Case run("HALL-HINT-LANDING-AFTER-STRAY-CORRECTION");
+    test_support::BoundedHintSession fixture(Config(), nullptr, 5U);
+    auto& board = fixture.session;
+    constexpr uint64_t before = OPENING;
+    if (!run.Check(Ready(board,
+                         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                         before, TWO_SECONDS),
+                   "load normal opening")) return;
+    run.Check(TapCircle(board) && board.HintDisplayRequested(),
+              "physical O requests and displays a real Hint");
+    uint8_t from = 255U, to = 255U;
+    run.Check(board.TryGetHintMoveSquares(from, to) && from < 64U && to < 64U,
+              "read the displayed Hint's actual source and destination");
+    if (from >= 64U || to >= 64U) return;
+    const uint64_t fromMask = Bit(from), toMask = Bit(to);
+    uint8_t extra = 255U;
+    run.Check(Observe(board, before & ~fromMask) && board.Advance(50U) == VIRTUAL_LITCH_OK,
+              "lift the hinted source and expose its real legal destinations");
+    for (int dy = -1; dy <= 1 && extra >= 64U; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            const int file = static_cast<int>(to % 8U) + dx;
+            const int rank = static_cast<int>(to / 8U) + dy;
+            if (file < 0 || file > 7 || rank < 0 || rank > 7) continue;
+            const uint8_t candidate = static_cast<uint8_t>(rank * 8 + file);
+            const uint64_t candidateMask = Bit(candidate);
+            if ((before & candidateMask) == 0ULL && candidate != from &&
+                candidate != to &&
+                (board.State().valid_destination_mask & candidateMask) == 0ULL) {
+                extra = candidate;
+                break;
+            }
+        }
+    }
+    run.Check(extra < 64U, "find an empty off-route square next to Hint");
+    if (extra >= 64U) return;
+    const uint64_t extraMask = Bit(extra);
+    const uint64_t intended = (before & ~fromMask) | toMask;
+    run.Check(Observe(board, (before & ~fromMask) | extraMask),
+              "place one real extra while source remains selected");
+    run.Check(Observe(board, intended),
+              "clear extra and seat the hinted piece in one accepted observation");
+    run.Check(board.Advance(2000U) == VIRTUAL_LITCH_OK &&
+              board.State().physical_occupied_mask == intended &&
+              board.State().expected_occupied_mask == intended &&
+              board.UndoHistoryMoveCount() == 1U &&
+              board.State().side_to_move_black == 1U &&
+              board.State().human_illegal_mask == 0ULL &&
+              board.State().correction_mask == 0ULL,
+              "corrected atomic Hint landing resumes the normal single-move settle path");
+}
+
+void HintedTwoStepContinuation(const char* id, bool split, bool expire,
+                               bool explicitCircle = false,
+                               bool requestHint = true) {
+    const Case run(id);
+    test_support::BoundedHintSession fixture(Config());
+    auto& board = fixture.session;
+    constexpr uint8_t from = 52U, intermediate = 44U, to = 36U;
+    constexpr uint64_t before = Bit(7U) | Bit(34U) | Bit(42U) | Bit(from) | Bit(56U);
+    if (!run.Check(Ready(board, "7k/8/8/8/2n5/2n5/4P3/K7 w - - 0 1",
+                         before, explicitCircle ? CIRCLE : TWO_SECONDS),
+                   "load two-step pawn Hint position")) return;
+    if (requestHint) {
+        run.Check(TapCircle(board) && board.HintDisplayRequested(),
+                  "physical O requests the real pawn Hint");
+        uint8_t hintFrom = 255U, hintTo = 255U;
+        const bool hasHint = board.TryGetHintMoveSquares(hintFrom, hintTo);
+        run.Check(hasHint && hintFrom == from && hintTo == to,
+                  "production engine's displayed Hint is e2-e4");
+    } else {
+        run.Check(!board.HintDisplayRequested(),
+                  "same legal destination is exercised without a Hint request");
+    }
+    const uint64_t fromMask = Bit(from), intermediateMask = Bit(intermediate),
+                   toMask = Bit(to);
+    const uint64_t lifted = before & ~fromMask;
+    run.Check(Observe(board, lifted) &&
+              (board.State().valid_destination_mask & intermediateMask) != 0ULL &&
+              (board.State().valid_destination_mask & toMask) != 0ULL,
+              "both legal e3 and hinted e4 are available for the selected source");
+    run.Check(Observe(board, lifted | intermediateMask),
+              "seat pawn on legal intermediate e3");
+    run.Check(board.Advance(100U) == VIRTUAL_LITCH_OK,
+              "e3 remains inside its original unconfirmed settle window");
+    if (expire || explicitCircle) {
+        if (explicitCircle) {
+            run.Check(TapCircle(board) && board.Advance(200U) == VIRTUAL_LITCH_OK &&
+                      board.UndoHistoryMoveCount() == 0U,
+                      "Circle accepts e3 while its final confirmation animation is active");
+            run.Check(Observe(board, lifted | toMask),
+                      "try replacing e3 after accepted Circle during its animation");
+            run.Check(board.Advance(800U) == VIRTUAL_LITCH_OK &&
+                      board.State().expected_occupied_mask == before &&
+                      board.UndoHistoryMoveCount() == 0U &&
+                      board.State().side_to_move_black == 0U &&
+                      board.State().physical_occupied_mask == (lifted | toMask) &&
+                      board.State().correction_mask != 0ULL,
+                      "accepted Circle cannot replace e3 with late e4; original position remains corrective");
+            return;
+        }
+        run.Check(board.Advance(1900U) == VIRTUAL_LITCH_OK &&
+                  board.State().expected_occupied_mask == (lifted | intermediateMask) &&
+                  board.UndoHistoryMoveCount() == 1U &&
+                  board.State().side_to_move_black == 1U,
+                  "stable e3 commits normally at the configured deadline");
+        run.Check(Observe(board, lifted | toMask) &&
+                  board.Advance(100U) == VIRTUAL_LITCH_OK &&
+                  board.State().expected_occupied_mask == (lifted | intermediateMask) &&
+                  board.UndoHistoryMoveCount() == 1U &&
+                  board.State().side_to_move_black == 1U &&
+                  board.State().physical_occupied_mask == (lifted | toMask),
+                  "a post-expiry e4 observation cannot replace committed e3");
+        return;
+    }
+    if (split) {
+        run.Check(Observe(board, lifted), "separate observation lifts pawn from e3");
+    }
+    run.Check(Observe(board, lifted | toMask),
+              split ? "separate observation seats pawn on hinted e4"
+                    : "one accepted observation replaces e3 with hinted e4");
+    run.Check(board.Advance(1999U) == VIRTUAL_LITCH_OK &&
+              board.State().expected_occupied_mask == before &&
+              board.UndoHistoryMoveCount() == 0U,
+              "e4 receives a fresh full settle after the replacement observation");
+    run.Check(board.Advance(1U) == VIRTUAL_LITCH_OK &&
+              board.State().physical_occupied_mask == (lifted | toMask) &&
+              board.State().expected_occupied_mask == (lifted | toMask) &&
+              board.UndoHistoryMoveCount() == 1U &&
+              board.State().side_to_move_black == 1U &&
+              board.State().human_illegal_mask == 0ULL &&
+              board.State().correction_mask == 0ULL,
+              "unconfirmed Hint continuation settles once at e4");
+}
+
+void NoHintLegalProgressControl() {
+    const Case run("HALL-NO-HINT-LEGAL-PROGRESS-CONTROL");
+    test_support::BoundedHintSession fixture(Config(), nullptr, 1U);
+    auto& board = fixture.session;
+    constexpr uint8_t from = 52U, to = 36U, extra = 19U;
+    constexpr uint64_t before = OPENING;
+    if (!run.Check(Ready(board,
+                         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                         before, TWO_SECONDS),
+                   "load ordinary opening without requesting a Hint")) return;
+    const uint64_t lifted = before & ~Bit(from);
+    const uint64_t intended = lifted | Bit(to);
+    run.Check(Observe(board, lifted) &&
+              (board.State().valid_destination_mask & Bit(to)) != 0ULL &&
+              board.Advance(50U) == VIRTUAL_LITCH_OK,
+              "ordinary selected source exposes the legal e4 destination");
+    run.Check(Observe(board, lifted | Bit(extra)), "seat one real off-route extra");
+    run.Check(Observe(board, intended),
+              "clear extra and seat legal e4 in a single accepted observation");
+    run.Check(board.Advance(2000U) == VIRTUAL_LITCH_OK &&
+              board.State().expected_occupied_mask == intended &&
+              board.UndoHistoryMoveCount() == 1U &&
+              board.State().side_to_move_black == 1U &&
+              board.State().human_illegal_mask == 0ULL &&
+              board.State().correction_mask == 0ULL,
+              "legal progress without a Hint uses the same normal settle path");
+}
+
+void HintLandingProtectionControl(const char* id, bool overlap, bool genuineExtra) {
+    const Case run(id);
+    test_support::BoundedHintSession fixture(Config());
+    auto& board = fixture.session;
+    constexpr uint64_t before = OPENING;
+    if (!run.Check(Ready(board,
+                         "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                         before, TWO_SECONDS),
+                   "load opening before protection control")) return;
+    run.Check(TapCircle(board) && board.HintDisplayRequested(),
+              "request actual displayed Hint with O");
+    uint8_t from = 255U, to = 255U;
+    run.Check(board.TryGetHintMoveSquares(from, to) && from < 64U && to < 64U,
+              "read actual Hint route");
+    if (from >= 64U || to >= 64U) return;
+    const uint64_t fromMask = Bit(from), toMask = Bit(to);
+    const uint64_t held = before & ~fromMask;
+    run.Check(Observe(board, held) && board.Advance(50U) == VIRTUAL_LITCH_OK,
+              "lift actual Hint source and wait for legal destinations");
+    uint8_t extra = 255U;
+    for (int dy = -1; dy <= 1 && extra >= 64U; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            const int file = static_cast<int>(to % 8U) + dx;
+            const int rank = static_cast<int>(to / 8U) + dy;
+            if (file < 0 || file > 7 || rank < 0 || rank > 7) continue;
+            const uint8_t candidate = static_cast<uint8_t>(rank * 8 + file);
+            const uint64_t bit = Bit(candidate);
+            if ((before & bit) == 0ULL && candidate != from && candidate != to &&
+                (board.State().valid_destination_mask & bit) == 0ULL) {
+                extra = candidate;
+                break;
+            }
+        }
+    }
+    run.Check(extra < 64U, "select one empty non-legal square");
+    if (extra >= 64U) return;
+    const uint64_t extraMask = Bit(extra), final = held | toMask;
+    run.Check((board.State().valid_destination_mask & extraMask) == 0ULL &&
+              (before & extraMask) == 0ULL,
+              "extra is truly empty and outside the live selected-source legal mask");
+    if (overlap) {
+        run.Check(Observe(board, held | extraMask | toMask),
+                  "one accepted observation overlaps real extra and hinted landing");
+    } else {
+        run.Check(Observe(board, held | extraMask),
+                  "place an off-route extra while selected source remains held");
+        if (!genuineExtra) {
+            run.Check(Observe(board, held), "clear extra in its own accepted observation");
+        }
+        run.Check(Observe(board, genuineExtra ? held | extraMask | toMask : final),
+                  genuineExtra ? "land hinted piece while real extra remains"
+                               : "seat hint after the extra's separate clear");
+    }
+    run.Check(board.Advance(2200U) == VIRTUAL_LITCH_OK &&
+              board.UndoHistoryMoveCount() == (overlap || genuineExtra ? 0U : 1U) &&
+              board.State().expected_occupied_mask == (overlap || genuineExtra ? before : final) &&
+              ((board.State().physical_occupied_mask & toMask) != 0ULL) &&
+              ((board.State().physical_occupied_mask & extraMask) != 0ULL) == (overlap || genuineExtra),
+              "overlap or genuine extra cannot commit the move or lose physical state");
+    if (!overlap && !genuineExtra) return;
+    if (genuineExtra) {
+        run.Check(Observe(board, final) && board.Advance(1999U) == VIRTUAL_LITCH_OK &&
+                  board.UndoHistoryMoveCount() == 0U &&
+                  board.State().expected_occupied_mask == before,
+                  "after extra removal, corrected landing still receives full settle time");
+        run.Check(board.Advance(1U) == VIRTUAL_LITCH_OK &&
+                  board.UndoHistoryMoveCount() == 1U &&
+                  board.State().expected_occupied_mask == final &&
+                  board.State().side_to_move_black == 1U &&
+                  board.State().human_illegal_mask == 0ULL &&
+                  board.State().correction_mask == 0ULL,
+                  "remove the sole extra after a separate legal landing and resume the normal settle");
+        return;
+    } else if (overlap) {
+        run.Check(Observe(board, final) && board.Advance(100U) == VIRTUAL_LITCH_OK,
+                  "clear the extra while retaining the coalesced legal landing");
+        run.Check(board.UndoHistoryMoveCount() == 0U &&
+                  board.State().expected_occupied_mask == before,
+                  "ambiguous landing cannot commit before target lift");
+        run.Check((board.State().human_illegal_mask & toMask) != 0ULL &&
+                  (board.State().human_illegal_mask & extraMask) == 0ULL,
+                  "only the still-occupied coalesced legal landing remains marked");
+    }
+    run.Check(Observe(board, held), "lift the remaining marked legal landing");
+    run.Check(board.Advance(50U) == VIRTUAL_LITCH_OK &&
+              (board.State().valid_destination_mask & toMask) != 0ULL &&
+              board.State().human_illegal_mask == 0ULL,
+              "target relift retains the exact selected-source legal destination mask");
+    run.Check(Observe(board, final),
+              "relift and reseat target after ambiguity is cleared");
+    run.Check(board.Advance(1999U) == VIRTUAL_LITCH_OK &&
+              board.State().expected_occupied_mask == before &&
+              board.UndoHistoryMoveCount() == 0U,
+              "explicitly reseated landing receives a fresh full settle");
+    run.Check(board.Advance(1U) == VIRTUAL_LITCH_OK,
+              "fresh ordinary move reaches its normal settle deadline");
+    run.Check(board.State().expected_occupied_mask == final &&
+              board.UndoHistoryMoveCount() == 1U &&
+              board.State().side_to_move_black == 1U,
+              "explicitly resolved overlap commits the ordinary move exactly once");
+    run.Check(board.State().human_illegal_mask == 0ULL &&
+              board.State().correction_mask == 0ULL,
+              "explicitly resolved overlap clears correction indicators");
 }
 
 void InterruptedDuckPlacement() {
@@ -391,9 +662,19 @@ int main() {
     SlidingBishop("HALL-SLIDE-5S", FIVE_SECONDS, 5000U, false);
     SlidingBishop("HALL-SLIDE-CIRCLE", CIRCLE, 0U, false);
     SlidingBishop("HALL-SLIDE-EXPIRED", TWO_SECONDS, 2000U, true);
+    HintLandingAfterStrayCorrection();
+    HintedTwoStepContinuation("HALL-HINT-TWOSTEP-ATOMIC", false, false);
+    HintedTwoStepContinuation("HALL-HINT-TWOSTEP-SPLIT", true, false);
+    HintedTwoStepContinuation("HALL-HINT-TWOSTEP-EXPIRED", false, true);
+    HintedTwoStepContinuation("HALL-HINT-TWOSTEP-CIRCLE", false, false, true, false);
+    HintedTwoStepContinuation("HALL-NO-HINT-TWOSTEP-ATOMIC", false, false, false, false);
+    NoHintLegalProgressControl();
+    HintLandingProtectionControl("HALL-HINT-LANDING-SEPARATE-CLEAR", false, false);
+    HintLandingProtectionControl("HALL-HINT-LANDING-OVERLAP", true, false);
+    HintLandingProtectionControl("HALL-HINT-LANDING-REAL-EXTRA", false, true);
     InterruptedDuckPlacement();
     PushedCaptureVictim("HALL-CAPTURE-PUSHED-VICTIM-FIRST", false);
     PushedCaptureVictim("HALL-CAPTURE-PUSHED-MOVER-FIRST", true);
-    std::printf("[HISTORICAL_PHYSICAL] cases=20 assertions=%u failures=%d\n", assertions, failures);
+    std::printf("[HISTORICAL_PHYSICAL] cases=30 assertions=%u failures=%d\n", assertions, failures);
     return failures == 0 ? 0 : 1;
 }

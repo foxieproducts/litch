@@ -6,6 +6,8 @@ namespace {
 
 constexpr uint32_t TAP_MS = 120U;
 constexpr uint32_t REMOVAL_CYCLE_MS = 1200U;
+constexpr uint32_t CAPTURE_PIECE_PERIOD_MS = 500U;
+constexpr uint32_t CAPTURE_PIECE_FADE_MS = 250U;
 constexpr uint8_t REMOVAL_PEAK = static_cast<uint8_t>(
     255U * 256U / led_render_policy::COMPOSER_GLOBAL_BRIGHTNESS_BOOST_SCALE256);
 constexpr modules::Rgb REMOVAL_AMBER{REMOVAL_PEAK, REMOVAL_PEAK * 2U / 5U, 0U};
@@ -25,24 +27,7 @@ bool RemovalMayOwnBoard(const ComposeContext& ctx) {
         !snapshot.system.hardwareTestActive && !snapshot.system.amptestActive && !snapshot.system.otaInProgress;
 }
 
-uint8_t RemovalAlpha(const ComposeContext& ctx, const uint8_t square) {
-    if (square >= 64U || !RemovalMayOwnBoard(ctx) ||
-        (ctx.physicalOcc64 & (UINT64_C(1) << square)) == 0ULL) return 0U;
-    const auto& plan = ctx.Snapshot().interaction.taggedState.plan;
-    const bool directed = (ctx.cpuTargetOccValid || ctx.partialCastlingTargetOccValid) &&
-        plan.removalRequired && !plan.progress.removalComplete && plan.removalSquare == square;
-    const bool pendingEnPassant = ctx.pendingCaptureSquareValid && ctx.pendingCaptureSquare == square;
-    if (directed || pendingEnPassant) return 255U;
-    if (!IsHintCaptureRemovalSquare(ctx, square)) return 0U;
-    const auto& render = ctx.Snapshot().render;
-    // A different suggested attacker is not a different physical victim.
-    // Keep its cue continuous while the move endpoints crossfade.
-    if (render.hintRefinementActive && render.previousHintCaptureSquare == square &&
-        render.incomingHintCaptureSquare == square) return 255U;
-    return ctx.hintRefinementAlpha255;
-}
-
-bool RemovalTapIsBright(const ComposeContext& ctx, const uint8_t square) {
+uint32_t RemovalElapsedMs(const ComposeContext& ctx, const uint8_t square) {
     const auto& snapshot = ctx.Snapshot();
     uint32_t elapsed = snapshot.interaction.lastInteractionElapsedMs;
     if (ctx.cpuTargetOccValid) {
@@ -60,8 +45,55 @@ bool RemovalTapIsBright(const ComposeContext& ctx, const uint8_t square) {
             elapsed = render.hintFeedbackElapsedMs;
         }
     }
-    const uint32_t phase = elapsed % REMOVAL_CYCLE_MS;
+    return elapsed;
+}
+
+uint8_t RemovalAlpha(const ComposeContext& ctx, const uint8_t square) {
+    if (square >= 64U || !RemovalMayOwnBoard(ctx) ||
+        (ctx.physicalOcc64 & (UINT64_C(1) << square)) == 0ULL) return 0U;
+    const auto& plan = ctx.Snapshot().interaction.taggedState.plan;
+    if (plan.removalRequired && plan.removalSquare == square &&
+        plan.progress.removalComplete) return 0U;
+    const bool directed = (ctx.cpuTargetOccValid || ctx.partialCastlingTargetOccValid) &&
+        plan.removalRequired && !plan.progress.removalComplete && plan.removalSquare == square;
+    const bool pendingEnPassant = ctx.pendingCaptureSquareValid && ctx.pendingCaptureSquare == square;
+    if (directed || pendingEnPassant) return 255U;
+    if (!IsHintCaptureRemovalSquare(ctx, square)) return 0U;
+    const auto& render = ctx.Snapshot().render;
+    // A different suggested attacker is not a different physical victim.
+    // Keep its cue continuous while the move endpoints crossfade.
+    if (render.hintRefinementActive && render.previousHintCaptureSquare == square &&
+        render.incomingHintCaptureSquare == square) return 255U;
+    return ctx.hintRefinementAlpha255;
+}
+
+bool RemovalTapIsBright(const ComposeContext& ctx, const uint8_t square) {
+    const uint32_t phase = RemovalElapsedMs(ctx, square) % REMOVAL_CYCLE_MS;
     return phase < TAP_MS || (phase >= 2U * TAP_MS && phase < 3U * TAP_MS);
+}
+
+uint16_t CapturedPieceScale256(const ComposeContext& ctx, const uint8_t square) {
+    if (ctx.minimalAnimations) return 256U;
+    const uint32_t phase = RemovalElapsedMs(ctx, square) % CAPTURE_PIECE_PERIOD_MS;
+    if (phase >= CAPTURE_PIECE_FADE_MS) return 0U;
+    return static_cast<uint16_t>((CAPTURE_PIECE_FADE_MS - phase) * 256U /
+                                 CAPTURE_PIECE_FADE_MS);
+}
+
+modules::Rgb CapturedPieceColor(const ComposeContext& ctx, const uint8_t square) {
+    if (square >= 64U) return modules::RGB_BLACK;
+    const auto& snapshot = ctx.Snapshot();
+    auto side = snapshot.board.enginePiecesValid
+        ? OccupiedChessPieceSide(snapshot, ctx.physicalOcc64, square)
+        : modules::LitchMaxEngine::PieceSide::None;
+    if (side == modules::LitchMaxEngine::PieceSide::None &&
+        (ctx.hintMoveValid || ctx.cpuTargetOccValid || ctx.pendingCaptureSquareValid)) {
+        side = snapshot.game.sideToMove == modules::SideToMove::White
+            ? modules::LitchMaxEngine::PieceSide::Black
+            : modules::LitchMaxEngine::PieceSide::White;
+    }
+    return ScaleRgbSaturating(PieceRgbForPieceSide(ctx, side),
+                              CapturedPieceScale256(ctx, square));
 }
 
 } // namespace
@@ -108,7 +140,7 @@ uint64_t ApplyPhysicalRemovalBrackets(const ComposeContext& ctx, modules::BoardL
         auto& leds = board[square];
         leds.left = color;
         leds.right = color;
-        modules::SetPiecePair(leds, modules::RGB_BLACK);
+        modules::SetPiecePair(leds, CapturedPieceColor(ctx, square));
     }
     return brightTaps;
 }

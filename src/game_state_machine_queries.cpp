@@ -254,6 +254,14 @@ void GameStateMachine::ClearValidDestMask() {
     m_validDestMaskKnown = false;
 }
 
+void GameStateMachine::ClearQuietSettleContinuation() {
+    m_quietSettleLegalDestMask = 0ULL;
+    m_quietSettleBeforeMask = 0ULL;
+    m_quietSettleMoveFrom = INVALID_SQUARE;
+    m_quietSettleMoveTo = INVALID_SQUARE;
+    m_correctionSelection = {};
+}
+
 uint32_t GameStateMachine::GetIllegalFlashElapsedMs() const {
     return fxe::Millis() - m_illegalFlashStartMs;
 }

@@ -112,6 +112,27 @@ uint8_t DominantColorChannel(const virtual_litch_color color) {
     return 3U;
 }
 
+bool PieceCueKeepsOwner(const runtime::VirtualLitchSession& session,
+                        const uint8_t square, const uint8_t sameOwnerSquare) {
+    const auto semantic = session.SemanticFrame().board[square][1U];
+    const auto reference = session.SemanticFrame().board[sameOwnerSquare][1U];
+    const uint8_t referenceChannel = DominantColorChannel(reference);
+    const auto revision = session.PhysicalFrame().led_count == 300U
+        ? hardware::BoardRevision::V3_3S3 : hardware::BoardRevision::V3S3;
+    const auto targets = hardware::MapSemanticSquareLedTargets(
+        revision, square, hardware::SquareLedSlot::Piece,
+        modules::ComputeSquareRotate(session.BoardRotate(), session.FirstPlayerIsP2()));
+    if (targets.count != 2U || referenceChannel > 2U) return false;
+    if (DominantColorChannel(semantic) != referenceChannel &&
+        (semantic.r | semantic.g | semantic.b | semantic.w) != 0U) return false;
+    for (uint8_t i = 0U; i < targets.count; ++i) {
+        const auto mapped = session.PhysicalFrame().pixels[targets.indices[i]];
+        if ((mapped.r | mapped.g | mapped.b | mapped.w) != 0U &&
+            DominantColorChannel(mapped) != referenceChannel) return false;
+    }
+    return true;
+}
+
 bool CaptureDestinationUsesMoverColor(
     const runtime::VirtualLitchSession& session,
     const uint8_t whiteKing = 60U,
@@ -830,7 +851,7 @@ void EnPassantLandingWithUnrelatedPickupJourney() {
                   advance(3000U) && unchanged(),
               run, "valid EP landing still waits for its actual captured pawn past the deadline");
         Checkpoint(session, run, "valid-EP-waits-for-D5", "remove-the-black-pawn-on-D5");
-        bool sawBright = false, sawDim = false;
+        bool sawBright = false, sawDim = false, victimPieceLit = false, victimPieceDark = false;
         for (uint8_t sample = 0U; sample < 13U; ++sample) {
             Check(advance(100U) && unchanged(), run,
                   "directed EP removal does not advance the game");
@@ -840,13 +861,15 @@ void EnPassantLandingWithUnrelatedPickupJourney() {
             const auto& piece = victimLeds[1U];
             Check(left.r > 0U && left.r >= left.g && left.b == 0U && left.w == 0U &&
                       right.r == left.r && right.g == left.g && right.b == left.b && right.w == left.w &&
-                      (piece.r | piece.g | piece.b | piece.w) == 0U,
-                  run, "after correction both rails on the actual EP victim flash together with its Piece LEDs dark");
+                      PieceCueKeepsOwner(session,D5,7U),
+                  run, "after correction both rails flash while both occupied EP victim Piece emitters keep Black's hue");
+            victimPieceLit = victimPieceLit || (piece.r | piece.g | piece.b | piece.w) != 0U;
+            victimPieceDark = victimPieceDark || (piece.r | piece.g | piece.b | piece.w) == 0U;
             sawBright = sawBright || left.r == 255U;
             sawDim = sawDim || (left.r == 64U && left.g == 25U);
         }
-        Check(sawBright && sawDim, run,
-              "the recovered EP removal alternates amber strikes with a dim rest");
+        Check(sawBright && sawDim && victimPieceLit && victimPieceDark, run,
+              "the recovered EP removal keeps amber timing and the victim's own-color fade / dark half-cycle");
         const uint64_t after = (before & ~source & ~victim) | target;
         Check(advance(250U) && Observe(session, after) && advance(2200U) &&
                   Idle(session) && Fen(session) == completed &&

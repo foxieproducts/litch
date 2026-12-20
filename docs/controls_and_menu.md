@@ -17,11 +17,13 @@ During setup the board can mark the two starting king squares. Place the pieces 
 
 The default takeback window is one second. Start returning your just-finished move within that window to undo it on the board. In the app, open **Setup → Game behavior → Assistance → Takeback grace period** to choose 1–10 seconds or **Off**. The X button also works when automatic takebacks are off.
 
-If you put a piece back on a vacant starting square and the pieces no longer match the game, X and Circle pulse green. The starting rows glow more softly than the empty squares in the middle where the game expects pieces.
+When the board detects that you’re putting pieces back for a new game, X and Circle pulse green at both ends. Each player’s two starting rows light up in their color. As the buttons dim, the pieces you’ve put back gently brighten. The starting rows stay dimmer than the empty squares in the middle where the current game expects pieces.
 
-Pressing either button makes both pulse more brightly. X still works for Undo and Circle for Hint. The green lights start filling the edge only when you hold both buttons at the same end. Release either one before the edge fills to cancel. Returning pieces alone never starts a new game.
+Tap X for Undo without brightening the green buttons. Follow the lights to return the pieces. During setup guidance, pressing Circle makes both buttons pulse more brightly. Circle still works for Hint. The green lights start filling the edge only when you hold both buttons at the same end. Release either one before the edge fills to cancel. Returning pieces alone never starts a new game.
 
-For a suggested capture, lift the opposing piece whose two outer lights flash bright amber twice, pause, and repeat. Minimal Animations marks it with steady orange. If you lift the opposing piece first, follow the moving lights from a friendly piece that can capture it. Returning the opposing piece cancels the choice. When your piece lands, its lights show it settling.
+For a hint or computer move that calls for a capture, look for two amber flashes on the outer lights of the opposing piece’s square. The light under that piece fades from its own color to dark twice a second until you lift it. With Minimal Animations, the outer lights stay orange and the piece keeps its steady color.
+
+If you lift the opposing piece first, follow the moving lights from a friendly piece that can capture it. Returning the opposing piece cancels the choice. When your piece lands, its lights show it settling.
 
 In Duck chess, follow the hint for your chess piece first. Once the board accepts that move, yellow lights show where to move the Duck.
 

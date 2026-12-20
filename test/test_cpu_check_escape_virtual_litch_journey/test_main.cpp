@@ -234,9 +234,10 @@ void Journey(uint8_t level, bool rotate, bool firstP2) {
         searched.cpu.latestPublication.fromSquare == KNIGHT_FROM &&
         searched.cpu.latestPublication.toSquare == CAPTURE && searched.cpu.quiescentValid &&
         searched.cpu.state == modules::ThinkState::Done && !worker.IsActive() &&
-        session.UndoHistoryMoveCount() == 1U && Clean(session) &&
-        PieceEmitters(session, CAPTURE, false), run,
+        session.UndoHistoryMoveCount() == 1U && Clean(session), run,
         "real CPU search and production selection both direct Nf6xh5, with Queen removal priority")) return;
+    Check(PieceEmitters(session, CAPTURE, true), run,
+        "directed capture lights both mapped piece emitters when the removal cue starts");
     Checkpoint(session, run, "Nf6xh5-directed", "real-engine/real-worker/real-CPU-selector", "remove-White-Queen-h5");
     if (!Check(session.Advance(600U) == VIRTUAL_LITCH_OK &&
         Read(session).cpu.requestId == request && session.UndoHistoryMoveCount() == 1U &&

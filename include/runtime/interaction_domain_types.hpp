@@ -209,6 +209,9 @@ struct RenderStateView {
     uint16_t turnOtherScale256 = 0U;
     uint16_t turnOtherSteadyScale256 = 0U;
     uint32_t turnOtherElapsedMs = 0U;
+    uint32_t turnTransitionElapsedMs = 0U;
+    uint32_t turnTransitionDurationMs = 0U;
+    bool turnTransitionHadOutgoingLayer = false;
     bool hintDisplayRequested = false;
     bool hintFeedbackPending = false;
     bool hintFeedbackTimingValid = false;
@@ -246,6 +249,9 @@ struct RenderStateView {
     uint32_t initialKingPlacementPromptElapsedMs = 0U;
     fxe::ElapsedTime legalDestinationReveal;
     bool settleAfterglowActive = false;
+    bool settleAfterglowAcceptedPlacement = false;
+    bool acceptedPlacementHandoffActive = false;
+    uint32_t acceptedPlacementHandoffElapsedMs = 0U;
     uint8_t settleAfterglowSquare = 255;
     uint32_t settleAfterglowElapsedMs = 0;
     bool settleAfterglowAbort = false;

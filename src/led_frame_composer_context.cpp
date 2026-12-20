@@ -16,6 +16,7 @@
 #include "modules/assistance_preferences.hpp"
 #include "modules/turn_anim_style_setting.hpp"
 #include "modules/new_game_guidance.hpp"
+#include "modules/settle_animation_setting.hpp"
 
 namespace modules::led_frame_composer {
 
@@ -55,6 +56,44 @@ modules::LitchMaxEngine::PieceSide SideForFenPiece(const char piece) {
 
 
 namespace internal {
+
+bool IsTurnHandoffPresentationActive(const ComposeContext& ctx) {
+    const auto& snapshot = ctx.Snapshot();
+    const auto& render = snapshot.render;
+    const bool currentBlack = snapshot.game.sideToMove == modules::SideToMove::Black;
+    const bool acceptedMoverIsPreviousTurn = render.settleMoverSideKnown &&
+        render.settleMoverIsBlack != currentBlack;
+    return render.turnOtherScale256 != 0U ||
+        render.turnOtherSteadyScale256 != 0U ||
+        (acceptedMoverIsPreviousTurn && render.acceptedPlacementHandoffActive &&
+         render.acceptedPlacementHandoffElapsedMs < settle_animation_setting::DurationMs(
+             ctx.settleAnimationStyle, ctx.minimalAnimations));
+}
+
+uint32_t CaptureFirstRouteElapsedMs(const ComposeContext& ctx) {
+    const auto& snapshot = ctx.Snapshot();
+    uint32_t elapsed = snapshot.interaction.lastInteractionElapsedMs;
+    const auto& render = snapshot.render;
+    if (render.turnTransitionHadOutgoingLayer) {
+        const uint32_t afterTurnHandoff = render.turnTransitionElapsedMs >
+                render.turnTransitionDurationMs
+            ? render.turnTransitionElapsedMs - render.turnTransitionDurationMs
+            : 0U;
+        elapsed = std::min(elapsed, afterTurnHandoff);
+    }
+    const bool currentBlack = snapshot.game.sideToMove == modules::SideToMove::Black;
+    const bool acceptedPreviousPlacement = render.acceptedPlacementHandoffActive &&
+        render.settleMoverSideKnown &&
+        render.settleMoverIsBlack != currentBlack;
+    if (acceptedPreviousPlacement) {
+        const uint32_t duration = settle_animation_setting::DurationMs(
+            ctx.settleAnimationStyle, ctx.minimalAnimations);
+        const uint32_t afterPlacement = render.acceptedPlacementHandoffElapsedMs > duration
+            ? render.acceptedPlacementHandoffElapsedMs - duration : 0U;
+        elapsed = std::min(elapsed, afterPlacement);
+    }
+    return elapsed;
+}
 
 bool CanInitialKingPlacementAssistOwnBoard(
     const bool assistanceEnabled,
@@ -296,10 +335,10 @@ bool BuildComposeContext(const ComposeInputs& in, ComposeContext& outCtx) {
     outCtx.settleVariant = snapshot.render.settleAnimationVariant;
 
     {
-        const bool longerRainbow = outCtx.settleAnimationStyle == SettleAnimationStyle::RainbowOrbit &&
-            !outCtx.minimalAnimations;
+        const uint32_t placementDuration = settle_animation_setting::DurationMs(
+            outCtx.settleAnimationStyle, outCtx.minimalAnimations);
         outCtx.settleAfterglowActive = snapshot.render.settleAfterglowActive &&
-            (longerRainbow || snapshot.render.settleAfterglowElapsedMs < board_ripple::PLACEMENT_DURATION_MS);
+            snapshot.render.settleAfterglowElapsedMs < placementDuration;
         outCtx.settleAfterglowSquare = snapshot.render.settleAfterglowSquare;
         outCtx.settleAfterglowElapsedMs = snapshot.render.settleAfterglowElapsedMs;
 

@@ -1,3 +1,8 @@
+## 1.0.7
+
+- With No settling, the board registers your move immediately and still shows your chosen Placement effect, including on captures.
+- Automatic Coaching and the lights that show which piece can make a capture now wait for the previous move's lights to finish.
+
 ## 1.0.6
 
 - Surprise, motherducker. Your skeletons went to chess school.

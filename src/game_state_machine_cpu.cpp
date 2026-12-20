@@ -222,6 +222,8 @@ bool GameStateMachine::TryFinalizeCpuMove() {
     }
 
     const uint8_t committedTo = pendingPlan.moveTo;
+    const bool instantPlacement = m_cpuExecution.instantConfirmation;
+    const bool moverWasBlack = m_chessInteractionModel.acknowledged.sideToMoveBlack;
     uint8_t settleSquare = committedTo;
     // Correction may finish with an unrelated piece being restored. Only a
     // destination in this move may inherit the CPU's settle presentation.
@@ -242,6 +244,10 @@ bool GameStateMachine::TryFinalizeCpuMove() {
 
     if (settleAfterPlacement) {
         StartCpuMoveSettling(settleSquare);
+    } else if (instantPlacement && settleSquare < 64U) {
+        StartSettleAfterglow(m_renderState, settleSquare, false, INVALID_SQUARE, true);
+        m_renderState.settleMoverSideKnown = true;
+        m_renderState.settleMoverIsBlack = moverWasBlack;
     }
 
     return true;

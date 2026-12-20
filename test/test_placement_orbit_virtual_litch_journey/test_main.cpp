@@ -228,6 +228,65 @@ void CpuJourney(const char* style, bool nearDark) {
           "CPU effect and settling expire independently with P1 ready and no replay");
 }
 
+void InstantLandingRipple() {
+    virtual_litch_config config{};
+    virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    test_support::BoundedHintSession rippleFixture(config), noneFixture(config);
+    auto& ripple = rippleFixture.session;
+    auto& none = noneFixture.session;
+    const bool ready = Ready(ripple, "\"no_settling\"", "\"ripple\"") &&
+        Ready(none, "\"no_settling\"", "\"none\"") &&
+        ripple.Advance(1U) == VIRTUAL_LITCH_OK && none.Advance(1U) == VIRTUAL_LITCH_OK;
+    Check(ready, "No-settling comparison reaches the same accepted e2-e4 with Ripple and None");
+    if (!ready) return;
+    Check(ripple.UndoHistoryMoveCount() == 1U && none.UndoHistoryMoveCount() == 1U &&
+              ripple.State().side_to_move_black && none.State().side_to_move_black &&
+              ripple.State().expected_occupied_mask == PLACED &&
+              none.State().expected_occupied_mask == PLACED,
+          "visual feedback does not delay or alter the accepted move, turn, or occupancy");
+    bool mappedRipple = false;
+    bool semanticRipple = false;
+    bool mappedAt20 = false;
+    bool semanticAt20 = false;
+    bool matchedAt560 = false;
+    for (unsigned age = 0U; age <= 560U; age += 20U) {
+        if (age != 0U) {
+            Check(ripple.Advance(20U) == VIRTUAL_LITCH_OK &&
+                      none.Advance(20U) == VIRTUAL_LITCH_OK,
+                  "mapped no-settling landing feedback advances at the ordinary render cadence");
+        }
+        for (const auto square : HALO_SQUARES) {
+            for (const auto slot : {0U, 2U}) {
+                const bool semanticChanged = !Same(
+                    ripple.SemanticFrame().board[square][slot],
+                    none.SemanticFrame().board[square][slot]);
+                const bool mappedChanged = !Same(
+                    ripple.PhysicalFrame().pixels[Pixel(ripple, square, slot)],
+                    none.PhysicalFrame().pixels[Pixel(none, square, slot)]);
+                semanticRipple = semanticRipple || semanticChanged;
+                mappedRipple = mappedRipple || mappedChanged;
+                if (age == 20U) {
+                    semanticAt20 = semanticAt20 || semanticChanged;
+                    mappedAt20 = mappedAt20 || mappedChanged;
+                }
+            }
+        }
+        if (age == 560U) matchedAt560 = SameBoard(ripple, none);
+        Check(ripple.UndoHistoryMoveCount() == 1U && none.UndoHistoryMoveCount() == 1U &&
+                  ripple.State().side_to_move_black && none.State().side_to_move_black &&
+                  ripple.State().expected_occupied_mask == PLACED &&
+                  none.State().expected_occupied_mask == PLACED,
+              "the optional acknowledgement never delays turn, history, or expected position");
+    }
+    Check(semanticAt20 && semanticRipple,
+          "Ripple changes semantic rail colors after No settling and carries the local effect");
+    Check(mappedAt20 && mappedRipple,
+          "Ripple reaches actual mapped V3.3 rails independently of semantic rendering");
+    Check(matchedAt560,
+          "Ripple expires at its real 560ms lifetime and matches the None control");
+}
+
 void RecoveryJourney(const char* style) {
     virtual_litch_config config{}; virtual_litch_default_config(&config);
     config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
@@ -305,6 +364,7 @@ void Migration() {
 }
 int main() {
     Migration();
+    InstantLandingRipple();
     for (const char* style : {"\"landing_flash\"", "\"mini_orbit\"", "\"rainbow_orbit\""})
         for (const char* policy : {"\"settle_2s\"", "\"settle_5s\"", "\"press_circle_to_confirm\""})
             for (unsigned context = 0U; context < 3U; ++context) HumanJourney(style, policy, context);

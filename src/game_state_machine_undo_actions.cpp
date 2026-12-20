@@ -99,6 +99,10 @@ bool GameStateMachine::BeginUndoPrompt(
     if (!IsUndoPromptActive()) {
         return false;
     }
+    if (m_renderState.acceptedPlacementHandoffActive) {
+        StartSettleAfterglow(m_renderState, INVALID_SQUARE, false, INVALID_SQUARE);
+        ClearAcceptedPlacementHandoff(m_renderState);
+    }
 
     m_renderState.promotionConfirmation = {};
     m_undoPromptStartMs = fxe::Millis();

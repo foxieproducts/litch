@@ -335,7 +335,8 @@ void ApplySquareStatePrompts(const ComposeContext& ctx,
                !ctx.renderIntent.menuForegroundVisible &&
                !ctx.renderIntent.centerTextOverlayVisible &&
                snapshot.interaction.captureFirstCapturerMask != 0ULL &&
-               (((snapshot.interaction.captureFirstCapturerMask >> logicalSq) & 1ULL) != 0ULL ||
+               ((((snapshot.interaction.captureFirstCapturerMask >> logicalSq) & 1ULL) != 0ULL &&
+                 !IsTurnHandoffPresentationActive(ctx)) ||
                 (!occupied && logicalSq == snapshot.interaction.taggedState.selectedSquare))) {
         if (((snapshot.interaction.captureFirstCapturerMask >> logicalSq) & 1ULL) != 0ULL) {
             ioFinalSquare = ctx.activePromptRgb;

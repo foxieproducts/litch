@@ -27,7 +27,7 @@ If you lift the opposing piece first, follow the moving lights from a friendly p
 
 In Duck chess, follow the hint for your chess piece first. Once the board accepts that move, yellow lights show where to move the Duck.
 
-In the app, **Setup → Confirm moves** defaults to **After 2 seconds**. Choose **No settling** to accept a completed placement as soon as the sensors confirm it. This also applies when you place the computer’s piece. Captures still need the captured piece removed, castling needs both pieces in place, and a Duck turn ends when the Duck lands. **Confirm with Circle button** keeps its one-second confirmation after you press Circle.
+In the app, **Setup → Confirm moves** defaults to **After 2 seconds**. Choose **No settling** to accept a completed placement as soon as the sensors confirm it. The board still plays your selected **Placement effect**, including on captures. Automatic Coaching and the lights showing which piece can make a capture wait until the previous move’s lights finish. This also applies when you place the computer’s piece. Captures still need the captured piece removed, castling needs both pieces in place, and a Duck turn ends when the Duck lands. **Confirm with Circle button** keeps its one-second confirmation after you press Circle.
 
 Quick Setup lets you adjust the computer opponent, player ends, brightness, light-square lighting, board rotation and game clock. The clock pauses while the menu is open. See the [clock presets](spec/timer_semantics.md).
 

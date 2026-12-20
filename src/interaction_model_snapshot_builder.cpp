@@ -67,6 +67,11 @@ InteractionModelSnapshot BuildInteractionModelSnapshot(const InteractionModelSna
     snapshot.render.turnOtherScale256 = otherTurn.motion;
     snapshot.render.turnOtherSteadyScale256 = otherTurn.steady;
     snapshot.render.turnOtherElapsedMs = renderState.turnIndicator.otherMotion.ElapsedMs();
+    snapshot.render.turnTransitionElapsedMs = renderState.turnIndicator.transition.ElapsedMs();
+    snapshot.render.turnTransitionDurationMs = renderState.turnIndicator.fadeMs;
+    snapshot.render.turnTransitionHadOutgoingLayer =
+        renderState.turnIndicator.fromOther.motion != 0U ||
+        renderState.turnIndicator.fromOther.steady != 0U;
     snapshot.render.cpuLandingSquare = renderState.cpuLanding.square;
     snapshot.render.cpuLandingInitialAlpha = renderState.cpuLanding.initialAlpha;
     snapshot.render.cpuLandingBlack = renderState.cpuLanding.black;
@@ -332,6 +337,18 @@ InteractionModelSnapshot BuildInteractionModelSnapshot(const InteractionModelSna
     snapshot.render.settleAfterglowActive = TryGetSettleAfterglow(renderState,
                                                                   snapshot.render.settleAfterglowSquare,
                                                                   snapshot.render.settleAfterglowElapsedMs);
+    snapshot.render.settleAfterglowAcceptedPlacement =
+        renderState.settleAfterglowAcceptedPlacement;
+    snapshot.render.acceptedPlacementHandoffActive =
+        renderState.acceptedPlacementHandoffActive;
+    if (renderState.acceptedPlacementHandoffActive &&
+        renderState.acceptedPlacementHandoffElapsed.Started()) {
+        snapshot.render.acceptedPlacementHandoffElapsedMs =
+            renderState.acceptedPlacementHandoffElapsed.ElapsedMs();
+    }
+    if (renderState.settleAfterglowElapsed.Started())
+        snapshot.render.settleAfterglowElapsedMs =
+            renderState.settleAfterglowElapsed.ElapsedMs();
     snapshot.render.settleAfterglowAbort = renderState.settleAfterglowAbort;
     snapshot.render.legalDestinationReveal = renderState.legalDestinationReveal;
     snapshot.render.settleAnimationVariant = renderState.settleAnimVariant;

@@ -278,6 +278,8 @@ void ApplyDirectedMoveLanding(const ComposeContext& ctx,
     const auto& plan = interaction.taggedState.plan;
     const bool captureFirst = interaction.taggedState.tag == runtime::ChessInteractionPhase::CaptureStaged;
     if (captureFirst) {
+        if (IsTurnHandoffPresentationActive(ctx)) return;
+        elapsed = CaptureFirstRouteElapsedMs(ctx);
         // Minimal already marks all legal capturers and the vacated square.
         // Cycling their destinations would animate the choice before pickup.
         if (ctx.minimalAnimations) return;

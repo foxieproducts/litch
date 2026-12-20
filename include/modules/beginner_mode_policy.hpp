@@ -5,7 +5,10 @@
 #include "modules/engine.hpp"
 #include "modules/game_variant.hpp"
 #include "modules/ui_types.hpp"
+#include "modules/settings_store.hpp"
 #include "runtime/chess_interaction_model.hpp"
+
+namespace runtime { class GameStateMachine; }
 
 namespace modules {
 
@@ -41,6 +44,12 @@ UiOwner BeginnerModeOwnerForHumanTurn(
     const BeginnerModeController& controller,
     const BeginnerModePolicyInputs& inputs);
 
+// A new automatic hint waits for the real outgoing turn layer and any
+// still-visible accepted placement feedback, without imposing a delay.
+bool IsAutomaticHintHandoffActive(
+    const runtime::GameStateMachine& stateMachine,
+    const SettingsStore& settings);
+
 // Hint eligibility requires a selectable destination. Fixed Undo/CancelRedo
 // plans retain the Human source tag but own their own physical guidance.
 bool IsHumanDuckRelocation(
@@ -66,6 +75,9 @@ class GameStateMachine;
 void SyncBeginnerModeHintDisplay(
     GameStateMachine& stateMachine,
     modules::UiOwner activeOwner,
-    bool& forcedHintDisplay);
+    bool& forcedHintDisplay,
+    bool presentationHandoffActive = false,
+    uint8_t hintFromSquare = runtime::CHESS_INTERACTION_INVALID_SQUARE,
+    uint8_t hintToSquare = runtime::CHESS_INTERACTION_INVALID_SQUARE);
 
 } // namespace runtime

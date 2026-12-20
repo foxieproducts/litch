@@ -2,6 +2,8 @@
 
 #include "modules/beginner_mode_controller.hpp"
 #include "modules/led_frame_composer.hpp"
+#include "modules/settle_animation_setting.hpp"
+#include "foxie_embedded/millis.hpp"
 #include "modules/vs_cpu_turn.hpp"
 #include "runtime/game_state_machine.hpp"
 
@@ -78,6 +80,27 @@ UiOwner BeginnerModeOwnerForHumanTurn(
     return controller.ActiveOwnerForTurn(turnOwner, isHumanTurn);
 }
 
+bool IsAutomaticHintHandoffActive(
+    const runtime::GameStateMachine& stateMachine,
+    const SettingsStore& settings) {
+    if (stateMachine.IsMoveSettlingActive()) return true;
+    const auto& render = stateMachine.GetRenderState();
+    const auto outgoing = render.turnIndicator.SampleOther(fxe::Millis());
+    if (outgoing.motion != 0U || outgoing.steady != 0U) return true;
+
+    if (!render.acceptedPlacementHandoffActive ||
+        !render.settleMoverSideKnown ||
+        render.settleMoverIsBlack ==
+            stateMachine.GetChessInteractionModel().acknowledged.sideToMoveBlack) {
+        return false;
+    }
+    const uint32_t elapsedMs = render.acceptedPlacementHandoffElapsed.ElapsedMs();
+    if (elapsedMs >= runtime::SETTLE_AFTERGLOW_MS) return false;
+    const auto style = settle_animation_setting::Read(settings);
+    const bool minimal = settings.ReadValue("MINIMAL_ANIMATIONS", false);
+    return elapsedMs < settle_animation_setting::DurationMs(style, minimal);
+}
+
 } // namespace modules
 
 namespace runtime {
@@ -85,8 +108,33 @@ namespace runtime {
 void SyncBeginnerModeHintDisplay(
     GameStateMachine& stateMachine,
     const modules::UiOwner activeOwner,
-    bool& forcedHintDisplay) {
+    bool& forcedHintDisplay,
+    const bool presentationHandoffActive,
+    const uint8_t hintFromSquare,
+    const uint8_t hintToSquare) {
     if (activeOwner != modules::UiOwner::None) {
+        const auto& interaction = stateMachine.GetChessInteractionModel().phase;
+        const bool previouslyVisibleMatchingProgress = forcedHintDisplay &&
+            stateMachine.IsHintDisplayRequested() &&
+            (modules::IsMatchingHumanHintPickup(interaction, hintFromSquare) ||
+             modules::IsMatchingDuckHintChessProgress(
+                 interaction, hintFromSquare, hintToSquare));
+        const bool hiddenMatchingPickup = !previouslyVisibleMatchingProgress &&
+            modules::IsMatchingHumanHintPickup(interaction, hintFromSquare);
+        if (stateMachine.IsManualHintRequested()) {
+            if (presentationHandoffActive) return;
+            stateMachine.SetHintDisplayRequested(true);
+            forcedHintDisplay = true;
+            return;
+        }
+        if ((presentationHandoffActive && !previouslyVisibleMatchingProgress) ||
+            hiddenMatchingPickup) {
+            if (forcedHintDisplay) {
+                stateMachine.SetHintDisplayRequested(false);
+                forcedHintDisplay = false;
+            }
+            return;
+        }
         stateMachine.SetHintDisplayRequested(true);
         forcedHintDisplay = true;
         return;

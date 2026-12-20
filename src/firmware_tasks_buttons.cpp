@@ -646,10 +646,15 @@ void PollButtonsAndDispatch() {
     sys.gamePersistence.SetCoachingHintActive(
         modules::BeginnerModeOwnerForHumanTurn(
             sys.beginnerModeController, beginnerModeInputs) != modules::UiOwner::None);
+    const bool presentationHandoffActive = modules::IsAutomaticHintHandoffActive(
+        sys.stateMachine, sys.settings);
     runtime::SyncBeginnerModeHintDisplay(
         sys.stateMachine,
         beginnerModeOwner,
-        sys.beginnerModeForcedHintDisplay);
+        sys.beginnerModeForcedHintDisplay,
+        presentationHandoffActive,
+        beginnerModeInputs.hintFromSquare,
+        beginnerModeInputs.hintToSquare);
 }
 } // namespace firmware_internal
 #endif

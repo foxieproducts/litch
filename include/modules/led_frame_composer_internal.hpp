@@ -243,6 +243,11 @@ struct ComposeContext {
     modules::CorrectionFeedback correctionFeedback = modules::CorrectionFeedback::Strong;
 };
 
+// True while a previous mover's turn layer or its visible placement feedback
+// still owns the handoff frame. New automatic guidance waits for this gate.
+bool IsTurnHandoffPresentationActive(const ComposeContext& ctx);
+uint32_t CaptureFirstRouteElapsedMs(const ComposeContext& ctx);
+
 struct CheckmateBoardAnimationInputs {
     modules::CheckmateAnimationStyle style =
         modules::CheckmateAnimationStyle::FireLob;

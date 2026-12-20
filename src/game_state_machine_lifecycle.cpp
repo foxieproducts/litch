@@ -276,6 +276,7 @@ void GameStateMachine::FinalizeCpuMoveSettling(
     m_cpuExecution.moveSettleActive = false;
     m_cpuExecution.settleDestinationSuppressed = false;
 
+    ClearAcceptedPlacementHandoff(m_renderState);
     StartSettleAfterglow(m_renderState, INVALID_SQUARE, false, INVALID_SQUARE);
     m_renderState.settleSquare = INVALID_SQUARE;
     if (replayDestination) {
@@ -300,6 +301,10 @@ bool GameStateMachine::RejectCurrentPickupAsIllegal(const uint8_t illegalSquare)
     m_humanIllegalMask |= (1ULL << illegalSquare);
     ClearKingSafetyPrompt();
     ClearValidDestMask();
+    if (m_renderState.acceptedPlacementHandoffActive) {
+        StartSettleAfterglow(m_renderState, INVALID_SQUARE, false, INVALID_SQUARE);
+        ClearAcceptedPlacementHandoff(m_renderState);
+    }
     CancelCurrentMove();
     return true;
 }
@@ -469,27 +474,44 @@ void GameStateMachine::StartHumanOConfirmFinalizeSettle() {
 }
 
 void GameStateMachine::FinalizeMove() {
+    const bool hadSettlePresentation = IsMoveSettlingActive();
+    const PhysicalTransitionPlan committedPlan =
+        m_chessInteractionModel.phase.plan;
+    const uint8_t committedFrom = committedPlan.moveFrom;
+    const uint8_t committedTo = committedPlan.moveTo;
+    const uint8_t placementSquare = hadSettlePresentation &&
+            m_renderState.settleSquare < 64U
+        ? m_renderState.settleSquare : committedTo;
+    const bool moverWasBlack = hadSettlePresentation &&
+            m_renderState.settleMoverSideKnown
+        ? m_renderState.settleMoverIsBlack
+        : m_chessInteractionModel.acknowledged.sideToMoveBlack;
     m_settleTimer.Stop();
     m_activeSettleDurationMs = 0;
     m_humanSettleActive = false;
     m_interactionStartedFromMismatch = false;
     ClearQuietSettleContinuation();
 
-    const PhysicalTransitionPlan committedPlan =
-        m_chessInteractionModel.phase.plan;
-    const uint8_t committedFrom = committedPlan.moveFrom;
-    const uint8_t committedTo = committedPlan.moveTo;
+    const bool instantPlacement = m_instantMoveConfirmation;
+    bool acknowledged = false;
     if (m_chessInteractionModel.phase.tag ==
         ChessInteractionPhase::Settling) {
         ReduceInteraction(ChessInteractionEvent::MakeSettleConfirmed());
     }
     if (committedFrom < 64U && committedTo < 64U) {
-        (void)TryAcknowledgeInteractionPlan(committedPlan.kind,
-                                            committedFrom,
-                                            committedTo);
+        acknowledged = TryAcknowledgeInteractionPlan(committedPlan.kind,
+                                                      committedFrom,
+                                                      committedTo);
     }
 
-    StartSettleAfterglow(m_renderState, INVALID_SQUARE, false, INVALID_SQUARE);
+    ClearAcceptedPlacementHandoff(m_renderState);
+    if (instantPlacement && acknowledged && placementSquare < 64U) {
+        StartSettleAfterglow(m_renderState, placementSquare, false, INVALID_SQUARE, true);
+        m_renderState.settleMoverSideKnown = true;
+        m_renderState.settleMoverIsBlack = moverWasBlack;
+    } else {
+        StartSettleAfterglow(m_renderState, INVALID_SQUARE, false, INVALID_SQUARE);
+    }
     m_renderState.settleSquare = INVALID_SQUARE;
 }
 

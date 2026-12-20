@@ -1,6 +1,6 @@
 # Native Litch ESP32-S3 firmware
 
-The native CMake project builds the Litch 1.0.6 app with Espressif Xtensa GCC
+The native CMake project builds the Litch firmware with Espressif Xtensa GCC
 15.2.0 `esp-15.2.0_20251204`, ESP-IDF 6.1.1 and Arduino-ESP32 4.0.0.
 The existing S3 production flags supply the application features, with the
 scalar release engine. `sdkconfig.defaults` selects 240 MHz, Core 1

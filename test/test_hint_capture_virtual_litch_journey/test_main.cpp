@@ -8,6 +8,7 @@
 #include <ArduinoJson.h>
 
 #include "foxie_embedded/millis.hpp"
+#include "modules/animation_timing.hpp"
 #include "modules/orientation.hpp"
 #include "modules/led_power_envelope.hpp"
 #include "modules/brightness_scale_policy.hpp"
@@ -64,6 +65,39 @@ virtual_litch_color Square(const runtime::VirtualLitchSession& s, uint8_t square
 }
 virtual_litch_color PhysicalSquare(const runtime::VirtualLitchSession& s, uint8_t square) {
     return s.PhysicalFrame().pixels[4U * runtime::MapSquareIndex(square, Rotate(s))];
+}
+std::array<virtual_litch_color, 4U> MappedSquare(const runtime::VirtualLitchSession& s,
+                                                 const uint8_t square) {
+    std::array<virtual_litch_color, 4U> result{};
+    const auto revision = s.PhysicalFrame().led_count == 300U
+        ? hardware::BoardRevision::V3_3S3 : hardware::BoardRevision::V3S3;
+    const auto square0 = hardware::MapSemanticSquareLedTargets(
+        revision, square, hardware::SquareLedSlot::Square0, Rotate(s));
+    const auto piece = hardware::MapSemanticSquareLedTargets(
+        revision, square, hardware::SquareLedSlot::Piece, Rotate(s));
+    const auto square2 = hardware::MapSemanticSquareLedTargets(
+        revision, square, hardware::SquareLedSlot::Square2, Rotate(s));
+    result[0U] = s.PhysicalFrame().pixels[square0.indices[0U]];
+    result[1U] = s.PhysicalFrame().pixels[piece.indices[0U]];
+    result[2U] = s.PhysicalFrame().pixels[piece.indices[1U]];
+    result[3U] = s.PhysicalFrame().pixels[square2.indices[0U]];
+    return result;
+}
+bool SameMappedSquare(const std::array<virtual_litch_color, 4U>& a,
+                      const std::array<virtual_litch_color, 4U>& b) {
+    for (uint8_t i = 0U; i < 4U; ++i) if (!Eq(a[i], b[i])) return false;
+    return true;
+}
+uint32_t P1OutgoingBlue(const runtime::VirtualLitchSession& s) {
+    const bool swap = modules::ComputeControlBankSwap(
+        s.BoardRotate(), s.FirstPlayerIsP2(), false);
+    uint32_t blue = 0U;
+    for (uint8_t i = 1U; i < 7U; ++i) {
+        const uint8_t semantic = static_cast<uint8_t>(16U + i);
+        blue += s.PhysicalFrame().pixels[256U +
+            hardware::V3_3PhysicalIndexForSemanticStatus(semantic, swap)].b;
+    }
+    return blue;
 }
 virtual_litch_color RemovalSide(const runtime::VirtualLitchSession& s,uint8_t victim,hardware::SquareLedSlot slot){
     const auto revision=s.PhysicalFrame().led_count==300U?hardware::BoardRevision::V3_3S3:hardware::BoardRevision::V3S3;
@@ -156,6 +190,26 @@ bool Prepare(runtime::VirtualLitchSession& s, const Position& p) {
     return s.Reset() == VIRTUAL_LITCH_OK && Observe(s, UINT64_C(0xFFFF00000000FFFF)) &&
         s.Advance(200U) == VIRTUAL_LITCH_OK && s.LoadExternalFen(p.fen) &&
         Observe(s, p.occupied) && s.Advance(200U) == VIRTUAL_LITCH_OK;
+}
+bool MoveByHall(runtime::VirtualLitchSession& s, uint64_t& occupied,
+                const uint8_t from, const uint8_t to) {
+    occupied &= ~(UINT64_C(1) << from);
+    if (!Observe(s, occupied)) return false;
+    occupied |= UINT64_C(1) << to;
+    return Observe(s, occupied) && s.Advance(1U) == VIRTUAL_LITCH_OK;
+}
+bool SetP2Coaching(runtime::VirtualLitchSession& s) {
+    bool ok = s.SetButtonDown(VIRTUAL_LITCH_OWNER_P2,
+        runtime::VirtualLitchPhysicalButton::O, true) == VIRTUAL_LITCH_OK &&
+        s.Advance(20U) == VIRTUAL_LITCH_OK;
+    for (unsigned i = 0U; i < 11U && ok; ++i) ok = s.Advance(100U) == VIRTUAL_LITCH_OK;
+    ok = ok && s.SetButtonDown(VIRTUAL_LITCH_OWNER_P2,
+        runtime::VirtualLitchPhysicalButton::O, false) == VIRTUAL_LITCH_OK &&
+        s.Advance(20U) == VIRTUAL_LITCH_OK;
+    modules::ControlMutationOutcome result;
+    return ok && s.TryGetLastBoardControlOutcome(result) &&
+        result.action == modules::ControlAction::Coaching &&
+        result.status == modules::ControlMutationStatus::Applied;
 }
 bool WaitCpuPlan(runtime::VirtualLitchSession& s, const Position& p) {
     bool ready = false;
@@ -642,6 +696,166 @@ void Journey(const Position& p) {
                 cpuStaleRemoval ? 0U : 1U);
 }
 }
+
+// The two sessions in a Ripple/None comparison share the host rules engine.
+// Finish each complete sequence before sampling the two identical positions.
+bool AcceptCapture(runtime::VirtualLitchSession& s, bool victimFirst,
+                   const char* style, bool coaching = false) {
+    uint64_t occupied = UINT64_C(0xFFFF00000000FFFF);
+    if (s.Reset() != VIRTUAL_LITCH_OK || !Observe(s, occupied) ||
+        s.Advance(200U) != VIRTUAL_LITCH_OK ||
+        !Setting(s, "MOVE_CONFIRM", "\"no_settling\"") ||
+        !Setting(s, "SETTLE_ANIM_STYLE", style) ||
+        !Setting(s, "WHITE_SQUARES_ON", "false") ||
+        (coaching && !SetP2Coaching(s)) ||
+        !MoveByHall(s, occupied, 52U, 36U) || s.Advance(800U) != VIRTUAL_LITCH_OK ||
+        !MoveByHall(s, occupied, 11U, 27U) || s.Advance(800U) != VIRTUAL_LITCH_OK) {
+        return false;
+    }
+    for (const auto square : {victimFirst ? 27U : 36U, victimFirst ? 36U : 27U}) {
+        occupied &= ~(UINT64_C(1) << square);
+        if (!Observe(s, occupied)) return false;
+    }
+    occupied |= UINT64_C(1) << 27U;
+    return Observe(s, occupied) && s.Advance(1U) == VIRTUAL_LITCH_OK &&
+        s.UndoHistoryMoveCount() == 3U && s.State().side_to_move_black &&
+        s.State().expected_occupied_mask == occupied &&
+        s.State().physical_occupied_mask == occupied;
+}
+
+// A normal queen already lights the two inner LEDs on d8. Only the outer
+// rails identify the pickup prompt. On the empty transit squares use the
+// inner emitters, which the blue landing Ripple never touches.
+bool QueenTravel(const runtime::VirtualLitchSession& s, uint8_t square) {
+    const auto leds = MappedSquare(s, square);
+    return leds[1].r > leds[1].b || leds[2].r > leds[2].b;
+}
+
+void CaptureFirstWaitsForPlacementAndTurnHandoff(bool coaching, bool victimFirst,
+                                                 uint32_t reliftMs, bool ripple,
+                                                 bool reseat = false) {
+    char run[96]{};
+    std::snprintf(run, sizeof(run), "CaptureFirst/%s/%s/%s/%ums/%s",
+        coaching ? "coach" : "no-coach", victimFirst ? "victim" : "source",
+        ripple ? "ripple" : "none", reliftMs, reseat ? "reseat" : "hold");
+    virtual_litch_config config{};
+    virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    test_support::BoundedHintSession controlFixture(config), fixture(config);
+    auto& control = controlFixture.session;
+    auto& s = fixture.session;
+    const char* style = ripple ? "\"ripple\"" : "\"none\"";
+    const bool ready = AcceptCapture(control, victimFirst, style) &&
+        AcceptCapture(s, victimFirst, style, coaching);
+    Check(ready, run, "1.e4 d5 2.exd5 is already accepted exactly once, with Black to move");
+    if (!ready) return;
+    const auto occupied = s.State().expected_occupied_mask;
+    const auto lifted = occupied & ~(UINT64_C(1) << 27U);
+    const auto staged = static_cast<uint8_t>(runtime::ChessInteractionPhase::CaptureStaged);
+    Check(s.Advance(reliftMs) == VIRTUAL_LITCH_OK &&
+          control.Advance(reliftMs) == VIRTUAL_LITCH_OK, run, "reach the intended re-lift");
+    if (reliftMs == 50U) Check(P1OutgoingBlue(s) > 0U, run, "P1 edge is still fading");
+    Check(Observe(s, lifted) && s.State().interaction_phase == staged, run,
+          "d5 pickup is recognized even during the preceding animation");
+    const auto legal = s.State().valid_destination_mask;
+    if (reseat) Check(Observe(s, occupied), run, "return the lifted d5 pawn before reveal");
+    // The fixed-point fade can reach zero before its nominal 280 ms end.
+    // AcceptCapture already advanced one millisecond after seating the pawn.
+    uint32_t fadeEnd = 0U;
+    while (modules::animation::EaseInOut256(fadeEnd + 1U, 280U) < 256U) ++fadeEnd;
+    const uint32_t reveal = std::max(reliftMs, ripple ? 560U : fadeEnd);
+    uint32_t source = UINT32_MAX, d7 = UINT32_MAX, d6 = UINT32_MAX;
+    bool stable = true;
+    for (uint32_t age = reliftMs; age <= reveal + 1440U; age += 25U) {
+        if (age != reliftMs && (s.Advance(25U) != VIRTUAL_LITCH_OK ||
+                               control.Advance(25U) != VIRTUAL_LITCH_OK)) {
+            Check(false, run, "sample the mapped route every 25 ms");
+            return;
+        }
+        const auto idle = MappedSquare(control, 3U);
+        const auto frame = MappedSquare(s, 3U);
+        if (source == UINT32_MAX &&
+            (!Eq(frame[0], idle[0]) || !Eq(frame[3], idle[3]))) {
+            source = age;
+            Check(P1OutgoingBlue(s) == 0U, run, "d8 guidance never overlaps P1's visible edge");
+        }
+        if (d7 == UINT32_MAX && QueenTravel(s, 11U) && !QueenTravel(control, 11U)) d7 = age;
+        if (d6 == UINT32_MAX && QueenTravel(s, 19U) && !QueenTravel(control, 19U)) d6 = age;
+        stable = stable && s.State().side_to_move_black && s.UndoHistoryMoveCount() == 3U &&
+            s.State().expected_occupied_mask == occupied &&
+            s.State().physical_occupied_mask == (reseat ? occupied : lifted) &&
+            (reseat ? s.State().interaction_phase != staged :
+                s.State().interaction_phase == staged && s.State().valid_destination_mask == legal);
+    }
+    Check(stable, run, "visual handoff preserves the side, capture state, occupancy and history");
+    if (reseat) {
+        Check(source == UINT32_MAX && d7 == UINT32_MAX && d6 == UINT32_MAX, run,
+              "a returned victim leaves no queued capture path");
+        return;
+    }
+    if (source < reveal || source > reveal + 25U || !(source < d7 && d7 < d6 && d6 != UINT32_MAX))
+        std::printf("[FAIL] %s reveal=%u first d8=%u d7=%u d6=%u\n", run, reveal, source, d7, d6);
+    Check(source >= reveal && source <= reveal + 25U, run,
+          "d8 rails appear at the first eligible sample after the visible handoff");
+    Check(d7 != UINT32_MAX && d6 != UINT32_MAX && d7 > source && d6 > d7, run,
+          "the newly revealed sweep starts at d8 then crosses d7 and d6 in order");
+}
+
+void InstantCaptureLandingRipple(bool victimFirst) {
+    const char* run = victimFirst ? "InstantCaptureRipple/victim-first" :
+                                    "InstantCaptureRipple/source-first";
+    virtual_litch_config config{};
+    virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    test_support::BoundedHintSession rippleFixture(config), noneFixture(config);
+    auto& ripple = rippleFixture.session;
+    auto& none = noneFixture.session;
+    const bool ready = AcceptCapture(ripple, victimFirst, "\"ripple\"") &&
+        AcceptCapture(none, victimFirst, "\"none\"");
+    Check(ready, run, victimFirst
+        ? "victim-first capture controls reach the same accepted d5 with Ripple and None"
+        : "source-first capture controls reach the same accepted d5 with Ripple and None");
+    if (!ready) return;
+    const uint8_t halo[]{18U, 19U, 20U, 26U, 27U, 28U, 34U, 35U, 36U};
+    bool semanticAt20 = false, mappedAt20 = false;
+    bool semanticAcrossLifetime = false, mappedAcrossLifetime = false;
+    for (unsigned age = 0U; age <= 560U; age += 20U) {
+        if (age != 0U) Check(ripple.Advance(20U) == VIRTUAL_LITCH_OK &&
+            none.Advance(20U) == VIRTUAL_LITCH_OK, run,
+            "capture placement feedback follows the ordinary render cadence");
+        for (const uint8_t square : halo) {
+            for (uint8_t slot = 0U; slot < 3U; ++slot) {
+                const bool changed = !Eq(ripple.SemanticFrame().board[square][slot],
+                                         none.SemanticFrame().board[square][slot]);
+                semanticAcrossLifetime = semanticAcrossLifetime || changed;
+                if (age == 20U) semanticAt20 = semanticAt20 || changed;
+            }
+            const auto rippleMapped = MappedSquare(ripple, square);
+            const auto noneMapped = MappedSquare(none, square);
+            const bool mappedChanged = !SameMappedSquare(rippleMapped, noneMapped);
+            mappedAcrossLifetime = mappedAcrossLifetime || mappedChanged;
+            if (age == 20U) mappedAt20 = mappedAt20 || mappedChanged;
+        }
+        Check(ripple.UndoHistoryMoveCount() == 3U && none.UndoHistoryMoveCount() == 3U &&
+            ripple.State().side_to_move_black && none.State().side_to_move_black &&
+            ripple.State().expected_occupied_mask == none.State().expected_occupied_mask &&
+            ripple.State().expected_occupied_mask ==
+                ((UINT64_C(0xFFFF00000000FFFF) & ~(UINT64_C(1) << 52U) &
+                  ~(UINT64_C(1) << 11U)) | (UINT64_C(1) << 27U)), run,
+            "optional capture ripple does not delay or alter accepted move, side, or occupancy");
+    }
+    Check(semanticAt20 && semanticAcrossLifetime, run, victimFirst
+        ? "victim-first exd5 has semantic placement feedback distinct from None"
+        : "source-first exd5 has semantic placement feedback distinct from None");
+    Check(mappedAt20 && mappedAcrossLifetime, run, victimFirst
+        ? "victim-first exd5 reaches real mapped V3.3 emitters independently of semantic output"
+        : "source-first exd5 reaches real mapped V3.3 emitters independently of semantic output");
+    for (const uint8_t square : halo) {
+        Check(SameMappedSquare(MappedSquare(ripple, square), MappedSquare(none, square)),
+              run, "all mapped capture halo emitters match None after 560 ms");
+    }
+}
+
 int main() {
     std::ifstream fixtureFile("test/fixtures/hint_capture_home_journey.json");
     Check(fixtureFile.good() && !deserializeJson(homeFixture, fixtureFile),
@@ -656,6 +870,17 @@ int main() {
     Journey({"HintCaptureMatchesCpu/en-passant-black-swapped", enPassant,
         (1ULL << 4U) | (1ULL << 22U) | (1ULL << 35U) | (1ULL << 36U) | (1ULL << 60U),
         36U, 43U, 35U, true, true});
+    for (const bool victimFirst : {false, true}) {
+        InstantCaptureLandingRipple(victimFirst);
+        for (const bool ripple : {false, true}) {
+            for (const bool coaching : {false, true}) {
+                for (const uint32_t relift : {50U, 500U}) {
+                    CaptureFirstWaitsForPlacementAndTurnHandoff(coaching, victimFirst, relift, ripple);
+                }
+            }
+            CaptureFirstWaitsForPlacementAndTurnHandoff(false, victimFirst, 50U, ripple, true);
+        }
+    }
     const unsigned checkpointCount = homeFixture["checkpoints"].size();
     Check(checkpointCount > 0U && checkpointCount < 64U &&
               homeFixtureSeen == ((UINT64_C(1) << checkpointCount) - 1ULL),

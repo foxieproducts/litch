@@ -1355,10 +1355,15 @@ void Session::SyncBeginnerModePolicy() {
     m_gamePersistence->SetCoachingHintActive(
         modules::BeginnerModeOwnerForHumanTurn(
             m_beginnerMode, inputs) != modules::UiOwner::None);
+    const bool presentationHandoffActive = modules::IsAutomaticHintHandoffActive(
+        m_stateMachine, m_settings);
     runtime::SyncBeginnerModeHintDisplay(
         m_stateMachine,
         activeOwner,
-        m_beginnerModeForcedHintDisplay);
+        m_beginnerModeForcedHintDisplay,
+        presentationHandoffActive,
+        inputs.hintFromSquare,
+        inputs.hintToSquare);
 }
 
 void Session::RecordBoardControlOutcome(

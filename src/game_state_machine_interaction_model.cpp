@@ -238,6 +238,10 @@ void GameStateMachine::HandleInteractionActionResult(
         return;
     }
     if (!succeeded) {
+        if (m_renderState.acceptedPlacementHandoffActive) {
+            StartSettleAfterglow(m_renderState, INVALID_SQUARE, false, INVALID_SQUARE);
+            ClearAcceptedPlacementHandoff(m_renderState);
+        }
         CancelCurrentMove();
         (void)ProjectInteractionCorrection();
         return;

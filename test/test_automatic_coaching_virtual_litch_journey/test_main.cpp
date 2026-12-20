@@ -293,6 +293,104 @@ bool WaitHint(runtime::VirtualLitchSession& session, uint8_t& from, uint8_t& to)
     return false;
 }
 
+uint32_t HomeEdgeBlue(const runtime::VirtualLitchSession& session, bool black) {
+    const bool statusRotate = modules::ComputeControlBankSwap(
+        session.BoardRotate(), session.FirstPlayerIsP2(), false);
+    const uint8_t start = black ? 0U : 16U;
+    uint32_t blue = 0U;
+    const auto& frame = session.PhysicalFrame();
+    // Exclude corner pixels, which can carry badges and unrelated status.
+    for (uint8_t i = 1U; i < 7U; ++i) {
+        const auto pixel = frame.pixels[256U +
+            hardware::V3_3PhysicalIndexForSemanticStatus(
+                static_cast<uint8_t>(start + i), statusRotate)];
+        blue += pixel.b;
+    }
+    return blue;
+}
+
+void AutomaticHintWaitsForTurnHandoff() {
+    const char* run = "AutomaticHintWaitsForTurnHandoff";
+    virtual_litch_config config{};
+    virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    test_support::BoundedHintSession fixture(config);
+    auto& session = fixture.session;
+    uint64_t occupancy = OPENING;
+    const bool ready = session.Reset() == VIRTUAL_LITCH_OK &&
+        Observe(session, occupancy) && session.Advance(200U) == VIRTUAL_LITCH_OK &&
+        Setting(session, "MOVE_CONFIRM", "\"no_settling\"") &&
+        Setting(session, "SETTLE_ANIM_STYLE", "\"rainbow_orbit\"") &&
+        Coaching(session, PhysicalOwner(session, true), true) &&
+        Move(session, occupancy, 52U, 36U) &&
+        Move(session, occupancy, 11U, 27U);
+    Check(ready, run, "open and accept e4 d5 with P2 Coaching enabled and No settling");
+    if (!ready) return;
+
+    // P1's source and the captured P2 pawn are lifted before the final d5 seat.
+    occupancy &= ~(UINT64_C(1) << 36U);
+    const bool sourceLift = Observe(session, occupancy) &&
+        session.Advance(50U) == VIRTUAL_LITCH_OK;
+    occupancy &= ~(UINT64_C(1) << 27U);
+    const bool victimLift = sourceLift && Observe(session, occupancy) &&
+        session.Advance(50U) == VIRTUAL_LITCH_OK;
+    occupancy |= UINT64_C(1) << 27U;
+    const bool accepted = victimLift && Observe(session, occupancy) &&
+        session.Advance(1U) == VIRTUAL_LITCH_OK;
+    Check(accepted && session.State().side_to_move_black, run,
+          "the d5 seat is accepted and changes the authoritative turn to P2");
+    if (!accepted) return;
+
+    const uint32_t fadeStart = HomeEdgeBlue(session, false);
+    Check(fadeStart > 0U, run,
+          "the outgoing P1 blue turn layer is visible after handoff");
+    Check(!session.HintDisplayRequested(), run,
+          "new automatic P2 guidance stays hidden while the outgoing P1 turn layer is fading");
+
+    uint8_t hintFrom = 64U;
+    uint8_t hintTo = 64U;
+    const bool stagedHint = session.TryGetHintMoveSquares(hintFrom, hintTo) &&
+        hintFrom < 64U && hintTo < 64U;
+    Check(stagedHint, run,
+          "the current-position automatic candidate is staged without being revealed");
+    if (!stagedHint) return;
+
+    // Pick up the hidden matching source before the outgoing fade can finish.
+    occupancy &= ~(UINT64_C(1) << hintFrom);
+    const bool picked = Observe(session, occupancy);
+    Check(picked && !session.HintDisplayRequested(), run,
+          "a matching source picked up during handoff does not reveal an unseen hint");
+    bool fadeFinished = false;
+    for (uint8_t frame = 0U; frame < 16U && picked; ++frame) {
+        const bool advanced = session.Advance(25U) == VIRTUAL_LITCH_OK;
+        const uint32_t outgoingBlue = HomeEdgeBlue(session, false);
+        Check(advanced && !session.HintDisplayRequested(), run,
+              "a hidden candidate remains hidden across every frame of the outgoing turn fade");
+        if (outgoingBlue == 0U) {
+            fadeFinished = true;
+            break;
+        }
+    }
+    Check(fadeFinished, run,
+          "the outgoing turn blue channel reaches zero during the sampled full fade");
+    Check(!session.HintDisplayRequested(), run,
+          "the hidden candidate does not appear midway through a held pickup after the fade");
+    occupancy |= UINT64_C(1) << hintFrom;
+    const bool reseated = Observe(session, occupancy);
+    Check(reseated && !session.HintDisplayRequested(), run,
+          "re-seating during the accepted placement effect still waits for its visible end");
+    bool effectExpired = false;
+    for (uint8_t frame = 0U; frame < 20U && reseated; ++frame) {
+        if (session.Advance(25U) != VIRTUAL_LITCH_OK) break;
+        if (session.HintDisplayRequested()) {
+            effectExpired = true;
+            break;
+        }
+    }
+    Check(effectExpired && session.HintDisplayRequested(), run,
+          "returning to matching Idle admits the current automatic hint when placement feedback ends");
+}
+
 void AutomaticCoachingWholeTurn(bool duck, bool firstP2, bool rotated,
                                bool chooseDifferentMove = false) {
     char run[96] = {};
@@ -520,7 +618,7 @@ void AutomaticCoachingWholeTurn(bool duck, bool firstP2, bool rotated,
     // With this fixture's zero calculation minimum, Classic already has its
     // next scored Hint. Keep the exact current landing/route envelope; Duck
     // remains in its thinking phase at this acknowledgement boundary.
-    Checkpoint(session, run, "turn-complete", "black-selects-a-move", publisher, !duck);
+    Checkpoint(session, run, "turn-complete", "black-selects-a-move", publisher, false);
 
     uint8_t earlyFrom = 64U;
     uint8_t earlyTo = 64U;
@@ -1263,6 +1361,7 @@ void IndependentLegalMovesAndInwardCheckJourney() {
 }
 
 int main() {
+    AutomaticHintWaitsForTurnHandoff();
     AssistancePreferencesPersistAndCpuGesturesJourney();
     IndependentLegalMovesAndInwardCheckJourney();
     DirectedV33HintAndCpuDestinationJourney(false);

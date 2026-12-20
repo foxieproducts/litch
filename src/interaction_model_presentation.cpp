@@ -77,6 +77,12 @@ InteractionModelSnapshot SampleInteractionModelPresentation(
     render.turnOtherSteadyScale256 = otherTurn.steady;
     render.turnOtherElapsedMs = published.turnIndicator.otherMotion.Started()
         ? nowMs - published.turnIndicator.otherMotion.StartMs() : 0U;
+    render.turnTransitionElapsedMs = published.turnIndicator.transition.Started()
+        ? nowMs - published.turnIndicator.transition.StartMs() : 0U;
+    render.turnTransitionDurationMs = published.turnIndicator.fadeMs;
+    render.turnTransitionHadOutgoingLayer =
+        published.turnIndicator.fromOther.motion != 0U ||
+        published.turnIndicator.fromOther.steady != 0U;
     render.thinkingControlScale256 = published.thinkingControls.Scale256(nowMs);
     render.thinkingControlElapsedMs = published.thinkingControls.ElapsedMs(nowMs);
     render.hintBrewingScale256 = published.hintBrewing.Scale256(nowMs);
@@ -88,10 +94,12 @@ InteractionModelSnapshot SampleInteractionModelPresentation(
     render.allPiecesFlashActive = published.allPiecesFlash.IsActive(nowMs);
     render.allPiecesFlashOn = published.allPiecesFlash.IsOn(nowMs);
     if (render.initialKingPlacementPromptActive) render.initialKingPlacementPromptElapsedMs += elapsed;
-    if (render.settleAfterglowActive) {
+    if (render.settleAfterglowActive || render.settleAfterglowAcceptedPlacement) {
         render.settleAfterglowElapsedMs += elapsed;
         render.settleAfterglowActive = render.settleAfterglowElapsedMs < SETTLE_AFTERGLOW_MS;
     }
+    if (render.acceptedPlacementHandoffActive)
+        render.acceptedPlacementHandoffElapsedMs += elapsed;
     render.settleVisualElapsedMs += elapsed;
     if (render.cpuLandingSquare < 64U) render.cpuLandingElapsedMs += elapsed;
     if (render.cpuLiftedSquare < 64U) render.cpuLiftElapsedMs += elapsed;

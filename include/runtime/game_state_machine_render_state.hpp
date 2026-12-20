@@ -187,6 +187,9 @@ struct GameStateMachineRenderState {
     fxe::ElapsedTime legalDestinationReveal;
 
     bool settleAfterglowActive = false;
+    bool settleAfterglowAcceptedPlacement = false;
+    bool acceptedPlacementHandoffActive = false;
+    fxe::ElapsedTime acceptedPlacementHandoffElapsed;
     uint8_t settleAfterglowSquare = 255;
     bool settleAfterglowAbort = false;
     fxe::ElapsedTime settleAfterglowElapsed;
@@ -249,6 +252,9 @@ inline void ResetGameStateMachineRenderState(GameStateMachineRenderState& state,
     state.legalDestinationReveal = {};
 
     state.settleAfterglowActive = false;
+    state.settleAfterglowAcceptedPlacement = false;
+    state.acceptedPlacementHandoffActive = false;
+    state.acceptedPlacementHandoffElapsed = fxe::ElapsedTime();
     state.settleAfterglowSquare = invalidSquare;
     state.settleAfterglowAbort = false;
     state.settleAfterglowElapsed = fxe::ElapsedTime();
@@ -341,7 +347,13 @@ inline bool TryGetInitialKingPlacementPrompt(
 inline void StartSettleAfterglow(GameStateMachineRenderState& state,
                                  const uint8_t square,
                                  const bool abort,
-                                 const uint8_t invalidSquare = 255U) {
+                                 const uint8_t invalidSquare = 255U,
+                                 const bool acceptedPlacement = false) {
+    state.settleAfterglowAcceptedPlacement = acceptedPlacement && square < 64U && !abort;
+    if (state.settleAfterglowAcceptedPlacement) {
+        state.acceptedPlacementHandoffActive = true;
+        state.acceptedPlacementHandoffElapsed.Reset();
+    }
     if (square >= 64U) {
         state.settleAfterglowActive = false;
         state.settleAfterglowSquare = invalidSquare;
@@ -353,6 +365,12 @@ inline void StartSettleAfterglow(GameStateMachineRenderState& state,
     state.settleAfterglowActive = true;
     state.settleAfterglowElapsed.Reset();
     state.settleAfterglowAbort = abort;
+}
+
+inline void ClearAcceptedPlacementHandoff(GameStateMachineRenderState& state) {
+    state.acceptedPlacementHandoffActive = false;
+    state.acceptedPlacementHandoffElapsed = fxe::ElapsedTime();
+    state.settleAfterglowAcceptedPlacement = false;
 }
 
 inline void ClearExpiredSettleAfterglow(GameStateMachineRenderState& state,

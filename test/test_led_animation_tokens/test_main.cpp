@@ -52,13 +52,21 @@ bool RgbEq(const modules::Rgb a, const modules::Rgb b) {
 }
 
 modules::Rgb ExpectedCapturedPiece(const modules::Rgb configured, const uint32_t elapsedMs) {
-    constexpr uint32_t PERIOD_MS = 500U, FADE_MS = 250U;
+    constexpr uint32_t PERIOD_MS = 1200U, FADE_MS = 100U;
     const uint32_t phase = elapsedMs % PERIOD_MS;
     const uint16_t fade = phase >= FADE_MS ? 0U :
         static_cast<uint16_t>((FADE_MS - phase) * 256U / FADE_MS);
     return modules::ScaleRgbSaturatingBy256(
         modules::ScaleRgbSaturatingBy256(configured, fade),
         modules::led_render_policy::COMPOSER_GLOBAL_BRIGHTNESS_BOOST_SCALE256);
+}
+
+modules::Rgb ExpectedRemovalRails(const uint32_t elapsedMs) {
+    const uint32_t phase = elapsedMs % 1200U;
+    if (phase >= 120U && phase < 240U) return {255U, 101U, 0U};
+    if (phase >= 360U && phase < 480U) return {255U, 101U, 0U};
+    if (phase < 120U) return modules::RGB_BLACK;
+    return {64U, 25U, 0U};
 }
 
 } // namespace
@@ -241,8 +249,8 @@ int main() {
             firmware::LedAnimationFrameResult frame;
             firmware::LedAnimationTaskTestPeer::Render(task, frame);
             const auto pixel=firmware::LedAnimationTaskTestPeer::Square(task,victim);
-            const bool bright=(age%1200U)<120U || ((age%1200U)>=240U && (age%1200U)<360U);
-            const modules::Rgb expected=bright ? modules::Rgb{255U,101U,0U} : modules::Rgb{64U,25U,0U};
+            const modules::Rgb expected=ExpectedRemovalRails(age);
+            const bool bright = expected.r == 255U;
             const auto expectedVictim=ExpectedCapturedPiece(configuredVictim,age);
             sawBright=sawBright || bright; sawDim=sawDim || !bright;
             if(age==0U) Check((expectedVictim.r!=0U||expectedVictim.g!=0U||expectedVictim.b!=0U)&&
@@ -250,11 +258,29 @@ int main() {
                 "capture starts with the configured victim color on both physical emitters");
             Check(RgbEq(pixel.left, expected) && RgbEq(pixel.right, expected) &&
                 RgbEq(pixel.top,expectedVictim) && RgbEq(pixel.bottom,expectedVictim),
-                "retained and republished victim keeps independent amber timing and a 500 ms piece fade");
+                "retained and republished victim keeps the 1200 ms fade-before-double-flash sequence");
             Check(((firmware::LedAnimationTaskTestPeer::CaptureTaps(task)&victimBit)!=0ULL)==bright,
                 "tap accent follows the same independent-owner clock");
         }
         Check(sawBright && sawDim, "stationary animation samples both strike and rest");
+        struct Boundary { uint32_t age; };
+        constexpr Boundary boundaries[] = {
+            {0U}, {99U}, {100U}, {119U}, {120U}, {239U}, {240U},
+            {359U}, {360U}, {479U}, {480U}, {1199U}, {1200U},
+        };
+        for (const auto boundary : boundaries) {
+            fxe::ManualMillis::SetNowMs(1000U + boundary.age);
+            firmware::LedAnimationFrameResult frame;
+            firmware::LedAnimationTaskTestPeer::Render(task, frame);
+            const auto pixel = firmware::LedAnimationTaskTestPeer::Square(task, victim);
+            const auto rails = ExpectedRemovalRails(boundary.age);
+            const auto piece = ExpectedCapturedPiece(configuredVictim, boundary.age);
+            Check(RgbEq(pixel.left, rails) && RgbEq(pixel.right, rails) &&
+                      RgbEq(pixel.top, piece) && RgbEq(pixel.bottom, piece) &&
+                      ((firmware::LedAnimationTaskTestPeer::CaptureTaps(task) & victimBit) != 0ULL) ==
+                          (rails.r == 255U),
+                  "capture fade, black gap, both amber strikes, and dim rests hold their exact boundary");
+        }
         for (uint32_t age=3000U; age<5400U; age+=100U) {
             fxe::ManualMillis::SetNowMs(1000U+age);
             sm.ReplayHintMove();
@@ -269,8 +295,7 @@ int main() {
             firmware::LedAnimationFrameResult frame;
             firmware::LedAnimationTaskTestPeer::Render(task,frame);
             const auto pixel=firmware::LedAnimationTaskTestPeer::Square(task,victim);
-            const bool bright=(age%1200U)<120U || ((age%1200U)>=240U && (age%1200U)<360U);
-            const modules::Rgb expected=bright ? modules::Rgb{255U,101U,0U} : modules::Rgb{64U,25U,0U};
+            const modules::Rgb expected=ExpectedRemovalRails(age);
             Check(RgbEq(pixel.left,expected) && RgbEq(pixel.right,expected) &&
                   RgbEq(pixel.top,ExpectedCapturedPiece(configuredVictim,age)) &&
                   RgbEq(pixel.bottom,ExpectedCapturedPiece(configuredVictim,age)),
@@ -305,10 +330,10 @@ int main() {
         firmware::LedAnimationFrameResult afterIdentify;
         firmware::LedAnimationTaskTestPeer::Render(task, afterIdentify);
         square = firmware::LedAnimationTaskTestPeer::Square(task,victim);
-        Check(RgbEq(square.left, {255U,101U,0U}) && RgbEq(square.right,square.left) &&
+        Check(RgbEq(square.left, modules::RGB_BLACK) && RgbEq(square.right,square.left) &&
                   RgbEq(square.top,ExpectedCapturedPiece(configuredVictim,9600U)) &&
                   RgbEq(square.bottom,ExpectedCapturedPiece(configuredVictim,9600U)),
-              "expired Identify restores the running removal cue from the retained scene");
+              "expired Identify restores the full victim-color prelude with dark rails from the retained scene");
     }
 
     {

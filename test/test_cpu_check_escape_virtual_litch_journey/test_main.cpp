@@ -238,6 +238,10 @@ void Journey(uint8_t level, bool rotate, bool firstP2) {
         "real CPU search and production selection both direct Nf6xh5, with Queen removal priority")) return;
     Check(PieceEmitters(session, CAPTURE, true), run,
         "directed capture lights both mapped piece emitters when the removal cue starts");
+    const auto& captureFrame = session.SemanticFrame().board[CAPTURE];
+    Check((captureFrame[0U].r | captureFrame[0U].g | captureFrame[0U].b | captureFrame[0U].w) == 0U &&
+              (captureFrame[2U].r | captureFrame[2U].g | captureFrame[2U].b | captureFrame[2U].w) == 0U,
+        run, "the directed CPU victim's short own-color phase precedes both amber rails");
     Checkpoint(session, run, "Nf6xh5-directed", "real-engine/real-worker/real-CPU-selector", "remove-White-Queen-h5");
     if (!Check(session.Advance(600U) == VIRTUAL_LITCH_OK &&
         Read(session).cpu.requestId == request && session.UndoHistoryMoveCount() == 1U &&

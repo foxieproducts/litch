@@ -2521,7 +2521,9 @@ void CheckHintRefinementBoundaries(Results& results) {
         return board[square].left;
     };
     snapshot.render.hintFeedbackTimingValid=true;
-    snapshot.render.hintFeedbackElapsedMs=0U;
+    snapshot.render.hintFeedbackElapsedMs=180U;
+    snapshot.render.hintRemovalElapsedMs=180U;
+    snapshot.render.hintRemovalDelayMs=0U; // Sample the amber strike after the color and black-gap prelude.
     auto victim=renderedVictim(ctx,29U);
     auto fullContext=ctx;fullContext.hintRefinementAlpha255=255U;
     auto fullWarm=renderedVictim(fullContext,29U);
@@ -2530,14 +2532,18 @@ void CheckHintRefinementBoundaries(Results& results) {
     s_nowMs.fetch_add(60U); machine.Tick();
     machine.SetHintMoveSquares(36U, 27U); // e4xd5 replaces e5xf6 EP on the same board.
     s_nowMs.fetch_add(60U); machine.Tick(); ctx = compose();
-    snapshot.render.hintFeedbackTimingValid=true;snapshot.render.hintFeedbackElapsedMs=0U;
+    snapshot.render.hintFeedbackTimingValid=true;snapshot.render.hintFeedbackElapsedMs=180U;
+    snapshot.render.previousHintRemovalElapsedMs=300U;
+    snapshot.render.previousHintRemovalDelayMs=120U;
     auto oldVictim=renderedVictim(ctx,29U),newVictim=renderedVictim(ctx,27U);
     results.Check(ctx.hintCaptureSquare == 29U && oldVictim.r > 0U && oldVictim.r < fullWarm.r &&
                       std::abs(int(oldVictim.g)*5-int(oldVictim.r)*2)<=5 && oldVictim.b==0U &&
                       newVictim.r == 0U && newVictim.g == 0U && newVictim.b == 0U,
                   "departing EP amber fades out without prematurely showing the new capture victim");
     s_nowMs.fetch_add(120U); machine.Tick(); ctx = compose();
-    snapshot.render.hintFeedbackTimingValid=true;snapshot.render.hintFeedbackElapsedMs=0U;
+    snapshot.render.hintFeedbackTimingValid=true;snapshot.render.hintFeedbackElapsedMs=180U;
+    snapshot.render.hintRemovalElapsedMs=300U;
+    snapshot.render.hintRemovalDelayMs=120U;
     oldVictim=renderedVictim(ctx,29U);newVictim=renderedVictim(ctx,27U);
     results.Check(ctx.hintCaptureSquare == 27U && oldVictim.r == 0U && newVictim.r > 0U && newVictim.r < fullWarm.r &&
                       std::abs(int(newVictim.g)*5-int(newVictim.r)*2)<=5 && newVictim.b==0U,
@@ -2547,9 +2553,34 @@ void CheckHintRefinementBoundaries(Results& results) {
     snapshot.interaction.cpuMovePromptElapsedMs=0U;
     snapshot.interaction.taggedState.plan.removalRequired = true;
     snapshot.interaction.taggedState.plan.removalSquare = 29U;
-    const auto required=renderedVictim(ctx,29U);
-    results.Check(required.r==fullWarm.r && required.g==fullWarm.g && required.b==fullWarm.b,
-                  "required active-plan removal is never faded by optional Hint presentation");
+    modules::BoardLedFrame requiredBoard{};
+    ApplyPhysicalRemovalBrackets(ctx,requiredBoard);
+    auto requiredFullContext=ctx;requiredFullContext.hintRefinementAlpha255=255U;
+    modules::BoardLedFrame requiredFullBoard{};
+    ApplyPhysicalRemovalBrackets(requiredFullContext,requiredFullBoard);
+    results.Check(requiredBoard[29U].left.r==0U && requiredBoard[29U].left.g==0U &&
+                      requiredBoard[29U].left.b==0U &&
+                      requiredBoard[29U].left.r==requiredFullBoard[29U].left.r &&
+                      requiredBoard[29U].left.g==requiredFullBoard[29U].left.g &&
+                      requiredBoard[29U].left.b==requiredFullBoard[29U].left.b &&
+                      (requiredBoard[29U].top.r|requiredBoard[29U].top.g|requiredBoard[29U].top.b)>0U &&
+                      requiredBoard[29U].top.r==requiredFullBoard[29U].top.r &&
+                      requiredBoard[29U].top.g==requiredFullBoard[29U].top.g &&
+                      requiredBoard[29U].top.b==requiredFullBoard[29U].top.b,
+                  "required active-plan removal stays undimmed despite optional Hint alpha zero during its black prelude");
+    snapshot.interaction.cpuMovePromptElapsedMs=180U;
+    modules::BoardLedFrame requiredAmberBoard{};
+    ApplyPhysicalRemovalBrackets(ctx,requiredAmberBoard);
+    auto requiredAmberFullHint=ctx;requiredAmberFullHint.hintRefinementAlpha255=255U;
+    modules::BoardLedFrame requiredAmberFullHintBoard{};
+    ApplyPhysicalRemovalBrackets(requiredAmberFullHint,requiredAmberFullHintBoard);
+    results.Check(requiredAmberBoard[29U].left.r>0U && requiredAmberBoard[29U].left.g>0U &&
+                      requiredAmberBoard[29U].left.r==requiredAmberFullHintBoard[29U].left.r &&
+                      requiredAmberBoard[29U].left.g==requiredAmberFullHintBoard[29U].left.g &&
+                      requiredAmberBoard[29U].left.b==requiredAmberFullHintBoard[29U].left.b &&
+                      requiredAmberBoard[29U].top.r==0U && requiredAmberBoard[29U].top.g==0U &&
+                      requiredAmberBoard[29U].top.b==0U,
+                  "required active-plan amber stays bright under optional Hint alpha zero after the black/color prelude");
     runtime::GameStateMachineRenderState state;
     runtime::SetHintDisplayRequested(state, true); runtime::SetHintMoveSquares(state, 48U, 27U);
     runtime::SetHintMoveSquares(state, 54U, 46U);
@@ -2739,7 +2770,8 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
                   "current c3d5 Hint exposes White source and neutral corners through actual V3RGBW mapping");
     Checkpoint(results, session, engine, RUN, "human-Hint-ready", "lift-white-knight-c3");
     uint16_t sourceLow = UINT16_MAX, sourceHigh = 0U;
-    bool captureVisible = true, captureOwnColor = true, capturePieceLit = false, capturePieceDark = false;
+    bool capturePhaseValid = true, captureAmberSeen = false, captureOwnColor = true;
+    bool capturePieceLit = false, capturePieceDark = false, captureNoOverlap = true;
     uint16_t captureLow = UINT16_MAX, captureHigh = 0U;
     for (uint8_t frame = 0U; frame <= 9U; ++frame) {
         const auto targets = hardware::MapSemanticSquareLedTargets(
@@ -2747,9 +2779,13 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
         const uint16_t energy = CueEnergy(session.PhysicalFrame().pixels[targets.indices[0U]]);
         sourceLow = std::min(sourceLow, energy); sourceHigh = std::max(sourceHigh, energy);
         const bool removal = CapturedRemovalCue(session, 27U);
-        captureVisible = captureVisible && removal && CapturedPieceKeepsOwner(session,27U,4U);
         const auto victimPiece = session.SemanticFrame().board[27U][1U];
-        capturePieceLit = capturePieceLit || CueEnergy(victimPiece) > 0U;
+        const bool pieceLit=CueEnergy(victimPiece)>0U;
+        const bool railsBlack=CapturedSquareLit(session,27U,false);
+        capturePhaseValid=capturePhaseValid && (pieceLit ? railsBlack : (railsBlack || removal));
+        captureAmberSeen=captureAmberSeen || removal;
+        captureNoOverlap=captureNoOverlap && (!pieceLit || railsBlack);
+        capturePieceLit = capturePieceLit || pieceLit;
         capturePieceDark = capturePieceDark || CueEnergy(victimPiece) == 0U;
         captureOwnColor = captureOwnColor && CapturedPieceKeepsOwner(session,27U,4U);
         const uint16_t intensity = session.SemanticFrame().board[27U][0U].r;
@@ -2761,9 +2797,10 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
         CapturedCueCheckpoint(session, RUN, removal ? "c3-source-d5-removal-on" : "c3-source-d5-removal-off");
         if (frame != 9U) (void)session.Advance(100U);
     }
-    results.Check(sourceLow == 0U && sourceHigh > 0U && captureVisible && captureHigh > captureLow &&
-                      captureOwnColor && capturePieceLit && capturePieceDark,
-                  "White Hint source blinks while occupied Black d5 fades in its own hue above the paired amber rails");
+    results.Check(sourceLow == 0U && sourceHigh > 0U && capturePhaseValid && captureAmberSeen &&
+                      captureNoOverlap && captureHigh > captureLow && captureOwnColor &&
+                      capturePieceLit && capturePieceDark,
+                  "White Hint source blinks while the Black victim fades before its paired amber rails");
     results.Check(Observe(session, LIFT) && session.State().selected_square == 42U,
                   "captured raw Hall prefix lifts the actual White knight atc3");
     results.Check((session.State().physical_occupied_mask & (UINT64_C(1) << 42U)) == 0ULL &&
@@ -2979,7 +3016,8 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
     const auto readyCorners = CapturedCorners(session);
     const uint32_t readyCueAt = session.NowMs();
     uint16_t hintLow = UINT16_MAX, hintHigh = 0U;
-    bool hintRemovalVisible = true, hintPieceOwnColor = true, hintPieceLit = false, hintPieceDark = false;
+    bool hintPhaseValid = true, hintAmberSeen = false, hintPieceOwnColor = true;
+    bool hintPieceLit = false, hintPieceDark = false, hintNoOverlap = true;
     uint16_t hintRemovalLow = UINT16_MAX, hintRemovalHigh = 0U;
     for (uint8_t frame = 0U; frame <= 9U; ++frame) {
         const auto targets = hardware::MapSemanticSquareLedTargets(
@@ -2987,9 +3025,13 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
         const uint16_t energy = CueEnergy(session.PhysicalFrame().pixels[targets.indices[0U]]);
         hintLow = std::min(hintLow, energy); hintHigh = std::max(hintHigh, energy);
         const bool removal = CapturedRemovalCue(session, 21U);
-        hintRemovalVisible = hintRemovalVisible && removal && CapturedPieceKeepsOwner(session,21U,4U);
         const auto victimPiece = session.SemanticFrame().board[21U][1U];
-        hintPieceLit = hintPieceLit || CueEnergy(victimPiece) > 0U;
+        const bool pieceLit=CueEnergy(victimPiece)>0U;
+        const bool railsBlack=CapturedSquareLit(session,21U,false);
+        hintPhaseValid=hintPhaseValid && (pieceLit ? railsBlack : (railsBlack || removal));
+        hintAmberSeen=hintAmberSeen || removal;
+        hintNoOverlap=hintNoOverlap && (!pieceLit || railsBlack);
+        hintPieceLit = hintPieceLit || pieceLit;
         hintPieceDark = hintPieceDark || CueEnergy(victimPiece) == 0U;
         hintPieceOwnColor = hintPieceOwnColor && CapturedPieceKeepsOwner(session,21U,4U);
         const uint16_t intensity = session.SemanticFrame().board[21U][0U].r;
@@ -3001,10 +3043,10 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
         CapturedCueCheckpoint(session, RUN, removal ? "d5-source-f6-removal-on" : "d5-source-f6-removal-off");
         if (frame != 9U) (void)session.Advance(100U);
     }
-    results.Check(hintLow == 0U && hintHigh > 0U && hintRemovalVisible && hintRemovalHigh > hintRemovalLow &&
-                      hintPieceOwnColor && hintPieceLit && hintPieceDark &&
+    results.Check(hintLow == 0U && hintHigh > 0U && hintPhaseValid && hintAmberSeen && hintNoOverlap &&
+                      hintRemovalHigh > hintRemovalLow && hintPieceOwnColor && hintPieceLit && hintPieceDark &&
                       !SameCapturedCorners(readyCorners, CapturedCorners(session)),
-                  "real Hint keeps the source blink and amber brackets while occupied Black f6 fades in its own color");
+                  "real Hint keeps the source blink and fades occupied Black f6 before amber brackets");
     const auto checkRetiredHintCorners = [&] {
         constexpr auto topology = hardware::BoardLedTopologyFor(hardware::BoardRevision::V3S3);
         for (const auto index : modules::PlayerCornerLedIndices(modules::UiOwner::P1)) {

@@ -6,8 +6,7 @@ namespace {
 
 constexpr uint32_t TAP_MS = 120U;
 constexpr uint32_t REMOVAL_CYCLE_MS = 1200U;
-constexpr uint32_t CAPTURE_PIECE_PERIOD_MS = 500U;
-constexpr uint32_t CAPTURE_PIECE_FADE_MS = 250U;
+constexpr uint32_t CAPTURE_PIECE_FADE_MS = 100U;
 constexpr uint8_t REMOVAL_PEAK = static_cast<uint8_t>(
     255U * 256U / led_render_policy::COMPOSER_GLOBAL_BRIGHTNESS_BOOST_SCALE256);
 constexpr modules::Rgb REMOVAL_AMBER{REMOVAL_PEAK, REMOVAL_PEAK * 2U / 5U, 0U};
@@ -67,20 +66,20 @@ uint8_t RemovalAlpha(const ComposeContext& ctx, const uint8_t square) {
     return ctx.hintRefinementAlpha255;
 }
 
-bool RemovalTapIsBright(const ComposeContext& ctx, const uint8_t square) {
-    const uint32_t phase = RemovalElapsedMs(ctx, square) % REMOVAL_CYCLE_MS;
-    return phase < TAP_MS || (phase >= 2U * TAP_MS && phase < 3U * TAP_MS);
+bool RemovalTapIsBright(const uint32_t phase) {
+    return (phase >= TAP_MS && phase < 2U * TAP_MS) ||
+           (phase >= 3U * TAP_MS && phase < 4U * TAP_MS);
 }
 
-uint16_t CapturedPieceScale256(const ComposeContext& ctx, const uint8_t square) {
+uint16_t CapturedPieceScale256(const ComposeContext& ctx, const uint32_t phase) {
     if (ctx.minimalAnimations) return 256U;
-    const uint32_t phase = RemovalElapsedMs(ctx, square) % CAPTURE_PIECE_PERIOD_MS;
     if (phase >= CAPTURE_PIECE_FADE_MS) return 0U;
     return static_cast<uint16_t>((CAPTURE_PIECE_FADE_MS - phase) * 256U /
                                  CAPTURE_PIECE_FADE_MS);
 }
 
-modules::Rgb CapturedPieceColor(const ComposeContext& ctx, const uint8_t square) {
+modules::Rgb CapturedPieceColor(const ComposeContext& ctx, const uint8_t square,
+                                const uint32_t phase) {
     if (square >= 64U) return modules::RGB_BLACK;
     const auto& snapshot = ctx.Snapshot();
     auto side = snapshot.board.enginePiecesValid
@@ -92,8 +91,7 @@ modules::Rgb CapturedPieceColor(const ComposeContext& ctx, const uint8_t square)
             ? modules::LitchMaxEngine::PieceSide::Black
             : modules::LitchMaxEngine::PieceSide::White;
     }
-    return ScaleRgbSaturating(PieceRgbForPieceSide(ctx, side),
-                              CapturedPieceScale256(ctx, square));
+    return ScaleRgbSaturating(PieceRgbForPieceSide(ctx, side), CapturedPieceScale256(ctx, phase));
 }
 
 } // namespace
@@ -121,13 +119,21 @@ uint64_t PhysicalRemovalSquareMask(const ComposeContext& ctx) {
 
 uint64_t ApplyPhysicalRemovalBrackets(const ComposeContext& ctx, modules::BoardLedFrame& board) {
     uint64_t brightTaps = 0ULL;
+    uint64_t rendered = 0ULL;
     const auto& plan = ctx.Snapshot().interaction.taggedState.plan;
     for (const uint8_t square : {plan.removalSquare, ctx.pendingCaptureSquare, ctx.hintCaptureSquare}) {
+        if (square >= 64U || (rendered & (UINT64_C(1) << square)) != 0ULL) continue;
+        rendered |= UINT64_C(1) << square;
         const uint8_t alpha = RemovalAlpha(ctx, square);
         if (alpha == 0U) continue;
-        modules::Rgb base = REMOVAL_ORANGE;
+        const uint32_t phase = RemovalElapsedMs(ctx, square) % REMOVAL_CYCLE_MS;
+        modules::Rgb base = ctx.minimalAnimations ? REMOVAL_ORANGE : modules::RGB_BLACK;
         if (!ctx.minimalAnimations) {
-            if (RemovalTapIsBright(ctx, square)) {
+            if (phase < TAP_MS) {
+                // Let the victim's short color fade finish before the first
+                // amber tap; keep a brief fully dark separation between them.
+                base = modules::RGB_BLACK;
+            } else if (RemovalTapIsBright(phase)) {
                 base = REMOVAL_AMBER;
                 brightTaps |= UINT64_C(1) << square;
             } else {
@@ -140,7 +146,7 @@ uint64_t ApplyPhysicalRemovalBrackets(const ComposeContext& ctx, modules::BoardL
         auto& leds = board[square];
         leds.left = color;
         leds.right = color;
-        modules::SetPiecePair(leds, CapturedPieceColor(ctx, square));
+        modules::SetPiecePair(leds, CapturedPieceColor(ctx, square, phase));
     }
     return brightTaps;
 }

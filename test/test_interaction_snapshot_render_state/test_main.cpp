@@ -114,10 +114,16 @@ void TestPublishedCaptureHintOnLastMove() {
     config.path = "build/test_published_last_move_capture_hint.json";
     modules::SettingsStore settings(config);
     (void)settings.Load();
-    struct Sample { uint32_t age; bool bright; };
-    constexpr Sample samples[] = {{0U,true},{119U,true},{120U,false},{239U,false},
-        {240U,true},{250U,true},{359U,true},{360U,false},{1199U,false},{1200U,true}};
-    uint16_t pieceAtStart = 0U, pieceAtHalfFade = 0U, pieceBeforeBlack = UINT16_MAX;
+    struct Sample { uint32_t age; uint16_t pieceScale256; modules::Rgb rails; };
+    constexpr modules::Rgb BLACK{0U,0U,0U};
+    constexpr modules::Rgb STRIKE{255U,101U,0U};
+    constexpr modules::Rgb REST{64U,25U,0U};
+    constexpr Sample samples[] = {
+        {0U,256U,BLACK},{99U,2U,BLACK},{100U,0U,BLACK},{119U,0U,BLACK},
+        {120U,0U,STRIKE},{239U,0U,STRIKE},{240U,0U,REST},
+        {359U,0U,REST},{360U,0U,STRIKE},{479U,0U,STRIKE},
+        {480U,0U,REST},{1199U,0U,REST},{1200U,256U,BLACK},
+    };
     bool victimPieceOwner = true;
     for (const auto sample : samples) {
         // Deliberately leave the game publication untouched: this is how the
@@ -134,36 +140,32 @@ void TestPublishedCaptureHintOnLastMove() {
             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &removal, nullptr, nullptr, &taps);
         const auto& square = board[VICTIM];
         const auto blackOwner = board[4U].top;
-        const uint16_t pieceEnergy = RgbEnergy(square.top);
         victimPieceOwner = victimPieceOwner && SameOwnerHue(square.top, blackOwner) &&
             SameOwnerHue(square.bottom, blackOwner) && RgbEq(square.top, square.bottom);
-        if (sample.age == 0U) pieceAtStart = pieceEnergy;
-        if (sample.age == 119U) pieceAtHalfFade = pieceEnergy;
-        if (sample.age == 239U) pieceBeforeBlack = pieceEnergy;
-        if (sample.age == 250U) Check(pieceEnergy == 0U,
-            "captured Black victim reaches black after the 250 ms own-color fade");
-        const modules::Rgb expected = sample.bright ? modules::Rgb{255U,101U,0U}
-                                                    : modules::Rgb{64U,25U,0U};
-        Check(removal == VICTIM_BIT && (taps == VICTIM_BIT) == sample.bright,
+        const auto expectedPiece = modules::ScaleRgbSaturatingBy256(blackOwner, sample.pieceScale256);
+        const auto withinOne = [](const modules::Rgb actual, const modules::Rgb expected) {
+            return std::abs(int(actual.r)-int(expected.r))<=1 &&
+                   std::abs(int(actual.g)-int(expected.g))<=1 &&
+                   std::abs(int(actual.b)-int(expected.b))<=1;
+        };
+        const bool bright = sample.rails.r == 255U;
+        Check(removal == VICTIM_BIT && (taps == VICTIM_BIT) == bright,
               "a retained publication keeps removal ownership and advances tap ownership");
-        Check(RgbEq(square.left, expected) && RgbEq(square.right, expected) &&
-                  SameOwnerHue(square.top, blackOwner) && SameOwnerHue(square.bottom, blackOwner) &&
-                  RgbEq(square.top, square.bottom),
-              "last-move overlap preserves synchronized rails and the occupied Black victim's own-color fade");
+        Check(RgbEq(square.left, sample.rails) && RgbEq(square.right, sample.rails) &&
+                  withinOne(square.top, expectedPiece) && withinOne(square.bottom, expectedPiece),
+              "retained snapshot fades the Black victim before two non-overlapping amber strikes");
         for (const bool rotate : {false, true}) {
             const auto mapped = hardware::MapSemanticBoardFrame(
                 {hardware::BoardRevision::V3_3S3, rotate, false}, board);
             const uint16_t base = runtime::MapSquareIndex(VICTIM, rotate) * 4U;
-            Check(RgbEq(mapped[base], expected) && RgbEq(mapped[base + 2U], expected) &&
-                      SameOwnerHue(mapped[base + 1U], blackOwner) &&
-                      SameOwnerHue(mapped[base + 3U], blackOwner) &&
+            Check(RgbEq(mapped[base], sample.rails) && RgbEq(mapped[base + 2U], sample.rails) &&
+                      withinOne(mapped[base + 1U], expectedPiece) &&
+                      withinOne(mapped[base + 3U], expectedPiece) &&
                       RgbEq(mapped[base + 1U], mapped[base + 3U]),
                   "V3.3 mapping preserves rails and the victim's matching own-color Piece pair after rotation");
         }
     }
-    Check(pieceAtStart > pieceAtHalfFade && pieceAtHalfFade > pieceBeforeBlack && pieceBeforeBlack > 0U &&
-              victimPieceOwner,
-          "retained snapshot keeps the Black victim hue while its Piece pair fades to black over 250 ms");
+    Check(victimPieceOwner, "both physical Piece emitters retain the FEN owner's hue through every phase");
 }
 
 void TestHintRemovalClockAcrossRefinements() {
@@ -197,7 +199,10 @@ void TestHintRemovalClockAcrossRefinements() {
           "a different attacker of the same victim retains the clock");
     modules::SettingsStoreConfig config; config.path = "build/test_hint_removal_clock.json";
     modules::SettingsStore settings(config); (void)settings.Load();
-    const auto Render = [&](const uint32_t now, const uint8_t square, const bool expectTap) {
+    const auto Render = [&](const uint32_t now, const uint8_t square, const bool expectTap,
+                            const uint16_t expectedPieceScale256 = UINT16_MAX,
+                            const bool expectActive = true,
+                            const int8_t expectedPieceVisible = -1) {
         const auto sampled = runtime::SampleInteractionModelPresentation(published, now);
         modules::led_frame_composer::ComposeInputs compose;
         compose.settings = &settings; compose.interactionSnapshot = &sampled;
@@ -205,7 +210,8 @@ void TestHintRemovalClockAcrossRefinements() {
         std::array<modules::Rgb, 64> grid{}; uint64_t removal=0ULL, taps=0ULL;
         modules::led_frame_composer::Compose(compose,board,edge,grid,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,
             &removal,nullptr,nullptr,&taps);
-        Check((removal & (1ULL << square)) != 0ULL && ((taps & (1ULL << square)) != 0ULL) == expectTap,
+        Check(((removal & (1ULL << square)) != 0ULL) == expectActive &&
+                  ((taps & (1ULL << square)) != 0ULL) == expectTap,
               "displayed victim keeps its own clock through the independent snapshot sampler");
         const char victimPiece=published.snapshot.board.enginePieces[square];
         const char ownerKing=(victimPiece>='a' && victimPiece<='z') ? 'k' : 'K';
@@ -213,17 +219,42 @@ void TestHintRemovalClockAcrossRefinements() {
         for(uint8_t candidate=0U;candidate<64U;++candidate)
             if(published.snapshot.board.enginePieces[candidate]==ownerKing) { ownerSquare=candidate; break; }
         const auto owner=ownerSquare<64U?board[ownerSquare].top:modules::RGB_BLACK;
-        Check(ownerSquare<64U && SameOwnerHue(board[square].top,owner) &&
-                  SameOwnerHue(board[square].bottom,owner) && RgbEq(board[square].top,board[square].bottom),
-              "displayed occupied victim keeps its actual FEN owner's hue as the retained clock advances");
+        const bool pieceVisible = (board[square].top.r | board[square].top.g | board[square].top.b) > 0U ||
+            (board[square].bottom.r | board[square].bottom.g | board[square].bottom.b) > 0U;
+        if (expectedPieceVisible >= 0)
+            Check(pieceVisible == (expectedPieceVisible != 0),
+                  "the delayed victim's own-color fade crosses the requested visible/black boundary");
+        Check(ownerSquare<64U && RgbEq(board[square].top,board[square].bottom) &&
+                  (!pieceVisible || (SameOwnerHue(board[square].top,owner) &&
+                                     SameOwnerHue(board[square].bottom,owner))),
+              "displayed occupied victim keeps its actual FEN owner's hue whenever its fade is visible");
+        if (expectedPieceScale256 != UINT16_MAX) {
+            const auto expectedPiece = modules::ScaleRgbSaturatingBy256(owner, expectedPieceScale256);
+            const auto withinOne = [](const modules::Rgb actual, const modules::Rgb expected) {
+                return std::abs(int(actual.r)-int(expected.r))<=1 &&
+                       std::abs(int(actual.g)-int(expected.g))<=1 &&
+                       std::abs(int(actual.b)-int(expected.b))<=1;
+            };
+            Check(ownerSquare < 64U && withinOne(board[square].top, expectedPiece) &&
+                      withinOne(board[square].bottom, expectedPiece),
+                  "delayed victim transition samples the exact 100 ms own-color fade boundary");
+        }
     };
-    Render(1720U,20U,false); // Same-victim midpoint remains visible at its existing rest phase.
+    Render(1600U,20U,false,0U); // A new attacker must not restart this victim's original phase.
+    Render(1720U,20U,false); // Same-victim midpoint remains on its existing clock.
     fxe::ManualMillis::SetNowMs(1900U); sm.SetHintMoveSquares(27U,18U); published=Capture();
     Check(published.snapshot.render.hintRemovalSquare==18U &&
-              published.snapshot.render.previousHintRemovalSquare==20U,
+              published.snapshot.render.previousHintRemovalSquare==20U &&
+              published.snapshot.render.hintRemovalDelayMs==120U,
           "different victim gets a new clock while outgoing victim retains its own");
     Render(1960U,20U,false);
-    Render(2030U,18U,true);
+    Render(2020U,18U,false,UINT16_MAX,false); // Incoming refinement alpha is exactly zero at midpoint.
+    Render(2021U,18U,false); // First millisecond with nonzero incoming ownership.
+    Render(2070U,18U,false,UINT16_MAX,true,1); // Positive energy proves the incoming color is shown.
+    Render(2119U,18U,false,2U,true,1);
+    Render(2120U,18U,false,0U,true,0);
+    Render(2139U,18U,false,0U,true,0);
+    Render(2140U,18U,true,0U);
     fxe::ManualMillis::SetNowMs(1960U); sm.ReplayHintMove(); published=Capture();
     Check(published.snapshot.render.hintRemovalSquare==20U &&
               published.snapshot.render.hintRemovalElapsedMs==960U,
@@ -248,11 +279,11 @@ void TestHintRemovalClockAcrossRefinements() {
     fxe::ManualMillis::SetNowMs(5600U); sm.SetHintMoveSquares(27U,18U);
     fxe::ManualMillis::SetNowMs(5700U); sm.SetHintMoveSquares(29U,22U); published=Capture();
     Render(5701U,20U,false);
-    Render(5721U,22U,true);
+    Render(5721U,22U,false); // This candidate is still inside its 120 ms removal delay.
     SeedThree(8000U);
     fxe::ManualMillis::SetNowMs(8600U); sm.SetHintMoveSquares(27U,18U);
     fxe::ManualMillis::SetNowMs(8750U); sm.SetHintMoveSquares(29U,22U); published=Capture();
-    Render(8751U,18U,true);
+    Render(8751U,18U,false); // Replay preserves the delayed cue, not a premature amber strike.
     fxe::ManualMillis::SetNowMs(8751U); sm.ReplayHintMove(); published=Capture();
     Check(published.snapshot.render.hintRemovalSquare==18U &&
               published.snapshot.render.hintRemovalElapsedMs==151U &&

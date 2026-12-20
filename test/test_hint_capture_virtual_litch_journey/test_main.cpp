@@ -70,6 +70,19 @@ virtual_litch_color RemovalSide(const runtime::VirtualLitchSession& s,uint8_t vi
     const auto targets=hardware::MapSemanticSquareLedTargets(revision,victim,slot,Rotate(s));
     return s.PhysicalFrame().pixels[targets.indices[0U]];
 }
+bool RemovalFrameValid(const runtime::VirtualLitchSession& s,uint8_t victim){
+    const auto left=s.SemanticFrame().board[victim][0U],right=s.SemanticFrame().board[victim][2U];
+    const bool black=Eq(left,{}) && Eq(right,{});
+    const bool warm=(Eq(left,{255U,101U,0U,0U}) || Eq(left,{64U,25U,0U,0U}) ||
+                     Eq(left,{255U,85U,0U,0U})) && Eq(left,right);
+    if(!black && !warm) return false;
+    for(const auto slot:{hardware::SquareLedSlot::Square0,hardware::SquareLedSlot::Square2}){
+        const auto mapped=RemovalSide(s,victim,slot);
+        if(black ? !Eq(mapped,{}) : (mapped.r==0U || mapped.b!=0U || mapped.w!=0U || mapped.g>mapped.r))
+            return false;
+    }
+    return true;
+}
 bool RemovalCue(const runtime::VirtualLitchSession& s,uint8_t victim){
     const auto left=s.SemanticFrame().board[victim][0U],right=s.SemanticFrame().board[victim][2U];
     const bool palette = Eq(left, {255U, 101U, 0U, 0U}) ||
@@ -188,9 +201,8 @@ void Journey(const Position& p) {
     const auto firstHumanPiece = human.SemanticFrame().board[p.victim][1U];
     const auto firstCpuPiece = cpu.SemanticFrame().board[p.victim][1U];
     const auto configuredVictimPiece = ordinaryBoard.board[p.victim][1U];
-    Check(Eq(firstHuman, {255U, 101U, 0U, 0U}) &&
-              Eq(firstCpu, {255U, 101U, 0U, 0U}),
-          p.name, "the first shown Hint and CPU removal cues begin with an amber strike");
+    Check(Eq(firstHuman, {}) && Eq(firstCpu, {}),
+          p.name, "the first 120 ms separates the victim-color fade from the amber rail taps");
     Check(configuredVictimPiece.r != 0U || configuredVictimPiece.g != 0U ||
               configuredVictimPiece.b != 0U,
           p.name, "the captured piece has a configured player color");
@@ -242,12 +254,12 @@ void Journey(const Position& p) {
                 Check(Eq(top, {}) && Eq(bottom, {}), p.name,
                       "both mapped victim Piece emitters are black during the fade hold");
             }
-            if (i == 0U || i == 10U || i == 20U) {
+            if (i == 0U || i == 24U) {
                 Check(top.r != 0U || top.g != 0U || top.b != 0U || top.w != 0U,
                       p.name, "both mapped victim Piece emitters show the configured color at each fade reset");
             }
-            Check(RemovalCue(*board,p.victim),p.name,
-                  "both actual square emitters carry synchronized warm flashes and visible floor independently of victim Piece LEDs");
+            Check(RemovalFrameValid(*board,p.victim),p.name,
+                  "both mapped rails retain a valid black-gap, dim-rest, or amber-flash state");
             Check(board->PhysicalFrame().applied_led_current_ma <= currentBudget,
                   p.name, "capture palette remains inside the configured physical current budget");
 
@@ -290,9 +302,10 @@ void Journey(const Position& p) {
         Check(dimPrepared && TapHint(dim,p.black) && dim.Advance(600U)==VIRTUAL_LITCH_OK,
               p.name,"actual Hint scene uses production near-dark output scale");
         uint8_t lowPeak = 0U, lowFloor = 255U;
+        bool lowFrameValid = true;
         for (unsigned sample=0U; sample<24U; ++sample) {
             dim.Advance(50U);
-            Check(RemovalCue(dim,p.victim),p.name,"warm floor survives physical near-dark quantization");
+            lowFrameValid = lowFrameValid && RemovalFrameValid(dim,p.victim);
             const auto pixel=RemovalSide(dim,p.victim,hardware::SquareLedSlot::Square0);
             lowPeak = std::max(lowPeak, pixel.r);
             lowFloor = std::min(lowFloor, pixel.r);
@@ -308,8 +321,8 @@ void Journey(const Position& p) {
         dim.Advance(0U);
         const auto minimal=Square(dim,p.victim);
         const auto lowOrdinary = RemovalSide(dim,p.victim,hardware::SquareLedSlot::Square0);
-        Check(lowPeak > lowOrdinary.r && lowOrdinary.r > lowFloor && lowFloor > 0U,
-              p.name, "near-dark strike exceeds the steady ordinary amber reference and retains a nonzero rest");
+        Check(lowFrameValid && lowPeak > lowOrdinary.r && lowOrdinary.r > 0U && lowFloor == 0U,
+              p.name, "near-dark cue preserves the black lead-in, current-limited amber taps, and dim rest");
         Check(Eq(minimal, {255U,85U,0U,0U}), p.name,
               "Minimal uses the steady orange semantic capture color");
         const auto minimalPiece = dim.SemanticFrame().board[p.victim][1U];
@@ -472,15 +485,17 @@ void Journey(const Position& p) {
                   humanFixture.engine.GetFen(unchangedFen, sizeof(unchangedFen)) &&
                   std::strcmp(unchangedFen, p.fen) == 0,
               p.name, "restoring e2 recovers the original visible capture Hint without a commit");
-        bool restoredRed = true, restoredVaried = false;
+        bool restoredValid = true, restoredFlashed = false, restoredVaried = false;
         const auto restoredStart = Square(human,p.victim);
         for (unsigned i = 0U; i < 25U; ++i) {
             const auto color = Square(human, p.victim);
-            restoredRed = restoredRed && RemovalCue(human,p.victim);
+            restoredValid = restoredValid && RemovalFrameValid(human,p.victim);
+            restoredFlashed = restoredFlashed || RemovalCue(human,p.victim);
             restoredVaried = restoredVaried || !Eq(color,restoredStart);
             human.Advance(50U);
         }
-        Check(restoredRed && restoredVaried,p.name,"recovery resumes the CPU-equivalent warm capture rhythm");
+        Check(restoredValid && restoredFlashed && restoredVaried,p.name,
+              "recovery resumes the CPU-equivalent capture timing after its black lead-in");
         Checkpoint(human, p.name, "illegal-placement-restored", p.victim, "follow-original-capture-Hint");
     }
 
@@ -488,15 +503,17 @@ void Journey(const Position& p) {
     Check(Observe(human, occupied), p.name, "source-first pickup follows the real human interaction reducer");
     Check((human.State().valid_destination_mask & (1ULL << p.to)) != 0ULL,
           p.name, "Hint capture remains a legal destination while source is held");
-    bool heldVaried = false, heldMatches = true;
+    bool heldVaried = false, heldValid = true, heldFlashed = false;
     const auto heldInitial = Square(human, p.victim);
     for (unsigned i = 0U; i < 13U; ++i) {
         human.Advance(100U);
         const auto color = Square(human, p.victim);
         heldVaried = heldVaried || !Eq(heldInitial, color);
-        heldMatches = heldMatches && RemovalCue(human,p.victim);
+        heldValid = heldValid && RemovalFrameValid(human,p.victim);
+        heldFlashed = heldFlashed || RemovalCue(human,p.victim);
     }
-    Check(heldVaried && heldMatches, p.name, "matching held Hint retains the warm capture flashes and floor");
+    Check(heldVaried && heldValid && heldFlashed, p.name,
+          "matching held Hint retains the black lead-in, warm capture flashes, and dim rest");
     CheckHeldProjection(human, p.name, p.from, p.to, true);
     Checkpoint(human, p.name, "mover-held", p.victim, "remove-captured-piece");
     if (p.to != p.victim) {

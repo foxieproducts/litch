@@ -21,7 +21,7 @@ When the board detects that you’re putting pieces back for a new game, X and C
 
 Tap X for Undo without brightening the green buttons. Follow the lights to return the pieces. During setup guidance, pressing Circle makes both buttons pulse more brightly. Circle still works for Hint. The green lights start filling the edge only when you hold both buttons at the same end. Release either one before the edge fills to cancel. Returning pieces alone never starts a new game.
 
-For a hint or computer move that calls for a capture, look for two amber flashes on the outer lights of the opposing piece’s square. The light under that piece fades from its own color to dark twice a second until you lift it. With Minimal Animations, the outer lights stay orange and the piece keeps its steady color.
+When a hint or computer move calls for a capture, look for a brief flash of the opposing piece’s color under that piece, followed by two amber flashes around it. This pattern repeats until you lift the captured piece. The longer blink shows which piece to move. With Minimal Animations, the outer lights stay orange and the piece keeps its steady color.
 
 If you lift the opposing piece first, follow the moving lights from a friendly piece that can capture it. Returning the opposing piece cancels the choice. When your piece lands, its lights show it settling.
 

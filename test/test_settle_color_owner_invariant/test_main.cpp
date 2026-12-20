@@ -272,6 +272,11 @@ int main() {
     CheckRgbEq(PieceLedAtSquare(ledFrame, CPU_TO),
                expectedP1Piece,
                "directed capture: pending white victim begins its own-color fade, not the CPU mover color");
+    const auto firstCaptureRail=ledFrame[hardware::LedIndexForSquare(CPU_TO,hardware::SquareLedSlot::Square0)];
+    const auto secondCaptureRail=ledFrame[hardware::LedIndexForSquare(CPU_TO,hardware::SquareLedSlot::Square2)];
+    Check(firstCaptureRail.r == 0U && firstCaptureRail.g == 0U && firstCaptureRail.b == 0U &&
+              secondCaptureRail.r == 0U && secondCaptureRail.g == 0U && secondCaptureRail.b == 0U,
+          "directed capture starts with the victim's own color and keeps both amber rails dark");
     Check(!RgbEq(PieceLedAtSquare(ledFrame, CPU_TO), expectedP2Piece),
           "directed capture: victim does not borrow CPU mover color");
 

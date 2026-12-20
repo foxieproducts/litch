@@ -341,18 +341,23 @@ void CpuJourney(bool black, bool rotate, bool swapped, bool capture = false,
     Check(Observe(session, occupancy), run, "raw Hall source pickup accepted");
     if (capture && !targetFirst) {
         bool victimOwned = PieceHasOwner(session, to, !black);
+        bool victimLit = false;
         const auto targets = hardware::MapSemanticSquareLedTargets(hardware::BoardRevision::V3S3,
             to,hardware::SquareLedSlot::Piece,
             modules::ComputeSquareRotate(session.BoardRotate(),session.FirstPlayerIsP2()));
         for(uint8_t i=0U;i<targets.count;++i) {
             const auto piece=session.PhysicalFrame().pixels[targets.indices[i]];
+            victimLit = victimLit || (piece.r | piece.g | piece.b | piece.w) != 0U;
             victimOwned = victimOwned &&
                 ((piece.r | piece.g | piece.b | piece.w) == 0U ||
                  (black ? piece.r > piece.g && piece.r > piece.b
                         : piece.b > piece.r && piece.b > piece.g));
         }
-        Check(victimOwned && targets.count == 2U, run,
-              "source-first capture keeps both victim emitters in its own color while removal is pending");
+        const auto& victimSquare=session.SemanticFrame().board[to];
+        const bool railsBlack=(victimSquare[0U].r | victimSquare[0U].g | victimSquare[0U].b | victimSquare[0U].w)==0U &&
+            (victimSquare[2U].r | victimSquare[2U].g | victimSquare[2U].b | victimSquare[2U].w)==0U;
+        Check(victimOwned && targets.count == 2U && (!victimLit || railsBlack), run,
+              "source-first capture shows victim color before its non-overlapping amber removal cue");
         Checkpoint(session, run, "victim-still-present", to, "remove-victim");
         occupancy &= ~(UINT64_C(1) << to);
         Check(Observe(session, occupancy), run, "victim removal acknowledged before mover placement");

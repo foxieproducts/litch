@@ -3008,11 +3008,13 @@ void RunDuckKingCaptureHintJourney() {
     Check(revealed && session.HintDisplayRequested() &&
               HintEquals(session, 13U, 4U) &&
               !session.TryGetHintDuckMoveSquares(duckFrom, duckTo) &&
-              HasSquareGuidance(session.PhysicalFrame(), 4U) &&
               std::strstr(home.CStr(), "\"as\":\"3hf7e8\"") !=
                   nullptr,
           NAME,
-          "physical O and Home both expose the existing chess-only winning Hint");
+          "physical O and Home expose the existing chess-only winning Hint during its dark victim prelude");
+    Check(session.Advance(140U)==VIRTUAL_LITCH_OK &&
+              HasSquareGuidance(session.PhysicalFrame(),4U),
+          NAME,"the victim's amber rails make the preserved winning Hint physically visible after its color prelude");
     std::printf(
         "[DUCK_KING_CAPTURE_HINT_VIRTUAL_LITCH] %s requested=%u "
         "chess=f7-e8 duck=none home=3hf7e8 accepted=%u\n",

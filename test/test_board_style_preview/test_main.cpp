@@ -197,7 +197,7 @@ void QuietAndCapturePriorityJourney(){
         "Minimal mate preview retains actual static local policy instead of forcing animation");
     Check(s.Advance(1401U)==VIRTUAL_LITCH_OK&&SameBoard(minimalQuiet,s.SemanticFrame()),"Minimal mate preview expires at2s");
 
-    Check(Set(s,"MINIMAL_ANIMATIONS","false"),"capture cue exercises its regular 500ms piece fade");
+    Check(Set(s,"MINIMAL_ANIMATIONS","false"),"capture cue exercises its fade-before-amber timing");
     const char* captureFen="4k3/8/8/8/4q3/8/4R3/6K1 w - - 0 1";
     const uint64_t captureOcc=Bit(4U)|Bit(36U)|Bit(52U)|Bit(62U);
     for(auto* board:{&s,&ordinary}) Check(board->Reset()==VIRTUAL_LITCH_OK&&
@@ -221,8 +221,9 @@ void QuietAndCapturePriorityJourney(){
     const auto piece=hardware::MapSemanticSquareLedTargets(hardware::BoardRevision::V3_3S3,36U,hardware::SquareLedSlot::Piece,false);
     const auto victimRgb=modules::ui_color_wheel::WheelToRgb(static_cast<uint8_t>(
         s.SettingsForPersistenceTest().ReadValue("P2_PIECE_WHEEL",0U)));
-    std::array<bool,60U> bright{};
-    std::array<bool,60U> victimVisible{};
+    std::array<bool,120U> bright{};
+    std::array<bool,120U> victimVisible{};
+    std::array<bool,120U> railsBlack{};
     unsigned victimColorSamples=0U,victimBlackSamples=0U;
     for(unsigned sample=0U;sample<bright.size();++sample){
         Check(s.Advance(20U)==VIRTUAL_LITCH_OK&&ordinary.Advance(20U)==VIRTUAL_LITCH_OK,
@@ -252,26 +253,33 @@ void QuietAndCapturePriorityJourney(){
         const auto left=s.SemanticFrame().board[36U][0U],right=s.SemanticFrame().board[36U][2U];
         const bool peak=left.r==255U&&left.g==101U&&left.b==0U&&left.w==0U;
         const bool dim=left.r==64U&&left.g==25U&&left.b==0U&&left.w==0U;
-        Check(Same(left,right)&&(peak||dim),
-            "both capture rails retain the same exact bright or dim amber above every optional preview");
+        const bool black=left.r==0U&&left.g==0U&&left.b==0U&&left.w==0U;
+        Check(Same(left,right)&&(peak||dim||black)&&(!litConfiguredVictim||black),
+            "both capture rails keep exact preview-independent levels and stay dark while the victim is colored");
         bright[sample]=peak;
+        railsBlack[sample]=black;
     }
     Check(victimColorSamples>0U&&victimBlackSamples>0U,
-        "captured-piece color has visible and black phases within the 500 ms cycle");
+        "captured-piece color has a short visible phase followed by the long dark interval");
     bool victimPeriod=true;
-    for(unsigned sample=0U;sample<victimVisible.size()-25U;++sample)
-        victimPeriod=victimPeriod&&(victimVisible[sample]==victimVisible[sample+25U]);
-    Check(victimPeriod,"captured-piece fade repeats every 500 ms independently of the 1200 ms amber cadence");
+    for(unsigned sample=0U;sample<60U;++sample)
+        victimPeriod=victimPeriod&&(victimVisible[sample]==victimVisible[sample+60U] &&
+            railsBlack[sample]==railsBlack[sample+60U] && bright[sample]==bright[sample+60U]);
+    Check(victimPeriod,"captured color and rails repeat together on the 1200 ms cue cycle");
     bool cadence=false;
-    for(unsigned offset=0U;offset<bright.size();++offset){
+    for(unsigned offset=0U;offset<60U;++offset){
         bool matches=true;
-        for(unsigned sample=0U;sample<bright.size();++sample){
-            const auto phase=(sample+offset)%bright.size();
-            matches=matches&&(bright[sample]==(phase<6U||(phase>=12U&&phase<18U)));
+        for(unsigned sample=0U;sample<60U;++sample){
+            const auto phase=(sample+offset)%60U;
+            const bool expectedPiece=phase<5U;
+            const bool expectedBlackRails=phase<6U;
+            const bool expectedBrightRails=(phase>=6U&&phase<12U)||(phase>=18U&&phase<24U);
+            matches=matches&&(victimVisible[sample]==expectedPiece &&
+                railsBlack[sample]==expectedBlackRails && bright[sample]==expectedBrightRails);
         }
         cadence=cadence||matches;
     }
-    Check(cadence,"both amber rails preserve120ms tap,120ms gap,120ms tap and840ms dim rest without preview replay");
+    Check(cadence,"the 100 ms own-color fade precedes the black gap and both 120 ms amber strikes without overlap");
     Checkpoint(s,"capture-beats-optional-preview",36U);
 }
 void HintAnchorJourney(){

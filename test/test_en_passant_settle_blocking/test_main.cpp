@@ -171,12 +171,17 @@ int main() {
     sm.SetValidDestMask((1ULL << 21) | (1ULL << 20));
     sm.HandleSensorChange(21, true);
     const uint32_t promptStart = clock.NowMs();
-    constexpr modules::Rgb STRIKE{255U, 101U, 0U}, REST{64U, 25U, 0U};
+    constexpr modules::Rgb STRIKE{255U, 101U, 0U}, REST{64U, 25U, 0U}, BLACK{0U,0U,0U};
     const auto firstHuman = ComposeSquareLeds(sm, settings, 29U, false, false, &renderEngine);
     const auto firstCpu = ComposeSquareLeds(cpuCaptureSm, settings, 29U, false, false, &renderEngine);
-    Check(RgbEq(firstHuman.left, STRIKE) && RgbEq(firstHuman.right, STRIKE) &&
-              RgbEq(firstCpu.left, STRIKE) && RgbEq(firstCpu.right, STRIKE),
-          "newly required human and CPU removal cues both begin with an amber strike");
+    const auto configuredBlack = modules::ui_color_wheel::WheelToRgb(128U);
+    const auto expectedFirstPiece = modules::ScaleRgbSaturatingBy256(
+        modules::ScaleRgbSaturatingBy256(configuredBlack, 256U),
+        modules::led_render_policy::COMPOSER_GLOBAL_BRIGHTNESS_BOOST_SCALE256);
+    Check(RgbEq(firstHuman.left, BLACK) && RgbEq(firstHuman.right, BLACK) &&
+              RgbEq(firstCpu.left, BLACK) && RgbEq(firstCpu.right, BLACK) &&
+              RgbEq(firstHuman.piece, expectedFirstPiece) && RgbEq(firstCpu.piece, expectedFirstPiece),
+          "newly required human and CPU removal cues show the victim's own color before any amber");
 
     clock.SetNowMs(1200U);
     fxe::ManualMillis::SetNowMs(clock.NowMs());
@@ -214,9 +219,9 @@ int main() {
     constexpr uint32_t PERIOD_MS = 1200U;
     struct Sample { uint32_t offset; modules::Rgb expected; };
     constexpr Sample SAMPLES[] = {
-        {0U, STRIKE}, {119U, STRIKE}, {120U, REST}, {239U, REST},
-        {240U, STRIKE}, {359U, STRIKE}, {360U, REST}, {1199U, REST},
-        {1200U, STRIKE},
+        {0U, BLACK}, {99U, BLACK}, {100U, BLACK}, {119U, BLACK},
+        {120U, STRIKE}, {239U, STRIKE}, {240U, REST}, {359U, REST},
+        {360U, STRIKE}, {479U, STRIKE}, {480U, REST}, {1199U, REST}, {1200U, BLACK},
     };
     const uint32_t start = promptStart + PERIOD_MS;
     for (const auto& sample : SAMPLES) {
@@ -226,9 +231,9 @@ int main() {
             const auto expectVictim = [&](const bool rotated, const bool firstPlayerIsP2) {
                 const auto leds = ComposeSquareLeds(
                     *state, settings, 29U, rotated, firstPlayerIsP2, &renderEngine);
-                const uint32_t victimPhase = (PERIOD_MS + sample.offset) % 500U;
-                const uint16_t fadeScale256 = victimPhase >= 250U ? 0U
-                    : static_cast<uint16_t>((250U - victimPhase) * 256U / 250U);
+                const uint32_t victimPhase = (PERIOD_MS + sample.offset) % PERIOD_MS;
+                const uint16_t fadeScale256 = victimPhase >= 100U ? 0U
+                    : static_cast<uint16_t>((100U - victimPhase) * 256U / 100U);
                 const uint8_t blackWheel = firstPlayerIsP2 ? 0U : 128U;
                 const modules::Rgb configuredPiece = modules::ui_color_wheel::WheelToRgb(blackWheel);
                 const modules::Rgb expectedPiece = modules::ScaleRgbSaturatingBy256(
@@ -258,7 +263,9 @@ int main() {
 
     struct VictimSample { uint32_t ageMs; uint16_t fadeScale256; };
     constexpr VictimSample VICTIM_SAMPLES[] = {
-        {0U, 256U}, {125U, 128U}, {250U, 0U}, {499U, 0U}, {500U, 256U},
+        {0U, 256U}, {99U, 2U}, {100U, 0U}, {119U, 0U}, {120U, 0U},
+        {239U, 0U}, {240U, 0U}, {359U, 0U}, {360U, 0U}, {479U, 0U},
+        {480U, 0U}, {1199U, 0U}, {1200U, 256U},
     };
     for (const auto& sample : VICTIM_SAMPLES) {
         clock.SetNowMs(promptStart + sample.ageMs);
@@ -277,7 +284,7 @@ int main() {
                         modules::led_render_policy::COMPOSER_GLOBAL_BRIGHTNESS_BOOST_SCALE256);
                     const bool matchesExpected = RgbEq(victim.piece, expectedPiece);
                     Check(matchesExpected,
-                          "occupied f5 victim follows its black-owner 250 ms fade and 250 ms dark phase");
+                          "occupied f5 victim follows its black-owner 100 ms fade before the amber double flash");
                 }
             }
         }

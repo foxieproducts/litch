@@ -183,8 +183,8 @@ int main() {
         Check(!framesEqual(quietBoard, ledFrame), "required correction is visibly distinct from quiet board");
     }
 
-    // Capture prompts replace the static victim Piece color with one 250 ms
-    // linear fade, followed by 250 ms dark, resetting every 500 ms.
+    // Capture prompts use a short victim-color fade before the two amber rail
+    // taps in the shared 1200 ms removal cycle.
     modules::LitchMaxEngine captureEngine;
     Check(captureEngine.SetFen("4k3/8/8/8/4q3/8/4R3/6K1 w - - 0 1"),
           "capture fade fixture parses");
@@ -214,9 +214,11 @@ int main() {
     captureSnapshot.render.hintFeedbackTimingValid = true;
     captureSnapshot.render.hintRemovalDelayMs = 0U;
     modules::Rgb capturePeak{};
-    for (const uint32_t elapsed : {0U, 125U, 249U, 250U, 499U, 500U}) {
-        captureSnapshot.board.enginePiecesValid = elapsed != 125U;
-        captureSnapshot.render.hintRefinementActive = elapsed == 125U;
+    for (const uint32_t elapsed : {0U, 50U, 99U, 100U, 119U, 120U, 239U,
+                                   240U, 359U, 360U, 479U, 480U, 1199U, 1200U}) {
+        const uint32_t phase = elapsed % 1200U;
+        captureSnapshot.board.enginePiecesValid = elapsed != 50U;
+        captureSnapshot.render.hintRefinementActive = elapsed == 50U;
         captureSnapshot.render.previousHintCaptureSquare = VICTIM_E4;
         captureSnapshot.render.incomingHintCaptureSquare = VICTIM_E4;
         captureSnapshot.system.nowMs = elapsed;
@@ -224,10 +226,18 @@ int main() {
         captureSnapshot.render.hintRemovalElapsedMs = elapsed;
         in.interactionSnapshot = &captureSnapshot;
         modules::led_frame_composer::Compose(in, ledFrame, edgeFrame, gridFrame);
-        const uint16_t scale = elapsed < 250U
-            ? static_cast<uint16_t>((250U - elapsed) * 256U / 250U) :
-              (elapsed < 500U ? 0U : 256U);
+        const uint16_t scale = phase < 100U
+            ? static_cast<uint16_t>((100U - phase) * 256U / 100U) : 0U;
         const auto actualPiece = PieceLedAtSquare(ledFrame, VICTIM_E4);
+        const auto actualOuter = ledFrame[hardware::LedIndexForSquare(
+            VICTIM_E4, hardware::SquareLedSlot::Square0)];
+        const bool amberFlash = (phase >= 120U && phase < 240U) ||
+                                (phase >= 360U && phase < 480U);
+        const modules::Rgb expectedOuter = phase < 120U
+            ? modules::RGB_BLACK
+            : amberFlash ? modules::Rgb{255U, 101U, 0U} : modules::Rgb{64U, 25U, 0U};
+        Check(RgbEq(actualOuter, expectedOuter),
+              "amber double flash follows the 100 ms piece fade with the exact shared phase");
         if (elapsed == 0U) {
             capturePeak = actualPiece;
             Check(actualPiece.g > 0U || actualPiece.r > 0U || actualPiece.b > 0U,
@@ -236,21 +246,47 @@ int main() {
                       (victimColor.g == 0U || actualPiece.g > 0U) &&
                       (victimColor.b == 0U || actualPiece.b > 0U),
                   "capture fade preserves the victim palette hue");
-        } else if (elapsed == 125U) {
-            const auto half = modules::ScaleRgbSaturatingBy256(capturePeak, scale);
-            Check(actualPiece.r == half.r && actualPiece.g == half.g && actualPiece.b == half.b,
-                  "same-victim Hint refinement preserves the capture fade at 125 ms");
-        } else if (elapsed == 249U) {
-            Check(actualPiece.r <= 1U && actualPiece.g <= 1U && actualPiece.b <= 1U,
-                  "capture victim color reaches its fade floor at 249 ms");
-        } else if (elapsed < 500U) {
+        } else if (phase < 100U) {
+            const auto faded = modules::ScaleRgbSaturatingBy256(capturePeak, scale);
+            Check(RgbEq(actualPiece, faded),
+                  elapsed == 50U
+                      ? "same-victim Hint refinement preserves the short capture fade"
+                      : "captured victim follows exact scaled color through the 100 ms fade");
+        } else if (phase >= 100U) {
             Check(RgbEq(actualPiece, modules::RGB_BLACK),
-                  "capture victim stays dark from 250 through 499 ms");
-        } else {
+                  "capture victim stays dark after its short fade until the next removal cycle");
+        }
+        if (elapsed == 1200U) {
             Check(RgbEq(actualPiece, capturePeak),
-                  "capture victim color resets to full at 500 ms");
+                  "capture victim color returns to full at the next shared cycle");
         }
     }
+
+    // A delayed Hint-removal suggestion keeps the initial full-color marker,
+    // but does not flash the rails before the same 100/120 ms sequence begins.
+    captureSnapshot.render.hintRemovalDelayMs = 60U;
+    captureSnapshot.render.hintRemovalElapsedMs = 59U;
+    captureSnapshot.system.nowMs = 1259U;
+    modules::led_frame_composer::Compose(in, ledFrame, edgeFrame, gridFrame);
+    Check(RgbEq(PieceLedAtSquare(ledFrame, VICTIM_E4), capturePeak) &&
+              RgbEq(ledFrame[hardware::LedIndexForSquare(
+                  VICTIM_E4, hardware::SquareLedSlot::Square0)], modules::RGB_BLACK),
+          "pre-activation Hint delay holds the victim color without an early amber flash");
+    captureSnapshot.render.hintRemovalElapsedMs = 160U;
+    captureSnapshot.system.nowMs = 1360U;
+    modules::led_frame_composer::Compose(in, ledFrame, edgeFrame, gridFrame);
+    Check(RgbEq(PieceLedAtSquare(ledFrame, VICTIM_E4), modules::RGB_BLACK) &&
+              RgbEq(ledFrame[hardware::LedIndexForSquare(
+                  VICTIM_E4, hardware::SquareLedSlot::Square0)], modules::RGB_BLACK),
+          "delayed Hint fade ends on time and preserves the dark separation");
+    captureSnapshot.render.hintRemovalElapsedMs = 180U;
+    captureSnapshot.system.nowMs = 1380U;
+    modules::led_frame_composer::Compose(in, ledFrame, edgeFrame, gridFrame);
+    Check(RgbEq(PieceLedAtSquare(ledFrame, VICTIM_E4), modules::RGB_BLACK) &&
+              RgbEq(ledFrame[hardware::LedIndexForSquare(
+                  VICTIM_E4, hardware::SquareLedSlot::Square0)],
+                    modules::Rgb{255U, 101U, 0U}),
+          "delayed Hint starts the first amber flash at the expected boundary");
 
     if (g_failures == 0) {
         return 0;

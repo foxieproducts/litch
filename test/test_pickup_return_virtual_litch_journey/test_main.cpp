@@ -851,7 +851,8 @@ void EnPassantLandingWithUnrelatedPickupJourney() {
                   advance(3000U) && unchanged(),
               run, "valid EP landing still waits for its actual captured pawn past the deadline");
         Checkpoint(session, run, "valid-EP-waits-for-D5", "remove-the-black-pawn-on-D5");
-        bool sawBright = false, sawDim = false, victimPieceLit = false, victimPieceDark = false;
+        bool sawBright = false, sawDim = false, victimPieceDark = false;
+        bool noOverlap = true, railsValid = true;
         for (uint8_t sample = 0U; sample < 13U; ++sample) {
             Check(advance(100U) && unchanged(), run,
                   "directed EP removal does not advance the game");
@@ -859,17 +860,22 @@ void EnPassantLandingWithUnrelatedPickupJourney() {
             const auto& left = victimLeds[0U];
             const auto& right = victimLeds[2U];
             const auto& piece = victimLeds[1U];
-            Check(left.r > 0U && left.r >= left.g && left.b == 0U && left.w == 0U &&
-                      right.r == left.r && right.g == left.g && right.b == left.b && right.w == left.w &&
+            const bool pieceLit=(piece.r|piece.g|piece.b|piece.w)!=0U;
+            const bool railsBlack=(left.r|left.g|left.b|left.w)==0U &&
+                (right.r|right.g|right.b|right.w)==0U;
+            railsValid=railsValid && right.r==left.r && right.g==left.g && right.b==left.b &&
+                right.w==left.w && (railsBlack ||
+                    (left.r>0U && left.r>=left.g && left.b==0U && left.w==0U));
+            noOverlap=noOverlap && (!pieceLit || railsBlack);
+            Check(railsValid && (!pieceLit || railsBlack) &&
                       PieceCueKeepsOwner(session,D5,7U),
-                  run, "after correction both rails flash while both occupied EP victim Piece emitters keep Black's hue");
-            victimPieceLit = victimPieceLit || (piece.r | piece.g | piece.b | piece.w) != 0U;
+                  run, "after correction the occupied EP victim keeps its color before the synchronized amber rails");
             victimPieceDark = victimPieceDark || (piece.r | piece.g | piece.b | piece.w) == 0U;
             sawBright = sawBright || left.r == 255U;
             sawDim = sawDim || (left.r == 64U && left.g == 25U);
         }
-        Check(sawBright && sawDim && victimPieceLit && victimPieceDark, run,
-              "the recovered EP removal keeps amber timing and the victim's own-color fade / dark half-cycle");
+        Check(sawBright && sawDim && victimPieceDark && noOverlap && railsValid, run,
+              "the recovered EP removal keeps both amber strikes after the short victim-color phase");
         const uint64_t after = (before & ~source & ~victim) | target;
         Check(advance(250U) && Observe(session, after) && advance(2200U) &&
                   Idle(session) && Fen(session) == completed &&

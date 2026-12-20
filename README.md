@@ -104,3 +104,9 @@ For USB installation and recovery, see the [firmware guide](docs/release/ci_foun
 Foxie Products, LLC licenses its original software under [MPL 2.0](LICENSE), its functional hardware designs under [CERN-OHL-S-2.0](LICENSE-HARDWARE), and its original documentation and listed photographs under [CC BY-SA 4.0](LICENSE-DOCUMENTATION). These licenses allow commercial use under their respective terms. Foxie reserves its trademarks. Third-party software and artwork carry their own terms.
 
 [Documentation](docs/README.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Release information](docs/release/README.md) · [Acknowledgements](ACKNOWLEDGEMENTS.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+[![EasyEDA Spark 2026](docs/images/brand/easyeda-spark.png)](https://oshwlab.com/activities/easyeda-spark-2026)  [![EasyEDA](docs/images/brand/easyeda.svg)](https://easyeda.com/)
+
+Litch is an [EasyEDA Spark 2026 project](https://oshwlab.com/foxieproducts/litch) designed in [EasyEDA Pro](https://easyeda.com/).
+
+Thanks to EasyEDA and EasyEDA Spark!

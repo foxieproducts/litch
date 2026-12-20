@@ -311,9 +311,18 @@ class CurrentGameReceiveStore {
   ) async {
     final gameId = records.first.boardGameId;
     if (metadata?.completedGameId == gameId) {
-      return importer.importRecords(records, observedAt: observedAt);
+      return importer.importRecords(
+        records,
+        observedAt: observedAt,
+        isCurrentBoardSnapshot: true,
+        previouslyCapturedOnBoard: true,
+      );
     }
     final existing = await importer.repository.findByBoardGameId(gameId);
+    final observation = existing?.appearance;
+    final observedOnBoard =
+        observation?.boardIdentity == boardIdentity &&
+        observation?.gameId == gameId;
     final pending = _SyncMetadata(
       cursor: metadata?.cursor,
       completedGameId: metadata?.completedGameId,
@@ -323,6 +332,7 @@ class CurrentGameReceiveStore {
           records,
           existing: existing,
           observedAt: observedAt,
+          previouslyCapturedOnBoard: observedOnBoard,
         ),
         observedAt.toUtc(),
       ),
@@ -333,6 +343,8 @@ class CurrentGameReceiveStore {
     final archive = await importer.importRecords(
       records,
       observedAt: observedAt,
+      isCurrentBoardSnapshot: true,
+      previouslyCapturedOnBoard: observedOnBoard,
     );
     await _finishAssociation(boardIdentity, pending, cursor: state);
     return archive;
@@ -679,6 +691,7 @@ String _recordsFingerprint(
   List<GameHistoryRecord> records, {
   GameArchive? existing,
   DateTime? observedAt,
+  bool previouslyCapturedOnBoard = false,
 }) {
   final positions = <ArchivedPosition>[];
   final transitions = <ArchivedTransition>[];
@@ -703,6 +716,8 @@ String _recordsFingerprint(
     winner: seal?.winner ?? GameWinner.none,
     positions: positions,
     transitions: transitions,
+    isCurrentBoardSnapshot: true,
+    previouslyCapturedOnBoard: previouslyCapturedOnBoard,
   );
   if (existing != null) {
     // The production model preserves an earlier captured prefix when this

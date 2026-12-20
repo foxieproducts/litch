@@ -111,11 +111,12 @@ bool GamePersistenceCoordinator::UpdatePonder(const uint32_t level, const bool f
         !IsGameOverVariantAware() && !HasClockTerminalOutcome() && !HasResignationOutcome() &&
         !m_boardSettingsActive && !m_promotionPending && !m_litchcraft.IsActive() &&
         !m_coachingHintActive && !m_stateMachine.IsHintDisplayRequested();
+    const bool providerReady = ConnectedProviderReady();
     if (m_ponderThinking) {
         CollectPonderResult();
         if (!contextOk || m_cancelCpuWorkRequested || m_cancelHintWorkRequested || m_cancelAllThinkingRequested) {
             CancelPonder(true);
-        } else if (!humanTurn || !IsHintSearchStableIdle() ||
+        } else if (providerReady || !humanTurn || !IsHintSearchStableIdle() ||
                    m_undoHistoryRevision != m_ponderHistoryRevision ||
                    !m_cachedFen.Equals(m_ponderStatus.sourceFen.View())) {
             // Human handling gets priority. Retain completed evidence for an
@@ -135,7 +136,7 @@ bool GamePersistenceCoordinator::UpdatePonder(const uint32_t level, const bool f
     }
     // Existing Hint/Coaching owns all of its continuous-analysis window.
     // No new prediction while a visible manual/Coaching request is active.
-    if (!humanTurn || m_ponderRootValid || m_hintThinking || m_vsCpuThinking ||
+    if (providerReady || !humanTurn || m_ponderRootValid || m_hintThinking || m_vsCpuThinking ||
         m_benchmarkActive || ThinkWorker().IsActive() || !IsHintSearchStableIdle() ||
         m_coachingHintActive || m_stateMachine.IsHintDisplayRequested() ||
         !m_lastHintThinkStatsValid || m_hintCompletedDifficulty == 0U ||
@@ -155,6 +156,7 @@ bool GamePersistenceCoordinator::UpdatePonder(const uint32_t level, const bool f
     const uint32_t nextTurns = completeHistory ? (GetUndoHistoryMoveCount() + 1U) / 2U : 2U;
     m_ponderConfig = MakeThinkConfigForVsCpuTurn(level, nextTurns,
         NextVsCpuSeedAfterMove(m_vsCpuRngSeed, m_lastHintThinkBestUci.CStr()), CpuSearchVariant::Classic);
+    (void)ApplyBoardClassicLevel11Cap(m_ponderConfig, level, true);
     FillChessKnowledgeContext(m_ponderConfig);
     m_ponderConfig.reversibleHalfmoves = m_ponderConfig.reversibleHalfmoves == UINT16_MAX &&
         m_ponderHalfmoveClock != 0U ? UINT16_MAX : m_ponderHalfmoveClock;

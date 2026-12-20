@@ -366,7 +366,7 @@ void main() {
   });
 
   test(
-    'reports one modern profile with credit waits and reliable split',
+    'reports negotiated profile and confirmed progress with reliable split',
     () async {
       final Directory temp = await Directory.systemTemp.createTemp(
         'litch-ota-',
@@ -387,7 +387,9 @@ void main() {
       final retainedChunks = <List<int>>[];
       final List<String> summaries = <String>[];
       final List<String> statuses = <String>[];
+      final List<double> confirmedProgress = <double>[];
       int acknowledged = 0;
+      int submitted = 0;
       final LitchFirmwareUploader uploader = LitchFirmwareUploader(
         connectionToken: 7,
         beforeEnd: () async {},
@@ -411,12 +413,12 @@ void main() {
             expect(acknowledged, totalBytes);
             // BLE completion arrives after this notification unwinds; a
             // synchronous nested add is rejected by the fixture controller.
-            scheduleMicrotask(() {
+            Timer.run(() {
               events.add(
                 event(
                   OtaStatusKind.done,
                   rx: totalBytes,
-                  payload: const {'wb': totalBytes, 'wm': 7},
+                  payload: const {'wb': totalBytes, 'wm': 7, 'txe': 4},
                 ),
               );
             });
@@ -426,6 +428,16 @@ void main() {
         writeChunk: (List<int> bytes, {required bool reliable}) async {
           reliableWrites.add(reliable);
           retainedChunks.add(bytes);
+          submitted += bytes.length;
+          if ((submitted % 8 == 0 || submitted == totalBytes) &&
+              submitted > acknowledged) {
+            // Acknowledge submitted bytes independently of the user progress
+            // callback, which now reports only board-confirmed receive state.
+            scheduleMicrotask(() {
+              acknowledged = submitted;
+              events.add(event(OtaStatusKind.progress, rx: submitted));
+            });
+          }
         },
         options: const LitchFirmwareUploadOptions(
           chunkBytes: 4,
@@ -445,17 +457,7 @@ void main() {
               'diagnostics cannot turn finalization into failure',
             );
           },
-          onProgress: (double progress) {
-            final int sent = (progress * totalBytes).round();
-            if ((sent % 8 == 0 || sent == totalBytes) && sent > acknowledged) {
-              // Let production waitForCapacity observe the full window before
-              // the next receive notification restores credit. No timed sleep.
-              scheduleMicrotask(() {
-                acknowledged = sent;
-                events.add(event(OtaStatusKind.progress, rx: sent));
-              });
-            }
-          },
+          onProgress: confirmedProgress.add,
         ),
         isA<OtaUploadFinalized>(),
         reason: statuses.join(' | '),
@@ -463,6 +465,12 @@ void main() {
       expect(reliableWrites, <bool>[false, true, false, true, true]);
       expect(retainedChunks.map((chunk) => chunk.length), [4, 4, 4, 4, 3]);
       expect(retainedChunks.expand((chunk) => chunk).toList(), expectedBytes);
+      expect(confirmedProgress.first, 0);
+      expect(confirmedProgress.last, 1);
+      expect(
+        confirmedProgress,
+        orderedEquals(confirmedProgress.toList()..sort()),
+      );
       expect(controls.map((value) => value['cmd']), <String>[
         'ota_begin',
         'ota_end',
@@ -483,9 +491,12 @@ void main() {
       expect(metrics, containsPair('rx_bytes', '$totalBytes'));
       expect(metrics, containsPair('fw_write_bytes', '$totalBytes'));
       expect(metrics, containsPair('fw_write_ms', '7'));
+      expect(metrics, containsPair('fw_tx_errors', '4'));
       expect(metrics, containsPair('chunk_rsp_count', '3'));
       expect(metrics, containsPair('chunk_no_rsp_count', '2'));
-      expect(metrics, containsPair('credit_wait_count', '2'));
+      // This small fixture ACKs synchronously enough that no wait is needed;
+      // dedicated admission tests cover the blocked-credit case.
+      expect(metrics, containsPair('credit_wait_count', '0'));
       expect(metrics, containsPair('progress_count', '3'));
       for (final MapEntry<String, String> entry in metrics.entries) {
         if (entry.key.endsWith('_ms')) {

@@ -125,9 +125,7 @@ void main() {
         await _pumpBoard(tester, value);
         final frame = await _frame(tester);
         await _capture(tester, 'amber-pose-$opposite-$rotated');
-        for (final logicalName in _guided) {
-          final logical = tryParseAlgebraicSquare(logicalName)!;
-          final name = algebraicSquare(opposite ? 63 - logical : logical);
+        for (final name in _guided) {
           final square = _square(tester, name);
           final left = square.left.toInt();
           final top = square.top.toInt();

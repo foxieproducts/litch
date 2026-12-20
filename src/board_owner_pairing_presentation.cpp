@@ -65,11 +65,9 @@ Rgb RingColor(const BoardOwnerPairingRuntime::PhysicalCue cue,
 }
 } // namespace
 
-BoardOwnerPairingRuntime::WireStatus BoardOwnerPairingRuntime::Status(
-    Connection connection) const {
+BoardOwnerPairingRuntime::WireStatus BoardOwnerPairingRuntime::DescribeStatus(
+    Connection connection, bool includeLastAttempt) const {
     WireStatus status{};
-    status.attempt = m_attempt;
-    status.physicalEnd = PairPrompt() ? m_end : (m_end <= 1U ? m_end : 0U);
     status.reason = m_custody.GetReason();
     if (m_identityDurable) status.flags |= owner_pairing_session_wire::IdentityDurable;
     if (m_record == BoardOwnerRecord::Active || m_record == BoardOwnerRecord::Clearing ||
@@ -102,6 +100,14 @@ BoardOwnerPairingRuntime::WireStatus BoardOwnerPairingRuntime::Status(
     else if (m_custody.GetOwnership() == Controller::Ownership::Owned) status.state = State::OwnedOther;
     else if (m_custody.Pairable()) status.state = State::Unpaired;
     else status.state = State::Failed;
+    // A settled claim's receipt belongs to its original shared session and
+    // to local diagnostics. A saved reconnect has its own native proof.
+    if (includeLastAttempt || (status.state != State::OwnedOther && status.state != State::OwnerReady)) {
+        status.attempt = m_attempt;
+        status.physicalEnd = PairPrompt() ? m_end : (m_end <= 1U ? m_end : 0U);
+    } else {
+        status.reason = Reason::None;
+    }
     if (m_settingsReset == SettingsReset::None && status.state == State::OwnedOther &&
         m_record == BoardOwnerRecord::Active &&
         m_identityDurable && m_custody.GetOperation() == Controller::Operation::None &&

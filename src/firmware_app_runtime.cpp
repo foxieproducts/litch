@@ -20,6 +20,7 @@
 #include "modules/volatile_persistence_session.hpp"
 #include "runtime/interaction_dispatcher.hpp"
 #include "runtime/progress_watchdog.hpp"
+#include "runtime/crash_record.hpp"
 #include "runtime/pending_undo_command_handoff.hpp"
 
 namespace firmware_internal {
@@ -139,6 +140,8 @@ const char* SleepPreparationFailureName(
         context.flags = (sys.ble.IsConnected() ? 1U : 0U) | (sys.ble.IsOtaInProgress() ? 2U : 0U) |
                         (sys.settings.IsDisabled() ? 4U : 0U) | (sys.safeModeActive ? 8U : 0U);
         runtime::UpdateIncidentContext(context);
+        runtime::crash_record::Sample(contextNowMs, sys.ble.IsOtaInProgress(),
+                                     sys.ble.OtaReceivedForCrashSample());
         lastIncidentContextMs = contextNowMs;
     }
 

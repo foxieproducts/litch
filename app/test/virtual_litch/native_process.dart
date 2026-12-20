@@ -40,15 +40,38 @@ class VirtualLitchProcess {
   int get pendingRequestCount => _requests.length;
   Future<int> get exitCode => _process.exitCode;
 
-  static Future<VirtualLitchProcess> start(int firstPlayer, bool rotate, {bool hardwareV3 = false}) async {
+  static Future<VirtualLitchProcess> start(
+    int firstPlayer,
+    bool rotate, {
+    bool hardwareV3 = false,
+    bool liveHistory = false,
+    bool secondPlayerCpu = false,
+  }) async {
     final String? executable = Platform.environment['LITCH_VIRTUAL_BRIDGE'];
     if (executable == null) {
       throw StateError('Run python3 tools/virtual_litch/coaching_journey.py');
     }
-    return VirtualLitchProcess.fromProcess(await Process.start(
-      executable, <String>['$firstPlayer', rotate ? '1' : '0', if (hardwareV3) 'v3'],
-    ));
+    // The firmware writes its normal settings and backup in the working
+    // directory. Each virtual board owns its files, including in parallel tests.
+    final working = await Directory.systemTemp.createTemp('litch-virtual-board-');
+    try {
+      final process = await Process.start(
+        File(executable).absolute.path,
+        <String>['$firstPlayer', rotate ? '1' : '0', if (hardwareV3) 'v3'],
+        environment: {
+          'LITCH_VIRTUAL_HISTORY': liveHistory ? '1' : '0',
+          'LITCH_CURRENT_GAMES_CPU_FIXTURE': secondPlayerCpu ? '1' : '0',
+        },
+        workingDirectory: working.path,
+      );
+      return VirtualLitchProcess.fromProcess(process).._working = working;
+    } catch (_) {
+      await working.delete(recursive: true);
+      rethrow;
+    }
   }
+
+  Directory? _working;
 
   Future<Map<String, dynamic>> request(Map<String, Object?> operation) async {
     if (_closing != null) throw StateError('VirtualLitch is closing');
@@ -80,7 +103,10 @@ class VirtualLitchProcess {
     _requests.clear();
   }
 
-  Future<void> close() => _closing ??= _close();
+  Future<void> close() => _closing ??= _close().whenComplete(() async {
+    final working = _working;
+    if (working != null) await working.delete(recursive: true);
+  });
 
   Future<void> _close() async {
     _fail(StateError('VirtualLitch is closing'));

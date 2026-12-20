@@ -88,7 +88,7 @@ void BleService::ReconcileConnectionProjection() {
     if (m_otaDisconnectPending.exchange(false, std::memory_order_acq_rel) &&
         m_otaTransaction.IsActive()) {
         logger::Warn("ble: OTA disconnect callback invalidated active session");
-        AbortOtaTransfer(true, false);
+        AbortOtaTransfer(true, false, 0U, true);
     }
 #endif
     BleConnectionChangeEvent projectedConnection;
@@ -699,7 +699,7 @@ void BleService::HandleEvent(const BleEvent& event) {
                                  static_cast<unsigned long>(m_otaBytesReceived),
                                  static_cast<unsigned long>(m_otaExpectedSize),
                                  m_otaSimulationMode ? 1U : 0U);
-                    AbortOtaTransfer(true, false);
+                    AbortOtaTransfer(true, false, 0U, true);
                 }
                 m_otaStrictProfileArmed = false;
 #endif

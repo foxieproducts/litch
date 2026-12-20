@@ -315,7 +315,8 @@ class SettingsPersistenceWorker final {
     void NotifyLitchcraftFrameIngress(
         modules::BleOtaChunkQueue& queue,
         modules::litchcraft_frame_store::StoreProjection projection,
-        uint32_t ownerEpoch, uint16_t packetMaximum = 512U);
+        uint32_t ownerEpoch, uint16_t snapshotResponseMaximum =
+            modules::litchcraft_frame_store::STORE_RESPONSE_MAX_BYTES);
     void NotifyLitchcraftFramePriority(
         const uint8_t* bytes, size_t size, uint32_t ownerEpoch);
     bool PeekLitchcraftFrameResponse(uint8_t* out, size_t capacity,
@@ -673,7 +674,8 @@ class SettingsPersistenceWorker final {
     uint16_t m_litchcraftFrameLastResponseSize = 0U;
     size_t m_litchcraftFramePrioritySize = 0U;
     uint32_t m_litchcraftFrameOwnerEpoch = 0U;
-    uint16_t m_litchcraftFramePacketMaximum = 512U;
+    uint16_t m_litchcraftSnapshotResponseMaximum =
+        modules::litchcraft_frame_store::STORE_RESPONSE_MAX_BYTES;
     uint32_t m_litchcraftFrameActiveOwnerEpoch = 0U;
     uint32_t m_litchcraftFrameDiscardSession = 0U;
     uint32_t m_litchcraftFrameDiscardOwnerEpoch = 0U;

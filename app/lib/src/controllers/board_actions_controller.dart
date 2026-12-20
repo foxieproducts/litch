@@ -68,9 +68,11 @@ class BoardActionsController extends ChangeNotifier {
   final String _boardId;
   StreamSubscription<LitchControlEvent>? _controlActionSub;
   StreamSubscription<ConnectionStateUpdate>? _connectionSub;
+  StreamSubscription<bool>? _readinessSub;
   StreamSubscription<HomeStateNotification>? _homeStateSub;
   StreamSubscription<String>? _playerSettingsSub;
   int _playerSettingsGeneration = 0;
+  int? _playerSettingsSession;
   Future<void>? _playerSettingsRead;
   bool _connectionActive = false;
   int? _cpuLevel;
@@ -208,8 +210,21 @@ class BoardActionsController extends ChangeNotifier {
         : (mask & (owner == LitchControlOwner.p1 ? 1 : 2)) != 0;
   }
 
+  int? get _readyPlayerSettingsSession {
+    if (_disposed ||
+        _bleService.connectedId != _boardId ||
+        !_bleService.productReady ||
+        _bleService.deviceCapabilities(_boardId).recoveryOnly) {
+      return null;
+    }
+    return _bleService.connectionSessionToken;
+  }
+
   bool get _hasPlayerRoles =>
-      _cpuLevel != null && (_cpuLevel == 0 || _cpuOwner != null);
+      _playerSettingsSession != null &&
+      _playerSettingsSession == _readyPlayerSettingsSession &&
+      _cpuLevel != null &&
+      (_cpuLevel == 0 || _cpuOwner != null);
 
   Future<void> refreshPlayerRolesIfNeeded() {
     if (_disposed ||
@@ -349,21 +364,44 @@ class BoardActionsController extends ChangeNotifier {
       _onControlActionEvent,
     );
     _connectionSub = _bleService.connectionStream.listen(_onConnectionChanged);
+    _readinessSub = _bleService.productReadinessStream.listen(
+      (ready) => _syncPlayerSettingsSession(ready: ready),
+    );
     _homeStateSub = _bleService.homeStateStream.listen(_onHomeState);
     _playerSettingsSub = _bleService.settingsChangedStream.listen((key) {
       if (key == 'VS_CPU_LEVEL' || key == 'VS_CPU_PLAYER') {
         unawaited(_refreshPlayerSettings());
       }
     });
-    unawaited(_refreshPlayerSettings());
+    _syncPlayerSettingsSession(useCache: true);
     if (_bleService.latestHomeState case final HomeStateNotification state) {
       _onHomeState(state);
     }
   }
 
+  void _syncPlayerSettingsSession({bool ready = true, bool useCache = false}) {
+    final session = ready && _connectionActive
+        ? _readyPlayerSettingsSession
+        : null;
+    if (session == _playerSettingsSession) return;
+    _playerSettingsSession = session;
+    ++_playerSettingsGeneration;
+    _playerSettingsRead = null;
+    _cpuLevel = null;
+    _cpuOwner = null;
+    if (session != null) {
+      unawaited(_refreshPlayerSettings(useCache: useCache));
+    } else if (_connectionActive) {
+      _notify();
+    }
+  }
+
   Future<void> _refreshPlayerSettings({bool useCache = true}) {
+    final session = _playerSettingsSession;
+    if (session == null || session != _readyPlayerSettingsSession) {
+      return Future<void>.value();
+    }
     final int generation = ++_playerSettingsGeneration;
-    if (!_connectionActive) return Future<void>.value();
     Object? cached(String key) =>
         useCache ? _bleService.latestSettingValue(key) : null;
     int? level(Object? value) {
@@ -400,11 +438,8 @@ class BoardActionsController extends ChangeNotifier {
                 : 2,
           ),
         ]).then((values) {
-          if (_disposed ||
-              !_connectionActive ||
-              generation != _playerSettingsGeneration ||
-              !_bleService.isConnected ||
-              _bleService.connectedId != _boardId) {
+          if (generation != _playerSettingsGeneration ||
+              session != _readyPlayerSettingsSession) {
             return;
           }
           _cpuLevel = level(values[0]);
@@ -489,13 +524,8 @@ class BoardActionsController extends ChangeNotifier {
         update.deviceId == _boardId &&
         update.connectionState == DeviceConnectionState.connected &&
         _bleService.connectedId == _boardId;
-    ++_playerSettingsGeneration;
-    _playerSettingsRead = null;
-    _cpuLevel = null;
-    _cpuOwner = null;
-    if (_connectionActive) {
-      unawaited(_refreshPlayerSettings(useCache: false));
-    } else {
+    _syncPlayerSettingsSession();
+    if (!_connectionActive) {
       _clearPresentation();
       _notify();
     }
@@ -1207,6 +1237,7 @@ class BoardActionsController extends ChangeNotifier {
     _clearHintSync();
     unawaited(_controlActionSub?.cancel());
     unawaited(_connectionSub?.cancel());
+    unawaited(_readinessSub?.cancel());
     unawaited(_homeStateSub?.cancel());
     unawaited(_playerSettingsSub?.cancel());
     super.dispose();

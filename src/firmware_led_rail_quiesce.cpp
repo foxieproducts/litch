@@ -24,7 +24,10 @@ bool EnableLedRail(FirmwareSystem& sys) {
     sys.powerRail.Enable5v();
     if (!sys.powerRail.Is5vEnabled()) return false;
     sys.recoveryFrameInitialized = false;
-    sys.Leds().RestoreOutputPinRouting();
+    if (!sys.Leds().RestoreOutputPinRouting()) {
+        sys.powerRail.Disable5v();
+        return false;
+    }
     sys.ledAnimation.Resume();
     return true;
 }

@@ -8,6 +8,9 @@
 #ifdef ARDUINO
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#if defined(LITCH_MAX_ENABLE_S3_PIE) && LITCH_MAX_ENABLE_S3_PIE
+#include <litch_max/classic_chess_acceleration.hpp>
+#endif
 #endif
 
 namespace modules {
@@ -96,13 +99,15 @@ void AsyncThinkWorker::RecordSynchronousPollStarted() {
 }
 
 void AsyncThinkWorker::RecordSynchronousResult(const ThinkState state,
-                                              const uint32_t nodes, const bool nodesValid) {
+                                              const uint32_t nodes, const bool nodesValid,
+                                              const uint32_t stackLimitedNodes) {
     if (IsActive() || state == ThinkState::Thinking) return;
     m_diagnostics.state = state;
     m_diagnostics.finalAtMs = fxe::Millis();
     m_diagnostics.finalValid = true;
     m_diagnostics.finalNodes = nodes;
     m_diagnostics.finalNodesValid = nodesValid;
+    m_diagnostics.finalStackLimitedNodes = nodesValid ? stackLimitedNodes : 0U;
     RecordQuiescent();
 }
 
@@ -438,6 +443,9 @@ void AsyncThinkWorker::TaskEntry(void* ctx) {
 }
 
 void AsyncThinkWorker::Run() {
+#if defined(LITCH_MAX_ENABLE_S3_PIE) && LITCH_MAX_ENABLE_S3_PIE
+    litch_max::classic_chess::NnuePieTaskScope pie(!m_diagnostics.isDuck);
+#endif
     if (m_engine == nullptr) {
         StoreResult(ThinkState::Error, 0, UciMove(), 0U, 0);
         return;
@@ -455,7 +463,10 @@ void AsyncThinkWorker::Run() {
     ThinkStats stats;
     uint32_t nodeCount = 0;
     m_diagnostics.finalNodesValid = m_engine->GetLastThinkStats(stats);
-    if (m_diagnostics.finalNodesValid) nodeCount = stats.nodeCount;
+    if (m_diagnostics.finalNodesValid) {
+        nodeCount = stats.nodeCount;
+        m_diagnostics.finalStackLimitedNodes = stats.stackLimitedNodes;
+    }
 
     m_diagnostics.stopReason = stats.stopReason;
     StoreResult(state, progress, best,
@@ -475,7 +486,10 @@ void AsyncThinkWorker::Run(IEngine& engine) {
     ThinkStats stats;
     uint32_t nodeCount = 0;
     m_diagnostics.finalNodesValid = engine.GetLastThinkStats(stats);
-    if (m_diagnostics.finalNodesValid) nodeCount = stats.nodeCount;
+    if (m_diagnostics.finalNodesValid) {
+        nodeCount = stats.nodeCount;
+        m_diagnostics.finalStackLimitedNodes = stats.stackLimitedNodes;
+    }
 
     m_diagnostics.stopReason = stats.stopReason;
     StoreResult(state, progress, best,

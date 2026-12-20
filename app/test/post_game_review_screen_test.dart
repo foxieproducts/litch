@@ -16,6 +16,7 @@ void main() {
     required GameArchive archive,
     LocalPostGameReviewAnalyzer? analyzer,
     TextScaler textScaler = TextScaler.noScaling,
+    bool disableAnimations = false,
   }) {
     final PostGameReviewJobOwner? reviewOwner = analyzer == null
         ? null
@@ -23,11 +24,54 @@ void main() {
     return MaterialApp(
       theme: buildLitchTheme(),
       builder: (BuildContext context, Widget? child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+        data: MediaQuery.of(context).copyWith(
+          textScaler: textScaler,
+          disableAnimations: disableAnimations,
+        ),
         child: child!,
       ),
       home: PostGameReviewScreen(archive: archive, reviewOwner: reviewOwner),
     );
+  }
+
+  _FixtureAnalyzer momentAnalyzer() => _FixtureAnalyzer(
+    (GameArchive archive) async => PostGameReviewAnalysis.forArchive(
+      archive: archive,
+      insights: <PostGameReviewInsight>[
+        PostGameReviewInsight(
+          ply: 1,
+          kind: PostGameReviewInsightKind.candidateLine,
+          continuation: const <String>['e7e5'],
+        ),
+      ],
+    ),
+  );
+
+  Future<({ScrollPosition position, Finder moment})> openReviewMoment(
+    WidgetTester tester, {
+    required bool disableAnimations,
+  }) async {
+    final GameArchive archive = completedClassicArchive();
+    await tester.pumpWidget(
+      harness(
+        archive: archive,
+        analyzer: momentAnalyzer(),
+        disableAnimations: disableAnimations,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final Finder scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey<String>('post-game-review-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final ScrollPosition position = tester
+        .state<ScrollableState>(scrollable)
+        .position;
+    final Finder moment = find.byKey(const ValueKey<String>('review-moment-0'));
+    await tester.scrollUntilVisible(moment, 300, scrollable: scrollable);
+    return (position: position, moment: moment);
   }
 
   testWidgets('replays every archived position and jumps to key moments', (
@@ -103,6 +147,52 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('review-moment-0')));
     await tester.pump();
     expect(find.text('Position 2 of 4'), findsOneWidget);
+  });
+
+  testWidgets('Quick Review moment jumps with reduced motion enabled', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 620));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final ({ScrollPosition position, Finder moment}) review =
+        await openReviewMoment(tester, disableAnimations: true);
+    final ScrollPosition position = review.position;
+    final Finder moment = review.moment;
+    final double before = position.pixels;
+
+    await tester.tap(moment);
+    await tester.pump();
+    final double afterFirstFrame = position.pixels;
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('Position 2 of 4'), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('piece-e4')), findsOneWidget);
+    expect(afterFirstFrame, isNot(before));
+    expect(position.pixels, afterFirstFrame);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Quick Review moment keeps the normal scroll duration', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 620));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final ({ScrollPosition position, Finder moment}) review =
+        await openReviewMoment(tester, disableAnimations: false);
+    final ScrollPosition position = review.position;
+    final Finder moment = review.moment;
+    final double before = position.pixels;
+
+    await tester.tap(moment);
+    await tester.pump();
+    final double afterFirstFrame = position.pixels;
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('Position 2 of 4'), findsOneWidget);
+    expect(afterFirstFrame, before);
+    expect(position.pixels, isNot(before));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('keeps analysis post-game and Duck replay-only', (
@@ -681,6 +771,86 @@ void main() {
     );
     semantics.dispose();
   });
+
+  GameArchive liveLine(int firstPly, int lastPly, int revision) {
+    final source = activeClassicArchive();
+    return GameArchive(
+      libraryId: source.libraryId,
+      boardGameId: source.boardGameId,
+      createdAt: source.createdAt,
+      updatedAt: source.updatedAt,
+      status: source.status,
+      captureQuality: firstPly == 0
+          ? GameCaptureQuality.complete
+          : GameCaptureQuality.partial,
+      variant: source.variant,
+      outcome: source.outcome,
+      winner: source.winner,
+      lineRevision: revision,
+      positions: source.positions.sublist(firstPly, lastPly + 1),
+      transitions: source.transitions.sublist(firstPly, lastPly),
+    );
+  }
+
+  testWidgets(
+    'live sync follows the last move and preserves a replay selection',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(harness(archive: liveLine(0, 1, 1)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Rotate board view'));
+      await tester.pump();
+
+      await tester.pumpWidget(harness(archive: liveLine(0, 2, 2)));
+      await tester.pumpAndSettle();
+      expect(find.text('Position 3 of 3'), findsOneWidget);
+      final rotate = find.byKey(const ValueKey('review-rotate-board'));
+      expect(tester.widget<Semantics>(rotate).properties.toggled, isTrue);
+
+      final previous = find.byKey(const ValueKey('review-previous-position'));
+      await tester.ensureVisible(previous);
+      await tester.tap(previous);
+      await tester.pump();
+      await tester.pumpWidget(harness(archive: liveLine(0, 3, 3)));
+      await tester.pumpAndSettle();
+      expect(find.text('Position 2 of 4'), findsOneWidget);
+      expect(find.text('P1 (W) · Move 1 · e2–e4'), findsOneWidget);
+      expect(tester.widget<Semantics>(rotate).properties.toggled, isTrue);
+
+      await tester.pumpWidget(harness(archive: liveLine(0, 0, 4)));
+      await tester.pumpAndSettle();
+      expect(find.text('Before the first move'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'an open move chooser selects the same ply when earlier moves sync',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(harness(archive: liveLine(1, 3, 3)));
+      await tester.pumpAndSettle();
+      final chooser = find.byKey(const ValueKey('review-choose-position'));
+      await tester.ensureVisible(chooser);
+      await tester.tap(chooser);
+      await tester.pumpAndSettle();
+      final row = find.byKey(const ValueKey('review-position-1'));
+      expect(
+        find.descendant(
+          of: row,
+          matching: find.text('P2 (B) · Move 1 · e7–e5'),
+        ),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(harness(archive: liveLine(0, 3, 4)));
+      await tester.pumpAndSettle();
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.text('Position 3 of 4'), findsOneWidget);
+      expect(find.byKey(const ValueKey('piece-e5')), findsOneWidget);
+    },
+  );
 
   testWidgets('rotates only the review board view', (
     WidgetTester tester,

@@ -45,13 +45,25 @@ void main() {
     expect(decode(<String, Object?>{'p': 37, 'r': 8192}).rxBytes, 8192);
     expect(decode(<String, Object?>{'s': 'd'}).kind, OtaStatusKind.done);
     expect(decode(<String, Object?>{'d': 1}).kind, OtaStatusKind.done);
-    final measured = decode({'s': 'd', 'wb': 0xffffffff, 'wm': 0});
+    final measured = decode({
+      's': 'd',
+      'wb': 0xffffffff,
+      'wm': 0,
+      'txe': 0xffffffff,
+    });
     expect(measured.firmwareWriteBytes, 0xffffffff);
     expect(measured.firmwareWriteMilliseconds, 0);
-    final malformedMetrics = decode({'s': 'd', 'wb': -1, 'wm': 0x100000000});
+    expect(measured.firmwareTransportErrors, 0xffffffff);
+    final malformedMetrics = decode({
+      's': 'd',
+      'wb': -1,
+      'wm': 0x100000000,
+      'txe': -1,
+    });
     expect(malformedMetrics.kind, OtaStatusKind.done);
     expect(malformedMetrics.firmwareWriteBytes, isNull);
     expect(malformedMetrics.firmwareWriteMilliseconds, isNull);
+    expect(malformedMetrics.firmwareTransportErrors, isNull);
     expect(decode(<String, Object?>{'s': 'a'}).kind, OtaStatusKind.aborted);
     expect(decode(<String, Object?>{'a': 1}).kind, OtaStatusKind.aborted);
   });

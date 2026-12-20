@@ -68,6 +68,10 @@ class Pca9555BoardInput final : public modules::IBoardInput {
     bool TryReadObservation(modules::BoardObservation& outObservation) override;
 
     bool SupportsAtomicObservations() const override { return true; }
+    void RequestFreshScan() override {
+        if (m_scan) m_scan->RequestFullRead();
+        else m_interruptLatched = true;
+    }
 
     void Resync() override;
 

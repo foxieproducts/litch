@@ -6,8 +6,10 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import hashlib
+import json
 import re
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -291,91 +293,110 @@ def command_analyze(args: argparse.Namespace) -> int:
     return 1 if report["summary"]["new"] else 0
 
 
-def _platformio_version(repo_root: Path) -> dict[str, Any]:
-    try:
-        result = run_bounded(
-            ["pio", "--version"],
-            cwd=repo_root,
-            env={"PLATFORMIO_SETTING_ENABLE_TELEMETRY": "no"},
-            max_capture_bytes=16_384,
-        )
-    except CodeHealthError as exc:
-        return {"status": "unavailable", "version": None, "reason": str(exc)}
-    output = scrub_text(result.output.strip(), repo_root)
-    available = not result.timed_out and not result.truncated and result.returncode == 0
-    if result.timed_out:
-        reason = "PlatformIO version probe timed out"
-    elif result.truncated:
-        reason = "PlatformIO version probe exceeded its capture limit"
-    elif result.returncode != 0:
-        reason = output or f"exit {result.returncode}"
-    else:
-        reason = None
-    return {
-        "status": "available" if available else "probe_failed",
-        "version": output.splitlines()[0] if output and available else None,
-        "reason": reason,
-    }
-
-
 def _run_firmware_builds(
     repo_root: Path,
     output_dir: Path,
-    pio_core_dir: Path | None,
-    target_short_names: dict[str, str] | None = None,
-) -> tuple[dict[str, Path], dict[str, Path | None], list[dict[str, Any]]]:
-    build_dir = output_dir / "pio-build"
-    logs: dict[str, Path | None] = {}
-    artifacts: dict[str, Path] = {}
-    results: list[dict[str, Any]] = []
-    env = {
-        "PLATFORMIO_BUILD_DIR": str(build_dir),
-        "PLATFORMIO_SETTING_ENABLE_TELEMETRY": "no",
-    }
-    if pio_core_dir is not None:
-        env["PLATFORMIO_CORE_DIR"] = str(pio_core_dir)
-    selected_targets = target_short_names or DEFAULT_TARGET_SHORT_NAMES
-    for short_name, target in selected_targets.items():
-        artifact_path = build_dir / target / "firmware.bin"
-        if artifact_path.is_file():
-            artifact_path.unlink()
-        command = ["pio", "run", "-e", target]
-        result = run_bounded(command, cwd=repo_root, env=env, max_capture_bytes=4_000_000)
-        log_path = output_dir / f"{short_name}.platformio.log"
-        write_text(log_path, scrub_text(result.output, repo_root))
+ ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+    """Build and measure S3 in a private work directory without publishing it."""
+
+    from tools.dev.native_firmware import _cache as native_cache
+
+    target = DEFAULT_TARGET_SHORT_NAMES["s3"]
+    with tempfile.TemporaryDirectory(prefix="litch-code-health-idf6-") as temporary:
+        scratch = Path(temporary)
+        work = scratch / "work"
+        build_dir = work / "build"
+        cache = native_cache(repo_root)
+        command = [
+            sys.executable, repo_root / "tools/idf6/build.py",
+            "--work", work, "--cache", cache,
+        ]
+        result = run_bounded(
+            command, cwd=repo_root, max_capture_bytes=4_000_000,
+            timeout_seconds=60 * 60,
+        )
         failure_reasons: list[str] = []
         if result.returncode != 0:
-            failure_reasons.append(f"build command exited {result.returncode}")
-        if result.truncated:
-            failure_reasons.append("build output exceeded capture limit")
+            failure_reasons.append(f"native build exited {result.returncode}")
         if result.timed_out:
-            failure_reasons.append("build command timed out")
-        if not artifact_path.is_file():
-            failure_reasons.append("expected firmware.bin was not produced")
-        elif not failure_reasons:
-            try:
-                sha256_file(artifact_path)
-            except OSError:
-                failure_reasons.append("expected firmware.bin is not readable")
-        build_complete = not failure_reasons
-        if not build_complete and artifact_path.is_file():
-            artifact_path.unlink()
-        logs[short_name] = log_path if build_complete else None
-        artifacts[short_name] = artifact_path
-        results.append(
-            {
-                "command": scrub_command(command, repo_root),
-                "failure_reason": (
-                    "; ".join(failure_reasons) if failure_reasons else None
-                ),
-                "output_truncated": result.truncated,
-                "status": "completed" if build_complete else "incomplete",
-                "returncode": result.returncode,
-                "target": target,
-                "timed_out": result.timed_out,
-            }
+            failure_reasons.append("native build timed out")
+        artifact_path = build_dir / "litch_esp32s3.bin"
+        map_path = build_dir / "litch_esp32s3.map"
+        elf_path = build_dir / "litch_esp32s3.elf"
+        for path, label in ((artifact_path, "application image"),
+                            (map_path, "link map"), (elf_path, "ELF")):
+            if not path.is_file():
+                failure_reasons.append(f"native build did not produce {label}")
+
+        native_report = None
+        compiler = None
+        if not failure_reasons:
+            for check in (
+                [sys.executable, repo_root / "tools/dev/verify_usb_configuration.py",
+                 "--firmware", elf_path],
+                [sys.executable, repo_root / "tools/idf6/audit_firmware.py",
+                 build_dir, "--release"],
+            ):
+                checked = run_bounded(check, cwd=repo_root, max_capture_bytes=256_000,
+                                      timeout_seconds=5 * 60)
+                if checked.returncode != 0 or checked.timed_out:
+                    failure_reasons.append(
+                        f"native image audit failed: {scrub_command(check, repo_root)}"
+                    )
+                    break
+        if not failure_reasons:
+            size_command = [
+                sys.executable, "-m", "esp_idf_size", "--format=json2", map_path,
+            ]
+            size_result = run_bounded(size_command, cwd=build_dir,
+                                      max_capture_bytes=4_000_000,
+                                      timeout_seconds=60)
+            if size_result.returncode != 0 or size_result.timed_out or size_result.truncated:
+                failure_reasons.append("ESP-IDF linked size report failed or exceeded its capture limit")
+            else:
+                try:
+                    native_report = json.loads(size_result.output)
+                except json.JSONDecodeError as error:
+                    failure_reasons.append(f"invalid ESP-IDF json2 size report: {error}")
+            compiler_result = run_bounded(
+                ["xtensa-esp32s3-elf-gcc", "--version"], cwd=build_dir,
+                max_capture_bytes=16_384, timeout_seconds=10,
+            )
+            compiler, compiler_error = _compiler_version_from_probe(compiler_result)
+            if compiler_error:
+                failure_reasons.append(compiler_error)
+        snapshot = create_firmware_size_snapshot(
+            target=target,
+            role="current",
+            artifact_path=artifact_path if not failure_reasons else None,
+            repository_root=repo_root,
+            native_size_report=native_report if not failure_reasons else None,
+            native_size_source_path=map_path if native_report is not None else None,
+            native_toolchain=compiler,
+            revision=revision_info(repo_root)["revision"],
         )
-    return artifacts, logs, results
+        if not failure_reasons:
+            try:
+                validate_measured_linked_capacities(snapshot)
+            except ValueError as error:
+                failure_reasons.append(str(error))
+        if not failure_reasons and snapshot["artifact"]["size_bytes"] is None:
+            failure_reasons.append("native build image is missing or unreadable")
+        build_configuration = _build_configuration_provenance(
+            repo_root,
+            "verified_checked_out_worktree_build",
+            generated_sdkconfig=build_dir / "config/sdkconfig.json",
+        )
+        build_record = {
+            "command": scrub_command(command, repo_root),
+            "failure_reason": "; ".join(failure_reasons) if failure_reasons else None,
+            "output_truncated": result.truncated,
+            "status": "completed" if not failure_reasons else "incomplete",
+            "returncode": result.returncode,
+            "target": target,
+            "timed_out": result.timed_out,
+        }
+        return {"s3": snapshot}, [build_record], build_configuration
 
 
 def _safe_output_component(value: str) -> str:
@@ -391,11 +412,10 @@ def _size_snapshot_identity(
     if args.build:
         if args.role != "current":
             raise CodeHealthError("--build can only create a current snapshot")
-        if any(
-            value
-            for value in (args.s3_artifact, args.c3_artifact, args.s3_log, args.c3_log)
-        ):
+        if any(value for value in (args.s3_artifact, args.c3_artifact, args.s3_log, args.c3_log)):
             raise CodeHealthError("--build cannot be combined with imported artifact or log paths")
+        if getattr(args, "legacy_c3", False):
+            raise CodeHealthError("--build only supports the native S3 firmware target")
         if args.revision and args.revision != repository["revision"]:
             raise CodeHealthError("--build revision must match the checked-out HEAD")
         revision = str(repository["revision"])
@@ -417,8 +437,6 @@ def _size_snapshot_identity(
             raise CodeHealthError(
                 "a legacy C3 baseline snapshot requires explicit --c3-artifact"
             )
-        if args.pio_core_dir:
-            raise CodeHealthError("--pio-core-dir only applies with --build")
         revision = args.revision
         revision_provenance = "declared_for_imported_artifacts"
     label = args.label or f"{args.role}:{revision[:12]}"
@@ -435,11 +453,13 @@ def _configuration_file(repo_root: Path, relative_path: str) -> dict[str, Any]:
 def _build_configuration_provenance(
     repo_root: Path,
     revision_provenance: str,
+    *,
+    generated_sdkconfig: Path | None = None,
 ) -> dict[str, Any]:
     paths = (
-        "platformio.ini",
-        "boards/litch_esp32c3.json",
-        "boards/litch_esp32s3.json",
+        "tools/idf6/sdkconfig.defaults",
+        "tools/idf6/dependencies.json",
+        "tools/idf6/container-image.txt",
         "tools/partitions/partitions-8MB-ota-spiffs.csv",
     )
     try:
@@ -447,7 +467,7 @@ def _build_configuration_provenance(
     except ValueError as exc:
         raise CodeHealthError(str(exc)) from exc
     return {
-        "mode": "fixed_repository_platformio_environments",
+        "mode": "native_esp_idf_6_s3",
         "provenance": (
             "verified_build_checkout"
             if revision_provenance
@@ -459,7 +479,23 @@ def _build_configuration_provenance(
         ),
         "files": [_configuration_file(repo_root, path) for path in paths],
         "capacity_validation": capacity_validation,
+        "generated_sdkconfig": (
+            {"path": "build/config/sdkconfig.json",
+             "sha256": sha256_file(generated_sdkconfig), "status": "measured"}
+            if generated_sdkconfig is not None and generated_sdkconfig.is_file()
+            else {"path": "build/config/sdkconfig.json", "sha256": None,
+                  "status": "unavailable"}
+        ),
     }
+
+
+def _compiler_version_from_probe(result: Any) -> tuple[str | None, str | None]:
+    if result.returncode != 0 or result.timed_out:
+        return None, "Xtensa GCC version probe failed"
+    compiler = next((line.strip() for line in result.output.splitlines() if line.strip()), None)
+    if compiler is None:
+        return None, "Xtensa GCC version probe returned no version"
+    return compiler, None
 
 
 def command_size_snapshot(args: argparse.Namespace) -> int:
@@ -491,27 +527,27 @@ def command_size_snapshot(args: argparse.Namespace) -> int:
         for short_name in selected_targets
     }
     builds: list[dict[str, Any]] = []
+    native_build_configuration = None
+    built_snapshots: dict[str, dict[str, Any]] = {}
     if args.build:
-        built_artifacts, built_logs, builds = _run_firmware_builds(
-            repo_root,
-            output_dir,
-            _input_path(repo_root, args.pio_core_dir),
-            selected_targets,
+        built_snapshots, builds, native_build_configuration = _run_firmware_builds(
+            repo_root, output_dir
         )
-        artifacts.update(built_artifacts)
-        logs.update(built_logs)
         _assert_repository_state_unchanged(repo_root, info)
 
     targets: dict[str, Any] = {}
     for short_name, target in selected_targets.items():
-        targets[target] = create_firmware_size_snapshot(
-            target=target,
-            role=args.role,
-            artifact_path=artifacts[short_name],
-            repository_root=repo_root,
-            platformio_log_path=logs[short_name],
-            revision=revision,
-        )
+        if short_name in built_snapshots:
+            targets[target] = built_snapshots[short_name]
+        else:
+            targets[target] = create_firmware_size_snapshot(
+                target=target,
+                role=args.role,
+                artifact_path=artifacts[short_name],
+                repository_root=repo_root,
+                platformio_log_path=logs[short_name],
+                revision=revision,
+            )
     if args.build:
         try:
             for snapshot in targets.values():
@@ -522,11 +558,10 @@ def command_size_snapshot(args: argparse.Namespace) -> int:
         "profile": {
             "label": args.profile_label,
             "affects_build": False,
-            "note": "descriptive comparison dimension; builds use fixed repository environments",
+            "note": "descriptive comparison dimension; builds use the fixed native S3 profile",
         },
-        "build_configuration": _build_configuration_provenance(
-            repo_root,
-            revision_provenance,
+        "build_configuration": native_build_configuration or _build_configuration_provenance(
+            repo_root, revision_provenance,
         ),
         "builds": builds,
         "kind": "firmware_size_bundle",
@@ -539,10 +574,19 @@ def command_size_snapshot(args: argparse.Namespace) -> int:
         "schema_version": SCHEMA_VERSION,
         "targets": targets,
         "tools": {
-            "platformio": {
-                **_platformio_version(repo_root),
-                "provenance": "reporting_host",
-            }
+            "esp_idf_size": {
+                "status": (
+                    "measured"
+                    if args.build and builds and builds[0]["status"] == "completed"
+                    else "unavailable" if args.build else "not_run"
+                ),
+                "format": "json2",
+                "provenance": "native S3 link map" if args.build else "not_run",
+            },
+            "xtensa_compiler": (
+                targets.get("litch-esp32s3", {}).get("linked_usage", {}).get("toolchain")
+                if args.build else {"status": "not_run"}
+            ),
         },
     }
     _assert_repository_state_unchanged(repo_root, info)
@@ -762,7 +806,6 @@ def _parser() -> argparse.ArgumentParser:
     native = subparsers.add_parser("native-coverage", help="run native aggregate with coverage")
     _add_common_output(native)
     native.add_argument("--backend", choices=("auto", "llvm", "gcovr"), default="auto")
-    native.add_argument("--pio-core-dir")
     native.set_defaults(handler=command_native_coverage)
 
     flutter = subparsers.add_parser("flutter-coverage", help="run Flutter tests with LCOV")
@@ -818,7 +861,7 @@ def _parser() -> argparse.ArgumentParser:
     snapshot.add_argument(
         "--profile-label",
         default="repository-default",
-        help="descriptive comparison label; does not change the fixed PlatformIO environments",
+        help="descriptive comparison label; does not change the native S3 build profile",
     )
     snapshot.add_argument("--label", help="feature/baseline label stored with the snapshot")
     snapshot.add_argument("--s3-artifact")
@@ -831,7 +874,6 @@ def _parser() -> argparse.ArgumentParser:
     snapshot.add_argument(
         "--build", action="store_true", help="build S3 before snapshotting"
     )
-    snapshot.add_argument("--pio-core-dir")
     snapshot.add_argument("--require-artifacts", action="store_true")
     snapshot.set_defaults(handler=command_size_snapshot)
 
@@ -879,7 +921,6 @@ def command_native_coverage(args: argparse.Namespace) -> int:
         revision=repository["revision"],
         worktree_fingerprint=repository.get("worktree_fingerprint"),
         backend=args.backend,
-        pio_core_dir=Path(args.pio_core_dir) if args.pio_core_dir else None,
     )
     _assert_repository_state_unchanged(
         repo_root,

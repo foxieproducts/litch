@@ -1,7 +1,12 @@
 #if defined(ARDUINO) && defined(LITCH_ESP32S3)
 #include <esp_attr.h>
+#include <esp_idf_version.h>
 #include <hal/cpu_hal.h>
+#if ESP_IDF_VERSION_MAJOR >= 6
+#include <esp_private/regi2c_ctrl.h>
+#else
 #include <regi2c_ctrl.h>
+#endif
 #include <soc/rtc_cntl_reg.h>
 
 namespace {

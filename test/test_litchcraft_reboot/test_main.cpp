@@ -222,7 +222,7 @@ struct FirmwareSystem {
         void Clear() { ++clears; rebootEvents += 'C'; }
         void Show() { ++shows; rebootEvents += 'S'; }
         bool LastShowCompleted() const { return complete; }
-        void RestoreOutputPinRouting() {}
+        bool RestoreOutputPinRouting() const { return true; }
     } leds;
     // Only task scheduling and physical transfer completion are controlled;
     // the production rail owner still requires a confirmed black Show.
@@ -1143,8 +1143,12 @@ void CoordinatorDrainsCapturedChordBeforeWallClockUpdate() {
         {modules::UserButton::P1X, fxe::Button::Event::Release,
          modules::UiOwner::P1},
         2000U);
+    Check(f.sys.gamePersistence.Litchcraft().IsCanvasVisible() &&
+              f.sys.gamePersistence.Litchcraft().NeedsPhysicalModeScan(),
+          "captured release requests a current full Hall scan before exit");
+    f.sys.gamePersistence.ObserveFreshAcceptedBoardScan(0U);
     Check(!f.sys.gamePersistence.Litchcraft().IsCanvasVisible(),
-          "completed captured exit hides the canvas only on release");
+          "a verified empty scan completes the delayed physical exit");
     f.sys.gamePersistence.UpdateLitchcraft();
     f.sys.settingsPersistence.Complete();
     f.sys.gamePersistence.UpdateLitchcraft();

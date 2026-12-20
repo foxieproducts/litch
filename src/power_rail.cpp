@@ -9,7 +9,12 @@
 #if defined(ARDUINO_ARCH_ESP32)
 #include <driver/gpio.h>
 #include <driver/ledc.h>
+#include <esp_idf_version.h>
+#if ESP_IDF_VERSION_MAJOR >= 6
+#include <esp_rom_gpio.h>
+#else
 #include <rom/gpio.h>
+#endif
 #include <soc/gpio_sig_map.h>
 #include <soc/gpio_struct.h>
 #endif
@@ -27,6 +32,9 @@ namespace {
 constexpr uint32_t FIVE_VOLT_PRE_ENABLE_SETTLE_MS = 5U;
 constexpr uint32_t PWM_POST_ENABLE_DELAY_MS = 5U;
 constexpr uint32_t PRECHARGE_PWM_HZ = 4882U;
+// One LEDC divider step at 80 MHz and 14 bits changes the frequency by
+// about 19 Hz. Allow that step and whole-Hz readback rounding.
+constexpr uint32_t PRECHARGE_PWM_TOLERANCE_HZ = 20U;
 constexpr uint32_t PRECHARGE_STEP_US = 1250U;
 constexpr std::array<uint32_t, 4> PRECHARGE_DUTIES{1U, 2U, 4U, 8U};
 constexpr uint32_t PRECHARGE_NOMINAL_US =
@@ -38,12 +46,32 @@ constexpr uint32_t LEGACY_PRECHARGE_OFF_US =
     LEGACY_PRECHARGE_NOMINAL_US / LEGACY_PRECHARGE_PULSES - LEGACY_PRECHARGE_ON_US;
 constexpr uint32_t LEGACY_POST_ENABLE_DELAY_MS = 10U;
 
+void PreloadLedDataLow(const uint8_t pin) {
+#if defined(ARDUINO_ARCH_ESP32) && ESP_IDF_VERSION_MAJOR >= 6
+    // Arduino 4 digitalWrite requires a pin already attached to its GPIO
+    // owner. The rail must preload the latch even before that first attach.
+    gpio_set_level(static_cast<gpio_num_t>(pin), 0);
+#else
+    digitalWrite(pin, LOW);
+#endif
+}
+
+#if defined(ARDUINO_ARCH_ESP32)
+void RouteGpioOutput(const uint8_t pin) {
+#if ESP_IDF_VERSION_MAJOR >= 6
+    esp_rom_gpio_connect_out_signal(pin, SIG_GPIO_OUT_IDX, false, false);
+#else
+    gpio_matrix_out(pin, SIG_GPIO_OUT_IDX, false, false);
+#endif
+}
+#endif
+
 void HoldLedDataPinsLowForEnable(const uint8_t boardLedPin,
                                  const uint8_t statusLedPin) {
     // Prevent random LED latch/current surge when 5V comes up.
-    digitalWrite(boardLedPin, LOW);
+    PreloadLedDataLow(boardLedPin);
     pinMode(boardLedPin, OUTPUT);
-    digitalWrite(statusLedPin, LOW);
+    PreloadLedDataLow(statusLedPin);
     pinMode(statusLedPin, OUTPUT);
     delay(1);
 }
@@ -92,9 +120,9 @@ void HoldLedDataPinsLowForDisable(const uint8_t boardLedPin,
     // No subsequent Show can reopen the route while the rail is disabled.
     const uint8_t pins[] = {boardLedPin, statusLedPin};
     for (const uint8_t pin : pins) {
-        digitalWrite(pin, LOW);
+        PreloadLedDataLow(pin);
 #if defined(ARDUINO_ARCH_ESP32)
-        gpio_matrix_out(pin, SIG_GPIO_OUT_IDX, false, false);
+        RouteGpioOutput(pin);
 #endif
         pinMode(pin, OUTPUT);
     }
@@ -104,7 +132,7 @@ void Drive5vEnLow(const uint8_t fiveVoltEnablePin) {
     // Prepare the LOW latch before enabling output, including after reset.
     FastGpioLowEsp32(fiveVoltEnablePin);
 #if defined(ARDUINO_ARCH_ESP32)
-    gpio_matrix_out(fiveVoltEnablePin, SIG_GPIO_OUT_IDX, false, false);
+    RouteGpioOutput(fiveVoltEnablePin);
 #endif
     pinMode(fiveVoltEnablePin, OUTPUT);
     delay(1);
@@ -155,16 +183,22 @@ int PreparePrechargePwm() {
 
 int RunPrechargePwm(const uint8_t pin) {
     // The zero duty has settled while the pin remained routed to GPIO LOW.
-    if (ledc_get_freq(PRECHARGE_MODE, PRECHARGE_TIMER) != PRECHARGE_PWM_HZ ||
-        ledc_get_duty(PRECHARGE_MODE, PRECHARGE_CHANNEL) != 0U) {
+    const uint32_t frequency = ledc_get_freq(PRECHARGE_MODE, PRECHARGE_TIMER);
+    const uint32_t duty = ledc_get_duty(PRECHARGE_MODE, PRECHARGE_CHANNEL);
+    if (frequency < PRECHARGE_PWM_HZ - PRECHARGE_PWM_TOLERANCE_HZ ||
+        frequency > PRECHARGE_PWM_HZ + PRECHARGE_PWM_TOLERANCE_HZ || duty != 0U) {
         StopPrechargePwmLow();
+        logger::Error("power: precharge readback hz=%lu duty=%lu",
+                      static_cast<unsigned long>(frequency), static_cast<unsigned long>(duty));
         return ESP_ERR_INVALID_STATE;
     }
     ledc_channel_config_t channel{};
     channel.gpio_num = pin;
     channel.speed_mode = PRECHARGE_MODE;
     channel.channel = PRECHARGE_CHANNEL;
+#if ESP_IDF_VERSION_MAJOR < 6
     channel.intr_type = LEDC_INTR_DISABLE;
+#endif
     channel.timer_sel = PRECHARGE_TIMER;
     channel.duty = 0U;
     channel.hpoint = 0;
@@ -227,7 +261,7 @@ bool Enable5vRail(const uint8_t boardLedPin,
     // Preload HIGH before routing to GPIO, preserving the PWM level at handoff.
     FastGpioHighEsp32(fiveVoltEnablePin);
 #if defined(ARDUINO_ARCH_ESP32)
-    gpio_matrix_out(fiveVoltEnablePin, SIG_GPIO_OUT_IDX, false, false);
+    RouteGpioOutput(fiveVoltEnablePin);
 #endif
     delay(usesPwm ? PWM_POST_ENABLE_DELAY_MS : LEGACY_POST_ENABLE_DELAY_MS);
     return true;

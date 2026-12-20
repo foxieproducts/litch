@@ -7,8 +7,13 @@
 #include <climits>
 #if defined(ESP32)
 #include <bootloader_random.h>
+#include <esp_idf_version.h>
 #include <esp_random.h>
+#if ESP_IDF_VERSION_MAJOR >= 6
+#include <mbedtls/private/ctr_drbg.h>
+#else
 #include <mbedtls/ctr_drbg.h>
+#endif
 #endif
 
 namespace {
@@ -48,6 +53,7 @@ namespace {
 void OnDurableIdentity(void* context, const JsonDocument& document) {
     auto& sys = *static_cast<FirmwareSystem*>(context);
     sys.boardIdentity.OnDurableSettingsSnapshot(document);
+    sys.gamePersistence.OnDurableGuidedSnapshot(document);
     sys.factoryProvisioning.OnDurableSettingsSnapshot(
         document, sys.settingsPersistence.CurrentDurableSnapshotReceipt());
     sys.durableSettingsSnapshotObserved.store(true, std::memory_order_release);

@@ -18,6 +18,9 @@
 void CheckBenchmarkCleanup(fxe::test_support::TestResults& results);
 void CheckBenchmarkJourney(fxe::test_support::TestResults& results);
 void CheckBenchmarkRawControls(fxe::test_support::TestResults& results);
+#if defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
+void CheckParkedCpuCalibration(fxe::test_support::TestResults& results);
+#endif
 namespace {
 std::string Document(const modules::SettingsStore& settings) {
     std::string text;
@@ -189,5 +192,8 @@ int main() {
     CheckBenchmarkCleanup(results);
     CheckBenchmarkJourney(results);
     CheckBenchmarkRawControls(results);
+#if defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
+    CheckParkedCpuCalibration(results);
+#endif
     return results.Finish();
 }

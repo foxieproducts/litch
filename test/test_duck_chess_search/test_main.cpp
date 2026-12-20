@@ -435,7 +435,7 @@ void TestDuckDeadlinePreservesCompletedCandidate() {
         cancelAtClockTick = explicitCancel ? 10001U : 0U;
         deadlineEngine = &engine;
         const fxe::ScopedMillisProviderOverride clock(&DeadlineClock);
-        auto config = modules::MakeThinkConfigForVsCpuLevel(4U, 1U);
+        auto config = modules::MakeThinkConfigForVsCpuLevel(4U, 1U, modules::CpuSearchVariant::Duck);
         config.maxThinkMs = 10000U;
         struct Publications {
             uint32_t seeds = 0U;
@@ -489,7 +489,7 @@ void TestDuckDeadlinePreservesCompletedCandidate() {
     deadlineClockTicks = 0U;
     cancelAtClockTick = 0U;
     const fxe::ScopedMillisProviderOverride clock(&DeadlineClock);
-    auto config = modules::MakeThinkConfigForVsCpuLevel(4U, 1U);
+    auto config = modules::MakeThinkConfigForVsCpuLevel(4U, 1U, modules::CpuSearchVariant::Duck);
     config.maxThinkMs = 1U;
     modules::ThinkCandidate seed;
     config.candidateObserver = {[](void* context, const modules::ThinkCandidate& candidate) {
@@ -583,7 +583,7 @@ void BenchmarkBoundedInitialPositionSearch() {
 
 void BenchmarkConfiguredInitialPositionSearch() {
     for (const uint8_t level : {7U, 8U}) {
-        const auto configured = modules::MakeThinkConfigForVsCpuLevel(level, 23U);
+        const auto configured = modules::MakeThinkConfigForVsCpuLevel(level, 23U, modules::CpuSearchVariant::Duck);
         litch_max::DuckChessSearchConfig config;
         config.difficulty = configured.difficulty;
         config.maxNodes = configured.maxNodes;

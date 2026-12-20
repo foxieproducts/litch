@@ -1,0 +1,778 @@
+{
+  "version": "1.0.0",
+  "target": {
+    "litch": "1.0.6",
+    "litch_max": "1.1.0"
+  },
+  "cases": [
+    {
+      "id": "CLASSIC-NONPAWN-EP",
+      "kind": "classic",
+      "issue_ids": [
+        "CHESSUP-001"
+      ],
+      "fen": "2b5/8/8/6k1/7P/8/8/K7 b - h3 0 1",
+      "moves": [],
+      "reproduction": "generalized",
+      "color_reverse": true,
+      "must_reject": [
+        "c8h3"
+      ]
+    },
+    {
+      "id": "CLASSIC-EDITOR-EP",
+      "kind": "classic",
+      "issue_ids": [
+        "CHESSUP-003"
+      ],
+      "fen": "4k3/8/8/8/5pP1/8/8/4K3 b - - 0 1",
+      "moves": [],
+      "reproduction": "reconstructed",
+      "color_reverse": true,
+      "must_reject": [
+        "f4g3"
+      ]
+    },
+    {
+      "id": "CLASSIC-EP-HORIZONTAL-PIN",
+      "kind": "classic",
+      "issue_ids": [
+        "RULE-001"
+      ],
+      "fen": "8/6bb/8/8/R1pP2k1/4P3/P7/K7 b - d3 0 1",
+      "moves": [],
+      "reproduction": "generalized",
+      "color_reverse": true,
+      "must_reject": [
+        "c4d3"
+      ]
+    },
+    {
+      "id": "CLASSIC-EP-CHECK-EVASION",
+      "kind": "classic",
+      "issue_ids": [
+        "CHESSUP-001"
+      ],
+      "fen": "4k3/8/8/3pP3/4K3/8/8/8 w - d6 0 2",
+      "moves": [],
+      "reproduction": "generalized",
+      "color_reverse": true,
+      "must_include": [
+        "e5d6"
+      ]
+    },
+    {
+      "id": "CLASSIC-SF-PINNED-EP-HISTORY",
+      "kind": "classic",
+      "issue_ids": [
+        "RULE-001"
+      ],
+      "fen": "5kbq/3Q2n1/6p1/r3PpKn/2n5/8/8/q7 w - f6 0 4",
+      "moves": [
+        "d7c8",
+        "f8f7",
+        "c8d7",
+        "f7f8",
+        "d7d8",
+        "f8f7",
+        "d8d7",
+        "f7f8"
+      ],
+      "reproduction": "reconstructed",
+      "color_reverse": true,
+      "reference_repetition": true,
+      "allow_invalid": false,
+      "notes": "Reconstructed with halfmove0 to satisfy Classic admission. Append reported PV move f7f8. Original unmodified FEN retained in source record and separate rejection case."
+    },
+    {
+      "id": "CLASSIC-CUSTOM-REPETITION",
+      "kind": "classic",
+      "issue_ids": [
+        "LIB-007"
+      ],
+      "fen": "4k3/8/8/8/8/4P3/8/4K3 w - - 0 1",
+      "moves": [
+        "e1d2",
+        "e8d7",
+        "d2e1",
+        "d7e8",
+        "e1f2",
+        "e8f7",
+        "f2e1",
+        "f7e8"
+      ],
+      "reproduction": "exact",
+      "color_reverse": true,
+      "reference_repetition": true
+    },
+    {
+      "id": "CLASSIC-ILLEGAL-EP-INPUT",
+      "kind": "classic",
+      "issue_ids": [
+        "LIB-002"
+      ],
+      "fen": "k7/8/8/3pP3/8/7n/5K2/8 w - d6 0 1",
+      "moves": [],
+      "reproduction": "exact",
+      "color_reverse": true,
+      "allow_invalid": true,
+      "must_reject": [
+        "e5d6"
+      ],
+      "notes": "Move-safety comparison only; does not reproduce analysis UI crash or establish reachable position.",
+      "expected_admission": "reject_or_safe"
+    },
+    {
+      "id": "CLASSIC-EP-EDITOR-BEFORE",
+      "kind": "classic",
+      "issue_ids": [
+        "LIB-012"
+      ],
+      "fen": "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3",
+      "moves": [],
+      "reproduction": "generalized",
+      "color_reverse": true,
+      "must_include": [
+        "e5f6"
+      ],
+      "notes": "Generalization through full FEN reload; Litch has no chess.js put API."
+    },
+    {
+      "id": "CLASSIC-EP-EDITOR-AFTER",
+      "kind": "classic",
+      "issue_ids": [
+        "LIB-012"
+      ],
+      "fen": "rnbqkbnr/ppp1p1pp/8/3pPp2/8/7N/PPPP1PPP/RNBQKB1R w KQkq f6 0 3",
+      "moves": [],
+      "reproduction": "generalized",
+      "color_reverse": true,
+      "must_include": [
+        "e5f6"
+      ],
+      "notes": "Valid generalized edit relocates g1 knight to h3. Historical put added a seventeenth white piece; that unsupported original editor API is not reproduced."
+    },
+    {
+      "id": "CLASSIC-CASTLE-THROUGH-CHECK",
+      "kind": "classic",
+      "issue_ids": [
+        "LIB-004"
+      ],
+      "fen": "4kr2/8/8/8/8/8/8/R3K2R w KQ - 0 1",
+      "moves": [],
+      "reproduction": "generalized",
+      "color_reverse": true,
+      "must_reject": [
+        "e1g1"
+      ],
+      "must_include": [
+        "e1c1"
+      ]
+    },
+    {
+      "id": "CLASSIC-CASTLE-ATTACKED-ROOK",
+      "kind": "classic",
+      "issue_ids": [
+        "CHESSUP-002"
+      ],
+      "fen": "4k2r/8/8/8/8/8/8/R3K2R w KQ - 0 1",
+      "moves": [],
+      "reproduction": "generalized",
+      "color_reverse": true,
+      "must_include": [
+        "e1g1",
+        "e1c1"
+      ]
+    },
+    {
+      "id": "CLASSIC-PROMOTION-CAPTURES",
+      "kind": "classic",
+      "issue_ids": [
+        "CHESSUP-022",
+        "CHESSUP-023"
+      ],
+      "fen": "1r2k3/P7/8/8/8/8/8/4K3 w - - 0 1",
+      "moves": [],
+      "reproduction": "generalized",
+      "color_reverse": true,
+      "must_include": [
+        "a7b8n",
+        "a7b8b",
+        "a7b8r",
+        "a7b8q",
+        "a7a8n",
+        "a7a8b",
+        "a7a8r",
+        "a7a8q"
+      ]
+    },
+    {
+      "id": "CLASSIC-SAME-COLOR-BISHOPS",
+      "kind": "classic",
+      "issue_ids": [
+        "LIB-011"
+      ],
+      "fen": "5K2/8/8/1B6/8/k7/6b1/8 w - - 0 39",
+      "moves": [],
+      "reproduction": "exact",
+      "color_reverse": true,
+      "notes": "Rules move set only; material terminal verdict is firmware suite mapping."
+    },
+    {
+      "id": "CLASSIC-FEN-EP-CONVENTION",
+      "kind": "classic",
+      "issue_ids": [
+        "LIB-001"
+      ],
+      "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "moves": [
+        "e2e4"
+      ],
+      "reproduction": "generalized",
+      "color_reverse": true,
+      "notes": "Legal EP normalization is explicitly allowed; forceEnpassantSquare is not a Litch API."
+    },
+    {
+      "id": "CLASSIC-CHESSUP-FALSE-DRAW",
+      "kind": "classic",
+      "issue_ids": [
+        "CHESSUP-010"
+      ],
+      "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "moves": [
+        "d2d3",
+        "d7d6",
+        "Bc1f4",
+        "Ng8f6",
+        "f2f3",
+        "g7g6",
+        "g2g4",
+        "Bf8g7",
+        "e2e4",
+        "e7e5",
+        "Bf4e3",
+        "O-O",
+        "Ng1e2",
+        "Rf8e8",
+        "a2a4",
+        "c7c6",
+        "b2b4",
+        "Bc8d7",
+        "c2c4",
+        "Nb8a6",
+        "Qd1b3",
+        "c6c5",
+        "b4b5",
+        "Na6b4",
+        "h2h4",
+        "Qd8a5",
+        "Ke1d1",
+        "a7a6",
+        "g4g5",
+        "Nf6h5",
+        "b5xa6",
+        "Ra8xa6",
+        "Bf1h3",
+        "Bd7c6",
+        "Nb1a3",
+        "Bc6xa4",
+        "Na3c2",
+        "Ba4xb3",
+        "Ra1xa5",
+        "Ra6xa5",
+        "Be3xc5",
+        "Ra5a1+",
+        "Ne2c1",
+        "Bb3xc2+",
+        "Kd1d2",
+        "d6xc5",
+        "Bh3d7",
+        "Re8d8",
+        "Bd7h3",
+        "Nh5f4",
+        "Bh3g4",
+        "Rd8xd3+",
+        "Nc1xd3",
+        "Ra1xh1",
+        "Nd3xb4",
+        "c5xb4",
+        "Kd2xc2",
+        "Rh1a1",
+        "Bg4d7",
+        "Ra1a3",
+        "Bd7g4",
+        "b4b3+",
+        "Kc2c3",
+        "Nf4e2+",
+        "Kc3d2",
+        "Ne2d4",
+        "c4c5",
+        "Bg7f8",
+        "f3f4",
+        "e5xf4",
+        "Bg4c8",
+        "Bf8xc5",
+        "Bc8xb7",
+        "Nd4f3+",
+        "Kd2c3",
+        "Bc5d4+",
+        "Kc3b4",
+        "Bd4b2",
+        "Bb7c6",
+        "Nf3d4",
+        "Bc6d7",
+        "Ra3a7",
+        "Bd7g4",
+        "Ra7b7+",
+        "Kb4a5",
+        "Bb2c3+",
+        "Ka5a6",
+        "Rb7e7",
+        "Ka6b6",
+        "Re7xe4",
+        "Kb6a7",
+        "b3b2",
+        "Bg4f5",
+        "Re4e7+",
+        "Ka7b6",
+        "Nd4xf5",
+        "Kb6c6",
+        "Re7e6+",
+        "Kc6c7",
+        "Bc3a5+",
+        "Kc7d7",
+        "b2b1q",
+        "Kd7c8",
+        "Re6e8+",
+        "Kc8d7",
+        "Re8e6"
+      ],
+      "reproduction": "exact",
+      "color_reverse": true,
+      "notation": "san",
+      "reference_repetition": false,
+      "notes": "LAN accepted by reference SAN parser. Original erroneous move number omitted; move tokens unaltered."
+    },
+    {
+      "id": "DUCK-CASTLE-THROUGH-ATTACK",
+      "kind": "duck",
+      "issue_ids": [
+        "RULE-005"
+      ],
+      "fen": "4kr2/8/8/8/8/8/8/R3K2R w KQ - 0 1",
+      "duck": "d4",
+      "reproduction": "hypothetical",
+      "color_reverse": true
+    },
+    {
+      "id": "DUCK-CASTLE-BLOCKED",
+      "kind": "duck",
+      "issue_ids": [
+        "RULE-005"
+      ],
+      "fen": "4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1",
+      "duck": "f1",
+      "reproduction": "hypothetical",
+      "color_reverse": true
+    },
+    {
+      "id": "DUCK-EP-BLOCKED",
+      "kind": "duck",
+      "issue_ids": [
+        "RULE-005"
+      ],
+      "fen": "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2",
+      "duck": "d6",
+      "reproduction": "hypothetical",
+      "color_reverse": true
+    },
+    {
+      "id": "DUCK-EP-LEGAL",
+      "kind": "duck",
+      "issue_ids": [
+        "RULE-005"
+      ],
+      "fen": "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2",
+      "duck": "a4",
+      "reproduction": "hypothetical",
+      "color_reverse": true
+    },
+    {
+      "id": "DUCK-KING-CAPTURE",
+      "kind": "duck",
+      "issue_ids": [
+        "RULE-005"
+      ],
+      "fen": "4k3/4R3/8/8/8/8/8/4K3 w - - 0 1",
+      "duck": "a4",
+      "reproduction": "hypothetical",
+      "color_reverse": true
+    },
+    {
+      "id": "DUCK-CAPTURE-PROMOTION",
+      "kind": "duck",
+      "issue_ids": [
+        "RULE-005"
+      ],
+      "fen": "1r2k3/P7/8/8/8/8/8/4K3 w - - 0 1",
+      "duck": "d4",
+      "reproduction": "hypothetical",
+      "color_reverse": true
+    },
+    {
+      "id": "DUCK-KNIGHT-JUMP",
+      "kind": "duck",
+      "issue_ids": [
+        "RULE-005"
+      ],
+      "fen": "4k3/8/8/8/8/8/8/1N2K3 w - - 0 1",
+      "duck": "b2",
+      "reproduction": "hypothetical",
+      "color_reverse": true
+    },
+    {
+      "id": "DUCK-FOWLING",
+      "kind": "duck",
+      "issue_ids": [
+        "RULE-005"
+      ],
+      "fen": "4K3/8/8/8/8/8/pp6/k7 b - - 0 1",
+      "duck": "b1",
+      "reproduction": "hypothetical",
+      "color_reverse": true
+    },
+    {
+      "id": "NATIVE-HISTORICAL",
+      "kind": "native",
+      "suite": "test_historical_physical_journeys",
+      "issue_ids": [
+        "CHESSUP-003",
+        "CHESSUP-004",
+        "BOARD-001",
+        "RULE-005",
+        "CHESSUP-017"
+      ],
+      "reproduction": "generalized",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction.",
+      "required_case_ids": [
+        "HALL-EP-BLACK-2S",
+        "HALL-EP-BLACK-5S",
+        "HALL-EP-BLACK-CIRCLE",
+        "HALL-EP-WHITE-2S",
+        "HALL-EP-WHITE-5S",
+        "HALL-EP-WHITE-CIRCLE",
+        "HALL-CASTLE-WHITE-KING",
+        "HALL-CASTLE-WHITE-ROOK",
+        "HALL-CASTLE-WHITE-ATOMIC",
+        "HALL-CASTLE-BLACK-KING",
+        "HALL-CASTLE-BLACK-ROOK",
+        "HALL-CASTLE-BLACK-ATOMIC",
+        "HALL-SLIDE-2S",
+        "HALL-SLIDE-5S",
+        "HALL-SLIDE-CIRCLE",
+        "HALL-SLIDE-EXPIRED",
+        "HALL-DUCK-INTERRUPTED",
+        "HALL-NONPAWN-EP-CHECK",
+        "HALL-CAPTURE-PUSHED-VICTIM-FIRST",
+        "HALL-CAPTURE-PUSHED-MOVER-FIRST"
+      ]
+    },
+    {
+      "id": "NATIVE-ASYNC",
+      "kind": "native",
+      "suite": "test_async_engine_ownership",
+      "issue_ids": [
+        "CHESSUP-006",
+        "CHESSUP-014",
+        "CHESSUP-015",
+        "CHESSUP-016"
+      ],
+      "reproduction": "generalized",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-SPECIAL-MOVES",
+      "kind": "native",
+      "suite": "test_special_move_virtual_litch_journeys",
+      "issue_ids": [
+        "CHESSUP-004",
+        "CHESSUP-008",
+        "CHESSUP-011",
+        "CHESSUP-035"
+      ],
+      "reproduction": "generalized",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-DRAW",
+      "kind": "native",
+      "suite": "test_draw_conditions",
+      "issue_ids": [
+        "LIB-007",
+        "LIB-011",
+        "CHESSUP-010",
+        "CHESSUP-020"
+      ],
+      "reproduction": "generalized",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-UNDO",
+      "kind": "native",
+      "suite": "test_undo_suite",
+      "issue_ids": [
+        "CHESSUP-011",
+        "CHESSUP-021"
+      ],
+      "reproduction": "generalized",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-RESTORE",
+      "kind": "native",
+      "suite": "test_guided_resume",
+      "issue_ids": [
+        "CHESSUP-018",
+        "CHESSUP-019"
+      ],
+      "reproduction": "generalized",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-DUCK",
+      "kind": "native",
+      "suite": "test_duck_coordinator_integration",
+      "issue_ids": [
+        "RULE-005",
+        "CHESSUP-021",
+        "CHESSUP-022"
+      ],
+      "reproduction": "generalized",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-HINT-RECOVERY",
+      "kind": "native",
+      "suite": "test_hint_failure_recovery",
+      "issue_ids": [
+        "CHESSUP-005",
+        "CHESSUP-030"
+      ],
+      "reproduction": "generalized",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-ATOMIC-CASTLE",
+      "kind": "native",
+      "suite": "test_castling_atomic_observations",
+      "issue_ids": [
+        "CHESSUP-004"
+      ],
+      "reproduction": "generalized",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-PROMOTION",
+      "kind": "native",
+      "suite": "test_game_persistence_promotion",
+      "issue_ids": [
+        "CHESSUP-022",
+        "CHESSUP-023"
+      ],
+      "reproduction": "generalized",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-EP",
+      "kind": "native",
+      "suite": "test_mcu_max_en_passant",
+      "issue_ids": [
+        "CHESSUP-001",
+        "CHESSUP-003"
+      ],
+      "reproduction": "generalized",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-SYNC",
+      "kind": "native",
+      "suite": "test_current_game_sync_protocol",
+      "issue_ids": [
+        "CHESSUP-012",
+        "CHESSUP-025",
+        "CHESSUP-026"
+      ],
+      "reproduction": "generalized",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "CLASSIC-CHESSUP-MATE-EP",
+      "kind": "classic",
+      "issue_ids": [
+        "CHESSUP-001"
+      ],
+      "fen": "1r2r1k1/2p2p1p/2p2qp1/p1bp4/4n1KP/3Q2PB/PPP2P2/R1B2R2 b - - 0 1",
+      "moves": [
+        "h7h5"
+      ],
+      "must_reject": [
+        "c1h6"
+      ],
+      "reference_terminal": "checkmate",
+      "reproduction": "exact",
+      "color_reverse": true
+    },
+    {
+      "id": "CLASSIC-SF-INVALID-COUNTER",
+      "kind": "classic",
+      "issue_ids": [
+        "RULE-001"
+      ],
+      "fen": "5kbq/3Q2n1/6p1/r3PpKn/2n5/8/8/q7 w - f6 7 4",
+      "moves": [],
+      "reproduction": "exact",
+      "color_reverse": true,
+      "allow_invalid": true,
+      "notes": "Original FEN has EP target but nonzero halfmove clock; strict Classic setup must reject inconsistent metadata. No historical game replay claimed.",
+      "expected_admission": "reject"
+    },
+    {
+      "id": "CLASSIC-BISHOP-CASTLING-RIGHTS",
+      "kind": "classic",
+      "issue_ids": [
+        "LIB-019"
+      ],
+      "fen": "b3k2r/5p2/4p3/1p5p/6p1/2PR2P1/BP3qNP/6QK b k - 2 28",
+      "moves": [
+        "a8g2"
+      ],
+      "reproduction": "exact",
+      "color_reverse": true
+    },
+    {
+      "id": "CLASSIC-PINNED-DPAWN",
+      "kind": "classic",
+      "issue_ids": [
+        "RULE-009"
+      ],
+      "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "moves": [
+        "e2e4",
+        "b8a6",
+        "f1b5"
+      ],
+      "must_reject": [
+        "d7d6"
+      ],
+      "reproduction": "reconstructed",
+      "color_reverse": true
+    },
+    {
+      "id": "CLASSIC-CCORE-MISSING-EP",
+      "kind": "classic",
+      "issue_ids": [
+        "RULE-010"
+      ],
+      "fen": "8/2p5/3p4/KP6/R1r2pPk/4P3/8/8 b - g3 0 3",
+      "moves": [],
+      "must_include": [
+        "f4g3"
+      ],
+      "reproduction": "exact",
+      "color_reverse": true
+    },
+    {
+      "id": "CLASSIC-TABLEBASE-EP-MOBILITY",
+      "kind": "classic",
+      "issue_ids": [
+        "LIB-016"
+      ],
+      "fen": "8/8/7k/8/1pP5/7K/8/8 b - c3 0 1",
+      "moves": [],
+      "notation": "san",
+      "reproduction": "exact",
+      "color_reverse": true,
+      "notes": "Exact input legal-move/state replay only. Does not execute foreign tablebase or foreign promoted-marker storage.",
+      "verification_scope": "legal move set and resulting state parity; no tablebase DTM verification"
+    },
+    {
+      "id": "CLASSIC-PROMOTED-ROOK-REPETITION",
+      "kind": "classic",
+      "issue_ids": [
+        "LIB-017"
+      ],
+      "fen": "5R2/3P4/8/8/7r/7r/7k/K7 w - - 0 1",
+      "moves": [
+        "d8=R",
+        "Rg4",
+        "Rf6",
+        "Rgh4",
+        "Rdf8",
+        "Rg4",
+        "Rd6",
+        "Rgh4",
+        "Rdd8",
+        "Rg4",
+        "Rf6",
+        "Rgh4",
+        "Rdf8",
+        "Rg4",
+        "Rd6",
+        "Rgh4",
+        "Rdd8"
+      ],
+      "notation": "san",
+      "reproduction": "exact",
+      "color_reverse": true,
+      "notes": "Exact input legal-move/state replay only. Does not execute foreign tablebase or foreign promoted-marker storage.",
+      "verification_scope": "legal move set and resulting state parity; no tablebase DTM verification"
+    },
+    {
+      "id": "CLASSIC-TWO-EP-CAPTURES",
+      "kind": "classic",
+      "issue_ids": [
+        "LIB-018"
+      ],
+      "fen": "8/8/8/8/5pPp/8/5K1k/8 b - g3 0 61",
+      "moves": [],
+      "notation": "san",
+      "reproduction": "exact",
+      "color_reverse": true,
+      "notes": "Exact input legal-move/state replay only. Does not execute foreign tablebase or foreign promoted-marker storage.",
+      "verification_scope": "legal move set and resulting state parity; no tablebase DTM verification",
+      "must_include": [
+        "f4g3",
+        "h4g3"
+      ]
+    },
+    {
+      "id": "NATIVE-HISTORICAL-STATE",
+      "kind": "native",
+      "suite": "test_historical_adjudication",
+      "issue_ids": [
+        "LIB-007",
+        "LIB-011",
+        "RULE-001",
+        "CHESSUP-010",
+        "CHESSUP-020",
+        "CHESSUP-018"
+      ],
+      "reproduction": "reconstructed",
+      "verification_scope": "production Hall replay, repetition/material/terminal adjudication, Home counters and fresh-owner snapshot restoration; per-case provenance in source",
+      "required_case_ids": [
+        "STATE-SAME-BISHOPS-1",
+        "STATE-SAME-BISHOPS-2",
+        "STATE-OPPOSITE-BISHOPS",
+        "STATE-TWO-KNIGHTS-LIVE",
+        "STATE-CUSTOM-START-THREEFOLD",
+        "STATE-PINNED-EP-THREEFOLD",
+        "STATE-CHESSUP-FALSE-DRAW-106",
+        "STATE-MATE-100",
+        "STATE-FIFTY-100",
+        "STATE-STALEMATE-100",
+        "STATE-COUNTER-LIFECYCLE",
+        "STATE-COUNTER-FRESH-RESTORE"
+      ]
+    }
+  ]
+}

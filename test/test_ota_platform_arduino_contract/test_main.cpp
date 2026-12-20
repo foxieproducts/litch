@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <vector>
 #include <Update.h>
 #include <bootloader_common.h>
 #include <esp_ota_ops.h>
@@ -19,6 +20,7 @@
 #include "firmware/ota_boot_health.hpp"
 #include "firmware/ota_runtime_evidence_internal.hpp"
 #include "foxie_embedded/millis.hpp"
+#include "foxie_embedded/checksum.hpp"
 #include "foxie_embedded/test_support/test_assert.hpp"
 #include "hardware/rmt_flash_arbiter.hpp"
 #include "firmware/settings_physical_access.hpp"
@@ -68,6 +70,37 @@ Image MakeImage(const uint8_t buildBase, const uint32_t epoch = 2U) {
     std::copy(digest.begin(), digest.end(), image.begin() + 368U);
     return image;
 }
+std::vector<uint8_t> MakeLargeResumeImage(const size_t size) {
+    if (size < 8544U || (size % 16U) != 0U) return {};
+    const size_t checksumOffset = size - 33U;
+    const size_t digestOffset = size - 32U;
+    const size_t secondSegmentEnd = checksumOffset - 7U;
+    std::vector<uint8_t> image(size, 0U);
+    image[0] = 0xE9U; image[1] = 2U; image[12] = 9U; image[23] = 1U;
+    image[24] = 0x20U; image[27] = 0x3CU; image[28] = 0x10U; image[29] = 1U;
+    image[32] = 0x32U; image[33] = 0x54U; image[34] = 0xCDU; image[35] = 0xABU;
+    for (size_t index = 0; index < 32U; ++index) image[176U + index] = 0x40U + index;
+    const auto policy = modules::EncodeOtaBootPolicyDescriptor(2U);
+    std::copy(policy.begin(), policy.end(), image.begin() + 288U);
+    image[305] = 0x80U; image[306] = 0xC8U; image[307] = 0x3FU;
+    const uint32_t secondSegmentLength =
+        static_cast<uint32_t>(secondSegmentEnd - 312U);
+    image[308] = static_cast<uint8_t>(secondSegmentLength);
+    image[309] = static_cast<uint8_t>(secondSegmentLength >> 8U);
+    image[310] = static_cast<uint8_t>(secondSegmentLength >> 16U);
+    image[311] = static_cast<uint8_t>(secondSegmentLength >> 24U);
+    for (size_t index = 312U; index < secondSegmentEnd; ++index)
+        image[index] = static_cast<uint8_t>(index * 37U);
+    uint8_t checksum = 0xEFU;
+    for (size_t index = 32U; index < 304U; ++index) checksum ^= image[index];
+    for (size_t index = 312U; index < secondSegmentEnd; ++index) checksum ^= image[index];
+    image[checksumOffset] = checksum;
+    modules::Sha256 sha;
+    (void)sha.Update(image.data(), digestOffset);
+    const auto digest = sha.Finish();
+    std::copy(digest.begin(), digest.end(), image.begin() + digestOffset);
+    return image;
+}
 
 // Compile the shipping SDK snapshot, software partition reader, adapter,
 // transaction and executor. Only IDF/Arduino storage, task clock and reset
@@ -95,6 +128,15 @@ struct Board {
     uint32_t cacheSampleDuringRead = 0U;
     uint32_t activationSequenceDelta = 0U;
     TickType_t ticks = 0U;
+    uint8_t resumeReadTickRemainder = 0U;
+    uint8_t resumeReadTicksPerFour = 0U;
+    uint32_t resumePrefixReads = 0U;
+    std::vector<uint8_t> resumeFlash;
+    std::vector<uint8_t> updateBuffer;
+    size_t updateFlushed = 0U;
+    size_t resumeCursor = 0U;
+    bool resumeOpen = false;
+    unsigned resumeCalls = 0U, resumeEnds = 0U;
 
     Board() {
         for (unsigned index = 0; index < 2U; ++index) {
@@ -242,6 +284,15 @@ esp_err_t Read(const esp_partition_t* part, size_t offset, void* destination, si
         std::memcpy(destination, &board.entries[index], size);
     } else {
         ++board.imageReads;
+        if (!board.resumeFlash.empty() && part == &board.slots[1U - board.running]) {
+            if (offset > board.resumeFlash.size() || size > board.resumeFlash.size() - offset) return ESP_FAIL;
+            std::memcpy(destination, board.resumeFlash.data() + offset, size);
+            ++board.resumePrefixReads;
+            board.resumeReadTickRemainder += board.resumeReadTicksPerFour;
+            board.ticks += board.resumeReadTickRemainder / 4U;
+            board.resumeReadTickRemainder %= 4U;
+            return ESP_OK;
+        }
         const unsigned slot = part->subtype - ESP_PARTITION_SUBTYPE_APP_OTA_0;
         if (slot >= 2U || offset + size > board.images[slot].size()) return ESP_FAIL;
         std::memcpy(destination, board.images[slot].data() + offset, size);
@@ -252,6 +303,37 @@ esp_err_t Read(const esp_partition_t* part, size_t offset, void* destination, si
         }
     }
     return ESP_OK;
+}
+esp_err_t Resume(const esp_partition_t* part, size_t erase, size_t offset, esp_ota_handle_t* handle) {
+    auto& b = *g_board; b.CheckLease();
+    if (part != Next(nullptr) || erase != OTA_WITH_SEQUENTIAL_WRITES ||
+        offset >= b.resumeFlash.size() || offset % 4096U || b.resumeOpen) return ESP_FAIL;
+    b.resumeCursor = offset; b.resumeOpen = true; ++b.resumeCalls; *handle = 1U; return ESP_OK;
+}
+esp_err_t WriteResume(esp_ota_handle_t handle, const void* data, size_t len) {
+    auto& b = *g_board; b.CheckLease();
+    if (handle != 1U || !b.resumeOpen || len > b.resumeFlash.size() - b.resumeCursor) return ESP_FAIL;
+    std::memcpy(b.resumeFlash.data() + b.resumeCursor, data, len); b.resumeCursor += len; return ESP_OK;
+}
+esp_err_t WriteHeader(const esp_partition_t* part, size_t offset, const void* data, size_t len) {
+    auto& b = *g_board; b.CheckLease();
+    if (part != Next(nullptr) || !b.resumeOpen || offset != 0U || len != 16U) return ESP_FAIL;
+    std::memcpy(b.resumeFlash.data(), data, len); return ESP_OK;
+}
+esp_err_t EndResume(esp_ota_handle_t handle) {
+    auto& b = *g_board; b.CheckLease();
+    if (handle != 1U || !b.resumeOpen) return ESP_FAIL;
+    b.resumeOpen = false; ++b.resumeEnds;
+    return b.resumeCursor == b.resumeFlash.size() && b.resumeFlash[0] == 0xe9 ? ESP_OK : ESP_FAIL;
+}
+esp_err_t AbortResume(esp_ota_handle_t) { g_board->CheckLease(); g_board->resumeOpen = false; return ESP_OK; }
+esp_err_t SelectResume(const esp_partition_t* part) {
+    auto& b = *g_board; b.CheckLease();
+    if (part != Next(nullptr) || b.resumeOpen || !b.resumeEnds) return ESP_FAIL;
+    b.bootTarget = part->subtype - ESP_PARTITION_SUBTYPE_APP_OTA_0;
+    const int active = b.Active(); uint32_t seq = b.entries[active].ota_seq + 1U;
+    while ((seq - 1U) % 2U != b.bootTarget) ++seq;
+    b.SetEntry(1U - active, seq, ESP_OTA_IMG_NEW); return ESP_OK;
 }
 uint32_t SelectorCrc(const esp_ota_select_entry_t* entry) { return Crc(entry->ota_seq); }
 bool SelectorValid(const esp_ota_select_entry_t* entry) {
@@ -286,10 +368,34 @@ bool UpdateClass::begin(size_t size, int, int, uint8_t, const char*) {
     if (firmware::ota_evidence_internal::CopyAdmission(admission) &&
         admission.phase == modules::OtaAdmissionPhase::Receiving) b.admissionBeforeSdkSuccess = true;
     b.updateTarget = ota_platform_contract::Next(nullptr); b.expected = size; b.written = 0U;
+    if (!b.resumeFlash.empty()) {
+        std::fill(b.resumeFlash.begin(), b.resumeFlash.end(), 0xffU);
+        b.updateBuffer.assign(size, 0xffU);
+        b.updateFlushed = 0U;
+    }
     return !b.beginFails && b.updateTarget != nullptr && size <= b.updateTarget->size;
 }
 size_t UpdateClass::write(uint8_t* data, size_t size) {
     auto& b = *ota_platform_contract::g_board; b.CheckLease();
+    if (!b.resumeFlash.empty()) {
+        if (b.written > b.resumeFlash.size() || size > b.resumeFlash.size() - b.written) return 0U;
+        if (b.written > b.updateBuffer.size() || size > b.updateBuffer.size() - b.written) return 0U;
+        std::memcpy(b.updateBuffer.data() + b.written, data, size);
+        b.written += size;
+        // Arduino Update::write flushes while buffered bytes are strictly
+        // greater than one sector, or when the final image bytes arrive.
+        constexpr size_t sector = 4096U;
+        while (b.written - b.updateFlushed > sector ||
+               (b.written == b.expected && b.updateFlushed < b.written)) {
+            const size_t end = std::min(b.updateFlushed + sector, b.written);
+            const size_t start = std::max(b.updateFlushed, size_t{16U});
+            if (end > start) {
+                std::memcpy(b.resumeFlash.data() + start, b.updateBuffer.data() + start, end - start);
+            }
+            b.updateFlushed = end;
+        }
+        return size;
+    }
     if (b.written + size > b.staged.size()) return 0U;
     std::memcpy(b.staged.data() + b.written, data, size); b.written += size; return size;
 }
@@ -304,7 +410,12 @@ bool UpdateClass::end(bool remaining) {
     if (b.corruptReadAfterActivation) b.corruptRead = true;
     return true;
 }
-void UpdateClass::abort() { ++ota_platform_contract::g_board->abortCalls; }
+void UpdateClass::abort() {
+    auto& b = *ota_platform_contract::g_board;
+    ++b.abortCalls;
+    b.updateBuffer.clear();
+    b.updateFlushed = 0U;
+}
 bool UpdateClass::hasError() { return false; }
 
 namespace ota_platform_contract {
@@ -382,6 +493,13 @@ bool QueueEsp32FirmwareDigestForContract(modules::FirmwareDigestProvider& provid
 #define esp_ota_get_next_update_partition ota_platform_contract::Next
 #define esp_partition_find_first ota_platform_contract::Find
 #define esp_partition_read ota_platform_contract::Read
+#define esp_partition_read_raw ota_platform_contract::Read
+#define esp_partition_write ota_platform_contract::WriteHeader
+#define esp_ota_resume ota_platform_contract::Resume
+#define esp_ota_write ota_platform_contract::WriteResume
+#define esp_ota_end ota_platform_contract::EndResume
+#define esp_ota_abort ota_platform_contract::AbortResume
+#define esp_ota_set_boot_partition ota_platform_contract::SelectResume
 #define bootloader_common_get_active_otadata ota_platform_contract::Active
 #define bootloader_common_ota_select_crc ota_platform_contract::SelectorCrc
 #define bootloader_common_ota_select_valid ota_platform_contract::SelectorValid
@@ -441,6 +559,13 @@ bool QueueEsp32FirmwareDigestForContract(modules::FirmwareDigestProvider& provid
 #undef bootloader_common_ota_select_valid
 #undef bootloader_common_ota_select_crc
 #undef bootloader_common_get_active_otadata
+#undef esp_ota_set_boot_partition
+#undef esp_ota_abort
+#undef esp_ota_end
+#undef esp_ota_write
+#undef esp_ota_resume
+#undef esp_partition_write
+#undef esp_partition_read_raw
 #undef esp_partition_read
 #undef esp_partition_find_first
 #undef esp_ota_get_next_update_partition
@@ -793,6 +918,172 @@ int Run() {
     modules::OtaPlatformTransaction unsupported({});
     r.Check(!unsupported.ReadAdmissionEvidence(admission) && !unsupported.ReadBootEvidence(boot),
             "unsupported adapter never invents admission or SDK cache evidence");
+    // Exercise the shipping S3 adapter's IDF resume route and selector guard.
+    {
+        auto shortImage = MakeImage(0x40U);
+        std::vector<uint8_t> image(8544U, 0U);
+        std::copy_n(shortImage.begin(), 312U, image.begin());
+        image[308] = 0U; image[309] = 0x20U;
+        for (size_t i = 312U; i < 8504U; ++i) image[i] = static_cast<uint8_t>(i * 37U);
+        uint8_t sum = 0xefU;
+        for (size_t i = 32U; i < 304U; ++i) sum ^= image[i];
+        for (size_t i = 312U; i < 8504U; ++i) sum ^= image[i];
+        image[8511] = sum;
+        modules::Sha256 sha; (void)sha.Update(image.data(), 8512U);
+        const auto digest = sha.Finish();
+        std::copy(digest.begin(), digest.end(), image.begin() + 8512U);
+        modules::OtaResumeOffer offer; offer.offset = 4096U;
+        std::copy_n(image.begin(), 16U, offer.header.begin());
+        sha.Reset(); (void)sha.Update(image.data(), offer.offset); offer.prefixSha256 = sha.Finish();
+        b.resumeFlash.assign(image.size(), 0xffU);
+        uint32_t crc = 0U;
+        const auto prior = b.entries;
+        {
+            firmware::Esp32S3OtaPlatformAdapter previousAdapter(arbiter);
+            r.Check(previousAdapter.Begin(image.size()) &&
+                        previousAdapter.Write(image.data(), 4096U) &&
+                        previousAdapter.Write(image.data() + 4096U, 4096U),
+                    "previous lifetime accepts two staged sectors");
+            r.Check(b.updateFlushed == 4096U &&
+                        std::equal(image.begin() + 16U, image.begin() + 4096U,
+                                   b.resumeFlash.begin() + 16U) &&
+                        std::all_of(b.resumeFlash.begin() + 4096U, b.resumeFlash.end(),
+                                    [](uint8_t byte) { return byte == 0xffU; }),
+                    "Arduino retains the second sector in RAM before the final image bytes");
+            // Simulate loss of the complete adapter instance on panic.
+            previousAdapter.Abort();
+        }
+        // Preserve only physical flash. Recreate all volatile board fixture state.
+        auto physicalFlash = std::move(b.resumeFlash);
+        Reset(b, *adapter);
+        b.resumeFlash = std::move(physicalFlash);
+        firmware::Esp32S3OtaPlatformAdapter coldAdapter(arbiter);
+        auto* cold = &coldAdapter;
+        auto unflushedOffer = offer;
+        unflushedOffer.offset = 8192U;
+        sha.Reset(); (void)sha.Update(image.data(), unflushedOffer.offset);
+        unflushedOffer.prefixSha256 = sha.Finish();
+        r.Check(!cold->Resume(image.size(), unflushedOffer, crc) && b.resumeCalls == 0U &&
+                    std::memcmp(b.entries.data(), prior.data(), sizeof(prior)) == 0,
+                "accepted but unflushed second sector cannot be resumed");
+        r.Check(cold->Resume(image.size(), offer, crc) && b.resumeCalls == 1U &&
+                    std::memcmp(b.entries.data(), prior.data(), sizeof(prior)) == 0 && b.resumeOpen,
+                "verified prefix opens IDF resume without changing selector");
+        r.Check(cold->Write(image.data() + offer.offset, image.size() - offer.offset) &&
+                    cold->End() && b.resumeEnds == 1U && !b.resumeOpen &&
+                    b.resumeFlash == image && b.bootTarget == 1U &&
+                    b.entries[0U].ota_state == ESP_OTA_IMG_VALID &&
+                    b.entries[1U].ota_state == ESP_OTA_IMG_NEW,
+                "resumed S3 tail publishes withheld header and selects only after verified end");
+        Reset(b, *adapter);
+        b.resumeFlash.assign(image.size(), 0xffU);
+        std::copy(image.begin() + 16U, image.begin() + offer.offset, b.resumeFlash.begin() + 16U);
+        b.slots[1U].encrypted = true;
+        r.Check(!adapter->Resume(image.size(), offer, crc) && b.resumeCalls == 0U,
+                "encrypted target remains on ordinary begin path");
+        b.slots[1U].encrypted = false;
+        b.slots[1U].erase_size = 8192U;
+        r.Check(!adapter->Resume(image.size(), offer, crc) && b.resumeCalls == 0U,
+                "unexpected erase geometry remains on ordinary begin path");
+        b.slots[1U].erase_size = 4096U;
+        b.resumeFlash[2000] ^= 1U;
+        r.Check(!adapter->Resume(image.size(), offer, crc) && b.resumeCalls == 0U &&
+                    b.entries[0U].ota_state == ESP_OTA_IMG_VALID,
+                "divergent physical prefix cannot open IDF resume or alter selector");
+        Reset(b, *adapter);
+
+        // Reproduce two confirmed reconnect points from a full-size image.
+        // 0.75 ms per 512-byte lease is a deterministic near-deadline model,
+        // not a claim about measured board flash timing.
+        constexpr uint32_t firstConfirmed = 1704290U;
+        constexpr uint32_t secondConfirmed = 1753190U;
+        constexpr uint32_t firstOffset =
+            ((firstConfirmed / 4096U) * 4096U) - 4096U;
+        constexpr uint32_t secondOffset =
+            ((secondConfirmed / 4096U) * 4096U) - 4096U;
+        constexpr uint32_t durableAfterFirstResume = 1753088U;
+        const auto largeImage = MakeLargeResumeImage(1806224U);
+        auto makeOffer = [&largeImage](const uint32_t offset) {
+            modules::OtaResumeOffer value;
+            value.offset = offset;
+            std::copy_n(largeImage.begin(), value.header.size(), value.header.begin());
+            modules::Sha256 prefix;
+            (void)prefix.Update(largeImage.data(), offset);
+            value.prefixSha256 = prefix.Finish();
+            return value;
+        };
+        const auto firstLargeOffer = makeOffer(firstOffset);
+        const auto secondLargeOffer = makeOffer(secondOffset);
+        b.resumeFlash.assign(largeImage.size(), 0xFFU);
+        std::copy(largeImage.begin() + 16U, largeImage.begin() + firstOffset,
+                  b.resumeFlash.begin() + 16U);
+        b.resumeReadTicksPerFour = 3U;
+        const auto selectorBeforeRepeatedResume = b.entries;
+        r.Check(adapter->Resume(largeImage.size(), firstLargeOffer, crc) &&
+                    crc == fxe::UpdateCrc32(0xFFFFFFFFU, largeImage.data(), firstOffset) &&
+                    b.resumePrefixReads == 2U + firstOffset / 512U,
+                "first realistic prefix passes SHA identity and CRC reconstruction");
+        bool wroteDurableTail = true;
+        for (uint32_t offset = firstOffset; offset < durableAfterFirstResume; offset += 4096U) {
+            wroteDurableTail = adapter->Write(largeImage.data() + offset, 4096U) &&
+                               wroteDurableTail;
+        }
+        adapter->Abort();
+        r.Check(wroteDurableTail && !b.resumeOpen &&
+                    std::equal(largeImage.begin() + 16U,
+                               largeImage.begin() + durableAfterFirstResume,
+                               b.resumeFlash.begin() + 16U),
+                "first resumed flash prefix survives a warm abort");
+
+        std::array<uint8_t, 4096U> scratch{};
+        b.resumeReadTicksPerFour = 3U;
+        b.resumeReadTickRemainder = 0U;
+        const uint32_t warmReadsBefore = b.resumePrefixReads;
+        const TickType_t warmSecondStarted = b.ticks;
+        r.Check(adapter->ResumeWithScratch(largeImage.size(), secondLargeOffer, crc,
+                                           scratch.data(), scratch.size()) &&
+                    crc == fxe::UpdateCrc32(0xFFFFFFFFU, largeImage.data(), secondOffset) &&
+                    b.resumePrefixReads - warmReadsBefore == 2U + secondOffset / 4096U &&
+                    static_cast<TickType_t>(b.ticks - warmSecondStarted) < 2500U,
+                "warm 4 KiB second resume reconstructs the larger prefix and CRC within budget");
+        adapter->Abort();
+        physicalFlash = std::move(b.resumeFlash);
+        Reset(b, *adapter);
+        b.resumeFlash = std::move(physicalFlash);
+        firmware::Esp32S3OtaPlatformAdapter coldSecondAdapter(arbiter);
+        b.resumeReadTicksPerFour = 3U;
+        const TickType_t secondStarted = b.ticks;
+        const uint32_t prefixReadsBeforeSecond = b.resumePrefixReads;
+        r.Check(coldSecondAdapter.ResumeWithScratch(
+                    largeImage.size(), secondLargeOffer, crc, scratch.data(), scratch.size()) &&
+                    crc == fxe::UpdateCrc32(0xFFFFFFFFU, largeImage.data(), secondOffset) &&
+                    b.resumePrefixReads - prefixReadsBeforeSecond ==
+                        2U + secondOffset / 4096U &&
+                    static_cast<TickType_t>(b.ticks - secondStarted) < 2500U &&
+                    b.resumeCalls == 1U && b.resumeOpen,
+                "cold 4 KiB second resume verifies the prefix under simulated lease contention");
+        coldSecondAdapter.Abort();
+        physicalFlash = std::move(b.resumeFlash);
+        Reset(b, coldSecondAdapter);
+        b.resumeFlash = std::move(physicalFlash);
+        firmware::Esp32S3OtaPlatformAdapter fallbackAdapter(arbiter);
+        b.resumeReadTicksPerFour = 3U;
+        const TickType_t fallbackStarted = b.ticks;
+        const uint32_t fallbackReadsBefore = b.resumePrefixReads;
+        r.Check(!fallbackAdapter.Resume(largeImage.size(), secondLargeOffer, crc) &&
+                    static_cast<TickType_t>(b.ticks - fallbackStarted) >= 2500U &&
+                    b.resumePrefixReads - fallbackReadsBefore > 0U &&
+                    b.resumePrefixReads - fallbackReadsBefore <
+                        1U + secondOffset / 512U &&
+                    b.resumeCalls == 0U && !b.resumeOpen &&
+                    std::memcmp(b.entries.data(), selectorBeforeRepeatedResume.data(),
+                                sizeof(selectorBeforeRepeatedResume)) == 0,
+                "512-byte fallback times out without opening IDF resume or changing selectors");
+        r.Check(fallbackAdapter.Begin(largeImage.size()) && b.beginCalls == 1U &&
+                    b.updateBuffer.size() == largeImage.size(),
+                "failed resume falls through to a full-size fresh Arduino begin");
+        Reset(b, fallbackAdapter);
+    }
     for (unsigned attempt = 0; attempt < 20U; ++attempt) {
         const unsigned prior = b.running; const auto fallback = b.images[prior];
         const uint32_t sourceSequence = b.entries[b.Active()].ota_seq;

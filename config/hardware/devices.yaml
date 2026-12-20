@@ -12,7 +12,7 @@ variants:
         address_or_pins: {partition_csv: tools/partitions/partitions-8MB-ota-spiffs.csv}
         purpose: Firmware images, OTA slots, and LittleFS-backed settings storage.
         init_notes: Use the explicit S3 partition layout with 3264 KiB ota_0 and ota_1 slots plus a 1600 KiB spiffs partition.
-        source_files: [platformio.ini, tools/partitions/partitions-8MB-ota-spiffs.csv]
+        source_files: [tools/idf6/sdkconfig.defaults, tools/partitions/partitions-8MB-ota-spiffs.csv]
         confidence: confirmed
       - device_name: littlefs_settings_partition
         type: filesystem_partition
@@ -126,7 +126,7 @@ variants:
         address_or_pins: {transport: usb_cdc, baud: 115200}
         purpose: Console and diagnostics.
         init_notes: S3 build explicitly enables Arduino USB CDC on boot.
-        source_files: [platformio.ini, src/firmware_app_boot.cpp]
+        source_files: [tools/idf6/sdkconfig.defaults, src/firmware_app_boot.cpp]
         confidence: confirmed
       - device_name: ble_radio
         type: ble_gatt_transport
@@ -146,7 +146,7 @@ variants:
         address_or_pins: {partition_layout: board_default_unknown}
         purpose: Firmware storage and shared settings filesystem.
         init_notes: Current repo does not override the C3 partition table, so only the LittleFS mount contract is explicit.
-        source_files: [platformio.ini, lib/foxie_embedded/src/settings_store_io.cpp]
+        source_files: [tools/idf6/sdkconfig.defaults, lib/foxie_embedded/src/settings_store_io.cpp]
         confidence: unknown
       - device_name: littlefs_settings_partition
         type: filesystem_partition
@@ -218,5 +218,5 @@ variants:
         address_or_pins: {transport: Serial, baud: 115200}
         purpose: Console and diagnostics.
         init_notes: Current firmware starts Serial at 115200, but the exact board transport is not explicitly declared here.
-        source_files: [src/firmware_app_boot.cpp, platformio.ini]
+        source_files: [src/firmware_app_boot.cpp, tools/idf6/sdkconfig.defaults]
         confidence: inferred

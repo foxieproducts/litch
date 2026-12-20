@@ -136,6 +136,11 @@ class Session final {
     virtual_litch_result DispatchNormalizedButton(uint8_t owner,
                                                   uint8_t button,
                                                   uint8_t event);
+    virtual_litch_result DispatchPhysicalButton(const modules::ButtonEvent& event);
+    bool GuidedPlacementOwnsButtons() const {
+        return m_stateMachine.IsGuidedSetupHold() && m_gamePersistence && !m_gamePersistence->Litchcraft().IsActive();
+    }
+    void ServicePhysicalChordScan();
     // Match the GPIO owner boundary before the adapter reseeds held buttons.
     void ResetQuickSettingsInput() {
         m_quickSettingsOverlayController.Reset();
@@ -147,9 +152,11 @@ class Session final {
         if (m_gamePersistence) m_gamePersistence->Litchcraft().CancelEntryHold();
         if (m_ownerPairing) m_ownerPairing->ReseedPhysicalInput();
         if (m_gamePersistence) m_gamePersistence->ResetKingResignationInput();
+        if (m_gamePersistence) m_gamePersistence->ResetGuidedPlacementButtons();
     }
-    virtual_litch_result StepUntil(uint32_t targetTimeMs);
-    virtual_litch_result Advance(uint32_t deltaMs);
+    using PollPhysicalButtons = virtual_litch_result (*)(void*);
+    virtual_litch_result StepUntil(uint32_t targetTimeMs, PollPhysicalButtons poll = nullptr, void* context = nullptr);
+    virtual_litch_result Advance(uint32_t deltaMs, PollPhysicalButtons poll = nullptr, void* context = nullptr);
     void ObserveMotionSample(const hardware::Lis2dw12Sample& sample);
     void ObserveWaterAmbientSample(float lux, bool available);
     bool WaterSloshActive() const { return m_waterSlosh.IsActive(); }
@@ -384,6 +391,8 @@ class Session final {
     virtual_litch_config m_config{};
     SessionMode m_mode = SessionMode::ReducerOnly;
     firmware::HardwareTestMode m_hardwareTest;
+    uint64_t m_observedHallMask = 0ULL;
+    bool m_observedHallValid = false;
     uint64_t m_manufacturingOccupancy = 0ULL;
     bool m_manufacturingHallValid = true;
     modules::SettingsStore m_settings;
@@ -415,6 +424,7 @@ class Session final {
     bool m_gameResetHoldTriggered = false;
     bool m_gameResetHoldRejected = false;
     uint32_t m_gameResetHoldStartMs = 0U;
+    uint32_t m_gameResetHoldDurationMs = modules::ResetHoldGestureControllerConfig::DEFAULT_HOLD_MS;
     modules::UiOwner m_gameResetHoldOwner = modules::UiOwner::None;
     bool m_quickSettingsOverlayActive = false;
     fxe::ElapsedTime m_quickSettingsOverlayIdleElapsed;

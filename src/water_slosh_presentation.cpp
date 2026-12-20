@@ -41,7 +41,7 @@ bool CanPresentWaterSlosh(
     // classify the same empty board as Gameplay and otherwise make water
     // disappear until New Game. Only the authoritative neutral Vex may ride
     // on an otherwise empty board.
-    return context.boardObserved && context.awake &&
+    return context.boardObserved && context.awake && !interaction.guidedSetupActive &&
            !context.higherPriorityActive && !context.minimalAnimations &&
            context.healthState == runtime::RuntimeHealthState::Healthy &&
            (snapshot.board.physicalOccupiedMask == 0ULL || rider < 64U) &&

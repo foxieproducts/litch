@@ -170,14 +170,40 @@ existing transaction through shared-session Object opcode `0x32`, while raw
 image bytes use Object opcode `0x31`. Control JSON uses bounded version/Begin/End
 fragments and becomes the existing OTA-control event only after complete
 reassembly. Each data Object body is one exact image
-chunk bounded by the negotiated Object body maximum. The app batches a negotiated
-burst behind Object credit and always flushes a final partial burst. Its batch
-completion waits for native submission, allowing the next burst to use remaining
-grants while the shared session retains every peer admission and repair
-obligation. The existing `sent - rx` window and final receive acknowledgement
+chunk bounded by the negotiated Object body maximum. The app caps native bursts
+at eight Objects and pipelines up to sixteen unadmitted image Objects. Peer
+progress frees window capacity for the next burst while earlier Objects remain
+outstanding. The final partial burst is flushed and all admissions are drained
+before final receive acknowledgement and End.
+Only image data gets an eight-second Object progress silence allowance, with
+bounded queries and exact earliest-Object repair. Begin and End retain the
+ordinary deadline. The existing `sent - rx` window and final receive acknowledgement
 remain mandatory; native completion never authorizes End. Firmware
 admits a sequence only after the existing packed OTA/artwork FIFO copies it.
 Object Progress is transport admission, not flash durability or image validity.
+
+### Optional retry prefix
+
+After a retryable pre-End interruption, the same authorized owner may offer a
+prefix on a fresh connection for the same verified package and unchanged source
+selector. The first attempt omits the offer. The shared `ota_begin` field `r`
+contains 104 lowercase hex characters. The first 8 encode the proposed uint32
+byte offset in big-endian textual form, the next 32 encode the original first
+16 image bytes, and the final 64 encode SHA-256 of the original bytes before
+the offset. The offset is a 4096-byte multiple, greater than zero and less
+than the image size. Round confirmed receive progress down to a sector and
+subtract one additional sector because the updater can still hold the most
+recent complete sector in RAM. Below 8192 confirmed bytes, omit the offer.
+
+The board verifies the eligible inactive destination and actual flash prefix,
+including the supplied original header, before accepting the offer. A verified
+resume replies with `{"st":"begin","rx":655360,"resumed":1}` for the
+corresponding offset. A normal fresh Begin reports `rx:0` or compact
+`b:1`. The app rejects unsolicited, malformed or mismatched nonzero offsets.
+Compact replies cannot authorize a resume. The full-image CRC and final
+receive acknowledgement still apply before End. The entire control remains
+subject to the 191-byte limit regardless of field order.
+
 Before Begin, the app drains previously queued and issued Objects on the same
 connection generation through their existing admission futures. While the upload
 owns that connection, including its unresolved End proof on that same upload
@@ -207,6 +233,39 @@ The receiver grants at most 26 records within its unchanged FIFO/byte budgets;
 larger packets do not imply more reserved RAM or an extra transport. Transfer
 startup does not renegotiate MTU after activation. See the
 [wire contract](connection_session_wire.md#activation-and-lifetime).
+
+The following are bytes per full application packet. They assume the negotiated
+session accepts the indicated GATT value. The reverse RAM reference uses three
+additional bytes per data record. Artwork has its own metadata and fragmentation.
+
+| Effective ATT MTU | App GATT value | OTA image bytes | Reverse RAM data bytes |
+| ---: | ---: | ---: | ---: |
+| 23 | 20 | 10 | 7 |
+| 185 | 182 | 172 | 169 |
+| 247 | 244 | 234 | 231 |
+| 517 with the app's cap | 495 | 485 | 482 |
+
+At a negotiated link-layer data length of 251 octets, 244 bytes of GATT value
+plus the ATT and L2CAP headers fill one link-layer data packet. A 495-byte value
+fills two. A 512-byte value takes a third. PHY, data length and connection
+interval are separate from ATT MTU. The central schedules connection events.
+Transfer measurements should record both directions' negotiated link parameters,
+the selected GATT value, and receipt at the destination. [ESP32-S3 connection parameters](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/api-guides/ble/get-started/ble-connection.html)
+
+Both S3 SDK builds already ask the controller for 251 transmitted octets on a
+new connection. The firmware separately requests 2M after owner access and
+observes both directions' actual PHY and data length. A phone can select a
+different PHY or interval. The development S3 and Mac negotiated 2M and 251
+octets in both directions. A second request for the same values offers no
+additional capacity on that link. Apple also documents that some devices scale
+a 15 ms interval request to 30 ms. [NimBLE connection setup](https://github.com/h2zero/NimBLE-Arduino/blob/2.3.7/src/nimble/nimble/host/src/ble_gap.c#L2588-L2620) · [S3 PHY preference](../../src/ble_service_runtime_update.cpp) · [Apple connection parameters](https://developer.apple.com/library/archive/qa/qa1931/_index.html)
+
+On Apple platforms the app reads the native write-without-response value limit
+and the plugin waits for native write readiness. On Android it requests high
+connection priority and uses the reported MTU minus three. Android 14 and later
+request MTU 517 on the first GATT client request and ignore later MTU requests.
+A peer can negotiate a smaller value. [Apple write limits](https://developer.apple.com/documentation/corebluetooth/cbperipheral/maximumwritevaluelength%28for%3A%29) · [Apple write readiness](https://developer.apple.com/documentation/corebluetooth/cbperipheral/cansendwritewithoutresponse) · [Android GATT](https://developer.android.com/reference/android/bluetooth/BluetoothGatt#requestMtu(int))
+
 The cooperative receiver collects credits from released FIFO slots both on
 entry and after its bounded drain. A data-only drain submits the resulting
 current-stream Progress through its existing notification flush in the same
@@ -253,17 +312,15 @@ callback order. Litchcraft artwork/document packets use shared Object code
   Latest progress can coalesce, while read replies and terminal results cannot
   interrupt a reliable record. Credit/repair control remains serviceable behind
   a blocked reply, and safety abort retains one bounded terminal intent.
-- After the final terminal `done` fragment is successfully submitted to NimBLE,
-  firmware keeps pumping the shared session for a wrap-safe 500 ms delivery
-  grace before rebooting. Retention in the reverse window alone does not arm
-  that grace. If the peer disconnects or retires first, finalized firmware still
-  reboots after the same grace from retirement. At the end of delivery grace,
-  firmware requests one native GAP disconnect for a surviving link before
-  restarting, so the phone need not infer a silent reset from supervision
-  timeout. Restart follows the native disconnect callback, with a wrap-safe
-  250 ms fallback if the SDK rejects the request or no callback arrives.
-  Already disconnected firmware keeps the original 500 ms boundary. This does not weaken the host's
-  obligation to verify the installed version or digest after reconnecting.
+- Firmware keeps servicing the shared session for at least 500 ms after it
+  submits the final `done` fragment to NimBLE. Keeping the fragment in the
+  reverse window alone does not start this timer. If the peer disconnects or
+  retires first, the timer starts at retirement. This delivery window and the
+  perimeter animation run concurrently. Once both finish, firmware requests
+  one native GAP disconnect for a surviving link. It restarts on the disconnect
+  callback or after 250 ms if the request fails or no callback arrives. Both
+  timers handle clock rollover. The host still verifies the installed version
+  or digest after reconnecting.
 - Raw OTA data ingress uses a dedicated OTA chunk ring buffer rather than the generic BLE event queue so firmware can drain upload traffic without copying every packet through the larger mixed-event path.
 - Connection availability is a fixed-size latest-state projection rather than
   ordinary command ingress. A full command queue cannot discard the only
@@ -697,12 +754,27 @@ BLE OTA path retains its explicit target and the full protocol described here.
   End replay. Even a terminal error after End requires correlated SDK proof
   before clearing intent.
 - An error, timeout, or pre-finalization disconnect ends the attempt promptly and safely; never infer success from bytes merely having been handed to the phone's BLE stack. A disconnect after complete receive acknowledgement and a sent `ota_end` is reported as pending post-reboot verification, not as proof of either success or failure.
+- One explicit update action can recover through successive transient image
+  transfer interruptions before End. After each retry, the app revalidates the
+  package and the same authorized board and may offer a sector-aligned,
+  board-verified flash prefix on the unchanged source. Only an exact accepted
+  nonzero resume offset that advances beyond the prior verified offset resets
+  the consecutive no-progress failure count. Zero or legacy starts, sent-only
+  progress, repeated or smaller offsets, and attempts with no new verified
+  checkpoint count toward the three-consecutive-failure limit. The finite image
+  and strictly advancing sector offsets bound advancing recoveries. Connection
+  and bounded busy-digest waits do not count as transfer failures. Unsupported
+  or unverified prefixes restart from zero. A reset loses the board's partial
+  RAM transfer. Unsafe preparation, durable-intent failures and any possible
+  End submission never trigger a retry. When three consecutive failures produce
+  no newer verified checkpoint, the app directs the user to contact support.
 - Before Begin acknowledgement, an explicit board error is reported as a
   refused update with its reason retained in diagnostic detail; it must not be
   presented as a missing acknowledgement. A disconnected transport is reported
   as a lost connection. The missing-acknowledgement message is reserved for
   actual silence through the existing Begin deadline. None of these failures
-  permits image data to be sent, and each retains the same best-effort abort.
+  permits image data to be sent. An explicit busy-digest refusal during retry
+  waits briefly before rechecking readiness and does not abort the busy work.
 - After finalization, reconnect only the original device through the ordinary
   bounded connection owner. The app allows up to twenty seconds for the End
   result, covering the save window and flash acquisition. Acknowledged End
@@ -851,8 +923,14 @@ For simulated upload benchmarking:
 ### Production-app transfer diagnostics
 
 The app logs the returned MTU when available and emits one `OTA upload metrics`
-summary after upload cleanup. It records the effective begin profile, sent and
-received bytes, terminal disposition, and monotonic phase durations. Reliable
+summary after upload cleanup. Each stream summary records its exact accepted
+`start_rx`, sent and received bytes, terminal disposition, and monotonic phase
+durations. Once board-confirmed `rx` advances at least 24,576 bytes past that
+accepted start, the app logs one bounded `OTA stream checkpoint` line containing
+only `start_rx`, `rx`, and `total_bytes`. On a retry, the upload-request log also
+includes the numeric `resume_checkpoint_rx` and `boot_changed=0|1`, comparing
+the checkpoint's source nonce to the fresh preflight nonce without logging
+either nonce. Reliable
 and no-response chunk spans include retries inside the sender; their counts are
 logical chunk calls, not individual native attempts. Credit-wait counters include
 only calls that actually block for receive-window capacity.
@@ -864,16 +942,18 @@ grant-wait and post-native admission spans. These admission spans may overlap
 after pipelining and are not additional elapsed time. The historical reliable
 chunk label means a batch flush on the shared path, not an ATT response write.
 Before waiting for receive-window capacity, the shared adapter flushes any
-already-buffered partial batch through the same submitted-Object owner. Those
+already-buffered partial batch through the same bounded image window. Those
 bytes remain inside the unchanged receive window and must receive cumulative
 acknowledgement before End. This avoids idling with window-counted bytes still
 waiting in the app's batch buffer; it adds no queue or retry timer.
 
 A real-flash `done` status may include optional unsigned 32-bit `wb` (bytes
-flushed) and `wm` (cumulative write-path milliseconds), using counters already
-owned by the receiving firmware. Missing or malformed values stay unavailable.
-The app reports these only as `fw_write_bytes` and `fw_write_ms` diagnostics;
-they never authorize success, End or boot acceptance. Timing includes SDK,
+flushed), `wm` (cumulative write-path milliseconds), and `txe` (a boot-cumulative
+transport error counter), using counters already owned by the receiving
+firmware. `txe` packs low-level L2CAP and ACL header allocation errors, HCI
+timeouts, and other hard transport errors. Missing or malformed values stay
+unavailable. The app reports these only as `fw_write_bytes`, `fw_write_ms`, and
+`fw_tx_errors` diagnostics; they never authorize success, End or boot acceptance. Timing includes SDK,
 hashing and flash/RMT arbitration within each staged write, so it is not raw
 SPI flash bandwidth. Minimum-MTU compact status can omit these fields;
 shared-session status retains the existing bounded fragmentation.
@@ -908,10 +988,15 @@ image does not measure its new behavior until a subsequent transfer.
 - A temporary minimum brightness scale of 32/256 keeps update progress visible
   without changing the saved brightness. The conservative power limiter still
   applies to the expanded physical frame.
-- The perimeter fills only when all bytes have arrived. The board has no numeric percentage; its central pulse continues through
-  firmware finalization and pre-reboot grace. Normal startup replaces the OTA cue
-  after reboot. The app displays numeric sent-byte progress capped
-  at 99 until verification, then reports completion after verifying the running image. Abort restores normal rendering.
+- The perimeter fills only when all bytes have arrived. The central pulse
+  continues through firmware finalization. After successful real finalization,
+  the pulse stops and the full perimeter holds green for 500 ms from the first
+  completed green frame, then fades to black over 300 ms. A completed dark frame
+  permits reboot once notification grace is satisfied. If LED output fails,
+  the board waits up to three seconds for the first green frame and up to
+  three seconds from that frame for darkness. Simulation and errors never
+  show green. Abort restores normal rendering. The app caps sent-byte
+  progress at 99% until it verifies the running image.
 
 ## Related Commands
 

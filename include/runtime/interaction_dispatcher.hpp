@@ -151,6 +151,10 @@ class InteractionDispatcher {
                 changedMask, occupiedMask)) {
             return false;
         }
+        if (stateMachine.IsGuidedSetupHold()) {
+            stateMachine.HandleBoardObservation(changedMask,occupiedMask,appEvent.tMs,appEvent.seq);
+            return true;
+        }
         if (changedMask != 0ULL) coordinator->StopBenchmark();
         if (coordinator->TryHandleEmptyBoardSetupObservation(
                 appEvent, changedMask, occupiedMask)) {
@@ -185,6 +189,10 @@ class InteractionDispatcher {
         if (!TryGetObservationMasks(
                 stateMachine, appEvent, changedMask, occupiedMask)) {
             return false;
+        }
+        if (stateMachine.IsGuidedSetupHold()) {
+            stateMachine.HandleBoardObservation(changedMask,occupiedMask,appEvent.tMs,appEvent.seq);
+            return true;
         }
         if (!coordinator->ShouldValidateInitialVariantTransition(
                 occupiedMask)) {

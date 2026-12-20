@@ -6,6 +6,9 @@
 
 namespace modules::current_game_sync {
 
+// Local worker/retry storage. The wire protocol can carry larger frames.
+inline constexpr uint8_t EMBEDDED_FRAME_BYTES = 128U;
+
 inline constexpr uint8_t CURRENT_LINE_PRESENT = 1U << 0U;
 inline constexpr uint8_t ARCHIVE_REQUIRED = 1U << 1U;
 inline constexpr uint8_t LINE_SEALED = 1U << 2U;

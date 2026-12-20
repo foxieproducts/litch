@@ -21,6 +21,36 @@ int main() {
     runtime::InteractionModelSnapshot snapshot{};
 
     {
+        runtime::InteractionModelSnapshot held{};
+        held.game.inCheckmate=true;
+        held.interaction.guidedSetupActive=true;
+        held.interaction.placementModeActive=true;
+        held.render.hintDisplayRequested=true;
+        held.render.textOverlayActive=true;
+        const auto intent=modules::led_frame_composer::internal::BuildRenderIntent({.snapshot=&held,.menuRequested=true,.menuVisualActive=true,.hintMoveValid=true});
+        Check(!intent.HasCelebration() && !intent.menuForegroundVisible && !intent.centerTextOverlayRequested && !intent.hintPromptRequested,
+              "explicit guided setup owns target correction over retained terminal/menu/hint intent");
+        const auto system = modules::led_frame_composer::internal::BuildRenderIntent(
+            {.snapshot = &held, .menuRequested = true, .systemMenu = true});
+        Check(system.menuForegroundVisible && !system.HasCelebration() && !system.hintPromptRequested,
+              "Identify or a pairing restart message retains its foreground over held chess");
+        modules::led_frame_composer::ComposeSettings settings;
+        modules::led_frame_composer::ComposeInputs inputs;
+        inputs.interactionSnapshot = &held;
+        inputs.resolvedSettings = &settings;
+        inputs.runtimeHealth.state = runtime::RuntimeHealthState::ProtectionLatched;
+        held.system.nowMs = 250;
+        modules::BoardLedFrame board;
+        std::array<modules::Rgb, modules::EDGE_LED_COUNT> edge;
+        std::array<modules::Rgb, 64> grid;
+        modules::status_led_frame_adapter::FixedPhysicalStatusOverlay fixed;
+        modules::led_frame_composer::Compose(inputs, board, edge, grid, nullptr, nullptr,
+                                             nullptr, nullptr, &fixed);
+        Check((fixed.mask & (1UL << 28U)) && fixed.pixels[28].r && fixed.pixels[28].g,
+              "guided placement retains the fixed USB warning on usable protection-latched power");
+    }
+
+    {
         snapshot.render.hintDisplayRequested = true;
 
         const auto intent = modules::led_frame_composer::internal::BuildRenderIntent(

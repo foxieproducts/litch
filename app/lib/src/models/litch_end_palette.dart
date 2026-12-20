@@ -9,6 +9,11 @@ class LitchEndPalette {
   final int p2ControlsWheel;
   final bool usesDirectPhysicalKeys;
 
+  /// Board rotation changes the view. The assigned first player selects the
+  /// physical end that supplies White's colour.
+  static bool usesP2End({required bool whitePiece, required bool whiteAtP2}) =>
+      whitePiece ? whiteAtP2 : !whiteAtP2;
+
   /// Firmware keeps the two end hues at least 32 steps apart on the wheel.
   /// A named choice takes the closest allowed value, preferring the lower
   /// boundary on a tie. A finger drag continues in its current direction.

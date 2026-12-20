@@ -96,7 +96,12 @@ void GamePersistenceCoordinator::RetrySnapshotIfPending() {
 }
 
 void GamePersistenceCoordinator::Update() {
-    if (UpdateBenchmark()) return;
+    // Retire a local worker only after the optional CPU decision has entered
+    // ordinary physical guidance; pending game actions still own commitment.
+    if ((m_connectedCpuCleanupPending || m_connectedHintCleanupPending) &&
+        !DrainConnectedCpuCleanup()) return;
+    PublishVisiblePhoneHint();
+    if (UpdateBenchmark()) { CancelConnectedHint(); return; }
     // Clear after every path, including Duck's paired chess/Duck setters:
     // clearing only on entry can rearm an episode while Minimal is enabled.
     struct MinimalHintPresentationGuard {
@@ -109,11 +114,14 @@ void GamePersistenceCoordinator::Update() {
         }
     } minimalHintPresentationGuard{m_settings, m_stateMachine};
     UpdateLitchcraft();
-    if (m_litchcraft.IsActive()) return;
+    if (m_litchcraft.IsActive()) { CancelConnectedHint(); return; }
+    UpdateGuidedResume();
+    if (GuidedResumeActive()) { CancelConnectedHint(); return; }
     // A timeout is consumed before every continuation that could otherwise
     // finish a staged Duck turn, mutate the engine, or start/consume search.
     UpdateGameClock();
     UpdateKingResignation();
+    if (m_connectedRequestActive && !ConnectedHintContextValid()) CancelConnectedHint();
     UpdateCpuThinkingPresentation();
     if (HasClockTerminalOutcome() || HasResignationOutcome()) {
         if (m_terminalAbandonPending) {
@@ -299,6 +307,11 @@ void GamePersistenceCoordinator::Update() {
         return;
     }
 
+    if (!cancelAllThinkingThisTick && !cancelHintWorkThisTick &&
+        m_duckTurnPhase == DuckTurnPhase::DuckRelocation && IsConnectedDuckPlacementStable()) {
+        UpdateConnectedDuckPlacement();
+    }
+
     const bool castlingRookPromptActive = m_stateMachine.IsCastlingRookPromptActive();
     if (castlingRookPromptActive && !m_lastCastlingRookPromptActive) {
         (void)PersistSnapshotDeferredWithRetries("castling_rook_prompt", false);
@@ -347,6 +360,10 @@ void GamePersistenceCoordinator::Update() {
         // Promotion modal is active; do not poll for external mutations.
         return;
     }
+
+    // Apply optional phone results only after authoritative actions, clocks and
+    // variant changes have settled. Early gates above still fence their token.
+    if (UpdateConnectedHint()) return;
 
     if (IsDuckGame()) {
         if (UpdateDuckSearch(vsCpuLevel,

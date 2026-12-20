@@ -62,6 +62,14 @@ void GameStateMachine::ResetForExternalEngineMutation() {
 
 void GameStateMachine::ApplyPhysicalOccupancySnapshot(const uint64_t occ64) {
     const uint32_t nowMs = fxe::Millis();
+    if (m_guidedSetupHold) {
+        // On restore the first Hall sample measures placement; the saved move
+        // can progress only after a settled match and durable release.
+        m_lastInteractionElapsed.Reset();
+        HandleBoardObservation(m_chessInteractionModel.board.occupiedMask ^ occ64,
+                               occ64, nowMs, m_chessInteractionModel.board.sequence + 1U);
+        return;
+    }
     const ChessInteractionPhase phase = m_chessInteractionModel.phase.tag;
     const bool restoredDuckSettlingCorrection =
         phase == ChessInteractionPhase::Correction &&
@@ -111,6 +119,10 @@ void GameStateMachine::ApplyPhysicalOccupancySnapshot(const uint64_t occ64) {
 }
 
 void GameStateMachine::Tick() {
+    if (m_guidedSetupHold) {
+        UpdatePlacementMode();
+        return;
+    }
     const uint32_t nowMs = fxe::Millis();
     RetireExpiredAllPiecesFlash(nowMs);
     auto& reveal = m_renderState.legalDestinationReveal;
@@ -170,44 +182,22 @@ void GameStateMachine::Tick() {
     }
 
     ClearExpiredSettleAfterglow(m_renderState, INVALID_SQUARE);
+    if (m_renderState.cpuLanding.square < 64U &&
+        m_renderState.cpuLanding.elapsed.HasElapsed(
+            CpuLandingPresentation::HOLD_MS + CpuLandingPresentation::RELEASE_MS)) {
+        m_renderState.cpuLanding.square = INVALID_SQUARE;
+    }
+    if (m_renderState.cpuLanding.liftedSquare < 64U &&
+        m_renderState.cpuLanding.sinceLift.HasElapsed(CpuLandingPresentation::LIFT_RELEASE_MS)) {
+        m_renderState.cpuLanding.liftedSquare = INVALID_SQUARE;
+    }
     auto& promotion = m_renderState.promotionConfirmation;
     if (promotion.square < 64U &&
         fxe::Millis() - promotion.startedAtMs >= PromotionConfirmation::NOTICE_MS) {
         promotion = {};
     }
 
-    if ((m_humanSettleActive || m_cpuExecution.moveSettleActive) &&
-        m_settleTimer.IsExpired()) {
-        if (IsEnPassantSettleBlocked()) {
-            return;
-        }
-        const TaggedInteractionState& phase = m_chessInteractionModel.phase;
-        if (m_humanSettleActive) {
-            const bool correctingPendingDuck =
-                phase.tag == ChessInteractionPhase::Correction &&
-                phase.plan.kind == PhysicalTransitionKind::DuckRelocation;
-            const bool incompleteSettlingPosition =
-                phase.tag == ChessInteractionPhase::Settling &&
-                (m_humanIllegalMask != 0ULL || m_captureReturnMask != 0ULL ||
-                 ProjectHumanChessOccupancy(
-                     m_chessInteractionModel.acknowledged, phase,
-                     m_chessInteractionModel.board.occupiedMask) !=
-                     phase.plan.afterOccupiedMask);
-            if (correctingPendingDuck || incompleteSettlingPosition) {
-                // An accepted Circle deadline may expire during Duck
-                // correction. Retain that deadline until restoration instead
-                // of consuming it and requiring a second confirmation.
-                return;
-            }
-        }
-
-        if (m_cpuExecution.moveSettleActive) {
-            FinalizeCpuMoveSettling();
-        } else {
-            FinalizeMove();
-        }
-        return;
-    }
+    if (FinishExpiredMoveSettling()) return;
 
     if (m_cpuExecution.queued) {
         (void)TryFinalizeCpuMove();
@@ -221,6 +211,40 @@ void GameStateMachine::Tick() {
             m_cpuExecution.idleTimeoutFired = true;
         }
     }
+}
+
+bool GameStateMachine::FinishExpiredMoveSettling() {
+    if ((!m_humanSettleActive && !m_cpuExecution.moveSettleActive) ||
+        !m_settleTimer.IsExpired()) return false;
+    if (IsEnPassantSettleBlocked()) {
+        return true;
+    }
+    const TaggedInteractionState& phase = m_chessInteractionModel.phase;
+    if (m_humanSettleActive) {
+        const bool correctingPendingDuck =
+            phase.tag == ChessInteractionPhase::Correction &&
+            phase.plan.kind == PhysicalTransitionKind::DuckRelocation;
+        const bool incompleteSettlingPosition =
+            phase.tag == ChessInteractionPhase::Settling &&
+            (m_humanIllegalMask != 0ULL || m_captureReturnMask != 0ULL ||
+             ProjectHumanChessOccupancy(
+                 m_chessInteractionModel.acknowledged, phase,
+                 m_chessInteractionModel.board.occupiedMask) !=
+                 phase.plan.afterOccupiedMask);
+        if (correctingPendingDuck || incompleteSettlingPosition) {
+            // An accepted Circle deadline may expire during Duck
+            // correction. Retain that deadline until restoration instead
+            // of consuming it and requiring a second confirmation.
+            return true;
+        }
+    }
+
+    if (m_cpuExecution.moveSettleActive) {
+        FinalizeCpuMoveSettling();
+    } else {
+        FinalizeMove();
+    }
+    return true;
 }
 
 void GameStateMachine::StartCpuMoveSettling(const uint8_t settleSquare) {
@@ -386,7 +410,7 @@ void GameStateMachine::StartSettling(const uint8_t toSquare) {
     }
 
     m_renderState.settleAfterglowAbort = false;
-    m_renderState.settleAnimStartEvent = true;
+    m_renderState.settleAnimStartEvent = !m_instantMoveConfirmation;
     m_renderState.settleVisualElapsed.Reset();
     const TaggedInteractionState& phase = m_chessInteractionModel.phase;
     m_renderState.promotionArrivalSquare = phase.plan.promotionRequired

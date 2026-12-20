@@ -9,6 +9,7 @@
 #include "modules/correction_feedback.hpp"
 #include "modules/led_frame_composer.hpp"
 #include "modules/litch_max_engine.hpp"
+#include "modules/new_game_guidance.hpp"
 #include "modules/persisted_side.hpp"
 #include "modules/settle_animation_setting.hpp"
 
@@ -48,6 +49,7 @@ struct RenderIntentInputs {
     bool menuRequested = false;
     bool menuVisualActive = false;
     bool hintMoveValid = false;
+    bool systemMenu = false;
 };
 
 struct RenderIntent {
@@ -100,6 +102,8 @@ struct ComposeContext {
     bool firstPlayerIsP2 = false;
 
     bool freshSetupActive = false;
+    modules::NewGameGuidanceState newGameGuidance{};
+    bool setupPlacementOwnsBoard = false;
     bool freshSetupIllegalPickup = false;
     bool initialKingPlacementPromptActive = false;
     uint64_t initialKingPlacementPromptMask = 0ULL;
@@ -207,6 +211,8 @@ struct ComposeContext {
     bool pendingCaptureSquareValid = false;
 
     bool cpuTargetOccValid = false;
+    bool cpuLandingAcknowledged = false;
+    uint8_t cpuPromptAlpha255 = 255U;
     uint64_t physicalOcc64 = 0;
     uint64_t expectedOcc64 = 0;
 
@@ -429,6 +435,9 @@ bool IsHintCaptureRemovalSquare(const ComposeContext& ctx, uint8_t logicalSq);
 uint64_t PhysicalRemovalSquareMask(const ComposeContext& ctx);
 uint64_t ApplyPhysicalRemovalBrackets(const ComposeContext& ctx, modules::BoardLedFrame& board);
 
+LitchMaxEngine::PieceSide OccupiedChessPieceSide(
+    const runtime::InteractionModelSnapshot& snapshot, uint64_t occupancy,
+    uint8_t square, uint64_t earlyDuckLanding = 0ULL);
 uint64_t ComposeBoard(const ComposeContext& ctx,
                       modules::BoardLedFrame& outLedFrame,
                       std::array<modules::Rgb, 64>& outGridFrame);

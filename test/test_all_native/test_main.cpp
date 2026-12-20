@@ -3,17 +3,11 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "generated/all_native_registry.hpp"
+#include <litch_suite_registry.hpp>
 
 #include "foxie_embedded/millis.hpp"
 
-// Aggregated native test runner.
-//
-// This links all existing PlatformIO native test suites into a single executable to
-// avoid rebuilding the entire project once per suite.
-//
-// The per-suite wrapper translation units and this registry header are generated at
-// build time by: tools/pio/generate_test_all_native.py
+// tools/native/generate.py supplies the suite registry and independent translation units.
 
 #define DECLARE_TEST_MAIN(suite) int suite##_main();
 ALL_NATIVE_TEST_SUITES(DECLARE_TEST_MAIN)

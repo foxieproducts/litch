@@ -26,16 +26,20 @@ String localizedPieceColor(AppLocalizations strings, int wheel) =>
       _ => strings.colorViolet,
     };
 
-String localizedPieceName(AppLocalizations strings, String piece) {
+String localizedPieceName(
+  AppLocalizations strings,
+  String piece, {
+  bool includePlayer = true,
+}) {
   // Logical players keep their chess sides when physical ends are swapped.
   final player = piece == piece.toUpperCase() ? 'P1' : 'P2';
   return switch (piece.toLowerCase()) {
-    'k' => strings.playerKing(player),
-    'q' => strings.playerQueen(player),
-    'r' => strings.playerRook(player),
-    'b' => strings.playerBishop(player),
-    'n' => strings.playerKnight(player),
-    _ => strings.playerPawn(player),
+    'k' => includePlayer ? strings.playerKing(player) : strings.reviewPieceKing,
+    'q' => includePlayer ? strings.playerQueen(player) : strings.reviewPieceQueen,
+    'r' => includePlayer ? strings.playerRook(player) : strings.reviewPieceRook,
+    'b' => includePlayer ? strings.playerBishop(player) : strings.reviewPieceBishop,
+    'n' => includePlayer ? strings.playerKnight(player) : strings.reviewPieceKnight,
+    _ => includePlayer ? strings.playerPawn(player) : strings.reviewPiecePawn,
   };
 }
 

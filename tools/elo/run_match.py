@@ -68,7 +68,8 @@ def played_outcome(board):
 
 
 def play_one_game(engine_a, engine_b, limit_a, limit_b, start_fen,
-                  moves_uci, a_is_white, max_plies, pause_file=None, work_budget=None, work_budget_b=None):
+                  moves_uci, a_is_white, max_plies, pause_file=None, work_budget=None, work_budget_b=None,
+                  observe_move=None, retain_diagnostics=True, info=chess.engine.INFO_ALL):
     board = chess.Board(start_fen) if start_fen else chess.Board()
     for move in moves_uci: board.push_uci(move)
     opening_plies = len(board.move_stack)
@@ -87,21 +88,24 @@ def play_one_game(engine_a, engine_b, limit_a, limit_b, start_fen,
         try:
             move_started = time.monotonic()
             result = side_engine.play(board, limit_a if side_is_a else limit_b,
-                                      game=game_token, info=chess.engine.INFO_ALL)
+                                      game=game_token, info=info)
             host_elapsed = time.monotonic() - move_started
             validator = work_budget if side_is_a else work_budget_b
-            work = validator.validate(result.info, board) if validator is not None else None
+            work = validator.validate(result.info, board, result.move) if validator is not None else None
             if result.resigned:
                 forced_result = "0-1" if white_to_move else "1-0"
                 termination = "resignation"
                 break
             if result.move is None or result.move not in board.legal_moves:
                 raise chess.engine.EngineError("missing, null or illegal move")
+            if observe_move is not None:
+                observe_move(side_is_a, board, result, host_elapsed)
             board.push(result.move)
             diagnostic = {key: result.info[key] for key in ("time", "nodes", "string") if key in result.info}
             diagnostic["host_elapsed_s"] = host_elapsed
             if work is not None: diagnostic["s3_work"] = work
-            move_diagnostics.append(diagnostic)
+            if retain_diagnostics:
+                move_diagnostics.append(diagnostic)
         except CalibrationInvalid as exc:
             forced_result = "*"
             termination = "calibration invalid: " + str(exc)
@@ -164,8 +168,8 @@ def make_limit(args, side):
 
 
 def score_for_a(result, a_is_white):
-    if result == "*": return None
     if result == "1/2-1/2": return .5
+    if result not in ("1-0", "0-1"): return None
     return float((result == "1-0") == a_is_white)
 
 

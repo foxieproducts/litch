@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "foxie_embedded/elapsed_time.hpp"
+#include "modules/takeback_grace_setting.hpp"
 #include "runtime/game_state_machine.hpp"
 #include "trace/support_action_history.hpp"
 
@@ -20,7 +21,7 @@ struct TraceSettingsSnapshot {
     uint32_t vsCpuLevel = 0;
     uint32_t vsCpuPlayer = 2;
     uint32_t timer = 0;
-    uint32_t takebackGraceSeconds = 3;
+    uint32_t takebackGraceSeconds = modules::takeback_grace_setting::DEFAULT_SECONDS;
 };
 
 class TraceRecorder {

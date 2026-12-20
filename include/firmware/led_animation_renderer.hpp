@@ -36,7 +36,11 @@ class LedAnimationRenderer final {
         m_gameBackground = game;
         m_haveGameBackground = true;
     }
-    void CancelBoot() { m_boot.Cancel(); }
+    void CancelBoot() {
+        m_boot.Cancel();
+        m_startupAccent.Cancel();
+        m_startupAccentStarted = true;
+    }
     void InitializeBrightness(const modules::AmbientLuxAverager& ambient,
                               const modules::UpwardOutputSlew& source);
     void Render(LedAnimationPresentation& presentation,

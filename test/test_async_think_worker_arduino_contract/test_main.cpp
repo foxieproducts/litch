@@ -9,6 +9,8 @@
 #include "foxie_embedded/test_support/test_assert.hpp"
 #include "freertos/task.h"
 #include "logger.hpp"
+#include <litch_max/chess_notation.hpp>
+#include "modules/classic_search_config.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/vs_cpu_difficulty.hpp"
 
@@ -214,6 +216,7 @@ class ControlledEngine final : public modules::IEngine {
     }
     bool GetLastThinkStats(modules::ThinkStats& stats) const override {
         stats.nodeCount = 1U;
+        stats.stackLimitedNodes = 1U;
         return true;
     }
 
@@ -378,7 +381,8 @@ void CheckLiveCandidate(fxe::test_support::TestResults& results) {
     JoinFinishedDynamicTask();
     results.Check(worker.PublishedNodeCount() == 1U, "terminal nodes retained");
     results.Check(worker.TryGetDiagnostics(diagnostics) && diagnostics.finalValid && diagnostics.finalNodesValid &&
-                      diagnostics.finalNodes == 1U && diagnostics.quiescentValid && !diagnostics.active &&
+                      diagnostics.finalNodes == 1U && diagnostics.finalStackLimitedNodes == 1U &&
+                      diagnostics.quiescentValid && !diagnostics.active &&
                       diagnostics.state == modules::ThinkState::Done,
                   "actual Arduino final nodes and cleanup completion are coherent cached evidence");
     results.Check(worker.CancelAndJoin(engine) && !worker.TryGetPublishedCandidate(candidate),
@@ -550,12 +554,23 @@ void CheckCapturedCpuToHintAllocation(fxe::test_support::TestResults& results) {
     uint8_t progress = 0U;
     uint32_t elapsedMs = 0U, nodes = 0U;
     modules::UciMove best;
-    results.Check(worker.GetResult(progress, best, elapsedMs, nodes) == modules::ThinkState::Done &&
-                      best.Equals("e7e6") && worker.CancelAndJoin(engine) && engine.ApplyUciMove(best.CStr()),
-                  "actual engine commits the exact observed e7e6 CPUreply");
+    const auto state = worker.GetResult(progress, best, elapsedMs, nodes);
+    const bool joined = worker.CancelAndJoin(engine);
+    litch_max::ParsedUciMove move;
+    uint64_t legal = 0U;
+    const bool legalReply = joined && litch_max::TryParseUciMove(best.CStr(), move) &&
+        engine.GetLegalDestinationsMask(move.fromSquare, legal) && ((legal >> move.toSquare) & 1U);
+    results.Check(state == modules::ThinkState::Done && nodes > 0U && legalReply &&
+                      engine.ApplyUciMove(best.CStr()), "actual engine commits its legal scored CPU reply");
     char fen[128]{};
-    results.Check(engine.GetFen(fen, sizeof(fen)) && std::strcmp(fen, HUMAN_FEN) == 0,
-                  "next Hint allocation probe reaches the exact newly observed WhiteFEN");
+    results.Check(engine.GetFen(fen, sizeof(fen)) && std::strcmp(fen, CPU_FEN) != 0 &&
+                      engine.GetSideToMove() == modules::SideToMove::White,
+                  "next Hint allocation probe starts on the resulting White position");
+    if (!modules::CLASSIC_QUICK_LEVELS && modules::CLASSIC_EVALUATOR ==
+            litch_max::classic_chess::EvaluationBackend::Handcrafted) {
+        results.Check(best.Equals("e7e6") && std::strcmp(fen, HUMAN_FEN) == 0,
+                      "shipped search reproduces the captured e7e6 reply and exact next FEN");
+    }
     g_largestHeapBlock.store(8180U);
     modules::ThinkConfig hint;
     hint.continuousAnalysis = true;

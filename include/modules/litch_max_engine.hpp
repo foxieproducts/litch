@@ -9,6 +9,7 @@
 #include "modules/engine.hpp"
 #include "modules/engine_benchmark.hpp"
 #include <litch_max/classic_chess_search.hpp>
+#include <litch_max/classic_repetition_history.hpp>
 #include <litch_max/classic_game.hpp>
 #include <litch_max/fen_constants.hpp>
 
@@ -38,6 +39,8 @@ class LitchMaxEngine final : public IEngine {
 
     bool GetLegalDestinationsMask(uint8_t fromSquare, uint64_t& outDestMask64) override;
     bool GetImmediateThinkCandidate(ThinkCandidate& out) override;
+    bool GetImmediateThinkCandidate(ThinkCandidate& out, uint16_t reversibleHalfmoves) override;
+    bool GetImmediateThinkCandidate(ThinkCandidate& out, const ThinkConfig& config) override;
 
     bool StartThink(const ThinkConfig& cfg) override;
     bool StartBenchmark(uint8_t caseId, const ThinkConfig& cfg) override;
@@ -74,6 +77,8 @@ class LitchMaxEngine final : public IEngine {
     bool HintCalculationMinimumReached() const;
     void PublishContinuousCandidate();
     void ClearContinuousAnalysis();
+    void SnapshotRepetitionHistory(const ThinkConfig& config, size_t maxKeys);
+    bool FindImmediateCandidateWithSnapshot(ThinkCandidate& out, uint16_t reversibleHalfmoves);
 
     bool IsThinkTimeUp();
     ThinkState PollDuckThinkProgress(uint8_t& outProgressPercent,
@@ -95,6 +100,7 @@ class LitchMaxEngine final : public IEngine {
 
     fxe::ElapsedTime m_thinkElapsed;
     uint32_t m_lastThinkNodeCount = 0;
+    uint32_t m_lastStackLimitedNodes = 0U;
     ThinkStopReason m_lastStopReason = ThinkStopReason::Unavailable;
     mcumax_position m_benchmarkRoot{};
 
@@ -110,6 +116,8 @@ class LitchMaxEngine final : public IEngine {
     bool m_continuousCandidatePending = false;
     bool m_continuousCandidateReplayed = false;
     bool m_continuousResultReleased = false;
+    uint64_t m_continuousRepetitionSignature = 0U;
+    litch_max::classic_chess::RepetitionHistory m_repetitionHistory{};
 
     ClassicThinkResult m_lastClassicThinkResult;
     bool m_lastClassicThinkResultValid = false;

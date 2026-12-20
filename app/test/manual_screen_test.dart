@@ -84,6 +84,36 @@ Future<void> _swipeReader(
   await tester.pumpAndSettle();
 }
 
+void _expectVisibleArticleBody(WidgetTester tester, String id) {
+  final body = find.byKey(ValueKey<String>('manual-$id-body'));
+  final viewport = find.byKey(
+    PageStorageKey<String>('manual-$id-article-scroll'),
+  );
+  expect(
+    viewport.hitTestable(),
+    findsOneWidget,
+    reason: '$id article viewport is visible.',
+  );
+
+  final bodyRect = tester.getRect(body);
+  final viewportRect = tester.getRect(viewport);
+  final visibleRect = bodyRect.intersect(viewportRect);
+  expect(visibleRect.isEmpty, isFalse, reason: '$id body is visible.');
+  expect(visibleRect.width, greaterThan(0));
+  expect(visibleRect.height, greaterThan(0));
+
+  final visibleCenter = visibleRect.center;
+  final visibleAlignment = Alignment(
+    2 * (visibleCenter.dx - bodyRect.left) / bodyRect.width - 1,
+    2 * (visibleCenter.dy - bodyRect.top) / bodyRect.height - 1,
+  );
+  expect(
+    body.hitTestable(at: visibleAlignment),
+    findsOneWidget,
+    reason: '$id text is hit-testable at the center of its visible area.',
+  );
+}
+
 void main() {
   test(
     'customer Manual uses current six-control Bluetooth clear and X-hold entry',
@@ -310,7 +340,7 @@ void main() {
           'Previous must reverse the reading motion, not enter as another Next.',
     );
     await tester.pumpAndSettle();
-    expect(start.hitTestable(), findsOneWidget);
+    _expectVisibleArticleBody(tester, 'start');
     expect(tester.takeException(), isNull);
   });
 
@@ -361,10 +391,7 @@ void main() {
           'Earlier reading content enters from the left; the original route replacement incorrectly enters from the right.',
     );
     await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('manual-start-body')).hitTestable(),
-      findsOneWidget,
-    );
+    _expectVisibleArticleBody(tester, 'start');
     expect(tester.takeException(), isNull);
   });
 
@@ -394,10 +421,7 @@ void main() {
           isFalse,
         );
         await _swipeReader(tester, 'start', forward: false, rtl: rtl);
-        expect(
-          find.byKey(const ValueKey('manual-start-body')).hitTestable(),
-          findsOneWidget,
-        );
+        _expectVisibleArticleBody(tester, 'start');
         for (var i = 0; i < _readerIds.length; i++) {
           final id = _readerIds[i];
           final viewport = find.byKey(
@@ -1135,7 +1159,11 @@ void main() {
     );
     await _tapTopic(tester, litchcraft);
     expect(find.text(strings.manualLitchcraftBody), findsOneWidget);
-    expect(strings.manualLitchcraftBody, contains('empty Setup board'));
+    expect(strings.manualLitchcraftBody, contains('With the board empty'));
+    expect(
+      strings.manualLitchcraftBody,
+      contains('switch between Play and Litchcraft'),
+    );
     expect(
       strings.manualLitchcraftBody,
       contains('Effects applies an effect to individual squares'),
@@ -1681,16 +1709,16 @@ void main() {
           contains('Use the app to select, add,'),
         );
         expect(strings.manualControlsBody, contains('and play frames'));
-        expect(
-          strings.manualControlsBody,
-          contains('Circle for Redo'),
-        );
+        expect(strings.manualControlsBody, contains('Circle for Redo'));
         expect(strings.manualControlsBody, contains('shake'));
         expect(strings.manualControlsBody, contains('exit'));
         expect(strings.manualControlsRecovery, contains('Busy'));
         expect(strings.manualControlsRecovery, contains('Lift'));
         expect(strings.manualControlsRecovery, contains('never replays'));
-        expect(find.text(strings.manualControlsBody.split('\n\n').first), findsOneWidget);
+        expect(
+          find.text(strings.manualControlsBody.split('\n\n').first),
+          findsOneWidget,
+        );
 
         final Finder recovery = find.byKey(
           const ValueKey<String>('manual-controls-recovery'),

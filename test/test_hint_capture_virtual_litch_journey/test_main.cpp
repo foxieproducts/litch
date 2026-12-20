@@ -20,6 +20,11 @@ namespace {
 int failures = 0;
 DynamicJsonDocument homeFixture(24576);
 uint64_t homeFixtureSeen = 0ULL;
+#if defined(LITCH_CLASSIC_NNUE) && LITCH_CLASSIC_NNUE
+constexpr bool NNUE_JOURNEY = true;
+#else
+constexpr bool NNUE_JOURNEY = false;
+#endif
 void Check(bool ok, const char* run, const char* message) {
     if (!ok) { ++failures; std::printf("[FAIL] %s: %s\n", run, message); }
 }
@@ -93,7 +98,8 @@ void Checkpoint(const runtime::VirtualLitchSession& s, const char* run,
     for (const auto checkpoint : homeFixture["checkpoints"].as<JsonArrayConst>()) {
         if (std::strcmp(checkpoint["run"] | "", run) == 0 &&
             std::strcmp(checkpoint["stage"] | "", stage) == 0) {
-            fixtureMatched = std::strcmp(checkpoint["home"] | "", home.CStr()) == 0;
+            const char* field = NNUE_JOURNEY && checkpoint.containsKey("nnueHome") ? "nnueHome" : "home";
+            fixtureMatched = std::strcmp(checkpoint[field] | "", home.CStr()) == 0;
             homeFixtureSeen |= UINT64_C(1) << fixtureIndex;
             break;
         }
@@ -575,10 +581,12 @@ int main() {
           "HomeProducer", "shared app replay fixture loads");
     Journey({"HintCaptureMatchesCpu/ordinary-white", "4k3/8/8/8/4q3/8/4R3/6K1 w - - 0 1",
         (1ULL << 4U) | (1ULL << 36U) | (1ULL << 52U) | (1ULL << 62U), 52U, 36U, 36U, false, false});
-    // The bishop supports d3 through the newly vacated e4 square. En passant
-    // wins White's only pawn and leaves a protected passed pawn, rather than
-    // asking the search to prefer the old undefended d3 pawn over a King move.
-    Journey({"HintCaptureMatchesCpu/en-passant-black-swapped", "4k3/8/6b1/8/3Pp3/8/8/4K3 b - d3 0 1",
+    // Both evaluators select the same physical en passant at their normal CPU
+    // and five-ply Hint horizons. The original handcrafted fixture has a black
+    // bishop on g6. The NNUE position has a white knight on that same square.
+    const char* enPassant = NNUE_JOURNEY ? "4k3/8/6N1/8/3Pp3/8/8/4K3 b - d3 0 1"
+                                        : "4k3/8/6b1/8/3Pp3/8/8/4K3 b - d3 0 1";
+    Journey({"HintCaptureMatchesCpu/en-passant-black-swapped", enPassant,
         (1ULL << 4U) | (1ULL << 22U) | (1ULL << 35U) | (1ULL << 36U) | (1ULL << 60U),
         36U, 43U, 35U, true, true});
     const unsigned checkpointCount = homeFixture["checkpoints"].size();

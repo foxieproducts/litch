@@ -2,20 +2,26 @@ import 'support/memory_ota_target_store.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:litch_mobile/src/controllers/game_resume_controller.dart';
+import 'package:litch_mobile/src/models/game_resume_position.dart';
+import 'package:litch_mobile/src/widgets/game_resume_scope.dart';
 import 'package:litch_mobile/src/models/home_board_snapshot.dart';
 import 'package:litch_mobile/l10n/generated/app_localizations.dart';
 import 'package:litch_mobile/src/models/home_state_notification.dart';
 import 'package:litch_mobile/src/models/litch_control_action.dart';
+import 'package:litch_mobile/src/models/litch_piece_color.dart';
 import 'package:litch_mobile/src/models/litch_device_capabilities.dart';
 import 'package:litch_mobile/src/models/runtime_health_snapshot.dart';
 import 'package:litch_mobile/src/screens/home_screen.dart';
 import 'package:litch_mobile/src/services/litch_ble_service.dart';
+import 'package:litch_mobile/src/services/connection_session_codec.dart';
 import 'package:litch_mobile/src/services/litch_control_protocol.dart';
 import 'package:litch_mobile/src/theme/litch_theme.dart';
 import 'package:litch_mobile/src/widgets/home_board_actions.dart';
@@ -23,6 +29,7 @@ import 'package:litch_mobile/src/widgets/home_chessboard.dart';
 import 'package:litch_mobile/src/widgets/litch_workspace_geometry.dart';
 
 import 'health_render_capture.dart';
+import 'game_resume_test_transport.dart';
 import 'localization_test_support.dart';
 
 class _FakeFlutterReactiveBle implements FlutterReactiveBle {
@@ -282,14 +289,197 @@ Finder _homeDetailsScrollable() => find.byWidgetPredicate(
   description: 'the Play details scroll owner',
 );
 
-String _cpuState(int sequence, String action, String extra) =>
+String _cpuState(
+  int sequence,
+  String action,
+  String extra, {
+  bool rotated = false,
+}) =>
     '{"event":"home_state","v":1,"seq":$sequence,"a":"$action",'
     '"fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",'
     '"occ":"FFFF00000000FFFF","g":"c","duck":"--",'
-    '"out":"n","win":"n","rot":0,"white":1,"pm":0,'
+    '"out":"n","win":"n","rot":${rotated ? 1 : 0},"white":1,"pm":0,'
     '"cl":[1,299,300,"w",1,0,3,"n"]$extra}';
 
+class _ConnectedGameBle extends _FakeLitchBleService {
+  @override
+  int get connectionSessionToken => 1;
+}
+
 void main() {
+  testWidgets('New game from partial placement requires a current confirmed hold', (tester) async {
+    final ble = _ConnectedGameBle();
+    final transport = FakeGameResumeTransport();
+    final resume = GameResumeController(transport);
+    addTearDown(ble.dispose);
+    addTearDown(resume.dispose);
+    GameResumeBoardState hold(int id) => GameResumeBoardState(
+      phase: GameResumePhase.reconcile,
+      requestId: id,
+      connectionEpoch: ble.connectionSessionToken,
+    );
+    transport.current = hold(42);
+    await tester.pumpWidget(GameResumeScope(
+      controller: resume, bleService: ble, child: _harness(ble),
+    ));
+    await tester.pumpAndSettle();
+    final button = find.byKey(const ValueKey('home-setup-new-game'));
+    Future<void> open() async {
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+    await open();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(transport.calls.where((c) => c.startsWith('discard:')), isEmpty);
+    await open();
+    transport.emit(hold(43));
+    await tester.pump();
+    await tester.tap(find.text('Start new game'));
+    await tester.pumpAndSettle();
+    expect(transport.calls.where((c) => c.startsWith('discard:')), isEmpty);
+    await open();
+    await tester.tap(find.text('Start new game'));
+    await tester.pumpAndSettle();
+    expect(transport.calls.where((c) => c.startsWith('discard:')),
+        ['discard:43:2', 'discard:43:3', 'discard:43:0']);
+  });
+
+  testWidgets(
+    'Play discovers a paused game when its saved board becomes ready',
+    (tester) async {
+      final ble = _FakeLitchBleService()..ready = false;
+      const fen = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1';
+      final transport = FakeGameResumeTransport()
+        ..returnPosition = GameResumePosition.fromFen(fen)
+        ..current = GameResumeBoardState(
+          phase: GameResumePhase.reconcile,
+          requestId: 42,
+          occupancyMatches: true,
+          connectionEpoch: ble.connectionSessionToken,
+        );
+      final resume = GameResumeController(transport);
+      addTearDown(ble.dispose);
+      addTearDown(resume.dispose);
+      await tester.pumpWidget(
+        GameResumeScope(
+          controller: resume,
+          bleService: ble,
+          child: _harness(ble),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Game paused'), findsNothing);
+      ble.ready = true;
+      ble.readinessEvents.add(true);
+      ble.controller.add([_cpuState(1, 'idle', '')]);
+      await tester.pumpAndSettle();
+
+      final guidance = find.byKey(const ValueKey('home-game-surface'));
+      final check = find.descendant(
+        of: guidance,
+        matching: find.text('Check the pieces'),
+      );
+      expect(check.hitTestable(), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-board-actions-section')), findsNothing);
+      expect(
+        find.descendant(of: guidance, matching: find.text('Game paused')),
+        findsOneWidget,
+      );
+      expect(transport.calls, ['refresh']);
+      await tester.tap(check);
+      await tester.pumpAndSettle();
+      expect(find.text(fen), findsOneWidget);
+      final confirm = find.byKey(const ValueKey('resume-start'));
+      expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+      expect(transport.calls.where((c) => c != 'refresh'), isEmpty);
+      final identities = find.byKey(const ValueKey('resume-identity-check'));
+      await tester.ensureVisible(identities);
+      await tester.tap(identities);
+      await tester.pump();
+      await tester.ensureVisible(confirm);
+      await tester.tap(confirm);
+      await tester.pumpAndSettle();
+      expect(transport.calls.where((c) => c != 'refresh'), [
+        'confirmReturn:42',
+      ]);
+      expect(check, findsNothing);
+      expect(find.byKey(const ValueKey('home-board-actions-section')), findsOneWidget);
+    },
+  );
+
+  testWidgets('foreground Play rechecks a held position on the same connection', (tester) async {
+    final ble = _FakeLitchBleService();
+    final transport = FakeGameResumeTransport();
+    final resume = GameResumeController(transport);
+    addTearDown(ble.dispose);
+    addTearDown(resume.dispose);
+    await tester.pumpWidget(GameResumeScope(
+      controller: resume, bleService: ble, child: _harness(ble),
+    ));
+    await tester.pumpAndSettle();
+    expect(transport.calls, ['refresh']);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    // While the app is suspended no State notification reaches the widget.
+    transport.current = GameResumeBoardState(
+      phase: GameResumePhase.reconcile, requestId: 81,
+      connectionEpoch: ble.connectionSessionToken,
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(transport.calls, ['refresh', 'refresh']);
+    expect(find.text('Check the pieces').hitTestable(), findsOneWidget);
+    expect(find.text('Arrange the pieces to match the position.').hitTestable(), findsOneWidget);
+  });
+
+  for (final first in [1, 2]) {
+    testWidgets(
+      'Play follows the Setup diagram when Rotate changes, first end $first',
+      (tester) async {
+        final ble = _FakeLitchBleService()
+          ..latestSettings['GAME_FIRST_PLAYER'] = first
+          ..latestSettings['P1_END_PIECE_WHEEL'] = 185
+          ..latestSettings['P2_END_PIECE_WHEEL'] = 76;
+        addTearDown(ble.dispose);
+        await tester.pumpWidget(_harness(ble));
+        var sequence = 0;
+        for (final rotated in [false, true, false]) {
+          ble.controller.add([
+            _cpuState(++sequence, 'idle', '', rotated: rotated),
+          ]);
+          await tester.pump();
+          final p1 = find.byKey(const ValueKey('home-player-name-white'));
+          final p2 = find.byKey(const ValueKey('home-player-name-black'));
+          final p1OnTop = (first == 2) != rotated;
+          expect(tester.getCenter(p1).dy < tester.getCenter(p2).dy, p1OnTop);
+          final whiteKing = find.byKey(const ValueKey('piece-e1'));
+          final blackKing = find.byKey(const ValueKey('piece-e8'));
+          expect(
+            tester.getCenter(whiteKing).dy < tester.getCenter(blackKing).dy,
+            p1OnTop,
+          );
+          final grid = find.descendant(
+            of: find.byType(HomeChessboard),
+            matching: find.byType(GridView),
+          );
+          final corner = find.byKey(
+            ValueKey(p1OnTop ? 'square-h1' : 'square-a8'),
+          );
+          expect(tester.getTopLeft(corner), tester.getTopLeft(grid));
+          final p1Swatch = tester.widget<Container>(
+            find.byKey(const ValueKey('home-player-color-swatch-white')),
+          );
+          expect(
+            (p1Swatch.decoration! as BoxDecoration).color,
+            litchWheelPreviewColor(first == 2 ? 76 : 185),
+          );
+        }
+      },
+    );
+  }
+
   testWidgets('setup keeps Hint unavailable when assistance is omitted', (
     tester,
   ) async {
@@ -387,7 +577,14 @@ void main() {
               ).readAsStringSync(),
             )
             as Map<String, dynamic>;
-    final rows = (fixture['checkpoints'] as List).cast<Map<String, dynamic>>();
+    final checkpoints = (fixture['checkpoints'] as List)
+        .cast<Map<String, dynamic>>();
+    final rows = [
+      ...checkpoints,
+      for (final row in checkpoints)
+        if (row.containsKey('nnueHome'))
+          {...row, 'run': 'NNUE/${row['run']}', 'home': row['nnueHome']},
+    ];
     final semantics = tester.ensureSemantics();
     try {
       for (final run in rows.map((row) => row['run'] as String).toSet()) {
@@ -670,6 +867,408 @@ void main() {
             'Invisible Hint reservations must not pull the visible title '
             'and context above the status rail at either text scale.',
       );
+    },
+  );
+
+  testWidgets(
+    'Play keeps the primary title, board, and scroll stable across a board Hint',
+    (tester) async {
+      await loadHealthReviewFonts(tester, useSdkFonts: true);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      for (final geometry in <({Size size, double scale})>[
+        (size: const Size(414, 896), scale: 1),
+        (size: const Size(320, 844), scale: 1),
+        (size: const Size(414, 896), scale: 2),
+      ]) {
+        tester.view.physicalSize = geometry.size;
+        final ble = _FakeLitchBleService();
+        await tester.pumpWidget(
+          _harness(ble, textScaler: TextScaler.linear(geometry.scale)),
+        );
+        ble.controller.add([_cpuState(1, 'idle', ',"as":"2o"')]);
+        await tester.pump();
+        await tester.pump();
+
+        final scroll = tester
+            .state<ScrollableState>(_homeDetailsScrollable())
+            .position;
+        final titleFinder = find.text('P1 to move');
+        final contextFinder = find.byKey(
+          const ValueKey('home-quiet-game-context'),
+        );
+        final railFinder = find.byKey(const ValueKey('home-guidance-rail'));
+        final titleBefore = tester.getRect(titleFinder);
+        final contextBefore = tester.getRect(contextFinder);
+        final railBefore = tester.getRect(railFinder);
+        final boardTopBefore = tester.getRect(find.byType(HomeChessboard)).top;
+        final scrollBefore = scroll.pixels;
+        final scrollExtentBefore = scroll.maxScrollExtent;
+
+        expect(
+          titleBefore.expandToInclude(contextBefore).center.dy,
+          closeTo(railBefore.center.dy, 0.01),
+          reason: 'The quiet title and game context stay centered on the rail.',
+        );
+
+        // Deliver a valid board Hint for the same initial Classic position.
+        ble.controller.add([_cpuState(2, 'idle', ',"as":"3he2e4"')]);
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Hint: e2 to e4.'), findsOneWidget);
+        final titleDuring = tester.getRect(titleFinder);
+        expect(
+          titleDuring.top,
+          closeTo(titleBefore.top, 0.01),
+          reason: 'Showing a Hint must not move the player-to-move title.',
+        );
+        expect(
+          tester.getRect(find.byType(HomeChessboard)).top,
+          closeTo(boardTopBefore, 0.01),
+          reason: 'Showing a Hint must not move the board.',
+        );
+        expect(scroll.pixels, closeTo(scrollBefore, 0.01));
+        expect(scroll.maxScrollExtent, closeTo(scrollExtentBefore, 0.01));
+
+        ble.controller.add([_cpuState(3, 'idle', ',"as":"2o"')]);
+        await tester.pump();
+        await tester.pump();
+        final titleAfter = tester.getRect(titleFinder);
+        expect(titleAfter.top, closeTo(titleBefore.top, 0.01));
+        expect(
+          tester.getRect(find.byType(HomeChessboard)).top,
+          closeTo(boardTopBefore, 0.01),
+        );
+        expect(scroll.pixels, closeTo(scrollBefore, 0.01));
+        expect(scroll.maxScrollExtent, closeTo(scrollExtentBefore, 0.01));
+
+        await tester.pumpWidget(const SizedBox());
+        await ble.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'Play keeps guidance geometry stable through real Hint and game updates',
+    (tester) async {
+      await loadHealthReviewFonts(tester, useSdkFonts: true);
+      final semantics = tester.ensureSemantics();
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      Rect guidanceBounds() {
+        final region = find.byKey(const ValueKey('home-guidance-live-region'));
+        final textNodes = find.descendant(
+          of: region,
+          matching: find.byType(Text),
+        );
+        Rect? bounds;
+        for (final element in textNodes.evaluate()) {
+          final rect = tester.getRect(find.byWidget(element.widget));
+          if (!rect.isEmpty) {
+            bounds = bounds == null ? rect : bounds.expandToInclude(rect);
+          }
+        }
+        expect(
+          bounds,
+          isNotNull,
+          reason: 'The live guidance has visible text.',
+        );
+        return bounds!;
+      }
+
+      void expectCenteredInCard() {
+        final card = tester.getRect(
+          find.byKey(const ValueKey('home-game-surface')),
+        );
+        expect(guidanceBounds().center.dy, closeTo(card.center.dy, 1.0));
+      }
+
+      ({Rect card, Rect board, double scroll, double extent}) geometry() => (
+        card: tester.getRect(find.byKey(const ValueKey('home-game-surface'))),
+        board: tester.getRect(find.byType(HomeChessboard)),
+        scroll: tester
+            .state<ScrollableState>(_homeDetailsScrollable())
+            .position
+            .pixels,
+        extent: tester
+            .state<ScrollableState>(_homeDetailsScrollable())
+            .position
+            .maxScrollExtent,
+      );
+
+      void expectGeometryStable(
+        ({Rect card, Rect board, double scroll, double extent}) before,
+      ) {
+        final after = geometry();
+        expect(after.card, before.card);
+        expect(after.board.top, before.board.top);
+        expect(after.scroll, closeTo(before.scroll, 0.01));
+        expect(after.extent, closeTo(before.extent, 0.01));
+      }
+
+      Future<void> applyHint(_FakeLitchBleService ble) async {
+        await tester.tap(
+          find.byKey(const ValueKey('control:hint')),
+          warnIfMissed: false,
+        );
+        await tester.pump();
+        expect(
+          tester
+              .widget<HomeBoardActions>(find.byType(HomeBoardActions))
+              .controller
+              .isPending(LitchControlAction.hint),
+          isTrue,
+        );
+        ble.controlController.add(
+          const LitchControlEvent(
+            requestId: 1,
+            action: LitchControlAction.hint,
+            phase: LitchControlPhase.applied,
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+
+      for (final viewport
+          in <({Size size, double scale, bool dark, List<String> scrolls})>[
+            (
+              size: const Size(414, 896),
+              scale: 1,
+              dark: false,
+              scrolls: ['top', 'middle', 'bottom'],
+            ),
+            (
+              size: const Size(414, 896),
+              scale: 2,
+              dark: true,
+              scrolls: ['top', 'middle'],
+            ),
+            (
+              size: const Size(320, 844),
+              scale: 2,
+              dark: false,
+              scrolls: ['middle'],
+            ),
+          ]) {
+        tester.view.physicalSize = viewport.size;
+        for (final scrollTarget in viewport.scrolls) {
+          final ble = _FakeLitchBleService();
+          addTearDown(ble.dispose);
+          await tester.pumpWidget(
+            _harness(
+              ble,
+              textScaler: TextScaler.linear(viewport.scale),
+              dark: viewport.dark,
+            ),
+          );
+          ble.controller.add([_cpuState(1, 'idle', ',"as":"2o"')]);
+          await tester.pumpAndSettle();
+
+          final position = tester
+              .state<ScrollableState>(_homeDetailsScrollable())
+              .position;
+          if (scrollTarget == 'middle') {
+            position.jumpTo(180.0.clamp(0.0, position.maxScrollExtent));
+          }
+          if (scrollTarget == 'bottom') {
+            position.jumpTo(position.maxScrollExtent);
+          }
+          await tester.pump();
+          final beforePosition = (
+            pixels: position.pixels,
+            extent: position.maxScrollExtent,
+          );
+          final before = scrollTarget == 'top' ? geometry() : null;
+          if (scrollTarget == 'top') {
+            expectCenteredInCard();
+          }
+
+          final hintRect = tester.getRect(
+            find.byKey(const ValueKey('control:hint')),
+          );
+          if (hintRect.center.dy < 0 ||
+              hintRect.center.dy >= viewport.size.height) {
+            if (scrollTarget == 'top') {
+              expectCenteredInCard();
+            }
+            await tester.pumpWidget(const SizedBox.shrink());
+            continue;
+          }
+          await applyHint(ble);
+          if (before
+              case final ({Rect card, Rect board, double scroll, double extent})
+                  metrics) {
+            expectGeometryStable(metrics);
+            expectCenteredInCard();
+          } else {
+            expect(position.pixels, closeTo(beforePosition.pixels, 0.01));
+            expect(
+              position.maxScrollExtent,
+              closeTo(beforePosition.extent, 0.01),
+            );
+          }
+
+          for (final (sequence, action) in [
+            (2, '3p'),
+            (3, '3t'),
+            (4, '3he2e4'),
+          ]) {
+            ble.controller.add([
+              _cpuState(sequence, 'idle', ',"as":"$action"'),
+            ]);
+            await tester.pumpAndSettle();
+            if (scrollTarget == 'top') {
+              expectCenteredInCard();
+            }
+          }
+          if (scrollTarget == 'top') {
+            expect(find.text('Hint: e2 to e4.'), findsOneWidget);
+            expect(find.text('You can play this hint now.'), findsNothing);
+          }
+          await applyHint(ble);
+          if (before
+              case final ({Rect card, Rect board, double scroll, double extent})
+                  metrics) {
+            expectGeometryStable(metrics);
+            expectCenteredInCard();
+          } else {
+            expect(position.pixels, closeTo(beforePosition.pixels, 0.01));
+            expect(
+              position.maxScrollExtent,
+              closeTo(beforePosition.extent, 0.01),
+            );
+          }
+          ble.controller.add([_cpuState(5, 'idle', ',"as":"2o"')]);
+          await tester.pumpAndSettle();
+          if (scrollTarget == 'top') {
+            ble.controller.add([_cpuState(6, 'idle', ',"as":"3rh7h5"')]);
+            await tester.pumpAndSettle();
+            expect(
+              find.byKey(const ValueKey('home-hint-status')),
+              findsOneWidget,
+            );
+            expectCenteredInCard();
+          }
+          await tester.pumpWidget(const SizedBox.shrink());
+        }
+      }
+
+      // With fitting guidance the nested card scroller stays inert and a drag
+      // beginning on the header still scrolls the Play page.
+      final dragBle = _FakeLitchBleService();
+      addTearDown(dragBle.dispose);
+      tester.view.physicalSize = const Size(414, 896);
+      await tester.pumpWidget(_harness(dragBle));
+      dragBle.controller.add([_cpuState(1, 'idle', ',"as":"2o"')]);
+      await tester.pumpAndSettle();
+      final guidance = find.byKey(const ValueKey('home-guidance-live-region'));
+      final cardScroller = find.ancestor(
+        of: guidance,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Scrollable && widget.physics is ClampingScrollPhysics,
+          description: 'the fixed guidance card scroller',
+        ),
+      );
+      expect(cardScroller, findsOneWidget);
+      expect(
+        tester.state<ScrollableState>(cardScroller).position.maxScrollExtent,
+        0,
+      );
+      final pageScroll = tester
+          .state<ScrollableState>(_homeDetailsScrollable())
+          .position;
+      await tester.dragFrom(
+        tester.getCenter(find.text('P1 to move')),
+        const Offset(0, -180),
+      );
+      await tester.pumpAndSettle();
+      expect(pageScroll.pixels, greaterThan(0));
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // CPU thinking, ETA, correction and ready states retain the same card and board Y.
+      final cpu = _FakeLitchBleService()
+        ..latestSettings.addAll({'VS_CPU_LEVEL': 6, 'VS_CPU_PLAYER': 1});
+      addTearDown(cpu.dispose);
+      tester.view.physicalSize = const Size(320, 844);
+      await tester.pumpWidget(_harness(cpu, textScaler: TextScaler.linear(2)));
+      Future<void> cpuState(int sequence, String action, String extra) async {
+        var state = _cpuState(sequence, action, extra);
+        if (action == 'corr') {
+          state = state.replaceFirst('FFFF00000000FFFF', 'FFEF00000000FFFF');
+        }
+        cpu.controller.add([state]);
+        await tester.pumpAndSettle();
+        expectCenteredInCard();
+      }
+
+      await cpuState(1, 'progress', ',"th":["w",0,null]');
+      final cpuBefore = geometry();
+      await cpuState(2, 'progress', ',"th":["w",2,8]');
+      expect(find.textContaining('seconds left'), findsOneWidget);
+      expectGeometryStable(cpuBefore);
+      await cpuState(3, 'progress', ',"th":["w",3,7]');
+      expect(find.text('About 7 seconds left'), findsOneWidget);
+      expectGeometryStable(cpuBefore);
+      await tester.pump(const Duration(seconds: 3));
+      await cpuState(4, 'corr', ',"th":["w",12,null]');
+      expect(find.text('Follow the board’s guidance'), findsOneWidget);
+      expectGeometryStable(cpuBefore);
+      await cpuState(5, 'progress', ',"th":["w",14,3]');
+      expectGeometryStable(cpuBefore);
+      cpu.controller.add([
+        _cpuState(
+          6,
+          'cpu',
+          ',"c":["e2","e4","--"]',
+        ).replaceFirst('"w",1,0,3,"n"', '"w",1,1,3,"n"'),
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('COMPUTER MOVE'), findsOneWidget);
+      expect(
+        find.text('Move the computer piece from e2 to e4.'),
+        findsOneWidget,
+      );
+      expectCenteredInCard();
+      expectGeometryStable(cpuBefore);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // A wrapped Duck capture instruction transitions to placement in the same card slot.
+      final duck = _FakeLitchBleService();
+      addTearDown(duck.dispose);
+      await tester.pumpWidget(_harness(duck, textScaler: TextScaler.linear(2)));
+      duck.controller.add(const <String>[
+        '{"event":"home_state","v":1,"seq":1,"a":"idle",'
+            '"fen":"7k/8/8/8/8/5p2/4P3/K7 w - - 0 1",'
+            '"occ":"0110200001000080","g":"d","duck":"a5",'
+            '"out":"n","win":"n","rot":0,"white":1,"pm":0,'
+            '"as":"3be2f3a5d4"}',
+      ]);
+      await tester.pumpAndSettle();
+      final longDuck = find.text(
+        'Remove the piece on f3, then move the piece from e2 to f3.',
+      );
+      expect(longDuck, findsOneWidget);
+      expect(tester.getRect(longDuck).height, greaterThan(40));
+      final duckBefore = geometry();
+      expectCenteredInCard();
+      duck.controller.add(const <String>[
+        '{"event":"home_state","v":1,"seq":2,"a":"duck",'
+            '"fen":"7k/8/8/8/4P3/8/8/K7 w - - 0 1",'
+            '"occ":"0100001001000080","g":"d","duck":"a5",'
+            '"out":"n","win":"n","rot":0,"white":1,"pm":0,'
+            '"as":"3da5d4"}',
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('Place the duck'), findsOneWidget);
+      expect(find.text('Duck hint: a5 to d4.'), findsOneWidget);
+      expectCenteredInCard();
+      expectGeometryStable(duckBefore);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
     },
   );
 
@@ -2197,12 +2796,7 @@ void main() {
       expect(find.text('Hint: e2 to e4.'), findsOneWidget);
       expect(find.textContaining('Duck hint:'), findsNothing);
       expect(find.byKey(const ValueKey('duck-assistance-to-d4')), findsNothing);
-      expect(
-        tester
-            .widget<Text>(find.byKey(const ValueKey('home-hint-status')))
-            .data,
-        'You can play this hint now.',
-      );
+      expect(find.byKey(const ValueKey('home-hint-status')), findsNothing);
       expect(tester.takeException(), isNull);
       await captureHealthReview(tester, 'assistance-duck-$suffix');
       final boardBeforeUpdate = tester.getRect(find.byType(HomeChessboard));
@@ -2311,7 +2905,7 @@ void main() {
     final status = find.byKey(const ValueKey('home-hint-status-semantics'));
     expect(
       tester.getSemantics(status).label,
-      'Still analysing. You can play this hint now.',
+      'Still analyzing.',
     );
     expect(tester.getSemantics(status).flagsCollection.isLiveRegion, isFalse);
     final hint = find.byKey(const ValueKey<String>('control:hint'));
@@ -2359,7 +2953,7 @@ void main() {
     expect(find.byKey(const ValueKey('assistance-to-c3')), findsNothing);
     expect(
       tester.getSemantics(status).label,
-      'Hint updated. Previously: c2 to c3. Now: c2 to c4. Still analysing.',
+      'Hint updated. Previously: c2 to c3. Now: c2 to c4. Still analyzing.',
     );
     final guidance = find.byKey(const ValueKey('home-guidance-live-region'));
     final updateAnnouncement = tester.getSemantics(guidance).label;
@@ -2633,6 +3227,73 @@ void main() {
     );
     expect(find.text('Place the duck'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('shows a board-confirmed phone CPU move through the return to White', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final ble = _FakeLitchBleService();
+    addTearDown(ble.dispose);
+    await tester.pumpWidget(_harness(ble));
+    await tester.pump();
+    ble.controller.add(const [
+      '{"event":"home_state","v":1,"seq":1,"a":"cpu",'
+          '"fen":"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1",'
+          '"occ":"ffef00102000ffff","g":"d","duck":"f5","out":"n","win":"n",'
+          '"rot":0,"white":1,"pm":0,"c":["b8","c6","--"]}',
+    ]);
+    await tester.pumpAndSettle();
+    final phoneIcon = find.byIcon(Icons.smartphone_outlined);
+    expect(phoneIcon, findsNothing);
+    void send(int sequence, List<int> body) =>
+        ble.debugCaptureConnectionSessionState(
+          ConnectionSessionPacket(
+            kind: ConnectionSessionKind.state,
+            code: 49,
+            token: 1,
+            sequence: sequence,
+            body: Uint8List.fromList(body),
+          ),
+        );
+    // Black's Nb8-c6 and duck to e2, 283 ms, independent CRC of the root and f5.
+    const accepted = [30, 27, 1, 162, 103, 58, 43, 129, 4, 26];
+    send(16, accepted);
+    await tester.pumpAndSettle();
+    expect(phoneIcon, findsOneWidget);
+    final guidance = find.byKey(const ValueKey('home-guidance-live-region'));
+    expect(find.descendant(of: guidance, matching: phoneIcon), findsOneWidget);
+    expect(
+      tester.getSemantics(guidance).label,
+      contains('Calculated on this device'),
+    );
+    expect(find.text('Calculated on this device'), findsNothing);
+    expect(find.textContaining('Accelerated'), findsNothing);
+    expect(find.textContaining('0.28 s'), findsNothing);
+    ble.controller.add(const [
+      '{"event":"home_state","v":1,"seq":2,"a":"idle",'
+          '"fen":"r1bqkbnr/pppppppp/2n5/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1",'
+          '"occ":"ffff00100004fffd","g":"d","duck":"e2","out":"n","win":"n",'
+          '"rot":0,"white":1,"pm":0,"m":"e2e4b8c6b"}',
+    ]);
+    await tester.pumpAndSettle();
+    final movesSection = find.byKey(
+      const ValueKey('home-moves-section'),
+      skipOffstage: false,
+    );
+    await tester.ensureVisible(movesSection);
+    await tester.pumpAndSettle();
+    expect(find.text('b8 → c6'), findsOneWidget);
+    expect(phoneIcon, findsOneWidget);
+    expect(
+      find.descendant(of: movesSection, matching: phoneIcon),
+      findsOneWidget,
+    );
+    send(31, [0x10, ...List.filled(9, 0)]);
+    send(16, accepted);
+    await tester.pumpAndSettle();
+    expect(phoneIcon, findsNothing);
+    semantics.dispose();
   });
 
   testWidgets('announces BLE-driven guidance changes as one live region', (

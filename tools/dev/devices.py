@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import time
 from dataclasses import dataclass
 from typing import Callable, Protocol, Sequence
@@ -148,23 +149,23 @@ def _optional_text(value: object) -> str | None:
     return stripped or None
 
 
-def parse_pio_device_list(payload: str | bytes) -> tuple[UsbEndpoint, ...]:
-    """Parse ``pio device list --json-output`` without consulting hardware."""
+def parse_serial_device_list(payload: str | bytes) -> tuple[UsbEndpoint, ...]:
+    """Parse the serial endpoint snapshot without consulting hardware."""
 
     if isinstance(payload, bytes):
         try:
             payload = payload.decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise DeviceInventoryError("PlatformIO device JSON is not UTF-8") from exc
+            raise DeviceInventoryError("Serial device JSON is not UTF-8") from exc
     try:
         decoded = json.loads(payload)
     except (TypeError, json.JSONDecodeError) as exc:
-        raise DeviceInventoryError("PlatformIO device list returned invalid JSON") from exc
+        raise DeviceInventoryError("Serial device list returned invalid JSON") from exc
 
     if isinstance(decoded, dict) and isinstance(decoded.get("devices"), list):
         decoded = decoded["devices"]
     if not isinstance(decoded, list):
-        raise DeviceInventoryError("PlatformIO device JSON must be a list")
+        raise DeviceInventoryError("Serial device JSON must be a list")
 
     endpoints: list[UsbEndpoint] = []
     seen_ports: set[str] = set()
@@ -306,7 +307,7 @@ class UsbInventory(Protocol):
     def snapshot(self) -> Sequence[UsbParent]: ...
 
 
-class PioUsbInventory:
+class SerialUsbInventory:
     """Runtime inventory adapter using a caller-provided command runner."""
 
     def __init__(self, runner: Runner, *, timeout_seconds: float = 5.0) -> None:
@@ -320,19 +321,19 @@ class PioUsbInventory:
 
         try:
             result = self._runner.run(
-                ("pio", "device", "list", "--json-output"),
+                (sys.executable, "-m", "tools.dev.serial_inventory"),
                 timeout_seconds=self._timeout_seconds,
             )
         except (OSError, TimeoutError) as exc:
             raise DeviceInventoryError(
-                f"PlatformIO device inventory could not complete: {exc}"
+                f"Serial device inventory could not complete: {exc}"
             ) from exc
         if result.returncode != 0:
             detail = (result.stderr or result.stdout).strip()
             raise DeviceInventoryError(
-                f"PlatformIO device inventory failed: {detail or 'no diagnostic'}"
+                f"Serial device inventory failed: {detail or 'no diagnostic'}"
             )
-        return parse_pio_device_list(result.stdout)
+        return parse_serial_device_list(result.stdout)
 
     def snapshot(self) -> tuple[UsbParent, ...]:
         return normalize_usb_parents(self.endpoints())

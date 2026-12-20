@@ -7,6 +7,7 @@
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/game_persistence_coordinator_update_internal.hpp"
 #include "modules/game_persistence_coordinator_vs_cpu_internal.hpp"
+#include "modules/vs_cpu_difficulty.hpp"
 #include "modules/vs_cpu_turn.hpp"
 
 namespace modules {
@@ -64,6 +65,11 @@ bool GamePersistenceCoordinator::UpdateVsCpu(const uint32_t vsCpuLevel,
         return false;
     }
 
+    if (allowVsCpuThinkStart && !cancelAllThinkingThisTick) {
+        OfferConnectedSearchIfReady(true, vsCpuLevel);
+        if (m_connectedPurpose == 2U && DeferLocalSearch()) return true;
+    }
+
     // If we already have a completed move, queue it as soon as the board is stable again.
     if (allowVsCpuThinkStart && !m_stateMachine.HasQueuedCpuMove() && m_pendingCpuMoveUciValid) {
         uint8_t captureSquare = m_pendingCpuMoveTo;
@@ -107,10 +113,26 @@ bool GamePersistenceCoordinator::UpdateVsCpu(const uint32_t vsCpuLevel,
             if (!IsCpuRetryReady()) {
                 return true;
             }
-            if (m_stateMachine.ConsumeCpuIdleTimeoutFired()) {
+            // allowVsCpuThinkStart already requires settled, matching occupancy
+            // and idle interaction. Quick Classic can act on that same tick.
+            if (m_stateMachine.ConsumeCpuIdleTimeoutFired() || CLASSIC_QUICK_LEVELS ||
+                ConnectedCpuFallbackDue(vsCpuLevel)) {
                 m_cpuRetryElapsed = fxe::ElapsedTime{};
                 ThinkConfig cfg = MakeCpuThinkConfig(vsCpuLevel);
+                if (CLASSIC_QUICK_LEVELS || (!IsDuckGame() && vsCpuLevel == 11U)) {
+                    cfg.cpuRequestAtMs = fxe::Millis();
+                    cfg.cpuRequestAtValid = true;
+                }
+                RetirePriorCpuReceipt();
+                if (BeginConnectedHint(2U, cfg, static_cast<uint8_t>(vsCpuLevel))) {
+                    m_stateMachine.SetCpuThinkingActive(true);
+                    return true;
+                }
                 if (TryUsePonder(vsCpuLevel, cfg)) return true;
+                // A capable phone can join this long search after its worker owns the engine.
+                if (vsCpuLevel == 11U &&
+                    (!m_cachedLegalDestMapValid || !m_cachedLegalDestFen.Equals(m_cachedFen.View())))
+                    (void)BuildCachedLegalDestinationsForCurrentPosition();
                 BeginThinkDiagnostics(cfg, ThinkRequestKind::Cpu);
                 cfg.candidateObserver = ThinkWorker().PrepareCandidateObserver();
                 if (UsesAsyncThinkWorker()) {
@@ -174,7 +196,7 @@ bool GamePersistenceCoordinator::UpdateVsCpu(const uint32_t vsCpuLevel,
             ThinkStats stats;
             const bool statsValid = m_engine.GetLastThinkStats(stats);
             if (statsValid) nodeCount = stats.nodeCount;
-            ThinkWorker().RecordSynchronousResult(st, nodeCount, statsValid);
+            ThinkWorker().RecordSynchronousResult(st, nodeCount, statsValid, stats.stackLimitedNodes);
         }
         RefreshThinkDiagnostics();
         if (st == ThinkState::Done) {
@@ -192,9 +214,9 @@ bool GamePersistenceCoordinator::UpdateVsCpu(const uint32_t vsCpuLevel,
             UciMove chosenUci;
 
             const bool haveChosen = vs_cpu::TryChooseClassicCpuMove(
-                m_engine, best, chosenParsed, chosenUci);
+                m_engine, best, chosenParsed, chosenUci, true);
             if (haveChosen && !chosenUci.Equals(best.View())) {
-                logger::Trace("cpu: blunder (level=%u best=%s chosen=%s)",
+                logger::Trace("cpu: difficulty choice (level=%u best=%s chosen=%s)",
                              static_cast<unsigned>(vsCpuLevel), best.CStr(), chosenUci.CStr());
             }
 
@@ -257,8 +279,10 @@ bool GamePersistenceCoordinator::UpdateVsCpu(const uint32_t vsCpuLevel,
             return true;
         }
 
-        if (UsesAsyncThinkWorker()) {
-            // Async think still running; avoid touching the engine until done.
+        if (UsesAsyncThinkWorker() || m_connectedRequestActive) {
+            // Retain this owned search while the phone may validate against
+            // its immutable legal cache. The synchronous native poll must not
+            // fall through human Hint maintenance, which clears that cache.
             return true;
         }
     }

@@ -18,6 +18,7 @@
 #include "modules/home_state_snapshot.hpp"
 #include "modules/move_confirm_setting.hpp"
 #include "modules/game_persistence_scrub.hpp"
+#include "modules/new_game_guidance.hpp"
 #include "modules/settings_registry.hpp"
 #include "modules/vs_cpu_turn.hpp"
 
@@ -288,8 +289,11 @@ Session::Session(
             self.m_settings.ReadValue("MINIMAL_ANIMATIONS", false)) {
             self.m_stateMachine.CancelHintRefinement();
         }
-        if (canonicalKey == "BOARD_ROTATE" || canonicalKey == "GAME_FIRST_PLAYER")
+        if (canonicalKey == "BOARD_ROTATE" || canonicalKey == "GAME_FIRST_PLAYER") {
+            modules::ReorientOpenQuickSettings(self.m_settings, self.m_quickSettingsOverlayPhysicalEnd,
+                                               self.m_quickSettingsOverlayOwner, self.m_menuOverlay);
             self.ResetQuickSettingsInput();
+        }
     };
     callbacks.checkStartOnlyGate = &Session::CheckStartOnly;
     callbacks.cancelCpuWork = [](void* context) {
@@ -339,6 +343,7 @@ virtual_litch_result Session::Reset() {
     m_ordinaryPieceMask = 0ULL;
     m_startupPieceScale256 = 256U;
     m_hardwareTest.Stop();
+    m_observedHallValid = false;
     m_manufacturingOccupancy = 0ULL;
     m_manufacturingHallValid = true;
     m_nowMs = m_config.initial_time_ms;
@@ -449,6 +454,8 @@ virtual_litch_result Session::Reset() {
 
 void Session::ObserveBootHallMask(const uint64_t logicalOccupiedMask) {
     SessionTimeScope timeScope(m_nowMs);
+    m_observedHallMask = logicalOccupiedMask;
+    m_observedHallValid = true;
     m_bootDisplay.ObserveBoard(
         !m_gamePersistence || !m_gamePersistence->Litchcraft().IsInitialStoreModePending(), logicalOccupiedMask,
         !m_gamePersistence || !m_gamePersistence->Litchcraft().IsActive());
@@ -617,6 +624,8 @@ virtual_litch_result Session::DispatchBoardObservation(
         CaptureFrame();
         return VIRTUAL_LITCH_OK;
     }
+    m_observedHallMask = occupiedMask;
+    m_observedHallValid = true;
     if (!AllowsBoardIngress(m_runtimeHealth.Snapshot())) {
         return VIRTUAL_LITCH_POLICY_REJECTED;
     }
@@ -710,6 +719,12 @@ virtual_litch_result Session::DispatchNormalizedButton(
         owner, button, event, m_nowMs, false);
 }
 
+virtual_litch_result Session::DispatchPhysicalButton(const modules::ButtonEvent& event) {
+    const uint32_t atMs = GuidedPlacementOwnsButtons() && event.timestampValid ? event.tMs : m_nowMs;
+    return DispatchNormalizedButtonAt(static_cast<uint8_t>(event.owner), static_cast<uint8_t>(event.button),
+        static_cast<uint8_t>(event.event), atMs, false);
+}
+
 virtual_litch_result Session::DispatchNormalizedButtonAt(
     const uint8_t owner,
     const uint8_t button,
@@ -732,6 +747,7 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
         return VIRTUAL_LITCH_OK;
     }
     if (m_sleep.ShouldIgnoreActivity(firmware::SleepTransitionCause::ButtonPress)) {
+        if (m_gamePersistence) m_gamePersistence->ResetGuidedPlacementButtons();
         m_resetHoldController.Reset();
         m_gameResetHoldActive = false;
         m_hintButtonController.Reset();
@@ -757,6 +773,7 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
                 event != VIRTUAL_LITCH_BUTTON_RELEASE_EVENT, eventTimeMs})) {
             if (m_quickSettingsOverlayActive) m_quickSettingsOverlayIdleElapsed.Reset();
             if (m_gamePersistence) m_gamePersistence->Litchcraft().CancelEntryHold();
+            if (m_gamePersistence) m_gamePersistence->ResetGuidedPlacementButtons();
             m_resetHoldController.Reset();
             m_gameResetHoldActive = false;
             m_hintButtonController.Reset();
@@ -782,6 +799,11 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
         static_cast<modules::UiOwner>(owner),
         litchcraftEntryArbitrated,
     };
+    if (m_gamePersistence && m_gamePersistence->HandleGuidedPlacementButton(
+            {buttonEvent.button, buttonEvent.event, buttonEvent.owner, eventTimeMs, true})) {
+        CaptureFrame();
+        return VIRTUAL_LITCH_OK;
+    }
     if (m_gamePersistence && m_gamePersistence->Litchcraft().OwnsButton(
             {buttonEvent.button,buttonEvent.event,buttonEvent.owner})) {
         m_gamePersistence->ObserveLitchcraftButton(
@@ -797,6 +819,15 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
         !m_stateMachine.IsKingQueenSwapPromptActive() &&
         m_controlMutation.GetActionState() !=
             modules::ControlActionState::UndoPending;
+    if (!buttonEvent.litchcraftEntryArbitrated && playFaceChordAvailable &&
+        buttonEvent.event == fxe::Button::Event::Press &&
+        (modules::IsXButton(buttonEvent.button) ||
+         modules::IsOButton(buttonEvent.button)) &&
+        modules::EvaluateNewGameGuidance(m_snapshot).active) {
+        m_controlFeedback.Trigger(
+            modules::ControlFeedbackAction::NewGameGuidancePulse,
+            buttonEvent.owner);
+    }
     if (m_gamePersistence && !buttonEvent.litchcraftEntryArbitrated &&
         playFaceChordAvailable &&
         (modules::IsXButton(buttonEvent.button) || modules::IsOButton(buttonEvent.button)) &&
@@ -864,21 +895,30 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
             .promotionActive = m_stateMachine.IsPromotionActive(),
         });
         if (!resetHoldEligible) {
+            m_gamePersistence->EndPhysicalResetHold();
             m_resetHoldController.Reset();
             m_gameResetHoldActive = false;
             m_gameResetHoldTriggered = false;
+            m_gameResetHoldDurationMs = modules::ResetHoldGestureControllerConfig::DEFAULT_HOLD_MS;
         } else {
+            const bool facePress = buttonEvent.event == fxe::Button::Event::Press &&
+                (modules::IsXButton(buttonEvent.button) ||
+                 modules::IsOButton(buttonEvent.button));
+            const bool guidanceActive = facePress &&
+                modules::EvaluateNewGameGuidance(m_snapshot).active;
             modules::ResetHoldAction resetAction;
             const bool consumedByResetHold =
                 m_resetHoldController.HandleButtonEvent(
                     {buttonEvent.button, buttonEvent.event, buttonEvent.owner},
                     resetAction,
-                    eventTimeMs);
+                    eventTimeMs, guidanceActive ? 1000U : 0U);
             if (resetAction.type == modules::ResetHoldActionType::StartHold) {
+                m_gamePersistence->BeginPhysicalResetHold();
                 m_gameResetHoldActive = true;
                 m_gameResetHoldTriggered = false;
                 m_gameResetHoldRejected = false;
                 m_gameResetHoldStartMs = eventTimeMs;
+                m_gameResetHoldDurationMs = resetAction.holdMs;
                 m_gameResetHoldOwner = resetAction.owner;
                 m_hintButtonController.Reset();
                 m_paletteEditPreview.Reset();
@@ -887,6 +927,7 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
                 return VIRTUAL_LITCH_OK;
             }
             if (resetAction.type == modules::ResetHoldActionType::CancelHold) {
+                m_gamePersistence->EndPhysicalResetHold();
                 m_gameResetHoldActive = false;
                 m_gameResetHoldTriggered = false;
                 m_hintButtonController.Reset();
@@ -911,8 +952,6 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
                 .quickSettingsOverlayActive = m_quickSettingsOverlayActive,
                 .textOverlayActive = m_stateMachine.IsTextOverlayActive(),
                 .placementActive = m_stateMachine.IsPlacementModeActive(),
-                .kingQueenSwapActive =
-                    m_stateMachine.IsKingQueenSwapPromptActive(),
                 .undoPromptActive = m_stateMachine.IsUndoPromptActive(),
                 .promotionActive = m_stateMachine.IsPromotionActive(),
             });
@@ -1032,13 +1071,28 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
     return VIRTUAL_LITCH_OK;
 }
 
-virtual_litch_result Session::StepUntil(const uint32_t targetTimeMs) {
+void Session::ServicePhysicalChordScan() {
+    if (m_gamePersistence && m_gamePersistence->PhysicalChordNeedsScan() &&
+        m_observedHallValid && AllowsBoardIngress(m_runtimeHealth.Snapshot())) {
+        SessionTimeScope timeScope(m_nowMs);
+        m_gamePersistence->ObserveFreshAcceptedBoardScan(m_observedHallMask);
+        CaptureFrame();
+    }
+}
+
+virtual_litch_result Session::StepUntil(const uint32_t targetTimeMs, PollPhysicalButtons poll, void* context) {
     if (targetTimeMs < m_nowMs) {
         return VIRTUAL_LITCH_TIME_REVERSED;
     }
 
     m_nowMs = targetTimeMs;
     SessionTimeScope timeScope(m_nowMs);
+    // Service queued physical edges at their timestamps before a destructive
+    // held-placement deadline, as PollButtonsAndDispatch does on the board.
+    if (poll && GuidedPlacementOwnsButtons()) {
+        const auto result = poll(context);
+        if (result != VIRTUAL_LITCH_OK) return result;
+    }
     SyncOwnerPairingContext();
     if (m_ownerPairing) m_ownerPairing->Poll();
     if (m_mode == SessionMode::FactoryJourney) {
@@ -1057,7 +1111,7 @@ virtual_litch_result Session::StepUntil(const uint32_t targetTimeMs) {
     if (m_gamePersistence) {
         modules::ButtonEvent fallbackEvent;
         uint32_t fallbackTimeMs = 0U;
-        if (m_gamePersistence->Litchcraft().TryExpireEntryButton(
+        if (!m_stateMachine.IsGuidedSetupHold() && m_gamePersistence->Litchcraft().TryExpireEntryButton(
                 m_nowMs, fallbackEvent, fallbackTimeMs)) {
             const auto result = DispatchNormalizedButtonAt(
                 static_cast<uint8_t>(fallbackEvent.owner),
@@ -1067,15 +1121,31 @@ virtual_litch_result Session::StepUntil(const uint32_t targetTimeMs) {
             if (result != VIRTUAL_LITCH_OK) return result;
         }
     }
+    ServicePhysicalChordScan();
     if (m_gamePersistence && m_gamePersistence->Litchcraft().IsActive()) {
+        if (m_gamePersistence->Litchcraft().NeedsGuidedEntryScan() && m_observedHallValid &&
+            AllowsBoardIngress(m_runtimeHealth.Snapshot()))
+            m_gamePersistence->ObserveFreshAcceptedBoardScan(m_observedHallMask);
         m_controlMutation.Update();
         m_gamePersistence->UpdateLitchcraft();
         CaptureFrame(); return VIRTUAL_LITCH_OK;
     }
     if (m_mode == SessionMode::EngineBackedJourney) {
         modules::move_confirm_setting::Apply(m_stateMachine, m_settings);
+        // Model the requested full Hall read even when no square has changed.
+        if (m_observedHallValid && AllowsBoardIngress(m_runtimeHealth.Snapshot()) &&
+            (m_gamePersistence->GuidedPlacementNeedsScan() || m_gamePersistence->HeldDiscardNeedsScan())) {
+            m_gamePersistence->ObserveFreshAcceptedBoardScan(m_observedHallMask);
+        }
     }
     m_dispatcher->DispatchTick(m_nowMs);
+    if (m_stateMachine.IsGuidedSetupHold()) {
+        m_gamePersistence->AdvanceGuidedPlacementButtons(m_nowMs);
+        m_gameResetHoldActive = false;
+        m_resetHoldController.Reset();
+        m_hintButtonController.Reset();
+        m_quickSettingsOverlayController.Reset();
+    }
     if (m_mode == SessionMode::EngineBackedJourney) {
         const bool resetHoldEligible = modules::IsGameResetHoldEligible({
             .menuVisualActive = false,
@@ -1092,6 +1162,13 @@ virtual_litch_result Session::StepUntil(const uint32_t targetTimeMs) {
                     m_gameResetHoldTriggered) {
                     continue;
                 }
+                m_gameResetHoldTriggered = true;
+                const bool matches = m_gamePersistence->PhysicalResetHoldMatches();
+                m_gamePersistence->EndPhysicalResetHold();
+                if (!matches) {
+                    m_edgeCue.Show(modules::EdgeLedCueKind::Unavailable, resetAction.owner, m_nowMs);
+                    continue;
+                }
                 bool trackingFailed = false;
                 const modules::ControlMutationOutcome outcome =
                     firmware_internal::RunLocalControlAction(
@@ -1104,9 +1181,9 @@ virtual_litch_result Session::StepUntil(const uint32_t targetTimeMs) {
                         1U,
                         trackingFailed);
                 RecordBoardControlOutcome(outcome);
-                m_gameResetHoldTriggered = true;
             }
         } else {
+            m_gamePersistence->EndPhysicalResetHold();
             m_resetHoldController.Reset();
             m_gameResetHoldActive = false;
             m_gameResetHoldTriggered = false;
@@ -1119,8 +1196,6 @@ virtual_litch_result Session::StepUntil(const uint32_t targetTimeMs) {
             modules::IsQuickSettingsDirectEntryAllowed({
                 .textOverlayActive = m_stateMachine.IsTextOverlayActive(),
                 .placementActive = m_stateMachine.IsPlacementModeActive(),
-                .kingQueenSwapActive =
-                    m_stateMachine.IsKingQueenSwapPromptActive(),
                 .undoPromptActive = m_stateMachine.IsUndoPromptActive(),
                 .promotionActive = m_stateMachine.IsPromotionActive(),
             });
@@ -1170,11 +1245,11 @@ virtual_litch_result Session::StepUntil(const uint32_t targetTimeMs) {
     return VIRTUAL_LITCH_OK;
 }
 
-virtual_litch_result Session::Advance(const uint32_t deltaMs) {
+virtual_litch_result Session::Advance(const uint32_t deltaMs, PollPhysicalButtons poll, void* context) {
     if (deltaMs > std::numeric_limits<uint32_t>::max() - m_nowMs) {
         return VIRTUAL_LITCH_TIME_OVERFLOW;
     }
-    return StepUntil(m_nowMs + deltaMs);
+    return StepUntil(m_nowMs + deltaMs, poll, context);
 }
 
 uint64_t Session::PhysicalOccupancyMask() const {
@@ -1354,6 +1429,7 @@ virtual_litch_result Session::RequestSleep(const uint8_t origin) {
         static_cast<firmware::SleepRequestOrigin>(origin), m_nowMs,
         origin == VIRTUAL_LITCH_SLEEP_ORIGIN_IDLE);
     if (accepted && m_sleep.ShouldIgnoreActivity(firmware::SleepTransitionCause::ButtonPress)) {
+        if (m_gamePersistence) m_gamePersistence->EndPhysicalResetHold();
         m_resetHoldController.Reset();
         m_gameResetHoldActive = false;
         m_hintButtonController.Reset();

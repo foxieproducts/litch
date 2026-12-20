@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include "modules/ota_resume.hpp"
 
 namespace modules {
 
@@ -95,6 +96,8 @@ struct BleOtaTransactionOps {
     bool (*flush)(void* context) = nullptr;
     bool (*end)(void* context, bool evenIfRemaining) = nullptr;
     void (*abort)(void* context) = nullptr;
+    // A false result must leave no owned backend operation.
+    bool (*resume)(void*, uint32_t, const OtaResumeOffer&, uint32_t&) = nullptr;
 };
 
 struct BleOtaBeginRequest {
@@ -103,6 +106,7 @@ struct BleOtaBeginRequest {
     uint32_t sessionEpoch = 0U;
     uint32_t nowMs = 0U;
     bool strictProfile = false;
+    OtaResumeOffer resume{};
 };
 
 struct BleOtaEndRequest {
@@ -136,6 +140,7 @@ class BleOtaTransaction {
     [[nodiscard]] bool IsActive() const;
     [[nodiscard]] bool IsComplete() const;
     [[nodiscard]] bool IsStrictProfile() const;
+    [[nodiscard]] bool ResumeAccepted() const { return m_resumeAccepted; }
     [[nodiscard]] uint32_t ExpectedSize() const;
     [[nodiscard]] uint32_t ReceivedSize() const;
     [[nodiscard]] uint32_t SessionEpoch() const;
@@ -154,6 +159,7 @@ class BleOtaTransaction {
     State m_state = State::Idle;
     bool m_backendActive = false;
     bool m_strictProfile = false;
+    bool m_resumeAccepted = false;
     uint16_t m_negotiatedChunkBytes = 0U;
     uint32_t m_expectedSize = 0U;
     uint32_t m_receivedSize = 0U;

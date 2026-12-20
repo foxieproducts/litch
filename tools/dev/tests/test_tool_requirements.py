@@ -23,7 +23,7 @@ class ToolRequirementsTests(unittest.TestCase):
 
         self.assertIn("'/fixture/python with spaces/bin/python3' -m venv .venv", guidance)
         self.assertIn(". .venv/bin/activate", guidance)
-        self.assertIn("platformio==6.1.19", guidance)
+        self.assertNotIn("platformio", guidance)
         self.assertIn("./litch bootstrap firmware", guidance)
         self.assertIn("distribution's Python venv package", guidance)
 
@@ -89,30 +89,11 @@ class ToolRequirementsTests(unittest.TestCase):
         ):
             self.assertIsNone(tool_requirements.resolve_esptool_argv())
 
-    def test_platformio_managed_esptool_is_the_final_fallback(self) -> None:
-        def which(command: str):
-            return "/opt/bin/pio" if command == "pio" else None
-
-        with (
-            mock.patch.object(tool_requirements.shutil, "which", side_effect=which),
-            mock.patch.object(
-                tool_requirements.importlib.util,
-                "find_spec",
-                return_value=None,
-            ),
-        ):
-            self.assertEqual(
-                tool_requirements.resolve_esptool_argv(),
-                (
-                    str(Path("/opt/bin/pio").resolve()),
-                    "pkg",
-                    "exec",
-                    "--package",
-                    "tool-esptoolpy",
-                    "--",
-                    "esptool.py",
-                ),
-            )
+    def test_missing_esptool_never_invokes_a_package_manager(self):
+        with mock.patch.object(tool_requirements.importlib.util, "find_spec", return_value=None), \
+                mock.patch.object(tool_requirements.shutil, "which", return_value=None) as which:
+            self.assertIsNone(tool_requirements.resolve_esptool_argv())
+        self.assertEqual(which.call_args_list, [mock.call("esptool"), mock.call("esptool.py")])
 
 
 if __name__ == "__main__":

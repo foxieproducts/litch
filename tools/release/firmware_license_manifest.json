@@ -327,6 +327,33 @@
       "source_url": "https://www.talkchess.com/forum/viewtopic.php?p=996683#p996683"
     },
     {
+      "component": "ESP32 Rust Chess trained weights and engine code",
+      "license": "MIT",
+      "origin": "Original MIT text for the trained network and ported engine code, copyright 2026 Jan Blaha",
+      "path": "lib/litch-max/vendor/esp32-rust-chess/LICENSE",
+      "role": "license-text",
+      "sha256": "2b47573a698d691264bb976f3b857de25460eacdcb009282c9a45bbf40626432",
+      "source_url": "https://github.com/j3corre/esp32-rust-chess/blob/86d351b5ce89d990fbda38f4ac86dda63473ddb5/LICENSE"
+    },
+    {
+      "component": "tinychess and Dog engine lineage",
+      "license": "MIT",
+      "origin": "Original MIT text credited by ESP32 Rust Chess to Timmy6942025’s tinychess and Folkert van Heusden’s Dog, copyright 2022–2025 folkertvanheusden",
+      "path": "lib/litch-max/vendor/esp32-rust-chess/LICENSE-tinychess",
+      "role": "license-text",
+      "sha256": "6bab7fe6847923b9fbb5db403b8dc56cee6ad42d9c2643abd92b452826c3e00d",
+      "source_url": "https://github.com/j3corre/esp32-rust-chess/blob/86d351b5ce89d990fbda38f4ac86dda63473ddb5/crates/nnue-core/tests/data/LICENSE-tinychess"
+    },
+    {
+      "component": "Classic trained network and search code attribution",
+      "license": "MIT",
+      "origin": "Reviewed Litch-Max record of the original trained bytes, code ports, authors, and pinned upstream sources",
+      "path": "lib/litch-max/vendor/esp32-rust-chess/README.md",
+      "role": "notice-text",
+      "sha256": "ca6416b961dabd6f06aea12a5ba85d30f852e2aa7fca8508a2177f50364a030d",
+      "source_url": "https://github.com/foxieproducts/litch-max/blob/d19c06a9b968aa01cf6e849e83ca932dd9e839f4/vendor/esp32-rust-chess/README.md"
+    },
+    {
       "component": "SparkFun VEML6030",
       "license": "LicenseRef-SparkFun-VEML6030",
       "origin": "Exact reviewed tracked firmware dependency evidence",
@@ -369,16 +396,16 @@
       "path": "lib/litch-max/LICENSE",
       "role": "license-text",
       "sha256": "7ae01241a1c178658b7a703fd9412425fa784098c3b1ba4ee0fef25b452c5c4c",
-      "source_url": "https://github.com/foxieproducts/litch-max/tree/9594558de4a95065d455e996471affb188b08a99"
+      "source_url": "https://github.com/foxieproducts/litch-max/blob/d19c06a9b968aa01cf6e849e83ca932dd9e839f4/LICENSE"
     }
   ],
-  "notice_guidance": "The top-level firmware NOTICE must point to the License and attribution section of mcu_max_provenance.md and the License and attribution disposition section of sparkfun_veml6030.md. Preserve those exact reviewed grant and attribution records, not only mcu-max MIT. NeoPixelBus is LGPL-3.0-or-later and uses the carried full GPL3 text as well as its LGPL3 supplement; its source/relink/installation-information duties remain separate delivery gates. Litch-Max and foxie_embedded are MPL-covered first-party libraries; mcu-max/micro-Max remains separately attributed inside Litch-Max.",
+  "notice_guidance": "The top-level firmware NOTICE must point to the License and attribution section of mcu_max_provenance.md and the License and attribution disposition section of sparkfun_veml6030.md. Preserve those exact reviewed grant and attribution records, not only mcu-max MIT. NeoPixelBus is LGPL-3.0-or-later and uses the carried full GPL3 text as well as its LGPL3 supplement; its source/relink/installation-information duties remain separate delivery gates. Litch-Max and foxie_embedded are MPL-covered first-party libraries; mcu-max/micro-Max remains separately attributed inside Litch-Max. Include the ESP32 Rust Chess network and engine attribution with both original MIT texts for ESP32 Rust Chess and the tinychess and Dog lineage.",
   "other_project_archive_components": {
     "libNeoPixelBus.a": "makuna/NeoPixelBus (source/relink required)",
     "libNimBLE-Arduino.a": "h2zero/NimBLE-Arduino",
     "libSparkFun_Ambient_Light_Sensor_Arduino_Library.a": "SparkFun VEML6030",
     "libfoxie_embedded.a": "first-party; no third-party notice assertion",
-    "liblitch-max.a": "Litch-Max (MPL-2.0), nested mcu-max and micro-Max"
+    "liblitch-max.a": "Litch-Max (MPL-2.0), nested mcu-max and micro-Max, ESP32 Rust Chess trained weights and ports, and the tinychess and Dog engine lineage"
   },
   "other_project_archives": [
     ".pio/build/litch-esp32s3/libb46/liblitch-max.a",

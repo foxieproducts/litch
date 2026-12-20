@@ -134,15 +134,53 @@ class _PaletteBoard extends SettingsSessionBoard {
       service.debugCaptureConnectionSessionState(packet);
     }
   }
+
+  void deliverPalette(
+    LitchBleService service, {
+    required int revision,
+    required int firstPlayer,
+  }) {
+    final bytes = Uint8List(8)..[0] = 1;
+    ByteData.sublistView(bytes)
+      ..setUint32(1, revision, Endian.little)
+      ..setUint8(5, wheel)
+      ..setUint8(6, p2Wheel)
+      ..setUint8(7, firstPlayer);
+    service.debugCaptureConnectionSessionState(
+      ConnectionSessionPacket(
+        kind: ConnectionSessionKind.state,
+        code: SettingsStateWireCodec.playerPaletteStateCode,
+        token: stateToken,
+        sequence: revision,
+        body: bytes,
+      ),
+    );
+  }
+
+  void publishPalette({required int firstPlayer}) {
+    final bytes = Uint8List(8)..[0] = 1;
+    ByteData.sublistView(bytes)
+      ..setUint32(1, settingsRevision, Endian.little)
+      ..setUint8(5, wheel)
+      ..setUint8(6, p2Wheel)
+      ..setUint8(7, firstPlayer);
+    emitState(
+      SettingsStateWireCodec.playerPaletteStateCode,
+      bytes,
+      sequence: settingsRevision,
+    );
+  }
 }
 
 class _SettingWrite {
   const _SettingWrite({
+    required this.deviceId,
     required this.key,
     required this.value,
     required this.awaitAck,
   });
 
+  final String deviceId;
   final String key;
   final Object value;
   final bool awaitAck;
@@ -182,12 +220,27 @@ class _FakeLitchBleService extends LitchBleService {
       super(
         ble: ble ?? _FakeFlutterReactiveBle(),
         pendingOtaStore: MemoryOtaTargetStore(),
-      );
+      ) {
+    _productReadinessConnectionSubscription = connectionController.stream
+        .listen((update) {
+          if (update.connectionState == DeviceConnectionState.disconnected &&
+              (update.deviceId == activeBoardId || activeBoardId == null)) {
+            updateProductReadiness(false);
+          } else if (update.deviceId == activeBoardId &&
+              update.connectionState == DeviceConnectionState.connected) {
+            _productSessionGeneration++;
+            _productReady = !holdReadinessOnConnect;
+            readinessController.add(productReady);
+          }
+        });
+  }
 
   final StreamController<LitchControlEvent> controlController =
       StreamController<LitchControlEvent>.broadcast(sync: true);
   final StreamController<ConnectionStateUpdate> connectionController =
       StreamController<ConnectionStateUpdate>.broadcast(sync: true);
+  final StreamController<bool> readinessController =
+      StreamController<bool>.broadcast(sync: true);
   final StreamController<List<String>> consoleController =
       StreamController<List<String>>.broadcast(sync: true);
   final StreamController<HomeStateNotification> homeStateController =
@@ -224,7 +277,35 @@ class _FakeLitchBleService extends LitchBleService {
   }
 
   @override
-  bool get isConnected => true;
+  bool get isConnected => activeBoardId != null;
+
+  bool _productReady = true;
+  int _productSessionGeneration = 1;
+  bool holdReadinessOnConnect = false;
+
+  @override
+  bool get productReady =>
+      isConnected &&
+      activeBoardId != null &&
+      _productReady &&
+      deviceCapabilities(activeBoardId!).supportsConnectionSession &&
+      !deviceCapabilities(activeBoardId!).recoveryOnly;
+
+  @override
+  int get connectionSessionToken => _productSessionGeneration;
+
+  @override
+  Stream<bool> get productReadinessStream => readinessController.stream;
+
+  void updateProductReadiness(bool ready) {
+    final bool changed = ready != _productReady;
+    _productReady = ready;
+    if (ready && changed) _productSessionGeneration++;
+    readinessController.add(productReady);
+  }
+
+  late final StreamSubscription<ConnectionStateUpdate>
+      _productReadinessConnectionSubscription;
 
   String? activeBoardId = 'board-1';
 
@@ -412,7 +493,12 @@ class _FakeLitchBleService extends LitchBleService {
     bool awaitAck = false,
   }) async {
     settingWrites.add(
-      _SettingWrite(key: key, value: value, awaitAck: awaitAck),
+      _SettingWrite(
+        deviceId: deviceId,
+        key: key,
+        value: value,
+        awaitAck: awaitAck,
+      ),
     );
     final bool result = settingWriteCompleter == null
         ? settingWriteResult
@@ -430,7 +516,7 @@ class _FakeLitchBleService extends LitchBleService {
     required Object value,
   }) async {
     settingWrites.add(
-      _SettingWrite(key: key, value: value, awaitAck: true),
+      _SettingWrite(deviceId: deviceId, key: key, value: value, awaitAck: true),
     );
     if (acknowledgedSettingWriteCompleter case final completion?) {
       return completion.future;
@@ -495,8 +581,10 @@ class _FakeLitchBleService extends LitchBleService {
 
   @override
   Future<void> dispose() async {
+    await _productReadinessConnectionSubscription.cancel();
     await controlController.close();
     await connectionController.close();
+    await readinessController.close();
     await consoleController.close();
     await homeStateController.close();
     await super.dispose();
@@ -602,7 +690,7 @@ const List<LitchSetting> _defaultSettings = <LitchSetting>[
     type: 'u32',
     category: 'behavior',
     value: 3,
-    defaultValue: 0,
+    defaultValue: 1,
     min: 0,
     max: 10,
     description: 'Takeback grace period in seconds (0 disables)',
@@ -796,6 +884,7 @@ Rect _visibleChoiceContent(WidgetTester tester, Finder button) {
 void main() {
   Widget harness(
     _FakeLitchBleService service, {
+    String boardId = 'board-1',
     TextScaler textScaler = TextScaler.noScaling,
     double bottomSystemInset = 0,
     bool reviewLitchTheme = false,
@@ -803,6 +892,7 @@ void main() {
     bool enableAppConsole = false,
     int healthRefreshEpoch = 0,
     int healthFocusEpoch = 0,
+    bool disableAnimations = false,
     Future<void> Function(bool enabled)? onConsoleChanged,
     LitchAppearanceMode appearanceMode = LitchAppearanceMode.system,
     Future<void> Function(LitchAppearanceMode mode)? onAppearanceChanged,
@@ -823,10 +913,13 @@ void main() {
       ),
       home: Scaffold(
         body: MediaQuery(
-          data: MediaQueryData(textScaler: textScaler),
+          data: MediaQueryData(
+            textScaler: textScaler,
+            disableAnimations: disableAnimations,
+          ),
           child: SettingsScreen(
             bleService: service,
-            boardId: 'board-1',
+            boardId: boardId,
             enableAppConsole: enableAppConsole,
             healthRefreshEpoch: healthRefreshEpoch,
             healthFocusEpoch: healthFocusEpoch,
@@ -848,6 +941,36 @@ void main() {
   }) async {
     await tester.pumpWidget(harness(service, textScaler: textScaler));
     await tester.pumpAndSettle();
+  }
+
+  Future<({ScrollPosition position, Finder card})> focusBoardHealth(
+    WidgetTester tester, {
+    required bool disableAnimations,
+  }) async {
+    final _FakeLitchBleService service = _FakeLitchBleService();
+    addTearDown(service.dispose);
+    await tester.pumpWidget(
+      harness(service, disableAnimations: disableAnimations),
+    );
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(
+      harness(
+        service,
+        healthFocusEpoch: 1,
+        disableAnimations: disableAnimations,
+      ),
+    );
+    final Finder card = find.byKey(
+      const ValueKey<String>('runtime-health-card'),
+    );
+    final Finder scrollable = find
+        .ancestor(of: card, matching: find.byType(Scrollable))
+        .first;
+    final ScrollPosition position = tester
+        .state<ScrollableState>(scrollable)
+        .position;
+    await tester.pump();
+    return (position: position, card: card);
   }
 
   bool? coachingToggled(WidgetTester tester, Finder control) {
@@ -1338,6 +1461,35 @@ void main() {
       expect(service.settingWrites, isEmpty);
     },
   );
+
+  testWidgets('takeback grace can be disabled and set from Assistance', (
+    tester,
+  ) async {
+    final service = _FakeLitchBleService();
+    addTearDown(service.dispose);
+    await pumpSettings(tester, service);
+    await openSetupPage(tester, 'behavior');
+    final slider = find.descendant(
+      of: find.byKey(const ValueKey('setup-assistance')),
+      matching: find.byKey(
+        const ValueKey('setting-editor:TAKEBACK_GRACE_SECONDS'),
+      ),
+    );
+    await scrollIntoView(tester, slider);
+    expect(tester.widget<Slider>(slider).value, 3);
+    expect(service.settingWrites, isEmpty);
+    for (final seconds in [0, 1]) {
+      final control = tester.widget<Slider>(slider);
+      control.onChangeStart!(control.value);
+      control.onChanged!(seconds.toDouble());
+      control.onChangeEnd!(seconds.toDouble());
+      await tester.pumpAndSettle();
+      expect(service.settingWrites.last.key, 'TAKEBACK_GRACE_SECONDS');
+      expect(service.settingWrites.last.value, seconds);
+      expect(tester.widget<Slider>(slider).value, seconds.toDouble());
+      expect(find.text(seconds == 0 ? 'Off' : '1 s'), findsOneWidget);
+    }
+  });
 
   testWidgets(
     'older firmware keeps Game behavior usable without assistance defaults',
@@ -4641,6 +4793,47 @@ void main() {
     }
   });
 
+  testWidgets('Board health deep link jumps with reduced motion enabled', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final ({ScrollPosition position, Finder card}) focused =
+        await focusBoardHealth(tester, disableAnimations: true);
+    final double afterNavigation = focused.position.pixels;
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(afterNavigation, greaterThan(0));
+    expect(focused.position.pixels, afterNavigation);
+    expect(tester.getTopLeft(focused.card).dy, lessThan(300));
+    expect(
+      WidgetsBinding.instance.focusManager.primaryFocus?.debugLabel,
+      'Board health section',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Board health deep link keeps its normal scroll duration', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final ({ScrollPosition position, Finder card}) focused =
+        await focusBoardHealth(tester, disableAnimations: false);
+    final double afterFirstFrame = focused.position.pixels;
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(afterFirstFrame, 0);
+    expect(focused.position.pixels, greaterThan(afterFirstFrame));
+    expect(tester.getTopLeft(focused.card).dy, lessThan(300));
+    expect(
+      WidgetsBinding.instance.focusManager.primaryFocus?.debugLabel,
+      'Board health section',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   Future<void> revealAdvanced(WidgetTester tester) async {
     final Finder advanced = find.byKey(
       const ValueKey<String>('setup-open:advanced'),
@@ -5317,6 +5510,209 @@ void main() {
   );
 
   testWidgets(
+    'player color drag becomes inert on disconnect and reopens on a verified return',
+    (WidgetTester tester) async {
+      final board = _PaletteBoard()
+        ..wheel = 170
+        ..p2Wheel = 0
+        ..firstPlayer = 1;
+      board.onProductQuery = (_) {
+        board.publishHome();
+        board.publishSettings();
+        board.publishPalette(firstPlayer: board.firstPlayer);
+      };
+      final service = _FakeLitchBleService(ble: board)
+        ..endPaletteToReturn = const LitchEndPalette(
+          p1ControlsWheel: 170,
+          p2ControlsWheel: 0,
+          usesDirectPhysicalKeys: true,
+        );
+      addTearDown(() => disposeBoard(service, board));
+      service.debugSetConnectedDevice('board-1');
+      final opening = service.openConnectionSession('board-1');
+      await tester.pump();
+      expect((await opening)?.isActivated, isTrue);
+      expect(service.productReady, isTrue);
+      await pumpSettings(tester, service);
+      board.deliverSettings(service);
+      await tester.pumpAndSettle();
+      await openSetupPage(tester, 'behavior');
+      final p1 = find.byKey(const ValueKey<String>('quick:P1_PIECE_WHEEL'));
+      await scrollIntoView(tester, p1);
+      await tester.tap(p1);
+      await tester.pumpAndSettle();
+
+      final hue = find.byKey(const ValueKey<String>('piece-color-hue:P1_PIECE_WHEEL'));
+      final slider = tester.widget<Slider>(hue);
+      expect(slider.onChanged, isNotNull);
+      final initialHue = slider.value;
+      final bounds = tester.getRect(hue);
+      double sliderX(double fraction) =>
+          bounds.left + 24 + (bounds.width - 48) * fraction;
+      final gesture = await tester.startGesture(
+        Offset(sliderX(initialHue / 360), bounds.center.dy),
+      );
+      await tester.pump();
+      await gesture.moveTo(Offset(sliderX(.4), bounds.center.dy));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump();
+      final previewDuringDrag = tester.widget<Slider>(hue).value;
+      expect(previewDuringDrag, isNot(initialHue));
+      board
+        ..wheel = 85
+        ..settingsRevision += 1
+        ..deliverSettings(service);
+      await tester.pump();
+      await tester.pump();
+      expect(tester.widget<Slider>(hue).value, previewDuringDrag);
+
+      final writesBeforeLoss = service.settingWrites.length;
+      service.activeBoardId = null;
+      service.connectionController.add(
+        const ConnectionStateUpdate(
+          deviceId: 'board-1',
+          connectionState: DeviceConnectionState.disconnected,
+          failure: null,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(hue, findsOneWidget, reason: 'The same-board sheet stays visible');
+      expect(tester.widget<Slider>(hue).onChanged, isNull);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(
+        service.settingWrites.length,
+        writesBeforeLoss,
+        reason: 'A retired drag cannot submit a late color write',
+      );
+
+      service.debugSetConnectedDevice('board-1');
+      service.activeBoardId = 'board-1';
+      service.holdReadinessOnConnect = true;
+      service.connectionController.add(
+        const ConnectionStateUpdate(
+          deviceId: 'board-1',
+          connectionState: DeviceConnectionState.connected,
+          failure: null,
+        ),
+      );
+      final returned = service.openConnectionSession('board-1');
+      await tester.pump();
+      expect((await returned)?.isActivated, isTrue);
+      expect(service.productReady, isFalse);
+      expect(tester.widget<Slider>(hue).onChanged, isNull);
+      service.updateProductReadiness(true);
+      await tester.pumpAndSettle();
+      expect(service.productReady, isTrue);
+      expect(hue, findsOneWidget);
+      final freshSlider = tester.widget<Slider>(hue);
+      expect(freshSlider.onChanged, isNotNull);
+      final freshBounds = tester.getRect(hue);
+      final freshGesture = await tester.startGesture(
+        Offset(
+          freshBounds.left + 24 + (freshBounds.width - 48) *
+              (freshSlider.value / 360),
+          freshBounds.center.dy,
+        ),
+      );
+      await tester.pump();
+      await freshGesture.moveTo(
+        Offset(freshBounds.left + freshBounds.width * .8, freshBounds.center.dy),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump();
+      await freshGesture.up();
+      await tester.pumpAndSettle();
+      expect(service.settingWrites.length, greaterThan(writesBeforeLoss));
+      expect(service.settingWrites.last.deviceId, 'board-1');
+    },
+  );
+
+  testWidgets(
+    'same-board palette updates an open idle player color picker',
+    (WidgetTester tester) async {
+      final board = _PaletteBoard()
+        ..wheel = 170
+        ..p2Wheel = 0
+        ..firstPlayer = 1;
+      board.onProductQuery = (_) {
+        board.publishHome();
+        board.publishSettings();
+        board.publishPalette(firstPlayer: board.firstPlayer);
+      };
+      final service = _FakeLitchBleService(ble: board)
+        ..endPaletteToReturn = const LitchEndPalette(
+          p1ControlsWheel: 170,
+          p2ControlsWheel: 0,
+          usesDirectPhysicalKeys: true,
+        );
+      addTearDown(() => disposeBoard(service, board));
+      service.debugSetConnectedDevice('board-1');
+      final opening = service.openConnectionSession('board-1');
+      await tester.pump();
+      expect((await opening)?.isActivated, isTrue);
+      expect(service.productReady, isTrue);
+      await pumpSettings(tester, service);
+      board.deliverSettings(service);
+      await tester.pumpAndSettle();
+
+      await openSetupPage(tester, 'behavior');
+      final p1 = find.byKey(const ValueKey<String>('quick:P1_PIECE_WHEEL'));
+      await scrollIntoView(tester, p1);
+      expect(tester.getSemantics(p1).label, contains('Blue'));
+      expect(service.latestSettingValue('P1_END_PIECE_WHEEL'), 170);
+      await tester.tap(p1);
+      await tester.pumpAndSettle();
+      final readsBefore = List<String>.of(service.settingsReadDeviceIds);
+      expect(service.settingWrites, isEmpty);
+
+      board
+        ..wheel = 85
+        ..settingsRevision += 1
+        ..deliverSettings(service);
+      await tester.pumpAndSettle();
+
+      final green = find.byKey(
+        const ValueKey<String>('piece-color-choice:P1_PIECE_WHEEL:85'),
+      );
+      expect(
+        tester.getSemantics(green).getSemanticsData().flagsCollection.isSelected,
+        ui.Tristate.isTrue,
+      );
+      expect(
+        find.descendant(of: p1, matching: find.text('Green')),
+        findsOneWidget,
+        reason: 'The underlying physical-end row follows the live palette',
+      );
+      expect(service.latestSettingValue('P1_END_PIECE_WHEEL'), 85);
+      expect(service.settingsReadDeviceIds, readsBefore);
+      expect(service.settingWrites, isEmpty);
+
+      board
+        ..firstPlayer = 2
+        ..deliverPalette(service, revision: 16, firstPlayer: 2);
+      await tester.pumpAndSettle();
+      expect(service.latestSettingValue('GAME_FIRST_PLAYER'), 2);
+      expect(
+        find.descendant(of: p1, matching: find.text('Green')),
+        findsOneWidget,
+      );
+      expect(
+        tester.getSemantics(green).getSemanticsData().flagsCollection.isSelected,
+        ui.Tristate.isTrue,
+        reason: 'The Setup P1 choice remains bound to the named physical end',
+      );
+      expect(service.settingsReadDeviceIds, readsBefore);
+      expect(service.settingWrites, isEmpty);
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pumpAndSettle();
+      expect(tester.getSemantics(p1).label, contains('Green'));
+    },
+  );
+
+  testWidgets(
     'delayed initial palette cannot rewind a locally owned end color',
     (WidgetTester tester) async {
       final board = _PaletteBoard();
@@ -5966,7 +6362,7 @@ void main() {
 
     service.emitControl(call: second, phase: LitchControlPhase.applied);
     await tester.pump();
-    expect(find.text('Undo cancelled.'), findsNothing);
+    expect(find.text('Undo canceled.'), findsNothing);
     expect(find.text('Undo'), findsOneWidget);
   });
 
@@ -6021,7 +6417,7 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Undo'), findsOneWidget);
-    expect(find.text('Undo cancelled.'), findsNothing);
+    expect(find.text('Undo canceled.'), findsNothing);
   });
 
   testWidgets('physical Undo completion clears Cancel Undo from live state', (
@@ -6202,7 +6598,7 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Undo'), findsOneWidget);
-    expect(find.text('Undo cancelled.'), findsNothing);
+    expect(find.text('Undo canceled.'), findsNothing);
   });
 
   testWidgets(
@@ -7262,7 +7658,7 @@ void main() {
       fen: '8/8/8/8/8/8/4K3/7k b - - 1 1',
     );
     await tester.pump();
-    expect(find.text('Undo cancelled.'), findsNothing);
+    expect(find.text('Undo canceled.'), findsNothing);
     expect(
       find.text('Follow the board lights for hint guidance.'),
       findsNothing,
@@ -7341,7 +7737,7 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Undo'), findsOneWidget);
-    expect(find.text('Undo cancelled.'), findsNothing);
+    expect(find.text('Undo canceled.'), findsNothing);
   });
 
   testWidgets('disconnect clears inferred Cancel Undo state', (
@@ -9466,6 +9862,103 @@ void main() {
     await service.disconnect();
   });
 
+  testWidgets('Play color picker remaps a logical side after State46', (
+    WidgetTester tester,
+  ) async {
+    final board = _PaletteBoard(includeHomeSnapshot: true)
+      ..wheel = 170
+      ..p2Wheel = 0
+      ..firstPlayer = 1;
+    board.onProductQuery = (_) {
+      board.publishHome();
+      board.publishSettings();
+      board.publishPalette(firstPlayer: board.firstPlayer);
+    };
+    final service = _FakeLitchBleService(ble: board)
+      ..settingWriteCompleter = Completer<bool>()
+      ..endPaletteToReturn = const LitchEndPalette(
+        p1ControlsWheel: 170,
+        p2ControlsWheel: 0,
+        usesDirectPhysicalKeys: true,
+      );
+    addTearDown(() => disposeBoard(service, board));
+    service.debugSetConnectedDevice('board-1');
+    final opening = service.openConnectionSession('board-1');
+    await tester.pump();
+    expect((await opening)?.isActivated, isTrue);
+    expect(service.productReady, isTrue);
+    board.deliverSettings(service);
+    await tester.pump();
+    service.emitHomeState(sequence: 1, action: 'idle', assistance: '3he2e4');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildLitchTheme(),
+        home: LitchMainScaffold(
+          bleService: service,
+          boardId: 'board-1',
+          boards: const [],
+          onDisconnect: () async {},
+          initialCraftModeResolved: true,
+          loadAppConsolePreference: () async => false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final white = find.byKey(const ValueKey<String>('home-player-color-white'));
+    await tester.ensureVisible(white);
+    await tester.tap(white);
+    await tester.pumpAndSettle();
+    expect(find.text('Choose Player 1 color'), findsOneWidget);
+    final readsBeforeState46 = List<String>.of(service.settingsReadDeviceIds);
+    expect(service.settingWrites, isEmpty);
+
+    final p1Hue = find.byKey(
+      const ValueKey<String>('piece-color-hue:P1_PIECE_WHEEL'),
+    );
+    final oldSlider = tester.widget<Slider>(p1Hue);
+    oldSlider.onChanged!(90);
+    await tester.pump();
+    oldSlider.onChanged!(120);
+    await tester.pump();
+    expect(service.settingWrites, hasLength(1));
+    expect(service.settingWrites.single.key, 'P1_END_PIECE_WHEEL');
+
+    board
+      ..p2Wheel = 0
+      ..firstPlayer = 2
+      ..deliverPalette(service, revision: 16, firstPlayer: 2);
+    await tester.pumpAndSettle();
+    expect(service.latestSettingValue('GAME_FIRST_PLAYER'), 2);
+    expect(service.settingsReadDeviceIds, readsBeforeState46);
+    expect(service.settingWrites, hasLength(1));
+    expect(
+      find.byKey(const ValueKey<String>('piece-color-choice:P2_PIECE_WHEEL:43')),
+      findsOneWidget,
+      reason: 'White now maps to physical P2 after the first-player change',
+    );
+    expect(
+      find.byKey(const ValueKey<String>('piece-color-choice:P1_PIECE_WHEEL:43')),
+      findsNothing,
+    );
+    service.settingWriteCompleter!.complete(true);
+    await tester.pumpAndSettle();
+    expect(
+      service.settingWrites,
+      hasLength(1),
+      reason: 'The queued old-end value is dropped when State46 remaps White',
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('piece-color-choice:P2_PIECE_WHEEL:43')),
+    );
+    await tester.pumpAndSettle();
+    expect(service.settingWrites, hasLength(2));
+    expect(
+      service.settingWrites.map((write) => write.key),
+      <String>['P1_END_PIECE_WHEEL', 'P2_END_PIECE_WHEEL'],
+    );
+    expect(service.settingWrites.every((write) => write.deviceId == 'board-1'), isTrue);
+  });
+
   for (final first in [1, 2]) {
     for (final player in ['P1', 'P2']) {
       testWidgets(
@@ -9768,31 +10261,110 @@ void main() {
     },
   );
 
-  testWidgets('board replacement rehydrates player color without stale error', (
+  testWidgets('player color editor retires when its board is replaced', (
     WidgetTester tester,
   ) async {
-    final _FakeLitchBleService oldService = _FakeLitchBleService()
-      ..settingWriteResult = false;
-    final List<LitchSetting> replacementSettings = _defaultSettings.map((
-      setting,
-    ) {
-      return setting.key == 'P1_PIECE_WHEEL'
-          ? _withValue(setting, 85)
-          : setting;
-    }).toList();
-    final _FakeLitchBleService newService = _FakeLitchBleService(
-      settings: replacementSettings,
-    );
-    addTearDown(oldService.dispose);
-    addTearDown(newService.dispose);
+    final board = _PaletteBoard()
+      ..wheel = 85
+      ..p2Wheel = 200;
+    final _FakeLitchBleService service = _FakeLitchBleService(ble: board);
+    addTearDown(() => disposeBoard(service, board));
     final SemanticsHandle semantics = tester.ensureSemantics();
     try {
-      await pumpSettings(tester, oldService);
+      service.debugSetConnectedDevice('board-a');
+      service.activeBoardId = 'board-a';
+      final openingA = service.openConnectionSession('board-a');
+      await tester.pump();
+      expect((await openingA)?.isActivated, isTrue);
+      expect(service.productReady, isTrue);
+      await tester.pumpWidget(harness(service, boardId: 'board-a'));
+      await tester.pumpAndSettle();
+      await openSetupPage(tester, 'behavior');
       final Finder p1 = find.byKey(
         const ValueKey<String>('quick:P1_PIECE_WHEEL'),
       );
       await scrollIntoView(tester, p1);
       await tester.tap(p1);
+      await tester.pumpAndSettle();
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(
+          const ValueKey<String>('piece-color-choice:P1_PIECE_WHEEL:43'),
+        ),
+        findsOneWidget,
+        reason: 'A healthy hide/resume keeps the current editor open',
+      );
+
+      service.activeBoardId = null;
+      service.connectionController.add(
+        const ConnectionStateUpdate(
+          deviceId: 'board-a',
+          connectionState: DeviceConnectionState.disconnected,
+          failure: null,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.byKey(
+          const ValueKey<String>('piece-color-choice:P1_PIECE_WHEEL:43'),
+        ),
+        findsOneWidget,
+        reason: 'The same-board picker stays visible during reconnection',
+      );
+      expect(
+        tester
+            .widget<Slider>(
+              find.byKey(
+                const ValueKey<String>('piece-color-hue:P1_PIECE_WHEEL'),
+              ),
+            )
+            .onChanged,
+        isNull,
+        reason: 'The sheet is inert until the same board is verified again',
+      );
+
+      service.settingsToReturn = _defaultSettings.map((setting) {
+        return setting.key == 'P1_PIECE_WHEEL'
+            ? _withValue(setting, 85)
+            : setting;
+      }).toList();
+      service.debugSetConnectedDevice('board-b');
+      service.activeBoardId = 'board-b';
+      service.connectionController.add(
+        const ConnectionStateUpdate(
+          deviceId: 'board-b',
+          connectionState: DeviceConnectionState.connected,
+          failure: null,
+        ),
+      );
+      final openingB = service.openConnectionSession('board-b');
+      await tester.pump();
+      expect((await openingB)?.isActivated, isTrue);
+      expect(service.productReady, isTrue);
+      await tester.pumpWidget(harness(service, boardId: 'board-b'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(
+          const ValueKey<String>('piece-color-choice:P1_PIECE_WHEEL:43'),
+        ),
+        findsNothing,
+        reason: 'A board replacement retires the old board-specific picker',
+      );
+      await openSetupPage(tester, 'behavior');
+      final Finder replacementP1 = find.byKey(
+        const ValueKey<String>('quick:P1_PIECE_WHEEL'),
+      );
+      await scrollIntoView(tester, replacementP1);
+      expect(
+        tester.getSemantics(replacementP1).label,
+        contains('Player 1 color'),
+      );
+      await tester.tap(replacementP1);
       await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(
@@ -9800,16 +10372,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining('Setting Player 1 color'), findsNothing);
-
-      await tester.pumpWidget(harness(newService));
-      await tester.pumpAndSettle();
-      final Finder replacementP1 = find.byKey(
-        const ValueKey<String>('quick:P1_PIECE_WHEEL'),
-      );
-      await scrollIntoView(tester, replacementP1);
-      expect(tester.getSemantics(replacementP1).label, contains('Green'));
-      expect(find.textContaining('Couldn’t confirm'), findsNothing);
+      expect(service.settingWrites, hasLength(1));
+      expect(service.settingWrites.single.deviceId, 'board-b');
+      expect(service.settingWrites.single.key, 'P1_PIECE_WHEEL');
     } finally {
       semantics.dispose();
     }
@@ -11168,6 +11733,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.settingWrites.single.key, 'MOVE_CONFIRM');
     expect(service.settingWrites.single.value, 'press_circle_to_confirm');
+    expect(service.settingWrites.single.awaitAck, isTrue);
+  });
+
+  testWidgets('No settling writes the negotiated fourth move policy', (
+    tester,
+  ) async {
+    final service = _FakeLitchBleService(
+      settings: [
+        for (final setting in _defaultSettings)
+          if (setting.key == 'MOVE_CONFIRM')
+            setting.withOptions([
+              ...setting.options,
+              SettingsStateWireCodec.noSettling,
+            ])
+          else
+            setting,
+      ],
+    );
+    addTearDown(service.dispose);
+    await pumpSettings(tester, service);
+    await revealAdvanced(tester);
+    await enterSettingsSearch(tester, 'MOVE_CONFIRM');
+    final editor = find.byKey(
+      const ValueKey<String>('setting-editor:MOVE_CONFIRM'),
+    );
+    await scrollIntoView(tester, editor);
+    await tester.tap(
+      find.descendant(of: editor, matching: find.text('No settling')),
+    );
+    await tester.pumpAndSettle();
+    expect(service.settingWrites.single.key, 'MOVE_CONFIRM');
+    expect(service.settingWrites.single.value, 'no_settling');
     expect(service.settingWrites.single.awaitAck, isTrue);
   });
 

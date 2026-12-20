@@ -3,6 +3,7 @@
 
 #include "duck_coordinator_test_support.hpp"
 #include "foxie_embedded/millis.hpp"
+#include "modules/move_confirm_setting.hpp"
 #include "runtime/interaction_dispatcher.hpp"
 
 namespace {
@@ -71,6 +72,7 @@ void TestDuckChessPieceBounceCannotStartInvisibleTakeback() {
     Harness harness("build/test_duck_coord_grace_takeback.json");
     Check(harness.LoadFresh(),
           "Duck grace-takeback harness initializes");
+    harness.settings.Doc()["TAKEBACK_GRACE_SECONDS"] = 0U;
     uint64_t physical = CommitQuietDuckTurn(harness);
     runtime::InteractionDispatcher dispatcher(
         harness.stateMachine, harness.coordinator);
@@ -98,7 +100,9 @@ void TestGraceTakebackKeepsDuckPlacementTimeCharged() {
           "Duck grace clock settings load");
     harness.settings.Doc()["VS_CPU_LEVEL"] = 0U;
     harness.settings.Doc()["TIMER"] = 2U;
-    harness.settings.Doc()["TAKEBACK_GRACE_SECONDS"] = 3U;
+    harness.settings.Doc()["TAKEBACK_GRACE_SECONDS"] = 1U;
+    harness.settings.Doc()["MOVE_CONFIRM"] = "no_settling";
+    modules::move_confirm_setting::Apply(harness.stateMachine, harness.settings);
     Check(harness.coordinator.LoadOrInitialize(),
           "Duck grace clock harness initializes");
     harness.stateMachine.ApplyPhysicalOccupancySnapshot(

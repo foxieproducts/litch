@@ -166,9 +166,10 @@ bool GameHistorySnapshotReader::Build(
         return false;
     }
     if (variantState.outcome.reason == VariantOutcomeReason::Resigned) {
+        const bool draw = variantState.outcome.winner == GameWinner::Draw;
         if (!m_state.gameHistory.shouldSeal ||
-            m_state.gameHistory.outcome != Outcome::Resignation ||
-            m_state.gameHistory.winner != (variantState.outcome.winner == GameWinner::White
+            m_state.gameHistory.outcome != (draw ? Outcome::Draw : Outcome::Resignation) ||
+            m_state.gameHistory.winner != (draw ? Winner::Draw : variantState.outcome.winner == GameWinner::White
                 ? Winner::White : Winner::Black)) return false;
     } else if (m_state.gameHistory.outcome == Outcome::Resignation) {
         return false;
@@ -209,11 +210,19 @@ bool GameHistorySnapshotReader::Build(
         return false;
     }
 
-    if (m_state.gameHistory.outcome == Outcome::KingCaptured &&
-        (m_variant != Variant::Duck || m_transitionCount == 0U ||
-         !IsCapturedKing(PieceCode(m_state.undoHistory[
-             (m_transitionCount - 1U) * UNDO_HISTORY_FIELDS_PER_MOVE + 2U])))) {
-        return false;
+    if (m_state.gameHistory.outcome == Outcome::KingCaptured) {
+        if (m_variant != Variant::Duck) return false;
+        if (m_transitionCount != 0U) {
+            if (!IsCapturedKing(PieceCode(m_state.undoHistory[
+                (m_transitionCount - 1U) * UNDO_HISTORY_FIELDS_PER_MOVE + 2U]))) return false;
+        } else {
+            // An explicitly imported completed root has no invented capture
+            // transition. Its terminal board must prove the declared survivor.
+            unsigned whiteKings=0, blackKings=0;
+            for (uint8_t sq=0;sq<64;++sq) { whiteKings+=GetPiece(m_basePosition,sq)==6; blackKings+=GetPiece(m_basePosition,sq)==12; }
+            if (!((whiteKings==1 && blackKings==0 && m_state.gameHistory.winner==Winner::White) ||
+                  (whiteKings==0 && blackKings==1 && m_state.gameHistory.winner==Winner::Black))) return false;
+        }
     }
     ResetReplay();
     GameHistoryCaptureStep step;

@@ -4,10 +4,19 @@
 #if defined(LITCH_BLE)
 #include <NimBLEDevice.h>
 #if defined(ARDUINO)
+#ifdef CONFIG_NIMBLE_CPP_IDF
+#include <services/gap/ble_svc_gap.h>
+#else
 #include <nimble/nimble/host/services/gap/include/services/gap/ble_svc_gap.h>
+#endif
 #endif
 #if defined(ARDUINO) && defined(LITCH_ESP32S3)
 #include <esp_bt.h>
+// The S3 controller derives its Bluetooth identity from the SDK's MAC allocation.
+// Shipped boards use the factory base address plus one.
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && CONFIG_ESP32S3_UNIVERSAL_MAC_ADDRESSES != 2
+#error "Litch S3 requires CONFIG_ESP32S3_UNIVERSAL_MAC_ADDRESSES_TWO=y to preserve Bluetooth pairings"
+#endif
 #endif
 #endif
 #include <cstdio>

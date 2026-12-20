@@ -1,11 +1,11 @@
 import 'package:package_info_plus/package_info_plus.dart';
 
-// Source metadata prepared by tools/release/release_identity.py before QA.
-// Preparation requires reconciled publication evidence for the selected series.
+// Local candidate identity for owner review; build 56 follows the last source
+// record only. Store build availability is unverified, so this is not reserved.
 const AppReleaseIdentity litchAppReleaseIdentity = AppReleaseIdentity(
-  version: '1.0.4',
-  nativeVersion: '1.0.4',
-  buildNumber: '55',
+  version: '1.0.6',
+  nativeVersion: '1.0.6',
+  buildNumber: '56',
 );
 
 /// Human release identity is separate from native package version/build fields.

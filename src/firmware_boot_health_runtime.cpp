@@ -36,7 +36,7 @@ void NoteHealthRetry(firmware::RuntimeBootHealthState& state,
 #if defined(LITCH_ESP32S3)
 bool RuntimeTransportReady(const FirmwareSystem& sys) {
     const bool bleConfigured =
-        sys.factoryBootOnly || sys.settings.ReadValue("BLE_ENABLED", 1U) != 0U;
+        sys.factoryBootOnly || sys.settings.ReadValue("BLE_ENABLED", uint32_t{1}) != 0U;
     return modules::IsOtaRuntimeCandidateAcceptable({
         true, !bleConfigured || sys.ble.IsAdvertising() || sys.ble.IsConnected()});
 }

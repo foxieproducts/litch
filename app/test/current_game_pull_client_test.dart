@@ -208,6 +208,84 @@ void main() {
     },
   );
 
+  for (final stagedReplacement in [false, true]) {
+    final previousImport = stagedReplacement ? 'interrupted' : 'complete';
+    test(
+      'reconnect refreshes a relocated opening after a $previousImport import',
+      () async {
+        _Segment opening(int duckSquare) => _segment([
+          GameHistoryLineBaseRecord(
+            outboxSequence: 1,
+            boardGameId: _gameId,
+            lineRevision: 1,
+            variant: GameVariant.duck,
+            position: ArchivedPosition(
+              ply: 0,
+              fen: _base.position.fen,
+              duckSquare: duckSquare,
+            ),
+          ),
+        ]);
+        final oldOpening = opening(29); // f5
+        final currentOpening = opening(39); // h4
+        final currentDigest = _digest(currentOpening.bytes);
+        const openingBounds = CurrentGameBounds(
+          lineRevision: 1,
+          recordCount: 1,
+          flags: currentGameSyncPresentFlag,
+        );
+        await receiveStore.acceptSegment(
+          boardIdentity: _boardIdentity,
+          advertisedDigest: _digest(oldOpening.bytes),
+          bounds: openingBounds,
+          descriptor: oldOpening.descriptor,
+          bytes: oldOpening.bytes,
+          observedAt: DateTime.utc(2026, 9, 11),
+        );
+        final directory = receiveStore.directory;
+        if (stagedReplacement) {
+          // The previous process wrote the replacement bytes, then failed before
+          // it could merge the archive or advance the old cursor.
+          await File(
+            '${directory.path}/current-game-$_boardIdentity.bin',
+          ).writeAsBytes(currentOpening.bytes, flush: true);
+        }
+        receiveStore = CurrentGameReceiveStore(
+          directory: directory,
+          importer: importer,
+        );
+        transport.onBegin = (fake, begin) {
+          final cursor = CurrentGameResumeCursor.decode(begin.payload);
+          expect(cursor.nextRecordSequence, stagedReplacement ? 0 : 2);
+          _emitSegment(
+            fake,
+            begin,
+            currentDigest,
+            openingBounds,
+            currentOpening,
+          );
+        };
+        _echoCommitAndArchive(transport);
+        final replacement = await client(transactionIds: [72]).pull();
+        expect(replacement.archiveAcknowledged, isTrue);
+        final archive = (await repository.load()).games.single;
+        expect(archive.gameId, _gameId);
+        expect(archive.positions.single.duckSquare, 39);
+        expect(archive.transitions, isEmpty);
+
+        transport.onBegin = (fake, begin) {
+          final cursor = CurrentGameResumeCursor.decode(begin.payload);
+          expect(cursor.nextRecordSequence, 2);
+          expect(cursor.prefixFingerprint, currentDigest.fingerprint.take(8));
+          _emitStateAndBounds(fake, begin, currentDigest, openingBounds);
+        };
+        final replay = await client(transactionIds: [73]).pull();
+        expect(replay.archiveAcknowledged, isTrue);
+        expect(replay.segmentCount, 0);
+      },
+    );
+  }
+
   test('cold recovery replays ArchiveAck without requesting DATA', () async {
     final _Segment complete = _segment(<GameHistoryRecord>[_base, _move]);
     await receiveStore.acceptSegment(

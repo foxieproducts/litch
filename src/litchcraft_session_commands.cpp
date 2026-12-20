@@ -45,28 +45,7 @@ LitchcraftSession::Status LitchcraftSession::Apply(const Op op, const uint8_t* p
             if (!eligible) {
                 return Status::Busy;
             }
-            // A fresh mode session must not deliver queued Brush/Tool traffic
-            // stamped with the retired session after its Enter response.
-            m_queueCount = 0U;
-            m_queueHead = 0U;
-            m_priorityQueueOffset = 0xffU;
-            m_snapshotActive = false;
-            m_v2PendingRequest = 0U;
-            ResetPhysicalStoreBatch();
-            m_active = true;
-            if (HasStreamedDocument()) ResetStreamedPlayback();
-            else if (HasAdvancedDocument()) ResetAdvancedPlayback();
-            MarkModeChanged();
-            m_session = ++m_nonce;
-            if (m_session == 0U) {
-                m_session = ++m_nonce;
-            }
-            m_occupancy = occupancy;
-            m_blockedOccupancy = occupancy;
-            m_exited = false;
-            ++m_revision;
-            m_activity = true;
-            WakeStreamedStorage();
+            StartModeSession(occupancy);
         }
         m_canvasInvalidated = true;
         return Status::Ok;
@@ -75,8 +54,7 @@ LitchcraftSession::Status LitchcraftSession::Apply(const Op op, const uint8_t* p
         if (size > 1U || (size == 1U && payload[0] != 1U)) {
             return Status::Malformed;
         }
-        StartSnapshot(request, size == 1U);
-        return Status::Ok;
+        return StartSnapshot(request, size == 1U);
     }
     if (op == Op::Inspect) {
         if (size != 0U) {
@@ -139,7 +117,9 @@ LitchcraftSession::Status LitchcraftSession::Apply(const Op op, const uint8_t* p
     if (op == Op::PaletteChunk) {
         return ApplyPaletteChunk(payload, size);
     }
+    auto* const legacy = LegacyRgbTransfer();
     if (op == Op::ReplaceChunk) {
+        if (legacy == nullptr) return Status::Unsupported;
         if (!m_replacing) {
             return Status::Incomplete;
         }
@@ -152,15 +132,15 @@ LitchcraftSession::Status LitchcraftSession::Apply(const Op op, const uint8_t* p
             return Status::Malformed;
         }
         for (size_t i = 0U; i < count; ++i) {
-            const auto& old = m_replacement[offset + i];
+            const auto& old = legacy->replacement[offset + i];
             const Rgb next{payload[2U + i * 3U], payload[3U + i * 3U], payload[4U + i * 3U]};
-            if (m_received[offset + i] && (old.r != next.r || old.g != next.g || old.b != next.b)) {
+            if (legacy->received[offset + i] && (old.r != next.r || old.g != next.g || old.b != next.b)) {
                 return Status::Malformed;
             }
         }
         for (size_t i = 0U; i < count; ++i) {
-            m_replacement[offset + i] = {payload[2U + i * 3U], payload[3U + i * 3U], payload[4U + i * 3U]};
-            m_received[offset + i] = true;
+            legacy->replacement[offset + i] = {payload[2U + i * 3U], payload[3U + i * 3U], payload[4U + i * 3U]};
+            legacy->received[offset + i] = true;
         }
         m_replaceAtMs = fxe::Millis();
         return Status::Ok;
@@ -202,17 +182,19 @@ LitchcraftSession::Status LitchcraftSession::Apply(const Op op, const uint8_t* p
             m_activity = true;
             return Status::Ok;
         case Op::ReplaceBegin:
-            m_received.reset();
+            if (legacy == nullptr) return Status::Unsupported;
+            legacy->received.reset();
             m_replacing = true;
             m_replaceAtMs = fxe::Millis();
             return Status::Ok;
         case Op::ReplaceCommit:
-            if (!m_replacing || !m_received.all()) {
+            if (legacy == nullptr) return Status::Unsupported;
+            if (!m_replacing || !legacy->received.all()) {
                 return Status::Incomplete;
             }
             EndStroke();
             StartStroke(Source::App);
-            m_strokeChanged = ReplaceCanvas(m_replacement);
+            m_strokeChanged = ReplaceCanvas(legacy->replacement);
             EndStroke();
             ++m_revision;
             m_replacing = false;

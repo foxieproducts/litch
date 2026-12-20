@@ -6,6 +6,7 @@
     defined(ARDUINO_USB_MODE) && !(ARDUINO_USB_MODE)
 #include <device/dcd.h>
 #include <esp_attr.h>
+#include <esp_idf_version.h>
 #include <esp_intr_alloc.h>
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
@@ -239,7 +240,13 @@ void PollNativeUsbResetRecovery() {
         // Its normal branch attaches internally after cleanup and the dwell.
         // The same-TU SDK connect bypasses the linker wrapper; IRQ admission
         // stays closed, and persistence events remain quarantined.
+#if ESP_IDF_VERSION_MAJOR >= 6
+        const tusb_rhport_init_t init{TUSB_ROLE_DEVICE, TUSB_SPEED_FULL};
+        if (!dcd_init(0U, &init))
+            return;
+#else
         dcd_init(0U);
+#endif
         g_freshHardwareReset.store(0U, std::memory_order_release);
         g_stage = TaskStage::Reconnect;
     }

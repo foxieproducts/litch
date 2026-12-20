@@ -285,6 +285,14 @@ class SessionAcquisitionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class FirmwareTransferReplayTests(unittest.IsolatedAsyncioTestCase):
+    def cancelled_data_write(self):
+        # Python 3.9 drops the CancelledError message when task cancellation is
+        # re-raised. The exception type and cleanup contract remain asserted.
+        if sys.version_info >= (3, 11):
+            return self.assertRaisesRegex(
+                asyncio.CancelledError, "cancelled during data write")
+        return self.assertRaises(asyncio.CancelledError)
+
     async def asyncSetUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -436,7 +444,7 @@ class FirmwareTransferReplayTests(unittest.IsolatedAsyncioTestCase):
         for abort_error in (False, True):
             with self.subTest(abort_error=abort_error):
                 client = ReplayGattClient(failure="cancel", abort_error=abort_error)
-                with self.assertRaisesRegex(asyncio.CancelledError, "cancelled during data write"):
+                with self.cancelled_data_write():
                     await self.replay(client)
                 self.assertEqual(client.abort_calls, 1)
                 self.assertIsNone(client.end_acked)
@@ -453,7 +461,7 @@ class FirmwareTransferReplayTests(unittest.IsolatedAsyncioTestCase):
                     try:
                         done, _ = await asyncio.wait({transfer}, timeout=0.1)
                         self.assertIn(transfer, done, "native abort must not hold transfer completion")
-                        with self.assertRaisesRegex(asyncio.CancelledError, "cancelled during data write"):
+                        with self.cancelled_data_write():
                             await transfer
                         self.assertFalse(client.session._ota_abort_task.done())
                         controls_before_retry = list(client.controls)

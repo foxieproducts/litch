@@ -89,6 +89,13 @@ void Journey(const char* policy, uint32_t duration, bool firstP2, bool rotate, b
           (outcome.status == modules::ControlMutationStatus::Applied ||
            outcome.status == modules::ControlMutationStatus::Noop) && board.Advance(0U) == VIRTUAL_LITCH_OK,
           run, "shared confirmation setting applied");
+    if (minimal && duckPickup == DuckPickup::AfterChessPickup) {
+        modules::ControlMutationOutcome grace;
+        Check(board.MutateSettingJson(3U, "TAKEBACK_GRACE_SECONDS", "0", grace) == VIRTUAL_LITCH_OK &&
+              (grace.status == modules::ControlMutationStatus::Applied ||
+               grace.status == modules::ControlMutationStatus::Noop) && board.Advance(0U) == VIRTUAL_LITCH_OK,
+              run, "correction-order fixture explicitly disables the takeback window");
+    }
     virtual_litch_color captureOwner{};
     if (captureOrder != 0U) {
         bool restored = false;
@@ -314,6 +321,12 @@ void Journey(const char* policy, uint32_t duration, bool firstP2, bool rotate, b
         occupancy |= firstLanding | secondLanding;
         Check(observe(), run, "both physical landings arrive in one atomic Hall observation");
         if (!ambiguous) {
+            if (value == "\"no_settling\"") {
+                Check(board.UndoHistoryMoveCount() == 1U && board.DuckSquare() == second &&
+                      board.State().side_to_move_black == 1U && board.State().correction_mask == 0ULL,
+                      run, "a unique pair of accepted landings commits one turn in the same observation");
+                return;
+            }
             Check(board.State().interaction_phase == static_cast<uint8_t>(runtime::ChessInteractionPhase::Settling) &&
                   board.State().correction_mask == 0ULL && board.UndoHistoryMoveCount() == 0U &&
                   Home(board, "a") == "settle", run,
@@ -619,6 +632,7 @@ int main() {
     Journey("settle_2s", 2000U, false, false, true, false, true, DuckPickup::AfterChessPickup);
     Journey("press_circle_to_confirm", 0U, false, false, true, false, false, DuckPickup::AfterChessPickup);
     Journey("settle_2s", 2000U, false, false, true, false, false, DuckPickup::AfterChessPickup, DuckPlacementBatch::Unique);
+    Journey("no_settling", 0U, false, false, true, false, false, DuckPickup::AfterChessPickup, DuckPlacementBatch::Unique);
     Journey("press_circle_to_confirm", 0U, false, false, true, false, false, DuckPickup::AfterChessPickup, DuckPlacementBatch::Unique);
     Journey("settle_2s", 2000U, false, false, true, false, false, DuckPickup::AfterChessPickup, DuckPlacementBatch::Ambiguous);
     Journey("settle_2s", 2000U, false, false, true, false, true);

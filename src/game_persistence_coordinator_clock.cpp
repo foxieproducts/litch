@@ -1,6 +1,7 @@
 #include "modules/game_persistence_coordinator.hpp"
 
 #include "logger.hpp"
+#include "modules/draw_rules.hpp"
 #include "modules/side_helpers.hpp"
 #include "modules/vs_cpu_turn.hpp"
 #include "runtime/runtime_health.hpp"
@@ -137,6 +138,28 @@ bool GamePersistenceCoordinator::RestoreGameClockFromPersistence(
     }
 
     runtime::GameClockState restored = durable.clock;
+    GameWinner restoredWinner = GameWinner::None;
+    if (restored.timedOut) {
+        restoredWinner = restored.timedOutSide == runtime::ClockSide::White
+            ? GameWinner::Black : GameWinner::White;
+        const auto& seal = persisted.gameHistory;
+        if (seal.valid && seal.present && seal.shouldSeal &&
+            seal.status == game_history::ArchiveStatus::Completed) {
+            // Completed historical results are authoritative. Reassessing one
+            // at the same revision would contradict its existing journal seal.
+            if (seal.outcome == game_history::Outcome::Draw &&
+                seal.winner == game_history::Winner::Draw && !IsDuckGame()) {
+                restoredWinner = GameWinner::Draw;
+            } else if (seal.outcome != game_history::Outcome::Timeout ||
+                       seal.winner != (restoredWinner == GameWinner::White
+                           ? game_history::Winner::White : game_history::Winner::Black)) {
+                return false;
+            }
+        } else if (!IsDuckGame() && IsProvenUnableToMate(
+                       m_cachedFen.CStr(), restoredWinner == GameWinner::White)) {
+            restoredWinner = GameWinner::Draw;
+        }
+    }
     if (restored.running) {
         // Cold-off time is unknowable. A live record resumes only after the
         // explicit fresh-scan/runtime-health authorization gate below.
@@ -155,10 +178,7 @@ bool GamePersistenceCoordinator::RestoreGameClockFromPersistence(
     m_restoredClockResumeAuthorizationPending =
         restored.running && !restored.timedOut;
     if (restored.timedOut) {
-        m_clockTerminalWinner =
-            restored.timedOutSide == runtime::ClockSide::White
-                ? GameWinner::Black
-                : GameWinner::White;
+        m_clockTerminalWinner = restoredWinner;
         m_clockTerminalStartMs = fxe::Millis();
         if (!RestoreClockTerminalPresentation(
                 durable.terminalDuckChessMove.View())) {

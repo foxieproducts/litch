@@ -117,6 +117,8 @@ struct GameId {
 
 struct Position {
     std::array<uint8_t, POSITION_BYTES> bytes{};
+    // Copy the board portion of an already validated position for display.
+    void CopyPlacement(std::array<char, 64>& pieces, uint8_t& duckSquare) const;
 };
 
 struct Transition {

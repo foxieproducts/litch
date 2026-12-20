@@ -6,7 +6,7 @@
 namespace modules {
 
 void GamePersistenceCoordinator::ConsumeLiveHintCandidate() {
-    if (!m_hintThinking || m_vsCpuThinking || m_cancelAllThinkingRequested ||
+    if (HasAcceptedConnectedHint() || !m_hintThinking || m_vsCpuThinking || m_cancelAllThinkingRequested ||
         m_cancelHintWorkRequested) {
         return;
     }

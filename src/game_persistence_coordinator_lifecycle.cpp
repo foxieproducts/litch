@@ -114,6 +114,7 @@ bool GamePersistenceCoordinator::RestoreOrInitializeState(
 
     ClearPendingCpuMoveSelection();
     m_lastCastlingRookPromptActive = false;
+    ClearPhoneUse();
     ClearCachedHintResults();
 
     m_stateMachine.SetCpuThinkingActive(false);
@@ -210,6 +211,15 @@ bool GamePersistenceCoordinator::RestoreOrInitializeState(
         std::memcpy(m_undoHistoryFields, persisted.undoHistory, persisted.undoHistoryCount);
         m_undoHistoryFieldCount = persisted.undoHistoryCount;
     }
+    // The retained base owns the starting reversible count. Restore it before
+    // deriving counters or pending Duck state; a fresh zero-move load cannot
+    // rely on a later history replay to replace the old/default base.
+    if (!persisted.undoBaseFen.Empty()) {
+        m_undoBaseFen = persisted.undoBaseFen;
+    } else if (m_undoBaseFen.Empty()) {
+        // Fallback for legacy records without a retained base.
+        m_undoBaseFen = m_cachedFen;
+    }
     m_halfmoveClockPlies = ComputeHalfmoveClockPliesFromUndoHistory();
 
     // Restore moved squares.
@@ -242,15 +252,6 @@ bool GamePersistenceCoordinator::RestoreOrInitializeState(
             "restore",
             false);
         return false;
-    }
-
-    // Restore undo base.
-    if (!persisted.undoBaseFen.Empty()) {
-        m_undoBaseFen = persisted.undoBaseFen;
-    } else if (m_undoBaseFen.Empty()) {
-        // Fallback: if no persisted base exists and we didn't seed one above,
-        // treat the current engine state as the undo base.
-        m_undoBaseFen = m_cachedFen;
     }
 
     uint64_t baseMovedMask = 0;
@@ -304,6 +305,18 @@ bool GamePersistenceCoordinator::RestoreOrInitializeState(
         m_pendingDuckTurn.requiredDuckDestination =
             runtime::IsCpuDirectedTransition(plan)
                 ? plan.moveTo : runtime::CHESS_INTERACTION_INVALID_SQUARE;
+        if (plan.source == runtime::PhysicalTransitionSource::Human) {
+            // Human placement remains selectable. Its advisory Hint is not
+            // durable, so rebuild it from the restored chess half without
+            // restarting the physical plan or its pickup/settling progress.
+            m_pendingDuckTurn.requiredDuckDestination =
+                FindDuckPlacementHint(m_pendingDuckTurn.afterFen.CStr());
+            m_pendingDuckTurn.localPlacementTried = true;
+            if (m_pendingDuckTurn.requiredDuckDestination < 64U) {
+                m_stateMachine.SetDuckRelocationHint(
+                    m_duckSquare, m_pendingDuckTurn.requiredDuckDestination);
+            }
+        }
     }
 
     if (persisted.cpuMoveValid) {
@@ -421,6 +434,7 @@ bool GamePersistenceCoordinator::RestoreOrInitializeState(
         runtime::AppEventType::RestoreResult,
         "restore",
         true);
+    RestoreGuidedResume();
     outPersistSnapshot = initializedNewGame || migratedHistoryIdentity;
     outClearUndoForSnapshot = initializedNewGame;
     return true;

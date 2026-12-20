@@ -5,6 +5,7 @@
 #include "hardware/led_layout.hpp"
 #include "modules/led_frame_composer.hpp"
 #include "modules/settings_store.hpp"
+#include "modules/new_game_guidance.hpp"
 
 namespace {
 
@@ -43,6 +44,12 @@ modules::Rgb LedAt(
     const uint8_t square,
     const hardware::SquareLedSlot slot) {
     return frame[hardware::LedIndexForSquare(square, slot)];
+}
+
+bool AmberBracket(const std::array<modules::Rgb, hardware::TOTAL_LED_COUNT>& frame, uint8_t square) {
+    const auto left = LedAt(frame, square, hardware::SquareLedSlot::Square0);
+    const auto right = LedAt(frame, square, hardware::SquareLedSlot::Square2);
+    return RgbEqual(left, right) && left.r > left.g && left.g > 0U && left.b == 0U;
 }
 
 bool AnyStatusLit(
@@ -129,8 +136,7 @@ runtime::InteractionModelSnapshot MakeFreshSetupSnapshot() {
     snapshot.game.setupLifecycle = runtime::SetupLifecycle::FreshSetup;
     snapshot.game.sideToMove = modules::SideToMove::White;
     snapshot.system.nowMs = 500U;
-    // These color/ownership fixtures exercise the sustained strong stage;
-    // the production accidental-input journey owns the 300/1500ms boundaries.
+    // Sample after a gameplay correction would already have escalated.
     snapshot.interaction.illegalElapsedMs = 1500U;
     snapshot.interaction.lastInteractionElapsedMs = 1500U;
     return snapshot;
@@ -150,9 +156,53 @@ void Compose(
     modules::led_frame_composer::Compose(inputs, board, status, grid);
 }
 
+void CheckReturnedStartingSquareGuidance() {
+    runtime::InteractionModelSnapshot snapshot;
+    snapshot.game.variant = modules::GameVariant::Classic;
+    snapshot.render.whiteLastMoveValid = true;
+    snapshot.interaction.taggedState.tag =
+        runtime::ChessInteractionPhase::Correction;
+    constexpr uint64_t e2 = UINT64_C(1) << 12U;
+    constexpr uint64_t e4 = UINT64_C(1) << 28U;
+    snapshot.board.physicalOccupiedMask = INITIAL_CHESS_OCCUPANCY;
+    snapshot.board.expectedOccupiedMask =
+        (INITIAL_CHESS_OCCUPANCY & ~e2) | e4;
+    auto guidance = modules::EvaluateNewGameGuidance(snapshot);
+    Check(guidance.active && guidance.extraStartingSquares == e2 &&
+              guidance.missingMiddleSquares == e4,
+          "accepted move returned to vacant home square guides both locations");
+
+    snapshot.board.expectedOccupiedMask = INITIAL_CHESS_OCCUPANCY &
+        ~e2 & ~(UINT64_C(1) << 55U);
+    guidance = modules::EvaluateNewGameGuidance(snapshot);
+    Check(guidance.active && guidance.missingMiddleSquares == 0ULL,
+          "vacant home-square trigger does not require a missing middle square");
+
+    snapshot.game.variant = modules::GameVariant::Duck;
+    snapshot.game.duckTurnPhase = modules::DuckTurnPhase::ChessMove;
+    Check(modules::EvaluateNewGameGuidance(snapshot).active,
+          "ordinary Duck chess guidance remains available outside duck relocation");
+    snapshot.game.duckTurnPhase = modules::DuckTurnPhase::DuckRelocation;
+    Check(!modules::EvaluateNewGameGuidance(snapshot).active,
+          "duck relocation suppresses setup reset guidance");
+
+    snapshot.game.variant = modules::GameVariant::Classic;
+    snapshot.game.duckTurnPhase = modules::DuckTurnPhase::ChessMove;
+    snapshot.interaction.taggedState.tag =
+        runtime::ChessInteractionPhase::Settling;
+    Check(!modules::EvaluateNewGameGuidance(snapshot).active,
+          "active physical move settling suppresses setup reset guidance");
+    snapshot.interaction.taggedState.tag =
+        runtime::ChessInteractionPhase::Correction;
+    snapshot.interaction.undoPromptActive = true;
+    Check(!modules::EvaluateNewGameGuidance(snapshot).active,
+          "undo prompt suppresses setup reset guidance");
+}
+
 } // namespace
 
 int main() {
+    CheckReturnedStartingSquareGuidance();
     std::puts("[FRESH_SETUP_LED_UX] start");
 
     static constexpr const char* SETTINGS_PATH =
@@ -261,18 +311,11 @@ int main() {
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> oneExtraBoard{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> oneExtraStatus{};
     Compose(settings, oneOrdinaryExtra, oneExtraBoard, oneExtraStatus);
-    const modules::Rgb oneExtraSquare0 = LedAt(
-        oneExtraBoard, EXTRA, hardware::SquareLedSlot::Square0);
-    const modules::Rgb oneExtraPiece = LedAt(
-        oneExtraBoard, EXTRA, hardware::SquareLedSlot::Piece);
-    const modules::Rgb oneExtraSquare2 = LedAt(
-        oneExtraBoard, EXTRA, hardware::SquareLedSlot::Square2);
-    Check(!RgbEqual(oneExtraSquare0, oneExtraPiece) &&
-              !RgbEqual(oneExtraPiece, oneExtraSquare2) &&
-              !RgbEqual(oneExtraSquare0, oneExtraSquare2),
-          "one ineligible ordinary setup extra uses the shared mismatch rainbow");
-    Check(IsFullRedStatus(oneExtraStatus),
-          "one ineligible ordinary setup extra uses the shared red correction ring");
+    Check(AmberBracket(oneExtraBoard, EXTRA) &&
+              IsBlack(LedAt(oneExtraBoard, EXTRA, hardware::SquareLedSlot::Piece)),
+          "one extra shows amber rails on the dark square theme");
+    Check(!StatusFramesDiffer(oneExtraStatus, freshStatus),
+          "one extra preserves the ordinary setup Turn indicator");
 
     runtime::InteractionModelSnapshot multipleExtras = oneOrdinaryExtra;
     multipleExtras.board.physicalOccupiedMask =
@@ -288,14 +331,10 @@ int main() {
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> multipleBoard{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> multipleStatus{};
     Compose(settings, multipleExtras, multipleBoard, multipleStatus);
-    Check(!RgbEqual(
-              LedAt(multipleBoard, EXTRA,
-                    hardware::SquareLedSlot::Square0),
-              LedAt(multipleBoard, EXTRA,
-                    hardware::SquareLedSlot::Square2)),
-          "multiple extras use the ordinary mismatch rainbow");
-    Check(IsFullRedStatus(multipleStatus),
-          "multiple extras use the full red hard-correction ring");
+    Check(AmberBracket(multipleBoard, EXTRA) && AmberBracket(multipleBoard, EXTRA_TWO),
+          "both extras have local amber rails");
+    Check(!StatusFramesDiffer(multipleStatus, freshStatus),
+          "multiple extras preserve the setup Turn indicator");
 
     runtime::InteractionModelSnapshot stagedSetup = fresh;
     stagedSetup.board.physicalOccupiedMask =
@@ -318,19 +357,10 @@ int main() {
                             WHITE_MISSING,
                             hardware::SquareLedSlot::Piece)),
           "Fresh Setup retains owner-color placement pairs and black empty centers while removing leftovers");
-    Check(!RgbEqual(
-              LedAt(stagedBoard, EXTRA,
-                    hardware::SquareLedSlot::Square0),
-              LedAt(stagedBoard, EXTRA,
-                    hardware::SquareLedSlot::Square2)) &&
-              !RgbEqual(
-                  LedAt(stagedBoard, EXTRA_TWO,
-                        hardware::SquareLedSlot::Square0),
-                  LedAt(stagedBoard, EXTRA_TWO,
-                        hardware::SquareLedSlot::Square2)),
-          "Fresh Setup keeps every leftover piece actionable");
-    Check(IsFullRedStatus(stagedStatus),
-          "leftover-piece stage retains the established correction ring");
+    Check(AmberBracket(stagedBoard, EXTRA) && AmberBracket(stagedBoard, EXTRA_TWO),
+          "each extra remains visible alongside missing-square guidance");
+    Check(!StatusFramesDiffer(stagedStatus, freshStatus),
+          "partial placement preserves the setup Turn indicator");
 
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> swappedOwnerBoard{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> swappedOwnerStatus{};

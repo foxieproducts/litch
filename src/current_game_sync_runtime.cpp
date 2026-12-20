@@ -37,13 +37,15 @@ bool CurrentGameSyncRuntime::Configure(
 
 bool CurrentGameSyncRuntime::Admit(
     const uint8_t* const bytes, const size_t size,
-    const uint32_t connectionEpoch, const bool otaBusy) {
+    const uint32_t connectionEpoch, const bool otaBusy, const uint8_t replyFrameBytes) {
     uint8_t expected = Free;
     // Transport admission stays live after saving fails. The worker returns
     // the existing domain rejection without reading or writing unavailable storage.
     if (!IsConfigured() || !m_worker.IsStarted() || bytes == nullptr ||
         size < modules::game_history::FRAME_HEADER_BYTES ||
         size > m_input.size() || connectionEpoch == 0U ||
+        replyFrameBytes < modules::game_history::MIN_ATT_PAYLOAD_BYTES ||
+        replyFrameBytes > modules::current_game_sync::EMBEDDED_FRAME_BYTES ||
         !m_inputState.compare_exchange_strong(
             expected, Writing, std::memory_order_acq_rel)) {
         return false;
@@ -51,6 +53,10 @@ bool CurrentGameSyncRuntime::Admit(
     std::copy_n(bytes, size, m_input.begin());
     m_inputSize = static_cast<uint8_t>(size);
     m_inputEpoch = connectionEpoch;
+    if (m_admittedEpoch != connectionEpoch) {
+        m_inputReplyFrameBytes = replyFrameBytes;
+        m_admittedEpoch = connectionEpoch;
+    }
     m_inputOtaBusy = otaBusy;
     m_inputState.store(Ready, std::memory_order_release);
     m_worker.NotifyCurrentGameSync();
@@ -62,9 +68,18 @@ bool CurrentGameSyncRuntime::Peek(
     uint32_t& token, const uint32_t connectionEpoch) {
     outSize = 0U;
     token = 0U;
-    if (out == nullptr || connectionEpoch == 0U ||
-        m_outputState.load(std::memory_order_acquire) != Ready ||
-        connectionEpoch != m_outputEpoch || capacity < m_outputSize) {
+    if (out == nullptr || connectionEpoch == 0U || connectionEpoch != m_admittedEpoch ||
+        m_outputState.load(std::memory_order_acquire) != Ready) {
+        return false;
+    }
+    if (connectionEpoch != m_outputEpoch) {
+        // Only the main-loop consumer releases a ready publication. A new
+        // authenticated request retires the old epoch without acknowledging it.
+        m_outputState.store(Free, std::memory_order_release);
+        m_worker.NotifyCurrentGameSync();
+        return false;
+    }
+    if (capacity < m_outputSize) {
         return false;
     }
     std::copy_n(m_output.begin(), m_outputSize, out);
@@ -76,7 +91,8 @@ bool CurrentGameSyncRuntime::Peek(
 void CurrentGameSyncRuntime::Accept(
     const uint32_t token, const uint32_t connectionEpoch) {
     uint8_t expected = Ready;
-    if (token == 0U || token != m_outputToken ||
+    if (token == 0U || connectionEpoch != m_admittedEpoch ||
+        m_outputState.load(std::memory_order_acquire) != Ready || token != m_outputToken ||
         connectionEpoch != m_outputEpoch ||
         !m_outputState.compare_exchange_strong(
             expected, Accepted, std::memory_order_acq_rel)) {
@@ -109,8 +125,12 @@ void CurrentGameSyncRuntime::PublishAuthority() {
     // only this small copy and never storage, scheduling, or callbacks.
     const auto& committed = m_log.CommittedPointer();
     while (m_authorityLock.test_and_set(std::memory_order_acquire)) {}
+    // At the same ply, replacing a Duck opening advances the slot generation
+    // and appending a terminal seal changes the byte length.
     if (m_authority.gameId != committed.gameId ||
         m_authority.lineRevision != committed.lineRevision ||
+        m_authority.generation != committed.generation ||
+        m_authority.byteLength != committed.byteLength ||
         m_authority.currentPly != committed.currentPly ||
         m_authority.present != committed.present) {
         ++m_lineStateRevision;
@@ -119,6 +139,7 @@ void CurrentGameSyncRuntime::PublishAuthority() {
         }
     }
     m_authority = {committed.gameId, committed.lineRevision,
+                   committed.generation, committed.byteLength,
                    committed.currentPly, committed.present,
                    committed.archiveRequired};
     m_authorityLock.clear(std::memory_order_release);
@@ -216,6 +237,7 @@ void CurrentGameSyncRuntime::ServiceWorker() {
         const auto bytes = m_input;
         const size_t size = m_inputSize;
         const uint32_t epoch = m_inputEpoch;
+        const uint8_t replyFrameBytes = m_inputReplyFrameBytes;
         const bool otaBusy = m_inputOtaBusy;
         m_inputState.store(Free, std::memory_order_release);
         if (m_activeEpoch != epoch) {
@@ -227,7 +249,7 @@ void CurrentGameSyncRuntime::ServiceWorker() {
         const uint8_t opcode = bytes[2U];
         if (opcode == static_cast<uint8_t>(Opcode::Begin)) {
             (void)m_transfer.HandleBegin(
-                bytes.data(), size, epoch, ownerReady, otaBusy, FRAME_BYTES,
+                bytes.data(), size, epoch, ownerReady, otaBusy, replyFrameBytes,
                 authority);
         } else if (opcode == static_cast<uint8_t>(Opcode::SegmentCommit)) {
             (void)m_transfer.HandleCommit(
@@ -239,7 +261,7 @@ void CurrentGameSyncRuntime::ServiceWorker() {
             // Let the protocol owner produce its canonical unsupported/bad
             // state rejection for an envelope that starts a transaction.
             (void)m_transfer.HandleBegin(
-                bytes.data(), size, epoch, ownerReady, otaBusy, FRAME_BYTES,
+                bytes.data(), size, epoch, ownerReady, otaBusy, replyFrameBytes,
                 authority);
         }
     }

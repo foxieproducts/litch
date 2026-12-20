@@ -78,9 +78,11 @@ void LedAnimationRenderer::ComposeGame(LedAnimationPresentation& presentation,
         if (presentation.resetHold.active) {
             modules::ProjectGameResetHold(inputs.menuIntent, presentation.resetHold.owner,
                 result.receipt.frameStartedMs - presentation.resetHold.startedAtMs,
-                presentation.resetHold.triggered, presentation.resetHold.rejected);
+                presentation.resetHold.triggered, presentation.resetHold.rejected,
+                presentation.resetHold.holdMs);
         }
         if (identify || restart) {
+            inputs.higherPriorityStatusOverlayActive = snapshot.interaction.guidedSetupActive;
             inputs.menuVisualAlpha255 = 255U;
             inputs.menuBackgroundDimScale256 = identify ? 0U : 26U;
         }

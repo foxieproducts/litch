@@ -37,7 +37,11 @@ class AndroidSystemUiContractTest(unittest.TestCase):
         self.assertRegex(helper, r"\{\s*display\s*\} else \{")
         self.assertIn("windowManager.defaultDisplay", helper)
         self.assertIn("currentDisplay()?.displayId == displayId", source)
-        self.assertIn("when (currentDisplay()?.rotation)", source)
+        landscape = source.split("private fun landscapeSide()", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("val screen = currentDisplay() ?: return null", landscape)
+        self.assertIn("val mode = screen.mode", landscape)
+        self.assertIn("if (mode.physicalWidth > mode.physicalHeight)", landscape)
+        self.assertEqual(landscape.count("when (screen.rotation)"), 2)
 
     def test_no_competing_dart_visibility_authority(self):
         for path in (ROOT / "app/lib").rglob("*.dart"):

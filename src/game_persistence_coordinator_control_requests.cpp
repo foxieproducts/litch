@@ -12,6 +12,7 @@ bool GamePersistenceCoordinator::DispatchControlEvent(
     auto& dispatch = *static_cast<ControlDispatchContext*>(context);
     GamePersistenceCoordinator& self = dispatch.coordinator;
 
+    if (self.GuidedResumeActive()) return false;
     const char* control = nullptr;
     switch (event.type) {
         case runtime::AppEventType::UndoRequested:
@@ -34,6 +35,7 @@ bool GamePersistenceCoordinator::DispatchControlEvent(
     switch (event.type) {
         case runtime::AppEventType::UndoRequested:
             dispatch.result = self.ApplyUndoRequest(event.count);
+            if (dispatch.result) self.ClearPhoneUse();
             return true;
         case runtime::AppEventType::HintToggleRequested: {
             uint8_t shownFrom = 64U, shownTo = 64U;
@@ -46,12 +48,27 @@ bool GamePersistenceCoordinator::DispatchControlEvent(
                 self.m_stateMachine.HandleHintButtonTap();
             }
             self.m_stateMachine.NoteManualHintRequest();
-            if (!shown && self.m_stateMachine.IsHintDisplayRequested()) {
-                self.ConsumeLiveHintCandidate();
-                if (self.IsDuckGame()) (void)self.ShowCachedDuckHint();
-                else self.SyncHintMoveForCurrentPosition(true, true);
+            self.m_connectedManualHintPending = self.m_connectedProviderVersion != 0U &&
+                self.m_stateMachine.IsHintDisplayRequested();
+            // An already accepted phone result can be revealed immediately. A
+            // newly eligible phone gets the first chance to replace local guidance.
+            const bool waitForPhone = self.ConnectedProviderReady() && !self.HasAcceptedConnectedHint() &&
+                (self.DeferLocalSearch() || !self.m_connectedAttempted);
+            if (!shown && self.m_stateMachine.IsHintDisplayRequested() &&
+                self.m_duckTurnPhase != DuckTurnPhase::DuckRelocation) {
+                if (waitForPhone && self.IsHintSearchStableIdle()) {
+                    // A finished board move may already be staged in the
+                    // compositor while hidden. Keep the position cache for fallback.
+                    self.m_stateMachine.ClearHintMove();
+                    self.m_stateMachine.SetHintFeedbackPending(true);
+                } else {
+                    self.ConsumeLiveHintCandidate();
+                    if (self.IsDuckGame()) (void)self.ShowCachedDuckHint();
+                    else self.SyncHintMoveForCurrentPosition(true, true);
+                }
             }
             if (self.m_stateMachine.IsHintDisplayRequested()) {
+                self.PublishVisiblePhoneHint();
                 self.LogRequestedHint();
             }
             dispatch.result = true;
@@ -66,6 +83,7 @@ bool GamePersistenceCoordinator::DispatchControlEvent(
 }
 
 void GamePersistenceCoordinator::RequestHintToggle() {
+    if (GuidedResumeActive()) return;
     StopBenchmark();
     CancelPonder(true);
     if (m_litchcraft.IsActive()) return;
@@ -78,6 +96,7 @@ void GamePersistenceCoordinator::RequestHintToggle() {
 
 ControlCoordinatorResult GamePersistenceCoordinator::RequestControlHint(
     const uint16_t requestId) {
+    if (GuidedResumeActive()) return ControlCoordinatorResult::Busy;
     StopBenchmark();
     CancelPonder(true);
     if (m_litchcraft.IsActive()) return ControlCoordinatorResult::Busy;
@@ -112,6 +131,7 @@ ControlCoordinatorResult GamePersistenceCoordinator::RequestControlHint(
 ControlCoordinatorResult GamePersistenceCoordinator::RequestControlUndo(
     const uint16_t requestId,
     const uint8_t moveCount) {
+    if (GuidedResumeActive()) return ControlCoordinatorResult::Busy;
     StopBenchmark();
     CancelPonder(true);
     if (m_litchcraft.IsActive()) return ControlCoordinatorResult::Busy;
@@ -129,7 +149,7 @@ ControlCoordinatorResult GamePersistenceCoordinator::RequestControlUndo(
         return ControlCoordinatorResult::Busy;
     }
     const bool hasTransientUndo =
-        IsCancelUndoAvailable() || IsDuckGame() && m_pendingDuckTurn.valid ||
+        IsCancelUndoAvailable() || (IsDuckGame() && m_pendingDuckTurn.valid) ||
         m_stateMachine.HasQueuedCpuMove() ||
         m_stateMachine.IsPromotionActive() ||
         m_stateMachine.IsMoveActionAwaitingResult() ||
@@ -156,6 +176,7 @@ ControlCoordinatorResult GamePersistenceCoordinator::RequestControlUndo(
 
 ControlCoordinatorResult GamePersistenceCoordinator::RequestControlNewGame(
     const uint16_t requestId) {
+    if (GuidedResumeActive()) return ControlCoordinatorResult::Busy;
     StopBenchmark();
     CancelPonder(true);
     if (m_litchcraft.IsActive()) return ControlCoordinatorResult::Busy;

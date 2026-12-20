@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'l10n/generated/app_localizations.dart';
 import 'src/engine/engine_runtime.dart';
+import 'src/engine/native_connected_engine.dart';
 import 'src/localization/litch_locale.dart';
 import 'src/screens/connection_gate_screen.dart';
 import 'src/services/game_library_repository.dart';
@@ -16,6 +17,10 @@ import 'src/services/app_trace_recorder.dart';
 import 'src/services/app_tips_preferences.dart';
 import 'src/services/app_upgrade_notice_service.dart';
 import 'src/services/litch_ble_service.dart';
+import 'src/controllers/game_resume_controller.dart';
+import 'src/services/ble_game_resume_transport.dart';
+import 'src/widgets/game_resume_scope.dart';
+import 'src/widgets/game_history_view_scope.dart';
 import 'src/services/litchcraft_artwork_store.dart';
 import 'src/services/physical_game_history_ingestion.dart';
 import 'src/services/local_player_profile_store.dart';
@@ -78,7 +83,9 @@ class LitchMobileApp extends StatefulWidget {
 
 class _LitchMobileAppState extends State<LitchMobileApp> {
   late final LitchBleService _bleService;
+  late final GameResumeController _gameResume;
   late final bool _ownsBleService;
+  NativeConnectedEngine? _connectedEngine;
   LitchAppearanceMode _appearanceMode = LitchAppearanceMode.system;
   LitchLocalePreference _localePreference =
       const LitchLocalePreference.system();
@@ -100,8 +107,27 @@ class _LitchMobileAppState extends State<LitchMobileApp> {
   void initState() {
     super.initState();
     _ownsBleService = widget.bleService == null;
+    if (_ownsBleService) _connectedEngine = NativeConnectedEngine.tryOpen();
     _bleService =
-        widget.bleService ?? LitchBleService(appTrace: widget.appTrace);
+        widget.bleService ??
+        LitchBleService(
+          appTrace: widget.appTrace,
+          connectedEngineProvider: _connectedEngine,
+        );
+    _gameResume = GameResumeController(
+      BleGameResumeTransport(
+        _bleService,
+        archiveCurrent: (boardId) async {
+          final repository = await _openGameLibrary();
+          await _startGameHistoryIngestion(repository);
+          final ingestion = _gameHistoryIngestion;
+          if (ingestion == null) {
+            throw StateError('Current-game storage is unavailable.');
+          }
+          return ingestion.archiveCurrentForReplacement(boardId);
+        },
+      ),
+    );
     _bindEngineRuntime(widget.engineRuntime);
     _gameLibrary = widget.gameLibrary;
     if (_gameLibrary case final GameLibraryRepository repository) {
@@ -198,7 +224,7 @@ class _LitchMobileAppState extends State<LitchMobileApp> {
               playerProfiles: playerProfiles,
               appTrace: widget.appTrace,
             );
-        _gameHistoryIngestion = ingestion;
+        setState(() => _gameHistoryIngestion = ingestion);
         ingestion.start();
       } catch (_) {
         // Saved games remain usable if the receive staging directory is not
@@ -232,10 +258,18 @@ class _LitchMobileAppState extends State<LitchMobileApp> {
     final GameLibraryRepository? repository = _gameLibrary;
     final PhysicalGameHistoryIngestion? ingestion = _gameHistoryIngestion;
     _postGameReviewOwner?.close();
+    _gameResume.dispose();
     unawaited(() async {
-      await ingestion?.close();
-      if (_ownsGameLibrary && repository != null) await repository.close();
-      if (_ownsBleService) await _bleService.dispose();
+      try {
+        await ingestion?.close();
+        if (_ownsGameLibrary && repository != null) await repository.close();
+      } finally {
+        try {
+          if (_ownsBleService) await _bleService.dispose();
+        } finally {
+          await _connectedEngine?.close();
+        }
+      }
     }());
     super.dispose();
   }
@@ -368,6 +402,11 @@ class _LitchMobileAppState extends State<LitchMobileApp> {
     if (runtime != null) {
       app = EngineRuntimeScope(runtime: runtime, child: app);
     }
-    return app;
+    app = GameHistoryViewScope(ingestion: _gameHistoryIngestion, child: app);
+    return GameResumeScope(
+      controller: _gameResume,
+      bleService: _bleService,
+      child: app,
+    );
   }
 }

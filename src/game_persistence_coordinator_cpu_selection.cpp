@@ -29,6 +29,8 @@ void GamePersistenceCoordinator::PrepareImmediateDecision(
     if (kind == ThinkRequestKind::Cpu && config.completedRootFloor.IsAvailable() &&
         config.completedRootFloor.source == ThinkCandidateSource::Search &&
         config.completedRootFloor.scoreValid) {
+        ThinkCandidate terminalCheck;
+        if (!m_engine.GetImmediateThinkCandidate(terminalCheck, config)) return;
         // A qualified exact-root floor also survives foreground admission failure.
         seed = config.completedRootFloor;
     } else if (IsDuckGame()) {
@@ -45,7 +47,7 @@ void GamePersistenceCoordinator::PrepareImmediateDecision(
         seed.score = turn.score;
         seed.source = ThinkCandidateSource::Seed;
         seed.rootKind = ThinkRootKind::Seed;
-    } else if (!m_engine.GetImmediateThinkCandidate(seed)) {
+    } else if (!m_engine.GetImmediateThinkCandidate(seed, config)) {
         return;
     }
     if (kind == ThinkRequestKind::Cpu) {

@@ -5,6 +5,7 @@
 #include <ArduinoJson.h>
 
 #include "modules/menu_option_indices.hpp"
+#include "modules/orientation.hpp"
 #include "modules/quick_settings_items.hpp"
 #include "modules/white_squares_setting.hpp"
 
@@ -92,6 +93,17 @@ void ShowMenuValue(const QuickSettingsOrchestrationContext& context,
 }
 
 } // namespace
+
+void ReorientOpenQuickSettings(const SettingsStore& settings, const uint8_t physicalEnd,
+                              UiOwner& owner, MenuLevelOverlay& overlay) {
+    if (owner == UiOwner::None) return;
+    // Keep the glyph and edge marker at the bank that opened Quick Settings.
+    const bool swapped = ComputeControlBankSwap(
+        ReadBoardRotate(settings), ReadFirstPlayerIsP2(settings), false);
+    const UiOwner printedEnd = physicalEnd == 0U ? UiOwner::P1 : UiOwner::P2;
+    owner = swapped ? SwapP1P2Owner(printedEnd) : printedEnd;
+    overlay.SetOwner(owner);
+}
 
 QuickSettingsBlockedFeedback ClassifyQuickSettingsBlockedFeedback(
     const ControlMutationReason reason) {

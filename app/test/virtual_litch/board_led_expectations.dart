@@ -192,15 +192,26 @@ void expectOrdinaryEmptyCentersForHome(
     );
   }
 
-  final knightPieceTransit = <int>{};
+  final pieceTransit = <int>{};
   if (!fixedCpuDuck &&
       source != null &&
       landing != null &&
-      authority.position.pieces[source]?.toLowerCase() == 'n' &&
       (occupancy & (BigInt.one << landing)) == BigInt.zero) {
+    final piece = authority.position.pieces[source];
     final dr = landing ~/ 8 - source ~/ 8;
     final df = landing % 8 - source % 8;
-    if ((dr.abs() == 2 && df.abs() == 1) || (dr.abs() == 1 && df.abs() == 2)) {
+    if (piece?.toLowerCase() == 'p' && df == 0) {
+      final forward = piece == 'P' ? -1 : 1;
+      final homeRank = piece == 'P' ? 6 : 1;
+      if (dr == forward || (source ~/ 8 == homeRank && dr == 2 * forward)) {
+        // The moving head passes the lifted pawn's source and, on a double
+        // push, the intermediate square. The landing has its own steady cue.
+        pieceTransit.add(source);
+        if (dr == 2 * forward) pieceTransit.add(source + forward * 8);
+      }
+    } else if (piece?.toLowerCase() == 'n' &&
+        ((dr.abs() == 2 && df.abs() == 1) ||
+            (dr.abs() == 1 && df.abs() == 2))) {
       final verticalFirst = dr.abs() == 2;
       final longStep = verticalFirst ? dr.sign * 8 : df.sign;
       // The long leg owns its axis. At the elbow exactly one emitter uses
@@ -211,12 +222,12 @@ void expectOrdinaryEmptyCentersForHome(
         final square = source + step * longStep;
         if ((verticalFirst || step == 2) &&
             (occupancy & (BigInt.one << square)) == BigInt.zero) {
-          knightPieceTransit.add(square);
+          pieceTransit.add(square);
         }
       }
     }
   }
-  final litKnightTransit = <int>[];
+  final litPieceTransit = <int>[];
   final litDuckTransit = <int>[];
   final board = frame['board'] as List<dynamic>;
   for (var square = 0; square < 64; square++) {
@@ -234,8 +245,8 @@ void expectOrdinaryEmptyCentersForHome(
         expectDuckYellow(center, square);
         litDuckTransit.add(square);
       }
-    } else if (knightPieceTransit.contains(square)) {
-      if (center.any((channel) => channel > 0)) litKnightTransit.add(square);
+    } else if (pieceTransit.contains(square)) {
+      if (center.any((channel) => channel > 0)) litPieceTransit.add(square);
     } else {
       expect(
         center,
@@ -260,13 +271,13 @@ void expectOrdinaryEmptyCentersForHome(
     );
   }
   expect(
-    litKnightTransit.length,
+    litPieceTransit.length,
     lessThanOrEqualTo(2),
     reason: '$checkpoint only a head and its handoff may light transit centers',
   );
-  if (litKnightTransit.length == 2) {
+  if (litPieceTransit.length == 2) {
     expect(
-      (litKnightTransit.first - litKnightTransit.last).abs(),
+      (litPieceTransit.first - litPieceTransit.last).abs(),
       8,
       reason: '$checkpoint Piece handoff stays on adjacent vertical leg cells',
     );

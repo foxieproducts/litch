@@ -11,6 +11,7 @@ import 'package:litch_mobile/src/models/firmware_manifest.dart';
 import 'package:litch_mobile/src/models/firmware_release_snapshot.dart';
 import 'package:litch_mobile/src/models/litch_device_capabilities.dart';
 import 'package:litch_mobile/src/screens/firmware_screen.dart';
+import 'package:litch_mobile/src/screens/support_report_screen.dart';
 import 'package:litch_mobile/src/services/firmware_download_service.dart';
 import 'package:litch_mobile/src/services/firmware_artifact_validator.dart';
 import 'package:litch_mobile/src/services/litch_ble_service.dart';
@@ -212,7 +213,8 @@ class FakeFirmwareBleService extends LitchBleService {
   static const updateCapabilities = LitchDeviceCapabilities(
     contractVersion: 3,
     hardwareRevision: LitchHardwareRevision.v3_3,
-    capabilityMask: LitchDeviceCapabilities.firmwareUpdateBit |
+    capabilityMask:
+        LitchDeviceCapabilities.firmwareUpdateBit |
         LitchDeviceCapabilities.firmwareDigestBit,
     explicitlyReported: true,
   );
@@ -276,6 +278,10 @@ class OtaFirmwareBleService extends FakeFirmwareBleService {
   );
   OtaPostRebootVerification verification = const OtaPostRebootVerified();
   Completer<OtaPostRebootVerification>? verificationCompleter;
+  Completer<void>? acceptedStreamGate;
+  Completer<void>? acceptedStreamStarted;
+  void Function(double progress)? lastConfirmedProgress;
+  double? nextAcceptedBeginProgress;
   String? currentConnectedId = 'board-1';
   bool connected = true;
   bool reconnectResult = true;
@@ -339,9 +345,17 @@ class OtaFirmwareBleService extends FakeFirmwareBleService {
     required String deviceId,
     required File firmwareFile,
     required FirmwareManifest manifest,
+    OtaResumeCheckpoint? checkpoint,
     void Function(double progress)? onProgress,
     void Function(String status)? onStatus,
   }) async {
+    onProgress?.call(nextAcceptedBeginProgress ?? 0);
+    nextAcceptedBeginProgress = null;
+    lastConfirmedProgress = onProgress;
+    if (acceptedStreamStarted case final started?) {
+      if (!started.isCompleted) started.complete();
+    }
+    if (acceptedStreamGate case final gate?) await gate.future;
     onProgress?.call(1);
     if (uploadResult is OtaUploadFinalized ||
         uploadResult is OtaUploadPendingVerification) {
@@ -398,12 +412,85 @@ class OtaFirmwareBleService extends FakeFirmwareBleService {
   }
 }
 
+class RetryFirmwareBleService extends OtaFirmwareBleService {
+  final outcomes = <OtaUploadResult>[];
+  final confirmedStreams =
+      <({double startProgress, List<double> rxProgress})>[];
+  int uploads = 0;
+  int renewals = 0;
+  Completer<bool>? renewalGate;
+  Completer<void>? secondUploadGate;
+  String? owner = 'owner-1';
+
+  @override
+  String? get durableBoardIdentity => owner;
+
+  @override
+  Future<bool> prepareFirmwareRetryConnection({
+    required String deviceId,
+    required String ownerIdentity,
+    required bool Function() isCurrent,
+    int? previousConnectionToken,
+    String? previousBootNonce,
+  }) async {
+    renewals++;
+    return renewalGate?.future ??
+        (isCurrent() && deviceId == connectedId && ownerIdentity == owner);
+  }
+
+  @override
+  Future<OtaUploadResult> uploadFirmwareFile({
+    required String deviceId,
+    required File firmwareFile,
+    required FirmwareManifest manifest,
+    OtaResumeCheckpoint? checkpoint,
+    void Function(double progress)? onProgress,
+    void Function(String status)? onStatus,
+  }) async {
+    uploads++;
+    onStatus?.call('Transferring');
+    final next = outcomes.first;
+    if (next case OtaUploadFailed(:final retryableReadiness)) {
+      if (!retryableReadiness) {
+        if (confirmedStreams.isEmpty) {
+          onProgress?.call(.45);
+        } else {
+          final stream = confirmedStreams.removeAt(0);
+          onProgress?.call(stream.startProgress);
+          for (final progress in stream.rxProgress) {
+            onProgress?.call(progress);
+          }
+        }
+      }
+    }
+    if (uploads == 2 && secondUploadGate != null) {
+      await secondUploadGate!.future;
+    }
+    final result = outcomes.removeAt(0);
+    if (result is OtaUploadPendingVerification ||
+        result is OtaUploadFinalized) {
+      uploadResult = result;
+      keepConnectionAfterUpload = true;
+      return super.uploadFirmwareFile(
+        deviceId: deviceId,
+        firmwareFile: firmwareFile,
+        manifest: manifest,
+        checkpoint: checkpoint,
+        onProgress: onProgress,
+        onStatus: onStatus,
+      );
+    }
+    return result;
+  }
+}
+
 Future<void> startOtaUpdate(
   WidgetTester tester,
   OtaFirmwareBleService bleService,
   OtaFirmwareDownloadService downloadService, {
   String buttonLabel = 'Update Board',
   bool settleAfterUpload = true,
+  Duration Function()? transferElapsed,
 }) async {
   await loadHealthReviewFonts(tester);
   await tester.binding.setSurfaceSize(const Size(390, 844));
@@ -416,6 +503,7 @@ Future<void> startOtaUpdate(
         body: FirmwareScreen(
           bleService: bleService,
           boardId: 'board-1',
+          transferElapsed: transferElapsed,
           onRequestShowFirmwareTab: () {},
           onUpdateActivityChanged: (_) {},
           downloadService: downloadService,
@@ -437,6 +525,442 @@ Future<void> startOtaUpdate(
 }
 
 void main() {
+  const interrupted = OtaUploadFailed('Interrupted', retryableTransfer: true);
+  OtaUploadFailed interruptedAt(int acceptedStart, {int? confirmedRx}) {
+    final confirmed = confirmedRx ?? acceptedStart + 4096;
+    return OtaUploadFailed(
+      'Interrupted',
+      retryableTransfer: true,
+      confirmedRxBytes: confirmed,
+      acceptedResumeBytes: acceptedStart,
+      checkpoint: OtaResumeCheckpoint(
+        confirmedRxBytes: confirmed,
+        acceptedResumeBytes: acceptedStart,
+        deviceId: 'board-1',
+        ownerIdentity: 'owner-1',
+        artifactSha256: 'a' * 64,
+        sourceSlot: 0,
+        sourceSector: 0,
+        sourceSequence: 23,
+        sourceBootNonce: '0000000000000002',
+      ),
+    );
+  }
+
+  testWidgets('busy digest during retry waits without spending an attempt', (
+    tester,
+  ) async {
+    final service = RetryFirmwareBleService()
+      ..outcomes.addAll([
+        interrupted,
+        const OtaUploadFailed(
+          'Busy',
+          detail: 'busy_digest',
+          retryableReadiness: true,
+        ),
+        const OtaUploadPendingVerification('Pending', connectionToken: 7),
+      ]);
+    addTearDown(service.dispose);
+    await startOtaUpdate(
+      tester,
+      service,
+      OtaFirmwareDownloadService(),
+      settleAfterUpload: false,
+    );
+    await tester.pump();
+    expect(service.uploads, 2);
+    expect(
+      find.byKey(const ValueKey<String>('open-firmware-contact-support')),
+      findsNothing,
+    );
+    await tester.pump(const Duration(milliseconds: 749));
+    expect(service.uploads, 2);
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pumpAndSettle();
+    expect(service.uploads, 3);
+    expect(service.renewals, 2);
+    expect(service.verificationAttempts, 1);
+  });
+
+  testWidgets('firmware retry resumes with a fresh attempt and verifies once', (
+    tester,
+  ) async {
+    final service = RetryFirmwareBleService()
+      ..renewalGate = Completer<bool>()
+      ..secondUploadGate = Completer<void>()
+      ..outcomes.addAll([
+        interrupted,
+        const OtaUploadPendingVerification('Pending', connectionToken: 7),
+      ]);
+    addTearDown(service.dispose);
+    await startOtaUpdate(
+      tester,
+      service,
+      OtaFirmwareDownloadService(),
+      settleAfterUpload: false,
+    );
+    await tester.pump();
+    expect(service.uploads, 1);
+    expect(find.text('Reconnecting…'), findsWidgets);
+    service.renewalGate!.complete(true);
+    await tester.pump();
+    expect(service.uploads, 2);
+    expect(find.textContaining('Attempt 2 of 3'), findsNothing);
+    service.secondUploadGate!.complete();
+    await tester.pumpAndSettle();
+    expect(service.uploads, 2);
+    expect(service.renewals, 1);
+    expect(service.verificationAttempts, 1);
+  });
+
+  testWidgets('three failures without a newer checkpoint stop recovery', (
+    tester,
+  ) async {
+    final service = RetryFirmwareBleService()
+      ..outcomes.addAll([
+        interruptedAt(0, confirmedRx: 40960),
+        interruptedAt(36864),
+        interruptedAt(36864),
+        interruptedAt(32768),
+        interruptedAt(32768),
+      ]);
+    addTearDown(service.dispose);
+    await startOtaUpdate(tester, service, OtaFirmwareDownloadService());
+    expect(service.uploads, 5);
+    expect(service.renewals, 4);
+    expect(service.verificationAttempts, 0);
+    expect(
+      find.text(
+        'The update stopped after repeated attempts made no further progress.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('open-firmware-contact-support')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('one update recovers through twenty advancing checkpoints', (
+    tester,
+  ) async {
+    final service = RetryFirmwareBleService()
+      ..renewalGate = Completer<bool>()
+      ..outcomes.addAll([
+        interruptedAt(0, confirmedRx: 40960),
+        for (var retry = 0; retry < 19; retry++)
+          interruptedAt(
+            36864 + retry * 32768,
+            confirmedRx: 73728 + retry * 32768,
+          ),
+        const OtaUploadPendingVerification(
+          'Board rebooted after finalization; verification is pending.',
+          connectionToken: 7,
+        ),
+      ]);
+    addTearDown(service.dispose);
+    await startOtaUpdate(
+      tester,
+      service,
+      OtaFirmwareDownloadService(),
+      settleAfterUpload: false,
+    );
+    await tester.pump();
+    expect(service.uploads, 1);
+    expect(find.text('Reconnecting…'), findsWidgets);
+    final firstRecoveryCard = tester.widget<FirmwareUpdateCard>(
+      find.byType(FirmwareUpdateCard),
+    );
+    expect(firstRecoveryCard.uploadProgress, .45);
+    expect(firstRecoveryCard.transferInProgress, isTrue);
+    expect(firstRecoveryCard.transferStatusLabel, 'Reconnecting…');
+
+    service.renewalGate!.complete(true);
+    await tester.pumpAndSettle();
+    expect(service.uploads, 21);
+    expect(service.renewals, 20);
+    expect(service.verificationAttempts, 1);
+    expect(find.textContaining('Attempt 2 of 3'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('open-firmware-contact-support')),
+      findsNothing,
+    );
+  });
+
+  testWidgets(
+    'near-end resume then fresh Begin shows confirmed progress and continuous elapsed time',
+    (tester) async {
+      const imageBytes = 1806224;
+      const firstConfirmed = 1704290;
+      const resumedStart = 1699840;
+      const resumedConfirmed = 1753190;
+      final service = RetryFirmwareBleService()
+        ..outcomes.addAll([
+          interruptedAt(0, confirmedRx: firstConfirmed),
+          interruptedAt(resumedStart, confirmedRx: resumedConfirmed),
+          const OtaUploadPendingVerification(
+            'Board rebooted after finalization; verification is pending.',
+            connectionToken: 7,
+          ),
+        ])
+        ..confirmedStreams.addAll([
+          (startProgress: 0, rxProgress: <double>[firstConfirmed / imageBytes]),
+          (
+            startProgress: resumedStart / imageBytes,
+            rxProgress: <double>[resumedConfirmed / imageBytes],
+          ),
+        ])
+        ..secondUploadGate = Completer<void>()
+        ..acceptedStreamGate = Completer<void>()
+        ..acceptedStreamStarted = Completer<void>()
+        ..nextAcceptedBeginProgress = 0;
+      addTearDown(service.dispose);
+      var elapsed = const Duration(minutes: 1);
+      await startOtaUpdate(
+        tester,
+        service,
+        OtaFirmwareDownloadService(),
+        settleAfterUpload: false,
+        transferElapsed: () => elapsed,
+      );
+      await tester.pump();
+
+      FirmwareUpdateCard card() =>
+          tester.widget(find.byType(FirmwareUpdateCard));
+      expect(service.uploads, 2);
+      expect(
+        card().uploadProgress,
+        closeTo(resumedConfirmed / imageBytes, .0001),
+      );
+      expect(find.text('Elapsed 00:00'), findsOneWidget);
+      expect(card().estimatedRemaining, isNull);
+      expect(find.textContaining('ETA '), findsNothing);
+
+      elapsed = const Duration(minutes: 1, seconds: 4);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Elapsed 00:04'), findsOneWidget);
+      expect(card().estimatedRemaining, isNull);
+
+      service.secondUploadGate!.complete();
+      for (
+        var i = 0;
+        i < 20 && !service.acceptedStreamStarted!.isCompleted;
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(service.uploads, 3);
+      expect(service.acceptedStreamStarted!.isCompleted, isTrue);
+      await tester.pump();
+      expect(card().uploadProgress, 0);
+      expect(find.text('Elapsed 00:04'), findsOneWidget);
+      expect(card().estimatedRemaining, isNull);
+      expect(find.textContaining('ETA '), findsNothing);
+
+      final reportRx = service.lastConfirmedProgress!;
+      elapsed = const Duration(minutes: 1, seconds: 5);
+      reportRx(.25);
+      await tester.pump(const Duration(seconds: 1));
+      elapsed = const Duration(minutes: 1, seconds: 6);
+      reportRx(.5);
+      await tester.pump(const Duration(seconds: 1));
+      elapsed = const Duration(minutes: 1, seconds: 7);
+      reportRx(.75);
+      await tester.pump(const Duration(seconds: 1));
+      expect(card().uploadProgress, .75);
+      expect(find.text('Elapsed 00:07'), findsOneWidget);
+      expect(find.text('ETA 00:01'), findsOneWidget);
+      final semantics = tester.getSemantics(
+        find.byKey(const ValueKey<String>('firmware-transfer-exact-progress')),
+      );
+      expect(
+        semantics.label.indexOf('Elapsed 00:07'),
+        lessThan(semantics.label.indexOf('Estimated time remaining, 00:01')),
+      );
+
+      service.acceptedStreamGate!.complete();
+      await tester.pumpAndSettle();
+      expect(card().uploadProgress, 1);
+      expect(service.verificationAttempts, 1);
+    },
+  );
+
+  testWidgets('a fresh explicit reinstall resets prior completed progress', (
+    tester,
+  ) async {
+    final service = RetryFirmwareBleService()
+      ..outcomes.addAll([
+        const OtaUploadPendingVerification('First update', connectionToken: 7),
+        const OtaUploadPendingVerification('Second update', connectionToken: 7),
+      ]);
+    addTearDown(service.dispose);
+    await startOtaUpdate(tester, service, OtaFirmwareDownloadService());
+    expect(
+      tester
+          .widget<FirmwareUpdateCard>(find.byType(FirmwareUpdateCard))
+          .uploadProgress,
+      1,
+    );
+    service.secondUploadGate = Completer<void>();
+    final updateButton = find.byType(FilledButton);
+    expect(updateButton, findsOneWidget);
+    await tester.ensureVisible(updateButton);
+    await tester.tap(updateButton);
+    await tester.pump();
+    expect(service.uploads, 2);
+    expect(
+      tester
+          .widget<FirmwareUpdateCard>(find.byType(FirmwareUpdateCard))
+          .uploadProgress,
+      0,
+    );
+    service.secondUploadGate!.complete();
+    await tester.pumpAndSettle();
+    expect(service.verificationAttempts, 2);
+  });
+
+  testWidgets('exhausted update opens support for the failed board', (
+    tester,
+  ) async {
+    final service = RetryFirmwareBleService()
+      ..outcomes.addAll([interrupted, interrupted, interrupted]);
+    addTearDown(service.dispose);
+    await startOtaUpdate(tester, service, OtaFirmwareDownloadService());
+
+    final supportButton = find.byKey(
+      const ValueKey<String>('open-firmware-contact-support'),
+    );
+    expect(supportButton, findsOneWidget);
+    expect(find.text('Contact Support'), findsOneWidget);
+    expect(tester.getSize(supportButton).height, greaterThanOrEqualTo(48));
+    await tester.ensureVisible(supportButton);
+    await tester.pumpAndSettle();
+    await tester.tap(supportButton);
+    await tester.pump(const Duration(milliseconds: 350));
+
+    final report = tester.widget<SupportReportScreen>(
+      find.byType(SupportReportScreen, skipOffstage: false),
+    );
+    expect(report.bleService, same(service));
+    expect(report.boardId, 'board-1');
+    await tester.pump(const Duration(seconds: 4));
+    Navigator.of(
+      tester.element(find.byType(SupportReportScreen, skipOffstage: false)),
+    ).pop();
+    await tester.pumpAndSettle();
+    service.currentConnectedId = 'board-2';
+    service.connectionEvents.add(
+      const ConnectionStateUpdate(
+        deviceId: 'board-2',
+        connectionState: DeviceConnectionState.connected,
+        failure: null,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('open-firmware-contact-support')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('a new update attempt clears exhausted support action', (
+    tester,
+  ) async {
+    final service = RetryFirmwareBleService()
+      ..outcomes.addAll([interrupted, interrupted, interrupted]);
+    addTearDown(service.dispose);
+    await startOtaUpdate(tester, service, OtaFirmwareDownloadService());
+    service.outcomes.add(
+      const OtaUploadPendingVerification(
+        'Board rebooted after finalization; verification is pending.',
+        connectionToken: 7,
+      ),
+    );
+    final retryButton = find.widgetWithText(FilledButton, 'Update Board');
+    await tester.ensureVisible(retryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(retryButton);
+    await tester.pumpAndSettle();
+    expect(service.uploads, 4);
+    expect(service.verificationAttempts, 1);
+    expect(
+      find.byKey(const ValueKey<String>('open-firmware-contact-support')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('firmware retry stops on board change while reconnecting', (
+    tester,
+  ) async {
+    final service = RetryFirmwareBleService()
+      ..renewalGate = Completer<bool>()
+      ..outcomes.add(interrupted);
+    addTearDown(service.dispose);
+    await startOtaUpdate(
+      tester,
+      service,
+      OtaFirmwareDownloadService(),
+      settleAfterUpload: false,
+    );
+    await tester.pump();
+    service.currentConnectedId = 'board-2';
+    service.renewalGate!.complete(true);
+    await tester.pumpAndSettle();
+    expect(service.uploads, 1);
+    expect(
+      tester
+          .widget<FirmwareUpdateCard>(find.byType(FirmwareUpdateCard))
+          .uploading,
+      isFalse,
+    );
+  });
+
+  testWidgets('firmware retry does not repeat a safety failure', (
+    tester,
+  ) async {
+    final service = RetryFirmwareBleService()
+      ..outcomes.add(const OtaUploadFailed('Unsafe package'));
+    addTearDown(service.dispose);
+    await startOtaUpdate(tester, service, OtaFirmwareDownloadService());
+    expect(service.uploads, 1);
+    expect(service.renewals, 0);
+  });
+
+  testWidgets('firmware retry stops after screen disposal', (tester) async {
+    final service = RetryFirmwareBleService()
+      ..renewalGate = Completer<bool>()
+      ..outcomes.add(interrupted);
+    addTearDown(service.dispose);
+    await startOtaUpdate(
+      tester,
+      service,
+      OtaFirmwareDownloadService(),
+      settleAfterUpload: false,
+    );
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox.shrink());
+    service.renewalGate!.complete(true);
+    await tester.pump();
+    expect(service.uploads, 1);
+  });
+
+  testWidgets('firmware retry leaves pending verification to the verifier', (
+    tester,
+  ) async {
+    final service = RetryFirmwareBleService()
+      ..outcomes.add(
+        const OtaUploadPendingVerification('Pending', connectionToken: 7),
+      );
+    addTearDown(service.dispose);
+    await startOtaUpdate(tester, service, OtaFirmwareDownloadService());
+    expect(service.uploads, 1);
+    expect(service.renewals, 0);
+    expect(service.verificationAttempts, 1);
+    expect(
+      find.byKey(const ValueKey<String>('open-firmware-contact-support')),
+      findsNothing,
+    );
+  });
   setUp(() {
     PackageInfo.setMockInitialValues(
       appName: 'Litch',
@@ -1140,41 +1664,40 @@ void main() {
     expect(bleService.versionReads, 0);
   });
 
-  testWidgets(
-    'V1 ESP32-C3 shows manual USB update guidance',
-    (WidgetTester tester) async {
-      final FakeFirmwareBleService bleService = FakeFirmwareBleService()
-        ..capabilities = const LitchDeviceCapabilities(
-          contractVersion: 3,
-          hardwareRevision: LitchHardwareRevision.v1,
-          capabilityMask: 15,
-          explicitlyReported: true,
-        );
+  testWidgets('V1 ESP32-C3 shows manual USB update guidance', (
+    WidgetTester tester,
+  ) async {
+    final FakeFirmwareBleService bleService = FakeFirmwareBleService()
+      ..capabilities = const LitchDeviceCapabilities(
+        contractVersion: 3,
+        hardwareRevision: LitchHardwareRevision.v1,
+        capabilityMask: 15,
+        explicitlyReported: true,
+      );
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: FirmwareScreen(
-            bleService: bleService,
-            boardId: 'board-1',
-            onRequestShowFirmwareTab: () {},
-            onUpdateActivityChanged: (_) {},
-            downloadService: FakeFirmwareDownloadService(),
-          ),
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FirmwareScreen(
+          bleService: bleService,
+          boardId: 'board-1',
+          onRequestShowFirmwareTab: () {},
+          onUpdateActivityChanged: (_) {},
+          downloadService: FakeFirmwareDownloadService(),
         ),
-      );
-      await tester.pumpAndSettle();
-      final FirmwareUpdateCard updateCard = tester.widget(
-        find.byType(FirmwareUpdateCard),
-      );
-      expect(updateCard.supportsFirmwareUpdate, isFalse);
-      await tester.drag(find.byType(ListView), const Offset(0, -400));
-      await tester.pumpAndSettle();
+      ),
+    );
+    await tester.pumpAndSettle();
+    final FirmwareUpdateCard updateCard = tester.widget(
+      find.byType(FirmwareUpdateCard),
+    );
+    expect(updateCard.supportsFirmwareUpdate, isFalse);
+    await tester.drag(find.byType(ListView), const Offset(0, -400));
+    await tester.pumpAndSettle();
 
-      expect(find.textContaining('updated manually over USB'), findsWidgets);
-      expect(find.widgetWithText(FilledButton, 'Update Board'), findsNothing);
-      expect(find.textContaining('V1 ESP32-C3'), findsWidgets);
-    },
-  );
+    expect(find.textContaining('updated manually over USB'), findsWidgets);
+    expect(find.widgetWithText(FilledButton, 'Update Board'), findsNothing);
+    expect(find.textContaining('V1 ESP32-C3'), findsWidgets);
+  });
 
   testWidgets('new channel wins when old release details finish late', (
     WidgetTester tester,
@@ -1294,7 +1817,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('Board software release notes.'), findsOneWidget);
+    expect(
+      find.textContaining('Board software release notes.'),
+      findsOneWidget,
+    );
 
     await tester.tap(find.widgetWithText(FilledButton, 'Update Board'));
     await tester.pumpAndSettle();
@@ -1440,6 +1966,77 @@ void main() {
       expect(service.uploadResult, isA<OtaUploadPendingVerification>());
     },
   );
+
+  testWidgets('changing channel dismisses the previous upload failure', (
+    tester,
+  ) async {
+    final service = OtaFirmwareBleService()
+      ..keepConnectionAfterUpload = true
+      ..uploadResult = const OtaUploadFailed(
+        'Transfer interrupted before final receipt.',
+      );
+    addTearDown(service.dispose);
+    await startOtaUpdate(tester, service, OtaFirmwareDownloadService());
+    expect(find.textContaining('Transfer interrupted'), findsOneWidget);
+    final toggle = tester.widget<CheckboxListTile>(
+      find.byType(CheckboxListTile),
+    );
+    toggle.onChanged!(true);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+      isTrue,
+    );
+    expect(find.textContaining('Transfer interrupted'), findsNothing);
+  });
+
+  testWidgets('same-board refresh retains terminal upload failure', (
+    tester,
+  ) async {
+    final service = OtaFirmwareBleService()
+      ..keepConnectionAfterUpload = true
+      ..uploadResult = const OtaUploadFailed(
+        'Transfer interrupted before final receipt.',
+      );
+    addTearDown(service.dispose);
+    await startOtaUpdate(tester, service, OtaFirmwareDownloadService());
+    expect(find.textContaining('Transfer interrupted'), findsOneWidget);
+    service.connectionEvents.add(
+      const ConnectionStateUpdate(
+        deviceId: 'board-1',
+        connectionState: DeviceConnectionState.connected,
+        failure: null,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Transfer interrupted'), findsOneWidget);
+    expect(service.pendingOtaVerification, isNull);
+
+    // A new attempt owns the status immediately.
+    service.uploadCompleter = Completer<OtaUploadResult>();
+    tester
+        .widget<FilledButton>(find.widgetWithText(FilledButton, 'Update Board'))
+        .onPressed!();
+    await tester.pump();
+    expect(find.textContaining('Transfer interrupted'), findsNothing);
+    service.uploadCompleter!.complete(
+      const OtaUploadFailed('Second attempt failed.'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Second attempt failed'), findsOneWidget);
+
+    // A different connected board must not inherit the previous result.
+    service.currentConnectedId = 'board-2';
+    service.connectionEvents.add(
+      const ConnectionStateUpdate(
+        deviceId: 'board-2',
+        connectionState: DeviceConnectionState.connected,
+        failure: null,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Second attempt failed'), findsNothing);
+  });
 
   testWidgets(
     'failed transfer never creates verification or clears it as success',
@@ -1764,8 +2361,18 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Update Board'));
     await tester.pumpAndSettle();
     expect(service.pendingOtaVerification, isNotNull);
-    expect(find.text('The app could not confirm the source of the installed firmware.'), findsOneWidget);
-    expect(find.text('The app could not confirm the source of installed firmware 1.2.2.'), findsNothing);
+    expect(
+      find.text(
+        'The app could not confirm the source of the installed firmware.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'The app could not confirm the source of installed firmware 1.2.2.',
+      ),
+      findsNothing,
+    );
 
     service.connectedProvenance = FirmwareProvenance.unverified;
     service.connected = true;

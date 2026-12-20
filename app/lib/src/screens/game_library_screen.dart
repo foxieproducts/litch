@@ -10,6 +10,7 @@ import '../models/game_archive.dart';
 import '../services/game_library_repository.dart';
 import '../services/game_library_store.dart';
 import '../services/post_game_review_analyzer.dart';
+import '../widgets/game_history_view_scope.dart';
 import '../widgets/game_position_thumbnail.dart';
 import '../widgets/home_notice_presenter.dart';
 import '../widgets/litch_workspace_geometry.dart';
@@ -210,7 +211,8 @@ class GameLibraryScreen extends StatefulWidget {
   State<GameLibraryScreen> createState() => _GameLibraryScreenState();
 }
 
-class _GameLibraryScreenState extends State<GameLibraryScreen> {
+class _GameLibraryScreenState extends State<GameLibraryScreen>
+    with BoardHistoryView<GameLibraryScreen> {
   final ScrollController _scrollController = ScrollController();
   final HomeNoticePresenter _notices = HomeNoticePresenter();
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _deleteNotice;
@@ -445,10 +447,6 @@ class _GameLibraryScreenState extends State<GameLibraryScreen> {
         ),
       ),
     );
-    if (mounted && _scrollController.hasClients) {
-      // Every review return starts at the newest games, independent of saves.
-      _scrollController.jumpTo(0);
-    }
   }
 
   void _openFenPreview() {
@@ -1347,7 +1345,8 @@ class GameLibraryDetailScreen extends StatefulWidget {
       _GameLibraryDetailScreenState();
 }
 
-class _GameLibraryDetailScreenState extends State<GameLibraryDetailScreen> {
+class _GameLibraryDetailScreenState extends State<GameLibraryDetailScreen>
+    with BoardHistoryView<GameLibraryDetailScreen> {
   StreamSubscription<GameLibrarySnapshot>? _changes;
   final PostGameReviewJobOwner _fallbackReviewOwner = PostGameReviewJobOwner(
     analyzer: const BoundedLocalPostGameReviewAnalyzer(),

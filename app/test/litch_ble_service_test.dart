@@ -2,6 +2,7 @@ import 'support/console_session_board.dart';
 import 'support/owner_pairing_board.dart';
 import 'support/reboot_reply_ble.dart' as ota_board;
 import 'support/firmware_test_fixture.dart';
+import 'support/app_upgrade_notice_fixture.dart';
 import 'support/memory_ota_target_store.dart';
 import 'support/support_session_board.dart';
 import 'fixtures/board_state_fixture.dart';
@@ -19,6 +20,7 @@ import 'package:litch_mobile/src/controllers/board_actions_controller.dart';
 import 'package:litch_mobile/src/controllers/litchcraft_controller.dart';
 import 'package:litch_mobile/src/services/connection_litchcraft_codec.dart';
 import 'package:litch_mobile/src/services/connection_session.dart';
+import 'package:litch_mobile/src/services/connected_engine_provider.dart';
 import 'package:litch_mobile/src/services/connection_identify_codec.dart';
 import 'package:litch_mobile/src/services/connection_ota_codec.dart';
 import 'package:litch_mobile/src/services/litch_control_protocol.dart';
@@ -1336,6 +1338,59 @@ class _AppShellReconnectBle extends _ReconnectBle {
   }
 }
 
+/// A console notification stream whose first native cancellation remains
+/// pending across the service retry interval.
+class _HeldConsoleCancelBle extends _AppShellReconnectBle {
+  _HeldConsoleCancelBle() : super(exactGatt: false) {
+    useSharedPeer = true;
+    capabilityReply = '{"i":[3,3,31]}';
+  }
+
+  final Completer<void> firstCancelStarted = Completer<void>();
+  final Completer<void> releaseFirstCancel = Completer<void>();
+  final Completer<void> firstCancelFinished = Completer<void>();
+  int consoleEnables = 0;
+  int consoleDisables = 0;
+  bool notificationsEnabled = false;
+  StreamController<List<int>>? activeConsole;
+
+  @override
+  Stream<List<int>> subscribeToCharacteristic(
+    QualifiedCharacteristic characteristic,
+  ) {
+    if (characteristic.characteristicId !=
+        BleProtocol.consoleStreamCharacteristic) {
+      return super.subscribeToCharacteristic(characteristic);
+    }
+    consoleEnables++;
+    final controller = StreamController<List<int>>(
+      sync: true,
+      onListen: () => notificationsEnabled = true,
+      onCancel: () async {
+        consoleDisables++;
+        if (consoleDisables == 1) {
+          firstCancelStarted.complete();
+          await releaseFirstCancel.future;
+          firstCancelFinished.complete();
+        }
+        notificationsEnabled = false;
+      },
+    );
+    activeConsole = controller;
+    consoleNotificationStreams.add(controller);
+    notificationStreams.add(controller);
+    consoleSubscriptionDeviceIds.add(characteristic.deviceId);
+    return controller.stream;
+  }
+
+  void emitConsole(List<int> bytes) {
+    final controller = activeConsole;
+    if (notificationsEnabled && controller != null && !controller.isClosed) {
+      controller.add(bytes);
+    }
+  }
+}
+
 // SDK objects have private constructors. These implement only their external
 // surface; the actual ReactiveBleGattSessionFactory selects and owns the handles.
 class _AppShellSdkService implements Service {
@@ -1404,21 +1459,46 @@ class _AppShellSdkCharacteristic implements Characteristic {
   }
 
   @override
-  Stream<List<int>> subscribe() {
+  Stream<List<int>> subscribe({void Function()? onReady}) {
     final QualifiedCharacteristic address = _checkHandle();
     subscribeCount += 1;
     if (service.ble.asynchronousSdkSubscriptions) {
       // flutter_reactive_ble 5.4.0 Characteristic.subscribe() defers this
       // boundary even when initialize() has already completed.
       return Future<void>.value().asStream().asyncExpand(
-        (_) => service.ble._subscribePackets(address),
+        (_) => _notifyReadyAfterListen(
+          service.ble._subscribePackets(address),
+          onReady,
+        ),
       );
     }
-    return service.ble._subscribePackets(address);
+    return _notifyReadyAfterListen(
+      service.ble._subscribePackets(address),
+      onReady,
+    );
   }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Stream<T> _notifyReadyAfterListen<T>(
+  Stream<T> source,
+  void Function()? onReady,
+) {
+  if (onReady == null) return source;
+  return Stream<T>.multi((controller) {
+    final subscription = source.listen(
+      controller.add,
+      onError: controller.addError,
+      onDone: controller.close,
+    );
+    controller
+      ..onPause = subscription.pause
+      ..onResume = subscription.resume
+      ..onCancel = subscription.cancel;
+    onReady();
+  });
 }
 
 Future<void> _waitFor(bool Function() condition) async {
@@ -1473,6 +1553,15 @@ class _JournalCountingBle extends _ReconnectBle {
   }
 }
 
+final class _AvailableConnectedEngine implements ConnectedEngineProvider {
+  @override
+  bool get isAvailable => true;
+
+  @override
+  ConnectedEngineSearch start(ConnectedEngineRequest request) =>
+      throw StateError('No search was requested by this fixture');
+}
+
 class _RecoverySharedPeer {
   _RecoverySharedPeer({
     bool connected = true,
@@ -1480,6 +1569,7 @@ class _RecoverySharedPeer {
     Duration receivedHeadCompletionTimeout =
         LitchBleService.orderedHeadCompletionTimeout,
     AppTraceSink? appTrace,
+    ConnectedEngineProvider? connectedEngineProvider,
   }) : ble = nativeBle ?? _ReconnectBle() {
     sessions.onWrite = write;
     service = LitchBleService(
@@ -1488,6 +1578,7 @@ class _RecoverySharedPeer {
       gattSessionFactory: sessions,
       receivedHeadCompletionTimeout: receivedHeadCompletionTimeout,
       appTrace: appTrace,
+      connectedEngineProvider: connectedEngineProvider,
     );
     if (connected) {
       service.debugSetConnectedDevice('board-1');
@@ -1516,6 +1607,13 @@ class _RecoverySharedPeer {
   String? infoPayload;
   int queries = 0, actions = 0, terminal = 0;
   final stateQueryCodes = <int>[];
+  final progressReplies = <(int terminal, int receivedAhead)>[];
+  final queryProgressReplies = <(int terminal, int receivedAhead)>[];
+  final orderedPackets = <ConnectionSessionPacket>[];
+  final receivedOrderedPackets = <ConnectionSessionPacket>[];
+  List<int>? dropOptionalEngineBodyBeforeReceive;
+  final Set<int> dropOrderedOpcodesBeforeReceive = <int>{};
+  bool holdReceivedOptionalEngineWithoutCompletion = false;
   bool retained = false;
   void Function()? onStateQuery;
   void Function()? onOrdered;
@@ -1538,12 +1636,34 @@ class _RecoverySharedPeer {
     );
   }
 
+  void state(int code, List<int> body, {int revision = 1}) {
+    native!.emit(
+      BleProtocol.connectionSessionEgressCharacteristic,
+      ConnectionSessionCodec.encode(
+        ConnectionSessionPacket(
+          kind: ConnectionSessionKind.state,
+          code: code,
+          token: 0x80000001,
+          sequence: revision,
+          body: Uint8List.fromList(body),
+        ),
+      ),
+    );
+  }
+
+  void ownerReady() {
+    state(40, const [1, 5, 0, 7, 0, 0, 0, 0]);
+    state(41, const [1, 2, 3, 4, 5, 6, 7, 8]);
+    state(42, const [9, 10, 11, 12, 13, 14, 15, 16]);
+  }
+
   void progress() {
     final body = Uint8List(10);
     ByteData.sublistView(body)
       ..setUint32(0, terminal, Endian.little)
       ..setUint32(4, terminal + 8, Endian.little)
       ..setUint16(8, retained && terminal == 0 ? 1 : 0, Endian.little);
+    progressReplies.add((terminal, retained && terminal == 0 ? 1 : 0));
     control(ConnectionSessionControl.progress, 2, terminal, body);
   }
 
@@ -1775,9 +1895,23 @@ class _RecoverySharedPeer {
     native = session;
     final packet = ConnectionSessionCodec.decode(Uint8List.fromList(bytes))!;
     if (packet.kind == ConnectionSessionKind.ordered) {
+      orderedPackets.add(packet);
+      if (packet.code == 30 &&
+          dropOptionalEngineBodyBeforeReceive != null &&
+          listEquals(packet.body, dropOptionalEngineBodyBeforeReceive)) {
+        // The native write is admitted, but this frame and retries never reach
+        // the simulated receiver's terminal or received-ahead bookkeeping.
+        return;
+      }
+      if (dropOrderedOpcodesBeforeReceive.contains(packet.code)) return;
+      receivedOrderedPackets.add(packet);
       actions++;
       retained = true;
       progress();
+      if (packet.code == 30 &&
+          holdReceivedOptionalEngineWithoutCompletion) {
+        return;
+      }
       onOrdered?.call();
       return;
     }
@@ -1835,7 +1969,10 @@ class _RecoverySharedPeer {
           stateQueryCodes.add(packet.sequence);
           onStateQuery?.call();
         }
-        if (packet.token == 2) progress();
+        if (packet.token == 2) {
+          progress();
+          queryProgressReplies.add(progressReplies.last);
+        }
       case ConnectionSessionControl.confirm:
         if (packet.token == 2) progress();
     }
@@ -1909,7 +2046,568 @@ Future<void> _openRecoveryPeer(
   }
 }
 
+Future<_RecoverySharedPeer> _openOwnerReadyEnginePeer({
+  Duration receivedHeadCompletionTimeout =
+      LitchBleService.orderedHeadCompletionTimeout,
+  required _MemoryTrace trace,
+}) async {
+  SharedPreferences.setMockInitialValues(<String, Object>{});
+  final peer = _RecoverySharedPeer(
+    receivedHeadCompletionTimeout: receivedHeadCompletionTimeout,
+    appTrace: trace,
+    connectedEngineProvider: _AvailableConnectedEngine(),
+  );
+  peer.service.debugSetDeviceCapabilities(
+    'board-1',
+    const LitchDeviceCapabilities(
+      contractVersion: 3,
+      hardwareRevision: LitchHardwareRevision.v3,
+      capabilityMask: LitchDeviceCapabilities.ownerPairingBit,
+      explicitlyReported: true,
+    ),
+  );
+  peer.onStateQuery = () {
+    peer.home();
+    peer.settings();
+    peer.ownerReady();
+  };
+  peer.onOrdered = peer.finish;
+  await peer.open();
+  expect(await peer.service.ensureProductReady('board-1'), isTrue);
+  expect(
+    peer.service.ownerPairingStatus?.state,
+    OwnerPairingSessionState.ownerReady,
+  );
+  return peer;
+}
+
+List<Map<String, Object?>> _retirements(_MemoryTrace trace) => trace.records
+    .where((row) => row.$1 == 'ble.connection_session_retired')
+    .map((row) => row.$2)
+    .toList();
+
+Future<void> _heldEngineWriteWithQueuedOrdinaryIntent({
+  required bool ordinaryArrivesWhileHidden,
+}) async {
+  debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+  final trace = _MemoryTrace();
+  final peer = await _openOwnerReadyEnginePeer(trace: trace);
+  final session = (await peer.service.openConnectionSession('board-1'))!;
+  final native = peer.native!;
+  final heldWrite = Completer<void>();
+  addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+  try {
+    native.holdNextOrderedWrite = heldWrite;
+    peer.dropOptionalEngineBodyBeforeReceive = [1, 1];
+    peer.dropOrderedOpcodesBeforeReceive.add(25);
+    peer.state(48, const [1]);
+    await _waitFor(() => peer.orderedPackets.any((p) => p.code == 30));
+    await _waitFor(() => native.holdNextOrderedWrite == null);
+
+    if (!ordinaryArrivesWhileHidden) {
+      session.sendOrdered(25, Uint8List.fromList([7])).ignore();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(peer.orderedPackets.where((p) => p.code == 25), isEmpty);
+      await peer.service.setAppForegroundActive(false);
+    } else {
+      await peer.service.setAppForegroundActive(false);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      session.sendOrdered(25, Uint8List.fromList([7])).ignore();
+    }
+
+    await Future<void>.delayed(const Duration(milliseconds: 2300));
+    final retirements = _retirements(trace);
+    expect(retirements, hasLength(1));
+    expect(retirements.single['cause'], 'ordered_deadline');
+    expect(retirements.single['ord_head_seq'], 1);
+    expect(retirements.single['ord_head_op'], 30);
+    expect(retirements.single['ordered_pending'], 1);
+    expect(session.isActivated, isFalse);
+
+    heldWrite.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(peer.orderedPackets.where((p) => p.code == 25), isEmpty);
+    expect(peer.receivedOrderedPackets, isEmpty);
+    await peer.service.disconnect();
+    peer.service.debugSetConnectedDevice('board-2');
+    peer.service.debugSetDeviceCapabilities(
+      'board-2',
+      const LitchDeviceCapabilities(
+        contractVersion: 3,
+        hardwareRevision: LitchHardwareRevision.v3,
+        capabilityMask: LitchDeviceCapabilities.ownerPairingBit,
+        explicitlyReported: true,
+      ),
+    );
+    await peer.service.openConnectionSession('board-2');
+    expect(await peer.service.ensureProductReady('board-2'), isTrue);
+    expect(
+      _orderedPackets(peer.native!).where((p) => p.code == 25 || p.code == 30),
+      isEmpty,
+    );
+  } finally {
+    if (!heldWrite.isCompleted) heldWrite.complete();
+    await peer.close();
+  }
+}
+
 void main() {
+  test(
+    'queued ordinary intent keeps held engine write deadline active',
+    () => _heldEngineWriteWithQueuedOrdinaryIntent(
+      ordinaryArrivesWhileHidden: false,
+    ),
+    timeout: const Timeout(Duration(seconds: 12)),
+  );
+
+  test(
+    'ordinary intent submitted while hidden wakes held engine write deadline',
+    () => _heldEngineWriteWithQueuedOrdinaryIntent(
+      ordinaryArrivesWhileHidden: true,
+    ),
+    timeout: const Timeout(Duration(seconds: 12)),
+  );
+
+  test(
+    'resume probes before a same-turn ordinary send can postpone recovery',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final trace = _MemoryTrace();
+      final peer = await _openOwnerReadyEnginePeer(trace: trace);
+      addTearDown(peer.close);
+      final session = (await peer.service.openConnectionSession('board-1'))!;
+      peer.dropOptionalEngineBodyBeforeReceive = [1, 1];
+      peer.dropOrderedOpcodesBeforeReceive.add(25);
+      peer.state(48, const [1]);
+      await _waitFor(() => peer.orderedPackets.any((p) => p.code == 30));
+      await Future<void>.delayed(const Duration(milliseconds: 1700));
+      final queriesBeforeResume = peer.queryProgressReplies.length;
+
+      await peer.service.setAppForegroundActive(false);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      final resume = peer.service.setAppForegroundActive(true);
+      final ordinary = session.sendOrdered(25, Uint8List.fromList([7]));
+      ordinary.ignore();
+      await resume;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(peer.queryProgressReplies.length, greaterThan(queriesBeforeResume));
+      expect(peer.queryProgressReplies.last, (0, 0));
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      final retirement = _retirements(trace).single;
+      expect(retirement['cause'], 'ordered_deadline');
+      expect(retirement['ord_head_op'], 30);
+      expect(session.isActivated, isFalse);
+    },
+    timeout: const Timeout(Duration(seconds: 12)),
+  );
+
+  test(
+    'synchronous rejected resume query retires without escaping lifecycle',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final trace = _MemoryTrace();
+      final peer = await _openOwnerReadyEnginePeer(trace: trace);
+      addTearDown(peer.close);
+      final session = (await peer.service.openConnectionSession('board-1'))!;
+      peer.dropOptionalEngineBodyBeforeReceive = [1, 1];
+      peer.state(48, const [1]);
+      await _waitFor(() => peer.orderedPackets.any((p) => p.code == 30));
+
+      await peer.service.setAppForegroundActive(false);
+      peer.service.debugSetConnectedDevice('board-2');
+      await peer.service.setAppForegroundActive(false);
+      await peer.service.setAppForegroundActive(true);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(session.isActivated, isFalse);
+      final retirement = _retirements(trace).single;
+      expect(retirement['cause'], 'state');
+      expect(retirement['error_kind'], 'StateError');
+    },
+    timeout: const Timeout(Duration(seconds: 12)),
+  );
+
+  test(
+    'iOS background preserves a lost Ready opcode for same-session resume',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final trace = _MemoryTrace();
+      final peer = await _openOwnerReadyEnginePeer(trace: trace);
+      addTearDown(peer.close);
+      final session = (await peer.service.openConnectionSession('board-1'))!;
+      final native = peer.native!;
+      peer.dropOptionalEngineBodyBeforeReceive = [1, 1];
+      peer.state(48, const [1]);
+      await _waitFor(() => peer.orderedPackets.any((p) => p.code == 30));
+      final head = peer.orderedPackets.firstWhere((p) => p.code == 30);
+      expect(head.body, [1, 1]);
+
+      await peer.service.setAppForegroundActive(false);
+      await session.heartbeat();
+      await Future<void>.delayed(const Duration(milliseconds: 2300));
+      expect(session.isActivated, isTrue);
+      expect(_retirements(trace), isEmpty);
+      expect(peer.receivedOrderedPackets, isEmpty);
+      expect(peer.queryProgressReplies, isEmpty);
+      expect(_heartbeats(native), 2);
+
+      peer.dropOptionalEngineBodyBeforeReceive = null;
+      await peer.service.setAppForegroundActive(true);
+      await _waitFor(
+        () => peer.receivedOrderedPackets.any(
+          (p) => p.code == 30 && p.sequence == head.sequence,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(_retirements(trace), isEmpty);
+      expect(session.isActivated, isTrue);
+      expect(peer.queryProgressReplies, contains((0, 0)));
+      expect(identical(peer.native, native), isTrue);
+      expect(peer.sessions.sessions, hasLength(1));
+      expect(
+        peer.receivedOrderedPackets
+            .where((p) => p.code == 30 && p.sequence == head.sequence),
+        hasLength(1),
+      );
+      expect(await peer.service.openConnectionSession('board-1'), same(session));
+      final hint = peer.service.dispatchControlAction(
+        deviceId: 'board-1',
+        action: LitchControlAction.hint,
+      );
+      await _waitFor(
+        () => peer.receivedOrderedPackets.any((p) => p.code == 25),
+      );
+      expect((await hint).phase, LitchControlPhase.applied);
+    },
+    timeout: const Timeout(Duration(seconds: 15)),
+  );
+
+  test(
+    'background preserves only sole optional work; non-engine and mixed work still time out',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      final ordinaryTrace = _MemoryTrace();
+      final ordinaryPeer = await _openOwnerReadyEnginePeer(trace: ordinaryTrace);
+      addTearDown(ordinaryPeer.close);
+      final ordinarySession =
+          (await ordinaryPeer.service.openConnectionSession('board-1'))!;
+      ordinaryPeer.dropOrderedOpcodesBeforeReceive.add(25);
+      ordinarySession.sendOrdered(25, Uint8List.fromList([7])).ignore();
+      await _waitFor(() => ordinaryPeer.orderedPackets.any((p) => p.code == 25));
+      await ordinaryPeer.service.setAppForegroundActive(false);
+      await Future<void>.delayed(const Duration(milliseconds: 2300));
+      final ordinaryRetirement = _retirements(ordinaryTrace).single;
+      expect(ordinaryRetirement['cause'], 'ordered_deadline');
+      expect(ordinaryRetirement['ord_head_op'], 25);
+
+      final mixedTrace = _MemoryTrace();
+      final mixedPeer = await _openOwnerReadyEnginePeer(trace: mixedTrace);
+      addTearDown(mixedPeer.close);
+      final mixedSession =
+          (await mixedPeer.service.openConnectionSession('board-1'))!;
+      mixedPeer.dropOptionalEngineBodyBeforeReceive = [1, 1];
+      mixedPeer.dropOrderedOpcodesBeforeReceive.add(25);
+      mixedPeer.state(48, const [1]);
+      await _waitFor(() => mixedPeer.orderedPackets.any((p) => p.code == 30));
+      await mixedPeer.service.setAppForegroundActive(false);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      mixedSession.sendOrdered(25, Uint8List.fromList([7])).ignore();
+      await _waitFor(() => mixedPeer.orderedPackets.any((p) => p.code == 25));
+      await Future<void>.delayed(const Duration(milliseconds: 2200));
+      final mixedRetirement = _retirements(mixedTrace).single;
+      expect(mixedRetirement['cause'], 'ordered_deadline');
+      expect(mixedRetirement['ord_head_seq'], 1);
+      expect(mixedRetirement['ord_head_op'], 30);
+      expect(mixedRetirement['ordered_pending'], 2);
+    },
+    timeout: const Timeout(Duration(seconds: 20)),
+  );
+
+  test(
+    'rapid pause and resume preserves accumulated foreground deadline',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final trace = _MemoryTrace();
+      final peer = await _openOwnerReadyEnginePeer(trace: trace);
+      addTearDown(peer.close);
+      final session = (await peer.service.openConnectionSession('board-1'))!;
+      peer.dropOptionalEngineBodyBeforeReceive = [1, 1];
+      peer.state(48, const [1]);
+      await _waitFor(() => peer.orderedPackets.any((p) => p.code == 30));
+
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await peer.service.setAppForegroundActive(false);
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      expect(session.isActivated, isTrue);
+      await peer.service.setAppForegroundActive(true);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await peer.service.setAppForegroundActive(false);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(session.isActivated, isTrue);
+      await peer.service.setAppForegroundActive(true);
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+
+      final retirement = _retirements(trace).single;
+      expect(retirement['cause'], 'ordered_deadline');
+      expect(retirement['ord_head_op'], 30);
+      expect(session.isActivated, isFalse);
+    },
+    timeout: const Timeout(Duration(seconds: 20)),
+  );
+
+  test(
+    'accelerated received-head completion clock pauses and resumes its remaining budget',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final trace = _MemoryTrace();
+      final peer = await _openOwnerReadyEnginePeer(
+        receivedHeadCompletionTimeout: const Duration(seconds: 4),
+        trace: trace,
+      );
+      addTearDown(peer.close);
+      final session = (await peer.service.openConnectionSession('board-1'))!;
+      peer.holdReceivedOptionalEngineWithoutCompletion = true;
+      peer.state(48, const [1]);
+      await _waitFor(() => peer.receivedOrderedPackets.any((p) => p.code == 30));
+      expect(peer.progressReplies, contains((0, 1)));
+
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      await peer.service.setAppForegroundActive(false);
+      await Future<void>.delayed(const Duration(milliseconds: 4500));
+      expect(session.isActivated, isTrue);
+      expect(_retirements(trace), isEmpty);
+      await peer.service.setAppForegroundActive(true);
+      await Future<void>.delayed(const Duration(milliseconds: 3200));
+
+      final retirement = _retirements(trace).single;
+      expect(retirement['cause'], 'ordered_completion_deadline');
+      expect(retirement['ord_head_op'], 30);
+      expect(retirement['ord_ahead'], 1);
+    },
+    timeout: const Timeout(Duration(seconds: 20)),
+  );
+
+  test(
+    'checkpoint arriving during suspension retires deferred work before resume probe',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final trace = _MemoryTrace();
+      final peer = await _openOwnerReadyEnginePeer(trace: trace);
+      addTearDown(peer.close);
+      final session = (await peer.service.openConnectionSession('board-1'))!;
+      peer.holdReceivedOptionalEngineWithoutCompletion = true;
+      peer.state(48, const [1]);
+      await _waitFor(() => peer.receivedOrderedPackets.any((p) => p.code == 30));
+      expect(peer.progressReplies, contains((0, 1)));
+
+      await peer.service.setAppForegroundActive(false);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      peer.finish();
+      await _waitFor(
+        () => _sharedPackets(peer.native!).any(
+          (p) =>
+              p.kind == ConnectionSessionKind.control &&
+              p.code == ConnectionSessionControl.confirm &&
+              p.token == 2,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 2200));
+      expect(session.isActivated, isTrue);
+      expect(_retirements(trace), isEmpty);
+      await peer.service.setAppForegroundActive(true);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(session.isActivated, isTrue);
+      expect(_retirements(trace), isEmpty);
+      expect(peer.orderedPackets.where((p) => p.code == 30), hasLength(1));
+      expect(peer.receivedOrderedPackets.where((p) => p.code == 30), hasLength(1));
+    },
+    timeout: const Timeout(Duration(seconds: 15)),
+  );
+
+  test(
+    'disconnect while deferred cannot replay optional work into replacement session',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final trace = _MemoryTrace();
+      final peer = await _openOwnerReadyEnginePeer(trace: trace);
+      addTearDown(peer.close);
+      final oldSession =
+          (await peer.service.openConnectionSession('board-1'))!;
+      peer.dropOptionalEngineBodyBeforeReceive = [1, 1];
+      peer.state(48, const [1]);
+      await _waitFor(() => peer.orderedPackets.any((p) => p.code == 30));
+      await peer.service.setAppForegroundActive(false);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await peer.service.disconnect();
+      expect(oldSession.isActivated, isFalse);
+
+      peer.service.debugSetConnectedDevice('board-2');
+      peer.service.debugSetDeviceCapabilities(
+        'board-2',
+        const LitchDeviceCapabilities(
+          contractVersion: 3,
+          hardwareRevision: LitchHardwareRevision.v3,
+          capabilityMask: LitchDeviceCapabilities.ownerPairingBit,
+          explicitlyReported: true,
+        ),
+      );
+      final replacement = await peer.service.openConnectionSession('board-2');
+      expect(replacement, isNotNull);
+      expect(identical(replacement, oldSession), isFalse);
+      expect(await peer.service.ensureProductReady('board-2'), isTrue);
+      expect(peer.sessions.sessions, hasLength(2));
+      expect(
+        _orderedPackets(peer.native!).where((p) => p.code == 30),
+        isEmpty,
+        reason: 'no old sequence is replayed into the replacement native link',
+      );
+    },
+    timeout: const Timeout(Duration(seconds: 15)),
+  );
+
+  test(
+    'iOS background guard suppresses a fresh Disable while prior Ready was acknowledged',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final trace = _MemoryTrace();
+      final peer = await _openOwnerReadyEnginePeer(trace: trace);
+      addTearDown(peer.close);
+      final session = (await peer.service.openConnectionSession('board-1'))!;
+      peer.state(48, const [1]);
+      await _waitFor(() => peer.receivedOrderedPackets.any((p) => p.code == 30));
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(peer.terminal, 1);
+
+      await peer.service.setAppForegroundActive(false);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      expect(session.isActivated, isTrue);
+      expect(
+        peer.orderedPackets.where((p) => p.code == 30).map((p) => p.body),
+        [[1, 1]],
+      );
+      expect(_retirements(trace), isEmpty);
+    },
+    timeout: const Timeout(Duration(seconds: 15)),
+  );
+
+  testWidgets(
+    'connected engine never probes an older board and ordinary Hint remains available',
+    (tester) async {
+      final peer = _RecoverySharedPeer(
+        connectedEngineProvider: _AvailableConnectedEngine(),
+      );
+      peer.onStateQuery = () {
+        peer.home();
+        peer.settings();
+      };
+      peer.onOrdered = peer.finish;
+      try {
+        await _openRecoveryPeer(tester, peer);
+        expect(await peer.service.ensureProductReady('board-1'), isTrue);
+        await peer.service.setAppForegroundActive(false);
+        await peer.service.setAppForegroundActive(true);
+        await tester.pump();
+        expect(
+          _orderedPackets(peer.native!).where((p) => p.code == 30),
+          isEmpty,
+        );
+        final hint = peer.service.dispatchControlAction(
+          deviceId: 'board-1',
+          action: LitchControlAction.hint,
+        );
+        await tester.pump();
+        expect((await hint).phase, LitchControlPhase.applied);
+        expect(_orderedPackets(peer.native!).map((p) => p.code), [25]);
+      } finally {
+        await _flushSdkCancellation(tester, peer.close());
+      }
+    },
+  );
+
+  for (final withProvider in [false, true]) {
+    testWidgets(
+      'connected engine requires current retained capability with provider=$withProvider',
+      (tester) async {
+        final peer = _RecoverySharedPeer(
+          connectedEngineProvider: withProvider
+              ? _AvailableConnectedEngine()
+              : null,
+        );
+        peer.onStateQuery = () {
+          peer.home();
+          peer.settings();
+        };
+        peer.onOrdered = peer.finish;
+        try {
+          await _openRecoveryPeer(tester, peer);
+          expect(await peer.service.ensureProductReady('board-1'), isTrue);
+          final session = await peer.service.openConnectionSession('board-1');
+          void advertise({int? token, int version = 1, int revision = 1}) {
+            peer.native!.emit(
+              BleProtocol.connectionSessionEgressCharacteristic,
+              ConnectionSessionCodec.encode(
+                ConnectionSessionPacket(
+                  kind: ConnectionSessionKind.state,
+                  code: 48,
+                  token: token ?? session!.stateStreamToken,
+                  sequence: revision,
+                  body: Uint8List.fromList([version]),
+                ),
+              ),
+            );
+          }
+
+          advertise(token: 999);
+          advertise(version: 2);
+          advertise(revision: 2);
+          await tester.pump();
+          expect(
+            _orderedPackets(peer.native!).where((p) => p.code == 30),
+            isEmpty,
+          );
+          advertise();
+          await tester.pump();
+          expect(
+            _orderedPackets(
+              peer.native!,
+            ).where((p) => p.code == 30).map((p) => p.body.toList()),
+            withProvider
+                ? [
+                    [1, 1],
+                  ]
+                : isEmpty,
+          );
+          await peer.service.setAppForegroundActive(false);
+          await tester.pump();
+          expect(
+            _orderedPackets(
+              peer.native!,
+            ).where((p) => p.code == 30).map((p) => p.body.toList()),
+            withProvider
+                ? [
+                    [1, 1],
+                    [1, 0],
+                  ]
+                : isEmpty,
+          );
+        } finally {
+          await _flushSdkCancellation(tester, peer.close());
+        }
+      },
+    );
+  }
+
   testWidgets(
     'queued domain work cannot adopt a same-ID replacement after capability discovery',
     (tester) async {
@@ -4155,19 +4853,10 @@ void main() {
           ble: ble,
           gattSessionFactory: ReactiveBleGattSessionFactory(ble),
         );
-        addTearDown(
-          () => tester.runAsync(() async {
-            await _disposeReconnectHarness(service, ble);
-            await ble.sharedPeer.packets.close();
-            await ble.sharedPeer.sessionPackets.close();
-            await ble.discovery.close();
-          }),
-        );
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
-        await loadHealthReviewFonts(tester, useSdkFonts: true);
         final colors = <int, Color>{};
         final filters = <int, ColorFilter>{};
         Future<void> home() async {
@@ -4190,12 +4879,11 @@ void main() {
           expect(snapshot.playerColorsConfirmed, isTrue);
           expect(snapshot.p1PieceWheel, 40);
           expect(snapshot.p2PieceWheel, 200);
-          // With coordinates shown, piece keys name logical algebraic squares.
           final p1 = find.byKey(const ValueKey<String>('piece-e1'));
           final p2 = find.byKey(const ValueKey<String>('piece-e8'));
           expect(
             tester.getCenter(p1).dy > tester.getCenter(p2).dy,
-            ble.first == 1,
+            (ble.first == 1) != ble.rotated,
             reason:
                 'Home must mirror physical square orientation after reconnect; '
                 'rotate=${ble.rotated} first=${ble.first}',
@@ -4288,10 +4976,10 @@ void main() {
           );
         }
 
-        for (final rotated in [false, true]) {
+        Future<void> checkRotation(bool rotated) async {
           ble.rotated = rotated;
+          final priorConnections = ble.connections.length;
           final connecting = service.connect('board-1');
-          final priorConnections = rotated ? 1 : 0;
           for (
             var pass = 0;
             pass < 8 && ble.connections.length == priorConnections;
@@ -4299,6 +4987,7 @@ void main() {
           ) {
             await tester.pump();
           }
+          expect(ble.connections, hasLength(priorConnections + 1));
           ble.connections.last.add(
             const ConnectionStateUpdate(
               deviceId: 'board-1',
@@ -4429,18 +5118,32 @@ void main() {
             );
             await home();
           }
+        }
+
+        try {
+          await loadHealthReviewFonts(tester, useSdkFonts: true);
+          await checkRotation(false);
           await tester.pumpWidget(const SizedBox.shrink());
           await _flushSdkCancellation(tester, service.disconnect());
           await tester.pump();
+          await checkRotation(true);
+          expect(filters.keys.toSet(), {
+            256 + 40,
+            256 + 200,
+            512 + 40,
+            512 + 200,
+          });
+          expect(filters[256 + 40], isNot(filters[512 + 200]));
+        } finally {
+          // Home may still own subscriptions when a seating assertion fails.
+          await tester.pumpWidget(const SizedBox.shrink());
+          await _flushSdkCancellation(tester, () async {
+            await _disposeReconnectHarness(service, ble);
+            await ble.sharedPeer.packets.close();
+            await ble.sharedPeer.sessionPackets.close();
+            await ble.discovery.close();
+          }());
         }
-        expect(filters.keys.toSet(), {
-          256 + 40,
-          256 + 200,
-          512 + 40,
-          512 + 200,
-        });
-        expect(filters[256 + 40], isNot(filters[512 + 200]));
-        await tester.pumpWidget(const SizedBox.shrink());
       },
     );
   }
@@ -6208,7 +6911,12 @@ void main() {
 
       addTearDown(cleanup);
       await tester.pumpWidget(
-        MaterialApp(home: ConnectionGateScreen(bleService: service)),
+        MaterialApp(
+          home: ConnectionGateScreen(
+            bleService: service,
+            appUpgradeNoticeService: firstInstallNoticeService(),
+          ),
+        ),
       );
       await flushUntil(() => ble.statusController.hasListener);
       ble.statusController.add(BleStatus.ready);
@@ -6335,6 +7043,7 @@ void main() {
           MaterialApp(
             home: ConnectionGateScreen(
               bleService: service,
+              appUpgradeNoticeService: firstInstallNoticeService(),
               firmwarePageBuilder: (_, _, _, _, _) => const SizedBox.shrink(),
             ),
           ),
@@ -10708,6 +11417,130 @@ void main() {
     },
   );
 
+  void advertiseConfirmationModes(
+    _RecoverySharedPeer peer, {
+    required bool supportsInstant,
+  }) {
+    peer.native!.readResponses[BleProtocol.settingsEnumerateCharacteristic] =
+        utf8.encode(
+          jsonEncode([
+            {
+              'i': 6,
+              'k': 'MOVE_CONFIRM',
+              't': 'enum',
+              'c': 'behavior',
+              'v': 'settle_2s',
+              'df': 'settle_2s',
+              'opts': ['settle_2s', 'settle_5s', 'press_circle_to_confirm'],
+              if (supportsInstant) 'extra': 'no_settling',
+            },
+          ]),
+        );
+  }
+
+  void acceptConfirmationReadback(_RecoverySharedPeer peer) {
+    final state = peer.settingsPayload(revision: 7)..[16] = 3;
+    peer.stateFragments(state, 14, 9, peer.settingsIdentity(state));
+    peer.finish(revision: 7);
+  }
+
+  Future<LitchSetting> readConfirmationMode(_RecoverySharedPeer peer) async {
+    final settings = await peer.service.readSettings('board-1');
+    return settings.singleWhere((setting) => setting.key == 'MOVE_CONFIRM');
+  }
+
+  for (final supported in [false, true]) {
+    test(
+      'No settling discovery and authoritative readback, supported=$supported',
+      () async {
+        final peer = _RecoverySharedPeer();
+        addTearDown(peer.close);
+        await peer.open();
+        peer.settings(revision: 7);
+        advertiseConfirmationModes(peer, supportsInstant: supported);
+        peer.onOrdered = () => acceptConfirmationReadback(peer);
+        final mode = await readConfirmationMode(peer);
+        expect(mode.options.contains('no_settling'), supported);
+        expect(mode.value, supported ? 'no_settling' : 'settle_2s');
+        final ordered = _orderedPackets(peer.native!);
+        expect(ordered.length, supported ? 1 : 0);
+        if (supported) {
+          expect(ordered.single.code, 24);
+          expect(ordered.single.body, [3, 6]);
+        }
+      },
+    );
+  }
+
+  test(
+    'No settling discovery retries on rejection, reuses the live session and negotiates on reconnect',
+    () async {
+      final peer = _RecoverySharedPeer();
+      addTearDown(peer.close);
+      const id = 'board-1';
+      await peer.open();
+      peer.settings(revision: 7);
+      advertiseConfirmationModes(peer, supportsInstant: true);
+      peer.onOrdered = () {
+        peer.control(
+          ConnectionSessionControl.outcome,
+          2,
+          peer.actions,
+          Uint8List.fromList([1, LitchMutationReason.queueFull.wireCode, 0]),
+        );
+        final rejected = Uint8List(10)..[8] = 1;
+        ByteData.sublistView(rejected).setUint32(0, 7, Endian.little);
+        peer.control(
+          ConnectionSessionControl.checkpoint,
+          2,
+          peer.actions,
+          rejected,
+        );
+      };
+      final rejected = await readConfirmationMode(peer);
+      expect(rejected.options, [
+        'settle_2s',
+        'settle_5s',
+        'press_circle_to_confirm',
+      ]);
+      expect(peer.actions, 1);
+      peer.onOrdered = () => acceptConfirmationReadback(peer);
+      expect((await readConfirmationMode(peer)).value, 'no_settling');
+      expect(peer.actions, 2);
+
+      final firstNative = peer.native!;
+      final reads = firstNative.reads.length;
+      final capabilities = peer.service.deviceCapabilities(id);
+      peer.service.debugSetDeviceCapabilities(
+        id,
+        LitchDeviceCapabilities(
+          contractVersion: capabilities.contractVersion,
+          hardwareRevision: capabilities.hardwareRevision,
+          capabilityMask: capabilities.capabilityMask,
+          explicitlyReported: capabilities.explicitlyReported,
+        ),
+      );
+      final refreshed = await readConfirmationMode(peer);
+      expect(firstNative.reads.length, greaterThan(reads));
+      expect(refreshed.value, 'no_settling');
+      expect(refreshed.options, contains('no_settling'));
+      expect(peer.actions, 2);
+
+      await peer.service.disconnect();
+      peer.actions = 0;
+      peer.terminal = 0;
+      peer.retained = false;
+      peer.service.debugSetConnectedDevice(id);
+      peer.service.debugSetDeviceCapabilities(id, capabilities);
+      await peer.open();
+      expect(peer.native, isNot(same(firstNative)));
+      peer.settings(revision: 7);
+      advertiseConfirmationModes(peer, supportsInstant: true);
+      expect((await readConfirmationMode(peer)).value, 'no_settling');
+      expect(_orderedPackets(peer.native!).single.body, [3, 6]);
+    },
+  );
+
   test('exhausted settings enumeration is not authoritative', () async {
     final _ChunkedEnumerationBle fakeBle = _ChunkedEnumerationBle(
       alwaysFail: true,
@@ -12625,5 +13458,165 @@ void main() {
       expect(service.boardSwitchStates[BoardSwitch.p2O], same(state));
       await service.dispose();
     },
+  );
+
+  testWidgets(
+    'console bridge waits for native cancellation before policy reentry',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final ble = _HeldConsoleCancelBle();
+      final service = LitchBleService(
+        pendingOtaStore: MemoryOtaTargetStore(),
+        ble: ble,
+      );
+      addTearDown(() async {
+        if (!ble.releaseFirstCancel.isCompleted) {
+          ble.releaseFirstCancel.complete();
+        }
+        var disposed = false;
+        final disposing = _disposeReconnectHarness(service, ble).then((_) {
+          disposed = true;
+        });
+        for (var turn = 0; turn < 120 && !disposed; ++turn) {
+          await tester.pump(const Duration(milliseconds: 5));
+          await tester.runAsync(() async {
+            await Future<void>.delayed(const Duration(milliseconds: 1));
+          });
+        }
+        expect(disposed, isTrue, reason: 'test cleanup must settle boundedly');
+        await disposing;
+        await ble.discovery.close();
+        await ble.sharedPeer.packets.close();
+        await ble.sharedPeer.sessionPackets.close();
+      });
+
+      final connecting = service.connect('board-1');
+      for (var turn = 0; turn < 40 && ble.connections.isEmpty; ++turn) {
+        await tester.pump(const Duration(milliseconds: 5));
+        await tester.runAsync(() async {});
+      }
+      expect(ble.connections, hasLength(1));
+      ble.connections.single.add(
+        const ConnectionStateUpdate(
+          deviceId: 'board-1',
+          connectionState: DeviceConnectionState.connected,
+          failure: null,
+        ),
+      );
+      await tester.pump();
+      expect(await connecting, isTrue);
+      for (var turn = 0; turn < 4; ++turn) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      for (var turn = 0; turn < 100 && !service.productReady; ++turn) {
+        await tester.pump(const Duration(milliseconds: 5));
+        await tester.runAsync(() async {});
+      }
+      expect(service.productReady, isTrue);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildLitchTheme(),
+          home: ConnectionGateScreen(
+            bleService: service,
+            firmwarePageBuilder: (_, _, _, _, _) => const SizedBox.shrink(),
+          ),
+        ),
+      );
+      for (var turn = 0; turn < 12 && ble.consoleEnables == 0; ++turn) {
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.runAsync(() async {});
+      }
+      expect(ble.consoleEnables, 1);
+
+      // A normal notification error retires the bridge. Keep its native
+      // cancellation pending while the connected policy is re-entered.
+      ble.activeConsole!.addError(
+        StateError('controlled Console stream error'),
+      );
+      await tester.pump();
+      for (
+        var turn = 0;
+        turn < 20 && !ble.firstCancelStarted.isCompleted;
+        ++turn
+      ) {
+        await tester.pump();
+        await tester.runAsync(() async {});
+      }
+      expect(ble.firstCancelStarted.isCompleted, isTrue);
+      var backgroundPolicyReturned = false;
+      final backgroundPolicy = service
+          .setAppForegroundActive(false)
+          .then((_) => backgroundPolicyReturned = true);
+      for (var turn = 0; turn < 20 && !backgroundPolicyReturned; ++turn) {
+        await tester.pump(const Duration(milliseconds: 5));
+        await tester.runAsync(() async {});
+      }
+      expect(
+        backgroundPolicyReturned,
+        isTrue,
+        reason: 'background policy must settle',
+      );
+      await backgroundPolicy;
+      var foregroundPolicyReturned = false;
+      final foregroundPolicy = service
+          .setAppForegroundActive(true)
+          .then((_) => foregroundPolicyReturned = true);
+      for (var turn = 0; turn < 120; ++turn) {
+        await tester.pump(const Duration(milliseconds: 5));
+        await tester.runAsync(() async {});
+      }
+      final enablesWhileOldCancelPending = ble.consoleEnables;
+      final foregroundCompletedDuringWait = foregroundPolicyReturned;
+      if (foregroundPolicyReturned) await foregroundPolicy;
+
+      // Let the old native stop finish, then verify one current replacement
+      // receives data and disconnect invalidates any late retry generation.
+      ble.releaseFirstCancel.complete();
+      for (
+        var turn = 0;
+        turn < 20 && !ble.firstCancelFinished.isCompleted;
+        ++turn
+      ) {
+        await tester.pump();
+        await tester.runAsync(() async {});
+      }
+      for (var turn = 0; turn < 40 && ble.consoleEnables < 2; ++turn) {
+        await tester.pump(const Duration(milliseconds: 5));
+        await tester.runAsync(() async {});
+      }
+      await tester.pump(const Duration(milliseconds: 20));
+      final enablesAfterOldCancel = ble.consoleEnables;
+      final nativeEnabledAfterReplacement = ble.notificationsEnabled;
+      ble.emitConsole(utf8.encode('replacement notification\n'));
+      await tester.pump();
+      final replacementDataVisible = service.consoleLinesSnapshot.any(
+        (line) => line.contains('replacement notification'),
+      );
+      ble.connections.last.add(
+        const ConnectionStateUpdate(
+          deviceId: 'board-1',
+          connectionState: DeviceConnectionState.disconnected,
+          failure: null,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 600));
+      final enablesAfterDisconnect = ble.consoleEnables;
+      final disconnected = !service.isConnected;
+
+      // A replacement owner must wait for the prior native cancel boundary.
+      expect(
+        enablesWhileOldCancelPending,
+        1,
+        reason: 'No replacement Console enable may overlap native stop.',
+      );
+      expect(foregroundCompletedDuringWait, isTrue);
+      expect(enablesAfterOldCancel, 2);
+      expect(nativeEnabledAfterReplacement, isTrue);
+      expect(replacementDataVisible, isTrue);
+      expect(disconnected, isTrue);
+      expect(enablesAfterDisconnect, enablesAfterOldCancel);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 }

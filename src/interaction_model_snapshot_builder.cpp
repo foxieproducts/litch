@@ -1,5 +1,6 @@
 #include "runtime/interaction_model_snapshot_builder.hpp"
 
+#include "modules/game_history_protocol.hpp"
 #include "runtime/chess_castling_eligibility.hpp"
 #include "runtime/game_state_machine.hpp"
 
@@ -55,18 +56,38 @@ InteractionModelSnapshot BuildInteractionModelSnapshot(const InteractionModelSna
     const auto& stateMachine = *inputs.stateMachine;
     const auto& derived = *inputs.derived;
     const auto& renderState = stateMachine.GetRenderState();
-    snapshot.render.turnPresentationValid = renderState.turnIndicator.initialized;
-    snapshot.render.turnScale256 = renderState.turnIndicator.Scale256();
-    snapshot.render.turnElapsedMs = renderState.turnIndicator.motion.ElapsedMs();
     const uint32_t nowMs = fxe::Millis();
+    snapshot.render.turnPresentationValid = renderState.turnIndicator.initialized;
+    const auto turn = renderState.turnIndicator.Sample(nowMs);
+    snapshot.render.turnScale256 = turn.motion;
+    snapshot.render.turnSteadyScale256 = turn.steady;
+    snapshot.render.turnElapsedMs = renderState.turnIndicator.motion.ElapsedMs();
+    const auto otherTurn = renderState.turnIndicator.SampleOther(nowMs);
+    snapshot.render.turnBlack = renderState.turnIndicator.previousBlack;
+    snapshot.render.turnOtherScale256 = otherTurn.motion;
+    snapshot.render.turnOtherSteadyScale256 = otherTurn.steady;
+    snapshot.render.turnOtherElapsedMs = renderState.turnIndicator.otherMotion.ElapsedMs();
+    snapshot.render.cpuLandingSquare = renderState.cpuLanding.square;
+    snapshot.render.cpuLandingInitialAlpha = renderState.cpuLanding.initialAlpha;
+    snapshot.render.cpuLandingBlack = renderState.cpuLanding.black;
+    snapshot.render.cpuLandingElapsedMs = renderState.cpuLanding.elapsed.ElapsedMs();
+    snapshot.render.cpuLiftedSquare = renderState.cpuLanding.liftedSquare;
+    snapshot.render.cpuLiftAlpha = renderState.cpuLanding.liftAlpha;
+    snapshot.render.cpuLiftElapsedMs = renderState.cpuLanding.sinceLift.ElapsedMs();
 
     snapshot.system.nowMs = nowMs;
 
     snapshot.board.physicalOccupiedMask = stateMachine.GetPhysicalOccupancyMask();
-    snapshot.board.expectedOccupiedMask = stateMachine.GetExpectedOccupancyMask();
+    snapshot.board.expectedOccupiedMask = stateMachine.GetPlacementTargetOccupancy();
     snapshot.board.moverOccupiedMask = stateMachine.GetExpectedMoverOccupancyMask();
     snapshot.board.opponentOccupiedMask = stateMachine.GetExpectedOpponentOccupancyMask();
-    if (inputs.authoritativeFen != nullptr) {
+    snapshot.interaction.guidedSetupActive = stateMachine.IsGuidedSetupHold();
+    if (snapshot.interaction.guidedSetupActive && inputs.stagedGuidedPlacement != nullptr) {
+        inputs.stagedGuidedPlacement->CopyPlacement(
+            snapshot.board.enginePieces, snapshot.interaction.stagedDuckSquare);
+        snapshot.board.enginePiecesValid = true;
+        snapshot.interaction.stagedGuidedPlacement = true;
+    } else if (inputs.authoritativeFen != nullptr) {
         snapshot.board.enginePiecesValid = ParseFenPieces(
             inputs.authoritativeFen, snapshot.board.enginePieces);
     }
@@ -214,6 +235,7 @@ InteractionModelSnapshot BuildInteractionModelSnapshot(const InteractionModelSna
         inputs.initialDuckCandidateSquare;
     snapshot.game.initialVariantValidationActive =
         inputs.initialVariantValidationActive;
+    snapshot.game.openingPlacementPending = inputs.openingPlacementPending;
     snapshot.game.setupLifecycle = inputs.setupLifecycle;
     snapshot.game.duckTurnPhase = inputs.duckTurnPhase;
     snapshot.game.variantOutcome = inputs.variantOutcome;
@@ -342,6 +364,7 @@ InteractionModelSnapshot BuildInteractionModelSnapshot(const firmware_internal::
         .stateMachine = &sys.stateMachine,
         .derived = &derived,
         .authoritativeFen = sys.gamePersistence.GetPresentationFen(),
+        .stagedGuidedPlacement = sys.gamePersistence.GetStagedGuidedPlacement(),
         .captureFirstCapturerMask = sys.gamePersistence.GetCaptureFirstCapturerMask(),
         .gameClock = &sys.gamePersistence.GetGameClock(),
         .clockWinner = sys.gamePersistence.GetClockTerminalWinner(),
@@ -360,6 +383,7 @@ InteractionModelSnapshot BuildInteractionModelSnapshot(const firmware_internal::
             sys.gamePersistence.GetInitialDuckCandidateSquare(),
         .initialVariantValidationActive =
             sys.gamePersistence.IsInitialVariantValidationPending(),
+        .openingPlacementPending = !sys.gamePersistence.HasCompletedOpeningPlacement(),
         .setupLifecycle = ClassifySetupLifecycle(
             sys.gamePersistence.GetGameVariant(),
             sys.gamePersistence.GetDuckTurnPhase(),

@@ -342,8 +342,8 @@ void CheckSpecificMetadata() {
         Check(takebackGrace->category ==
                   fxe::SettingCategory::Behavior,
               "takeback grace is a behavior setting");
-        Check(takebackGrace->defaultUint == 0U,
-              "takeback grace defaults off so Undo remains explicit");
+        Check(takebackGrace->defaultUint == 1U,
+              "takeback grace defaults to the shortest enabled window");
         Check(takebackGrace->min == 0U &&
                   takebackGrace->max == 10U,
               "takeback grace range is 0..10 seconds");

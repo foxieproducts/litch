@@ -104,7 +104,7 @@ class DeviceInventoryParserTests(unittest.TestCase):
                 },
             ]
         )
-        endpoints = devices.parse_pio_device_list(payload)
+        endpoints = devices.parse_serial_device_list(payload)
         parents = devices.normalize_usb_parents(endpoints)
 
         self.assertEqual(len(parents), 1)
@@ -132,7 +132,7 @@ class DeviceInventoryParserTests(unittest.TestCase):
             }
         )
         parents = devices.normalize_usb_parents(
-            devices.parse_pio_device_list(payload)
+            devices.parse_serial_device_list(payload)
         )
         self.assertEqual(parents[0].pid, devices.LITCH_APP_PID)
         self.assertEqual(parents[0].identity.serial, "s3")
@@ -165,7 +165,7 @@ class DeviceInventoryParserTests(unittest.TestCase):
         for payload in invalid_payloads:
             with self.subTest(payload=payload):
                 with self.assertRaises(devices.DeviceInventoryError):
-                    devices.parse_pio_device_list(payload)
+                    devices.parse_serial_device_list(payload)
 
     def test_rejects_espressif_endpoint_without_exact_identity(self) -> None:
         endpoint = devices.UsbEndpoint(
@@ -188,17 +188,17 @@ class DeviceInventoryParserTests(unittest.TestCase):
             ]
         )
         runner = FakeRunner(FakeResult(stdout=payload))
-        inventory = devices.PioUsbInventory(runner, timeout_seconds=2.5)
+        inventory = devices.SerialUsbInventory(runner, timeout_seconds=2.5)
         self.assertEqual(inventory.snapshot()[0].pid, 0x1001)
         self.assertEqual(
             runner.calls,
-            [(('pio', 'device', 'list', '--json-output'), 2.5)],
+            [((sys.executable, "-m", "tools.dev.serial_inventory"), 2.5)],
         )
 
-        for result in (FakeResult(returncode=2, stderr="pio failed"), TimeoutError("late")):
+        for result in (FakeResult(returncode=2, stderr="enumeration failed"), TimeoutError("late")):
             with self.subTest(result=result):
                 with self.assertRaises(devices.DeviceInventoryError):
-                    devices.PioUsbInventory(FakeRunner(result)).snapshot()
+                    devices.SerialUsbInventory(FakeRunner(result)).snapshot()
 
 
 class UsbTransitionTests(unittest.TestCase):

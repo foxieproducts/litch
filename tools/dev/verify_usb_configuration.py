@@ -19,7 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tools.pio import verify_usb_identity  # noqa: E402
+from tools.idf6 import verify_usb_identity  # noqa: E402
 from tools.dev.ota_trial import OTA_SLOT_SIZE  # noqa: E402
 from tools.release.firmware_artifact import (  # noqa: E402
     ArtifactValidationError,
@@ -28,12 +28,12 @@ from tools.release.firmware_artifact import (  # noqa: E402
 
 
 OTA_ROLLBACK_HOOK_SYMBOL = "verifyRollbackLater"
-OTA_ROLLBACK_HOOK_OBJECT_SUFFIX = "/src/ota_boot_health.cpp.o"
+OTA_ROLLBACK_HOOK_OBJECT_SUFFIX = "esp-idf/main/libmain.a(ota_boot_health.cpp.obj)"
 OTA_ROLLBACK_HOOK_SOURCE = REPO_ROOT / "src" / "ota_boot_health.cpp"
 TINYUSB_POWER_HOOK_SYMBOL = "__wrap_tinyusb_init"
-TINYUSB_POWER_HOOK_OBJECT_SUFFIX = "/src/usb_device_power_descriptor.cpp.o"
+TINYUSB_POWER_HOOK_OBJECT_SUFFIX = "esp-idf/main/libmain.a(usb_device_power_descriptor.cpp.obj)"
 BOOT_POLICY_SYMBOL = "litch_boot_policy_descriptor"
-BOOT_POLICY_OBJECT_SUFFIX = "/src/firmware_boot_policy_descriptor.cpp.o"
+BOOT_POLICY_OBJECT_SUFFIX = "esp-idf/main/libmain.a(firmware_boot_policy_descriptor.cpp.obj)"
 # Must match the implemented SDK-only authority, not merely parser support.
 CURRENT_BOOT_POLICY_EPOCH = 2
 
@@ -173,8 +173,6 @@ def main() -> int:
     parser.add_argument("--firmware", type=Path, help="optional built S3 ELF")
     args = parser.parse_args()
 
-    verify_usb_identity.verify_platformio_board_selection()
-    verify_usb_identity.verify_board_manifests()
     verify_usb_identity.verify_s3_descriptors()
     verify_usb_identity.verify_partition_layout()
     verify_ota_rollback_hook_source(OTA_ROLLBACK_HOOK_SOURCE)

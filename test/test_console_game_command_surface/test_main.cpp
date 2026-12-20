@@ -114,6 +114,8 @@ int main() {
     results.Check(output.Str().find("search: kind=cpu active=0") == std::string::npos &&
                       output.Str().find("search: kind=hint active=0") == std::string::npos,
                   "DIAG-FRESHNESS unavailable detailed stats never invent active=0");
+    results.Check(output.Str().find("phone search: last_request_id=0 accepted=0") != std::string::npos,
+                  "phone search counters are available before the first request");
     output.Clear();
 
     MemoryConsoleTransport unconfiguredTransport;

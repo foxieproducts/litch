@@ -1,5 +1,6 @@
 #include "modules/ble_ota_transaction.hpp"
 
+#include "foxie_embedded/checksum.hpp"
 #include "modules/ble_ota_chunk_queue.hpp"
 
 #include <cstdio>
@@ -44,23 +45,6 @@ static_assert(sizeof("wrong_size") - 1U <= 12U);
 static_assert(sizeof("crc_mismatch") - 1U <= 12U);
 static_assert(sizeof("bad_chunk") - 1U <= 12U);
 static_assert(sizeof("large_chunk") - 1U <= 12U);
-
-uint32_t UpdateCrc32(uint32_t currentCrc,
-                     const uint8_t* const data,
-                     const size_t len) {
-    uint32_t crc = currentCrc;
-    for (size_t byteIndex = 0U; byteIndex < len; ++byteIndex) {
-        crc ^= static_cast<uint32_t>(data[byteIndex]);
-        for (uint8_t bitIndex = 0U; bitIndex < 8U; ++bitIndex) {
-            const bool lsbSet = (crc & 1U) != 0U;
-            crc >>= 1U;
-            if (lsbSet) {
-                crc ^= 0xEDB88320U;
-            }
-        }
-    }
-    return crc;
-}
 
 bool TryParseExactCrc32(const char* const rawHex, uint32_t& outValue) {
     if (rawHex == nullptr || std::strlen(rawHex) != 8U) {
@@ -284,8 +268,12 @@ BleOtaTransactionResult BleOtaTransaction::Begin(
 
     Clear(State::Idle);
     m_backendActive = true;
-    if (ops.begin == nullptr ||
-        !ops.begin(ops.context, request.declaredSize)) {
+    uint32_t prefixCrc = 0U;
+    if (request.resume.ValidFor(request.declaredSize) && ops.resume != nullptr) {
+        m_resumeAccepted = ops.resume(ops.context, request.declaredSize, request.resume, prefixCrc);
+    }
+    if (!m_resumeAccepted &&
+        (ops.begin == nullptr || !ops.begin(ops.context, request.declaredSize))) {
         Abort(ops);
         return BleOtaTransactionResult::BeginFailed;
     }
@@ -296,7 +284,8 @@ BleOtaTransactionResult BleOtaTransaction::Begin(
     m_expectedSize = request.declaredSize;
     m_sessionEpoch = request.sessionEpoch;
     m_lastActivityMs = request.nowMs;
-    m_crc32 = kCrc32Initial;
+    m_receivedSize = m_resumeAccepted ? request.resume.offset : 0U;
+    m_crc32 = m_resumeAccepted ? prefixCrc : kCrc32Initial;
     return BleOtaTransactionResult::Accepted;
 }
 
@@ -329,7 +318,7 @@ BleOtaTransactionResult BleOtaTransaction::WriteChunk(
         return BleOtaTransactionResult::WriteFailed;
     }
 
-    m_crc32 = UpdateCrc32(m_crc32, data, len);
+    m_crc32 = fxe::UpdateCrc32(m_crc32, data, len);
     m_receivedSize += static_cast<uint32_t>(len);
     m_lastActivityMs = nowMs;
     return BleOtaTransactionResult::Accepted;
@@ -445,6 +434,7 @@ void BleOtaTransaction::Clear(const State nextState) {
     m_state = nextState;
     m_backendActive = false;
     m_strictProfile = false;
+    m_resumeAccepted = false;
     m_negotiatedChunkBytes = 0U;
     m_expectedSize = 0U;
     m_receivedSize = 0U;

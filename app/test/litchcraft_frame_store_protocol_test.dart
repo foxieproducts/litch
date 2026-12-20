@@ -1298,6 +1298,12 @@ void main() {
       rgb.chunkPackets(maximumPacketBytes: 244).toList(),
       legacy.chunkPackets(maximumPacketBytes: 244).toList(),
     );
+    final mixed = [frame, _frame(17), frame, frame];
+    final mixedLegacy = _transfer(mixed);
+    final mixedRgb = _transfer(mixed, enableRgbWire: true);
+    expect(mixedRgb.bodyBytes, lessThan(mixedLegacy.bodyBytes));
+    expect(mixedRgb.canonicalBodyBytes, mixedLegacy.bodyBytes);
+    expect(mixedRgb.canonicalBodyCrc32, mixedLegacy.bodyCrc32);
   });
 
   test('capability probe and Store state are public and exact', () {

@@ -107,6 +107,9 @@ class SupportReportService {
         incident: connectionStillActive && privateStillReady
             ? board?.incident.value
             : null,
+        earlierUpdateCrash: connectionStillActive && privateStillReady
+            ? service.earlierUpdateCrashForCurrentOwner
+            : null,
         boardHealth: connectionStillActive && privateStillReady
             ? board?.boardHealth
             : null,

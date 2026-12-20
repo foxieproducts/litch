@@ -6,6 +6,7 @@
 #include "hardware/led_layout.hpp"
 #include "modules/edge_led_constants.hpp"
 #include "modules/rgb.hpp"
+#include "modules/ui_types.hpp"
 
 namespace modules::status_led_frame_adapter {
 
@@ -28,6 +29,9 @@ struct FixedPhysicalStatusOverlay {
     uint8_t emulatedControlMask = 0U;
     // Per logical bank so a thinking fade cannot dim the other palette preview.
     std::array<uint8_t, 2> controlAlpha255{255U, 255U};
+    // Fitted Up/Down have a seat light beneath the CPU thinking animation.
+    UiOwner thinkingSeat = UiOwner::None;
+    Rgb thinkingSeatColor{};
     // A short upper accent blends over the complete lower control result.
     // Empty by default; pairing alone currently requests this layer.
     std::array<modules::Rgb, 12> controlAccentPixels{};

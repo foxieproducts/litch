@@ -44,6 +44,7 @@ class IBoardInput {
     // \note No chronology is implied between bits in changedMask.
     virtual bool TryReadObservation(BoardObservation&) { return false; }
     virtual bool SupportsAtomicObservations() const { return false; }
+    virtual void RequestFreshScan() {}
 
     // \brief Capture one scheduled complete-board scan attempt.
     // \note Only Succeeded carries a fresh raw occupancy observation.

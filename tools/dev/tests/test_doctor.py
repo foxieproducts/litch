@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from tools.dev import doctor
-from tools.dev.doctor import active_port_overrides, collect_checks, render_checks, Check
+from tools.dev.doctor import collect_checks, render_checks, Check
 from tools.dev.runner import Runner
 
 
@@ -16,11 +16,10 @@ class DoctorTests(unittest.TestCase):
         for scope in ("firmware", "all", "hardware"):
             with self.subTest(scope=scope), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                (root / "platformio.ini").write_text("[platformio]\n", encoding="utf-8")
                 runner = mock.Mock()
                 runner.run.return_value.stdout = "passed"
                 with (
-                    mock.patch.object(doctor, "_platformio_check", return_value=Check("platformio", True, "6")),
+                    mock.patch.object(doctor, "_compiler_check", return_value=Check("compiler", True, "15.2.0")),
                     mock.patch.object(doctor, "_esptool_check", return_value=Check("esptool", True, "4.9")),
                     mock.patch.object(doctor, "_flutter_check", return_value=Check("flutter", True, "stable")),
                     mock.patch.object(
@@ -44,20 +43,19 @@ class DoctorTests(unittest.TestCase):
 
         self.assertFalse(check.ok)
         self.assertIn("./litch bootstrap firmware", check.remediation)
-        self.assertIn("python3 -m pip install esptool==4.9.0", check.remediation)
+        self.assertIn("python3 -m pip install 'esptool>=5,<6'", check.remediation)
 
     def test_firmware_scope_checks_esptool(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "platformio.ini").write_text("[platformio]\n", encoding="utf-8")
             runner = mock.Mock()
             runner.run.return_value.stdout = "Active USB configuration verification passed\n"
             runner.run.return_value.stderr = ""
             with (
                 mock.patch.object(
                     doctor,
-                    "_platformio_check",
-                    return_value=Check("platformio", True, "6.1.19"),
+                    "_compiler_check",
+                    return_value=Check("compiler", True, "15.2.0"),
                 ),
                 mock.patch.object(
                     doctor,
@@ -70,23 +68,14 @@ class DoctorTests(unittest.TestCase):
         esptool_check.assert_called_once_with(root, runner)
         self.assertIn("esptool", {check.name for check in checks})
 
-    def test_commented_port_examples_are_not_active(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            config = Path(temporary) / "platformio.ini"
-            config.write_text(
-                "[env:x]\n; upload_port = /dev/example\n# monitor_port = /dev/example\n",
-                encoding="utf-8",
-            )
-            self.assertEqual(active_port_overrides(config), ())
+    def test_firmware_doctor_rejects_the_previous_compiler(self):
+        runner = mock.Mock()
+        with mock.patch.object(doctor.shutil, "which", return_value="/tools/xtensa-esp32s3-elf-gcc"):
+            for banner, ok in (("xtensa-esp32s3-elf-gcc (crosstool-NG esp-15.2.0_20251204) 15.2.0", True),
+                               ("xtensa-esp32s3-elf-gcc (crosstool-NG esp-2021r2-patch5) 8.4.0", False)):
+                runner.run.return_value.stdout = banner
+                self.assertEqual(doctor._compiler_check(Path("/repo"), runner).ok, ok)
 
-    def test_active_port_overrides_are_reported(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            config = Path(temporary) / "platformio.ini"
-            config.write_text(
-                "[env:x]\nupload_port=/dev/a\n  test_port = /dev/b\n",
-                encoding="utf-8",
-            )
-            self.assertEqual(active_port_overrides(config), ("upload_port", "test_port"))
 
     def test_render_includes_remediation_for_failure(self) -> None:
         rendered = render_checks((Check("thing", False, "missing", "install it"),))

@@ -70,6 +70,43 @@ void RunFeedback() {
     Overlay out;
     feedback.Compose(inputs,out);
     Check(out.controlMask==0U,"ordinary idle controls are off");
+
+    fxe::ManualMillis::SetNowMs(500U);
+    ControlLedFeedback guidedFeedback;
+    ControlLedFeedbackInputs guidedInputs;
+    guidedInputs.newGameGuidanceActive = true;
+    Overlay guidedBase;
+    guidedFeedback.Compose(guidedInputs, guidedBase);
+    for (const auto owner : {UiOwner::P1, UiOwner::P2}) {
+        for (const auto role : {ControlRole::X, ControlRole::O}) {
+            const auto color = Pixel(guidedBase, owner, role);
+            Check(color.g > 0U && color.r == 0U && color.b == 0U,
+                "active setup guidance gently marks both controls green at both ends");
+        }
+    }
+    guidedFeedback.Trigger(ControlFeedbackAction::NewGameGuidancePulse,
+        UiOwner::P1);
+    // A normal feedback event on the same press must not erase the teaching cue.
+    guidedFeedback.Trigger(ControlFeedbackAction::Acknowledge,
+        UiOwner::P1, ControlRole::X);
+    fxe::ManualMillis::SetNowMs(700U);
+    Overlay guidedBright;
+    guidedFeedback.Compose(guidedInputs, guidedBright);
+    for (const auto owner : {UiOwner::P1, UiOwner::P2}) {
+        for (const auto role : {ControlRole::X, ControlRole::O}) {
+            Check(Pixel(guidedBright, owner, role).g >
+                      Pixel(guidedBase, owner, role).g,
+                  "single-button cue brightens the paired X/O controls at both ends");
+        }
+    }
+    fxe::ManualMillis::SetNowMs(1600U);
+    Overlay guidedAfterPulse;
+    guidedFeedback.Compose(guidedInputs, guidedAfterPulse);
+    Check(Pixel(guidedAfterPulse, UiOwner::P1, ControlRole::X).g > 0U &&
+          Pixel(guidedAfterPulse, UiOwner::P2, ControlRole::O).g > 0U,
+          "single-press pulse expires while persistent guidance remains gentle green");
+
+    fxe::ManualMillis::SetNowMs(100U);
     feedback.Trigger(ControlFeedbackAction::Undo,UiOwner::P1,ControlRole::X);
     out={}; feedback.Compose(inputs,out);
     Check(Energy(Pixel(out,UiOwner::P1,ControlRole::Right))>0U &&

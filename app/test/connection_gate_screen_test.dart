@@ -15,15 +15,18 @@ import 'package:litch_mobile/l10n/generated/app_localizations.dart';
 import 'package:litch_mobile/src/constants/firmware_release.dart';
 import 'package:litch_mobile/src/controllers/litchcraft_controller.dart';
 import 'package:litch_mobile/src/controllers/litchcraft_library.dart';
+import 'package:litch_mobile/src/controllers/game_resume_controller.dart';
 import 'package:litch_mobile/src/localization/litch_locale.dart';
 import 'package:litch_mobile/src/models/board_storage_recovery.dart';
 import 'package:litch_mobile/src/models/game_archive.dart';
+import 'package:litch_mobile/src/models/game_resume_position.dart';
 import 'package:litch_mobile/src/models/firmware_provenance.dart';
 import 'package:litch_mobile/src/models/firmware_release_snapshot.dart';
 import 'package:litch_mobile/src/models/litch_board.dart';
 import 'package:litch_mobile/src/models/litchcraft_artwork.dart';
 import 'package:litch_mobile/src/models/litchcraft_animation.dart';
 import 'package:litch_mobile/src/models/litchcraft_state.dart';
+import 'package:litch_mobile/src/models/litchcraft_document_session.dart';
 import 'package:litch_mobile/src/models/litch_control_action.dart';
 import 'package:litch_mobile/src/models/litch_setting.dart';
 import 'package:litch_mobile/src/models/runtime_health_snapshot.dart';
@@ -36,10 +39,12 @@ import 'package:litch_mobile/src/widgets/litch_workspace_geometry.dart';
 import 'package:litch_mobile/src/widgets/orientation_workspace.dart';
 import 'package:litch_mobile/src/screens/app_console_screen.dart';
 import 'package:litch_mobile/src/screens/connection_gate_screen.dart';
+import 'package:litch_mobile/src/widgets/game_resume_scope.dart';
 import 'package:litch_mobile/src/screens/firmware_screen.dart';
 import 'package:litch_mobile/src/screens/fen_preview_screen.dart';
 import 'package:litch_mobile/src/screens/game_library_screen.dart';
 import 'package:litch_mobile/src/screens/home_screen.dart';
+import 'package:litch_mobile/src/screens/manual_screen.dart';
 import 'package:litch_mobile/src/widgets/recent_games_section.dart';
 import 'package:litch_mobile/src/screens/litchcraft_screen.dart';
 import 'package:litch_mobile/src/screens/settings_screen.dart';
@@ -70,12 +75,14 @@ import 'package:shared_preferences_platform_interface/shared_preferences_platfor
 import 'health_render_capture.dart';
 import 'localization_test_support.dart';
 import 'post_game_review_test_fixture.dart';
+import 'support/app_upgrade_notice_fixture.dart';
 import 'support/litchcraft_frame_strip_gestures.dart';
 import 'support/memory_ota_target_store.dart';
 import 'support/firmware_test_fixture.dart';
 import 'support/owner_pairing_board.dart';
 import 'support/reboot_reply_ble.dart';
 import 'support/settings_session_board.dart';
+import 'game_resume_test_transport.dart';
 
 Widget _withTestPreferences(Widget child, {bool showTips = true}) =>
     AppPreferencesScope(
@@ -197,6 +204,7 @@ class _NavigationCraftController extends LitchcraftController {
   int adoptCalls = 0;
   bool? hasMarksAtAdopt;
   int leaveCalls = 0;
+  int guidedReturnCalls = 0;
   int revalidateCalls = 0;
   int paintCalls = 0;
   Completer<void>? enterGate;
@@ -269,7 +277,11 @@ class _NavigationCraftController extends LitchcraftController {
   }
 
   @override
-  Future<void> enter({Future<void>? draftReady}) async {
+  Future<void> enter({
+    Future<void>? draftReady,
+    GameResumeController? game,
+    bool Function()? pageCurrent,
+  }) async {
     ++enterCalls;
     await enterGate?.future;
     retained = true;
@@ -291,7 +303,7 @@ class _NavigationCraftController extends LitchcraftController {
   }
 
   @override
-  Future<bool> adoptActiveBoard() async {
+  Future<bool> adoptActiveBoard({GameResumeController? game}) async {
     ++adoptCalls;
     if (failModeInspection) throw StateError('Mode inspection failed');
     hasMarksAtAdopt = hasMarks;
@@ -318,10 +330,14 @@ class _NavigationCraftController extends LitchcraftController {
   }
 
   @override
-  Future<void> leave() async {
+  Future<void> leave({Future<void> Function()? guidedReturn}) async {
     ++leaveCalls;
     if (rejectExit) throw StateError('Scripted exit rejection');
     await exitGate?.future;
+    if (guidedReturn != null) {
+      ++guidedReturnCalls;
+      await guidedReturn();
+    }
     retained = false;
     await super.leave();
   }
@@ -425,6 +441,41 @@ class _CraftNavigationBle extends _ConnectionGateBleService {
   }
 }
 
+class _AppOnlyTransitionCraftController extends _NavigationCraftController {
+  _AppOnlyTransitionCraftController(super.bleService);
+
+  bool offerOccupiedChoice = false;
+  bool returningToLocalCanvas = false;
+  bool localOnlyForVisit = false;
+
+  @override
+  bool get clearingBoardForCraft => offerOccupiedChoice;
+
+  @override
+  bool get canUseAppOnlyForOccupiedSetup => offerOccupiedChoice;
+
+  @override
+  bool get appOnlyForCurrentVisit =>
+      returningToLocalCanvas || localOnlyForVisit;
+
+  @override
+  Future<void> useAppOnlyForOccupiedSetup() async {
+    returningToLocalCanvas = true;
+    notifyListeners();
+    // A confirmed held-game return can publish this intermediate state before
+    // the controller exposes its completed app-only state.
+    connectedBoardActive = false;
+    retained = false;
+    notifyListeners();
+    await Future<void>.delayed(Duration.zero);
+    retained = true;
+    localOnlyForVisit = true;
+    returningToLocalCanvas = false;
+    offerOccupiedChoice = false;
+    notifyListeners();
+  }
+}
+
 class _DelayedCraftStore extends LitchcraftArtworkStore {
   _DelayedCraftStore(super.preferences);
   Completer<void>? gate;
@@ -499,19 +550,22 @@ class _ConnectionGateBleService extends LitchBleService {
     bool useProductionConsoleStream = false,
     bool scriptCapabilities = false,
     SettingsSessionBoard? board,
+    MemoryOtaTargetStore? pendingOtaStore,
   }) : this._(
          board ?? SettingsSessionBoard(includeHomeSnapshot: true),
          useProductionConsoleStream,
          scriptCapabilities,
+         pendingOtaStore,
        );
 
   _ConnectionGateBleService._(
     this._peer,
     this.useProductionConsoleStream,
     this._scriptCapabilities,
+    MemoryOtaTargetStore? pendingOtaStore,
   ) : super(
          ble: _scriptCapabilities ? _NoopBle() : _peer,
-         pendingOtaStore: MemoryOtaTargetStore(),
+         pendingOtaStore: pendingOtaStore ?? MemoryOtaTargetStore(),
        );
 
   final SettingsSessionBoard _peer;
@@ -531,6 +585,8 @@ class _ConnectionGateBleService extends LitchBleService {
       <({String deviceId, Completer<bool> completer})>[];
 
   final List<String> connectCalls = <String>[];
+  bool Function()? noticeVisibilityAtConnect;
+  final List<bool> noticeVisibleAtConnect = <bool>[];
   final List<({String deviceId, int number, Completer<bool> completer})>
   identifyCalls =
       <({String deviceId, int number, Completer<bool> completer})>[];
@@ -773,6 +829,8 @@ class _ConnectionGateBleService extends LitchBleService {
     // the later native connected event belongs to that same reservation.
     ++_connectionSessionToken;
     connectCalls.add(deviceId);
+    final visibility = noticeVisibilityAtConnect;
+    if (visibility != null) noticeVisibleAtConnect.add(visibility());
     final Completer<bool> completer = Completer<bool>();
     _pendingConnects.add((deviceId: deviceId, completer: completer));
     return completer.future;
@@ -827,6 +885,9 @@ class _ConnectionGateBleService extends LitchBleService {
 
   @override
   Future<bool> sendConsoleLine(String deviceId, String line) async {
+    if (!isConnected || connectedId != deviceId || !productReady) {
+      return false;
+    }
     sentConsoleLines.add(line);
     if (const <String>{
       'engine fen',
@@ -928,6 +989,72 @@ class _RecoveryNavigationBle extends _ConnectionGateBleService {
     ++capabilityRequests;
     if (failCapabilities) throw StateError('Capability discovery failed');
     return await capabilityGate?.future ?? capabilities;
+  }
+}
+
+class _WarmPlayReconnectBleService extends _ConnectionGateBleService {
+  _WarmPlayReconnectBleService({required this.peer}) : super(board: peer);
+
+  final SettingsSessionBoard peer;
+  final StreamController<OwnerPairingSessionStatus?> _ownerStates =
+      StreamController<OwnerPairingSessionStatus?>.broadcast(sync: true);
+  final StreamController<bool> _readiness =
+      StreamController<bool>.broadcast(sync: true);
+  bool holdSavedOwnerProof = false;
+  bool forceReady = false;
+  OwnerPairingSessionStatus? stagedOwnerStatus;
+
+  @override
+  Stream<OwnerPairingSessionStatus?> get ownerPairingStatusStream =>
+      _ownerStates.stream;
+
+  @override
+  OwnerPairingSessionStatus? get ownerPairingStatus =>
+      stagedOwnerStatus ?? super.ownerPairingStatus;
+
+  @override
+  Stream<bool> get productReadinessStream => _readiness.stream;
+
+  @override
+  bool get verifyingSavedOwner => holdSavedOwnerProof;
+
+  @override
+  bool get ownerPairingBusy => holdSavedOwnerProof;
+
+  @override
+  bool get productReady =>
+      forceReady || (!holdSavedOwnerProof && super.productReady);
+
+  void publishOwnerStatus(OwnerPairingSessionStatus status) {
+    stagedOwnerStatus = status;
+    _ownerStates.add(status);
+  }
+
+  void publishReady() {
+    holdSavedOwnerProof = false;
+    forceReady = true;
+    _readiness.add(true);
+  }
+
+  void withholdHomeUntilRequested() {
+    peer.onProductQuery = (_) => peer.publishSettings();
+  }
+
+  @override
+  Future<void> dispose() async {
+    await super.dispose();
+    await _ownerStates.close();
+    await _readiness.close();
+  }
+}
+
+class _HeldAliasRegistryService extends _ConnectionGateBleService {
+  final registry = Completer<void>();
+
+  @override
+  Future<Map<String, RememberedOwnedBoard>> rememberedOwnedBoards() async {
+    await registry.future;
+    return super.rememberedOwnedBoards();
   }
 }
 
@@ -1490,6 +1617,8 @@ Future<void> _expectCraftFramesReachable(
 Future<void> _pumpConnectedGate(
   WidgetTester tester,
   _ConnectionGateBleService service, {
+  LitchcraftController? craftController,
+  LitchcraftLibrary? craftLibrary,
   FirmwarePageBuilder? firmwarePageBuilder,
   GameLibraryRepository? gameLibrary,
   double bottomSystemInset = 0,
@@ -1562,6 +1691,8 @@ Future<void> _pumpConnectedGate(
       },
       home: ConnectionGateScreen(
         bleService: service,
+        craftController: craftController,
+        craftLibrary: craftLibrary,
         firmwarePageBuilder: firmwarePageBuilder,
         gameLibrary: gameLibrary,
       ),
@@ -1892,6 +2023,7 @@ Future<void> _pumpConnectedOtaGate(
   LitchcraftController? craftController,
   LitchcraftLibrary? craftLibrary,
   bool settle = true,
+  void Function(ValueChanged<bool>)? captureUpdateActivity,
 }) async {
   PackageInfo.setMockInitialValues(
     appName: 'Litch',
@@ -1906,6 +2038,7 @@ Future<void> _pumpConnectedOtaGate(
         bleService: service,
         craftController: craftController,
         craftLibrary: craftLibrary,
+        appUpgradeNoticeService: firstInstallNoticeService(),
         firmwarePageBuilder:
             (
               LitchBleService bleService,
@@ -1913,14 +2046,17 @@ Future<void> _pumpConnectedOtaGate(
               VoidCallback onRequestShowFirmwareTab,
               ValueChanged<bool> onUpdateActivityChanged,
               ValueChanged<FirmwareUpdateAvailability> onAvailabilityChanged,
-            ) => FirmwareScreen(
-              bleService: bleService,
-              boardId: boardId,
-              onRequestShowFirmwareTab: onRequestShowFirmwareTab,
-              onUpdateActivityChanged: onUpdateActivityChanged,
-              onAvailabilityChanged: onAvailabilityChanged,
-              downloadService: downloadService,
-            ),
+            ) {
+              captureUpdateActivity?.call(onUpdateActivityChanged);
+              return FirmwareScreen(
+                bleService: bleService,
+                boardId: boardId,
+                onRequestShowFirmwareTab: onRequestShowFirmwareTab,
+                onUpdateActivityChanged: onUpdateActivityChanged,
+                onAvailabilityChanged: onAvailabilityChanged,
+                downloadService: downloadService,
+              );
+            },
       ),
     ),
   );
@@ -1965,6 +2101,35 @@ void _sendAppToForeground(WidgetTester tester) {
 }
 
 void main() {
+  testWidgets('zero-width startup metrics recover without invalid status bounds', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(0, 844);
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final service = _ConnectionGateBleService();
+    service.emitAvailability(BleAvailability.poweredOff);
+    addTearDown(service.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildLitchTheme(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: ConnectionGateScreen(bleService: service),
+      ),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    tester.view.physicalSize = const Size(390, 844);
+    tester.binding.handleMetricsChanged();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('connection-gate-content')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final enabled in [false, true]) {
     testWidgets(
       'disconnected Play retains Console preference $enabled',
@@ -2034,6 +2199,765 @@ void main() {
         }
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
+    );
+  }
+
+  testWidgets(
+    'background Play reconnect retains the usable page until current proof',
+    (tester) async {
+      _usePortraitPhone(tester);
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final peer = SettingsSessionBoard(includeHomeSnapshot: true);
+      final service = _WarmPlayReconnectBleService(peer: peer);
+      addTearDown(service.dispose);
+      final library = _EmptyGameLibraryRepository(
+        snapshot: GameLibrarySnapshot(
+          games: List<GameArchive>.generate(24, _recentArchive),
+        ),
+      );
+      addTearDown(library.close);
+
+      await _pumpConnectedGate(tester, service, gameLibrary: library);
+      service.reportHome();
+      await tester.pumpAndSettle();
+      final home = tester.state(find.byType(HomeScreen));
+      final scroll = tester.state<ScrollableState>(_homeDetailsScrollable());
+      await tester.drag(_homeDetailsScrollable(), const Offset(0, -480));
+      await tester.pumpAndSettle();
+      final retainedOffset = scroll.position.pixels;
+      expect(retainedOffset, greaterThan(0));
+      expect(find.byType(HomeScreen), findsOneWidget);
+
+      _sendAppToBackground(tester);
+      await tester.pump();
+      _sendAppToForeground(tester);
+      await tester.pump();
+      expect(tester.state(find.byType(HomeScreen)), same(home));
+      expect(scroll.position.pixels, retainedOffset);
+      expect(find.byKey(const ValueKey('connection-progress-overlay')), findsNothing);
+
+      service.withholdHomeUntilRequested();
+      _sendAppToBackground(tester);
+      await tester.pump();
+      service.emitConnection('board-1', DeviceConnectionState.disconnected);
+      await tester.pump();
+      expect(tester.state(find.byType(HomeScreen)), same(home));
+
+      service.holdSavedOwnerProof = true;
+      service.emitAvailability(BleAvailability.ready);
+      service.emitBoards(const <LitchBoard>[
+        LitchBoard(id: 'board-1', name: 'Foxie One', rssi: -40),
+      ]);
+      _sendAppToForeground(tester);
+      await tester.pump();
+      service.emitBoards(const <LitchBoard>[
+        LitchBoard(id: 'board-1', name: 'Foxie One', rssi: -40),
+      ]);
+      for (var turn = 0; turn < 8; ++turn) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(service.connectCalls, <String>['board-1', 'board-1']);
+      service.completeNextConnect(true);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 2200));
+      expect(service.productReady, isFalse);
+      expect(tester.state(find.byType(HomeScreen)), same(home));
+      expect(find.byKey(const ValueKey('connection-progress-overlay')), findsNothing);
+      expect(find.byKey(const ValueKey('chosen-board-cancel')), findsNothing);
+
+      service.publishOwnerStatus(
+        const OwnerPairingSessionStatus(
+          state: OwnerPairingSessionState.ownedOther,
+          flags: 5,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 2200));
+      expect(find.byKey(const ValueKey('connection-progress-overlay')), findsNothing);
+      expect(find.byKey(const ValueKey('chosen-board-cancel')), findsNothing);
+
+      service.publishOwnerStatus(
+        const OwnerPairingSessionStatus(
+          state: OwnerPairingSessionState.ownerReady,
+          flags: 7,
+        ),
+      );
+      service.publishReady();
+      service.emitConnection('board-1', DeviceConnectionState.connected);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 2200));
+      expect(service.productReady, isTrue);
+      expect(service.latestHomeState, isNull);
+      expect(tester.state(find.byType(HomeScreen)), same(home));
+      expect(find.byKey(const ValueKey('connection-progress-overlay')), findsNothing);
+      expect(find.byKey(const ValueKey('chosen-board-cancel')), findsNothing);
+      expect(scroll.position.pixels, retainedOffset);
+
+      await tester.pump(const Duration(milliseconds: 1100));
+      expect(find.byKey(const ValueKey('chosen-board-cancel')), findsOneWidget);
+      expect(tester.state(find.byType(HomeScreen)), same(home));
+      expect(find.byKey(const ValueKey('control:new-game')).hitTestable(), findsNothing);
+
+      peer.publishHome();
+      await tester.pumpAndSettle();
+      expect(service.latestHomeState, isNotNull);
+      expect(tester.state(find.byType(HomeScreen)), same(home));
+      expect(scroll.position.pixels, retainedOffset);
+      expect(find.byKey(const ValueKey('chosen-board-cancel')), findsNothing);
+      expect(find.byKey(const ValueKey('control:new-game')).hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'background reconnect retains pushed Games and Review with its cursor',
+    (tester) async {
+      _usePortraitPhone(tester);
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final peer = SettingsSessionBoard(includeHomeSnapshot: true);
+      final service = _WarmPlayReconnectBleService(peer: peer);
+      addTearDown(service.dispose);
+      final library = _EmptyGameLibraryRepository(
+        snapshot: GameLibrarySnapshot(
+          games: List<GameArchive>.generate(24, _recentArchive),
+        ),
+      );
+      addTearDown(library.close);
+
+      await _pumpConnectedGate(tester, service, gameLibrary: library);
+      service.reportHome();
+      await tester.pumpAndSettle();
+      await _openGamesFromConnectedPlay(tester);
+      final gamesRoute = find.byType(GameLibraryScreen);
+      final gamesState = tester.state(gamesRoute);
+      final gamesScroll = find.descendant(
+        of: gamesRoute,
+        matching: find.byType(Scrollable),
+      ).first;
+      final gamesPosition = tester.state<ScrollableState>(gamesScroll).position;
+      final olderGame = find.byKey(
+        const ValueKey<String>('game-library-game-recent-1'),
+      );
+      expect(find.byType(GameLibraryScreen), findsOneWidget);
+      await tester.scrollUntilVisible(
+        olderGame,
+        250,
+        scrollable: gamesScroll,
+      );
+      await tester.pumpAndSettle();
+      final gamesOffset = gamesPosition.pixels;
+      expect(gamesOffset, greaterThan(0));
+      await tester.tap(olderGame);
+      await tester.pumpAndSettle();
+
+      final detailKey = const ValueKey<String>(
+        'game-library-detail:recent-1:recent-board-1',
+      );
+      final detail = find.byKey(detailKey);
+      expect(detail, findsOneWidget);
+      final detailState = tester.state(detail);
+      final heading = find.byKey(
+        const ValueKey<String>('review-position-heading'),
+      );
+      final nextPosition = find.byKey(
+        const ValueKey<String>('review-next-position'),
+      );
+      final firstPosition = find.byKey(
+        const ValueKey<String>('review-first-position'),
+      );
+      await tester.ensureVisible(firstPosition);
+      await tester.tap(firstPosition);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(nextPosition);
+      await tester.tap(nextPosition);
+      await tester.pumpAndSettle();
+      final selectedPosition = tester.widget<Text>(heading).data;
+      expect(selectedPosition, isNotEmpty);
+      final reviewScroll = find.byKey(
+        const ValueKey<String>('post-game-review-scroll'),
+      );
+      final reviewScrollable = find.descendant(
+        of: reviewScroll,
+        matching: find.byType(Scrollable),
+      ).first;
+      await tester.drag(reviewScroll, const Offset(0, -360));
+      await tester.pumpAndSettle();
+      final reviewPosition = tester.state<ScrollableState>(
+        reviewScrollable,
+      ).position;
+      final reviewOffset = reviewPosition.pixels;
+
+      _sendAppToBackground(tester);
+      await tester.pump();
+      _sendAppToForeground(tester);
+      await tester.pump();
+      expect(tester.state(detail), same(detailState));
+      expect(tester.widget<Text>(heading).data, selectedPosition);
+      expect(reviewPosition.pixels, reviewOffset);
+
+      service.withholdHomeUntilRequested();
+      _sendAppToBackground(tester);
+      await tester.pump();
+      service.emitConnection('board-1', DeviceConnectionState.disconnected);
+      await tester.pump();
+      service.holdSavedOwnerProof = true;
+      service.emitAvailability(BleAvailability.ready);
+      service.emitBoards(const <LitchBoard>[
+        LitchBoard(id: 'board-1', name: 'Foxie One', rssi: -40),
+        LitchBoard(id: 'board-2', name: 'Foxie Two', rssi: -45),
+      ]);
+      _sendAppToForeground(tester);
+      await tester.pump();
+      service.emitBoards(const <LitchBoard>[
+        LitchBoard(id: 'board-1', name: 'Foxie One', rssi: -40),
+        LitchBoard(id: 'board-2', name: 'Foxie Two', rssi: -45),
+      ]);
+      for (var turn = 0; turn < 8; ++turn) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(service.connectCalls, <String>['board-1', 'board-1']);
+      service.completeNextConnect(true);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 2200));
+      expect(service.connectedId, 'board-1');
+      expect(service.productReady, isFalse);
+      expect(service.latestHomeState, isNull);
+      expect(tester.state(detail), same(detailState));
+      expect(tester.widget<Text>(heading).data, selectedPosition);
+      expect(reviewPosition.pixels, reviewOffset);
+      expect(nextPosition.hitTestable(), findsOneWidget);
+
+      service.publishOwnerStatus(
+        const OwnerPairingSessionStatus(
+          state: OwnerPairingSessionState.ownedOther,
+          flags: 5,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 2900));
+      final coveredRecovery = find.byKey(
+        const ValueKey<String>('covered-board-connection-action'),
+      );
+      expect(coveredRecovery, findsNothing);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
+      expect(coveredRecovery.hitTestable(), findsOneWidget);
+      await tester.tap(coveredRecovery);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      final connectionHelp = find.byKey(
+        const ValueKey<String>('bluetooth-connection-help'),
+      );
+      expect(connectionHelp, findsOneWidget);
+      expect(
+        find.byType(GameLibraryScreen, skipOffstage: false),
+        findsOneWidget,
+      );
+      final helpRoute = ModalRoute.of(tester.element(connectionHelp))!;
+      Navigator.of(tester.element(connectionHelp)).pop();
+      await tester.pump();
+      await tester.pump(helpRoute.reverseTransitionDuration);
+      await tester.pump();
+      expect(connectionHelp, findsNothing);
+      expect(tester.state(detail), same(detailState));
+      expect(tester.widget<Text>(heading).data, selectedPosition);
+      expect(reviewPosition.pixels, reviewOffset);
+      expect(nextPosition.hitTestable(), findsOneWidget);
+
+      // A local archived review stays navigable while the live board has not
+      // yet proved ownership or supplied its current position.
+      await tester.tap(nextPosition);
+      await tester.pumpAndSettle();
+      final selectedAfterNext = tester.widget<Text>(heading).data;
+      expect(selectedAfterNext, isNot(selectedPosition));
+      expect(service.connectedId, 'board-1');
+
+      service.publishOwnerStatus(
+        const OwnerPairingSessionStatus(
+          state: OwnerPairingSessionState.securing,
+          attempt: 1,
+        ),
+      );
+      await tester.pump();
+      expect(coveredRecovery.hitTestable(), findsOneWidget);
+      await tester.tap(coveredRecovery);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      final pairingGate = find.byKey(const ValueKey('owner-pairing-gate'));
+      expect(pairingGate, findsOneWidget);
+      expect(tester.state(detail), same(detailState));
+      final pairingRoute = ModalRoute.of(tester.element(pairingGate))!;
+      Navigator.of(tester.element(pairingGate)).pop();
+      await tester.pump();
+      await tester.pump(pairingRoute.reverseTransitionDuration);
+      await tester.pump();
+      expect(pairingGate, findsNothing);
+      expect(tester.state(detail), same(detailState));
+      expect(tester.widget<Text>(heading).data, selectedAfterNext);
+
+      service.publishOwnerStatus(
+        const OwnerPairingSessionStatus(
+          state: OwnerPairingSessionState.ownerReady,
+          flags: 7,
+        ),
+      );
+      service.publishReady();
+      service.emitConnection('board-1', DeviceConnectionState.connected);
+      await tester.pump();
+      await tester.pump();
+      peer.publishHome();
+      await tester.pumpAndSettle();
+      expect(service.productReady, isTrue);
+      expect(service.latestHomeState, isNotNull);
+      expect(coveredRecovery, findsNothing);
+      expect(tester.state(detail), same(detailState));
+      expect(find.text('Game review'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(tester.state(gamesRoute), same(gamesState));
+      expect(gamesPosition.pixels, gamesOffset);
+      expect(olderGame, findsOneWidget);
+      expect(service.connectCalls, <String>['board-1', 'board-1']);
+    },
+  );
+
+  testWidgets(
+    'Console keeps its draft and rejects sends until same-board owner proof',
+    (tester) async {
+      _usePortraitPhone(tester);
+      SharedPreferences.setMockInitialValues({'enable_app_console': true});
+      final peer = SettingsSessionBoard(includeHomeSnapshot: true);
+      final service = _WarmPlayReconnectBleService(peer: peer);
+      addTearDown(service.dispose);
+
+      await _pumpConnectedGate(tester, service);
+      service.reportHome();
+      await tester.pumpAndSettle();
+      await tester.tap(_navigationAction(tester, 'console'));
+      await tester.pumpAndSettle();
+      final consoleState = tester.state(find.byType(AppConsoleScreen));
+      final command = find.byKey(const ValueKey('console-command-input'));
+      await tester.enterText(command, 'board status');
+      FocusManager.instance.primaryFocus?.unfocus();
+
+      service.withholdHomeUntilRequested();
+      _sendAppToBackground(tester);
+      await tester.pump();
+      service.emitConnection('board-1', DeviceConnectionState.disconnected);
+      await tester.pump();
+      service.holdSavedOwnerProof = true;
+      service.emitAvailability(BleAvailability.ready);
+      service.emitBoards(const <LitchBoard>[
+        LitchBoard(id: 'board-1', name: 'Foxie One', rssi: -40),
+      ]);
+      _sendAppToForeground(tester);
+      await tester.pump();
+      service.emitBoards(const <LitchBoard>[
+        LitchBoard(id: 'board-1', name: 'Foxie One', rssi: -40),
+      ]);
+      for (var turn = 0; turn < 8; ++turn) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(service.connectCalls, <String>['board-1', 'board-1']);
+      service.completeNextConnect(true);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 2200));
+      expect(service.productReady, isFalse);
+      expect(tester.state(find.byType(AppConsoleScreen)), same(consoleState));
+      expect(find.byKey(const ValueKey('connection-progress-overlay')), findsNothing);
+
+      expect(
+        await service.sendConsoleLine('board-1', 'board status'),
+        isFalse,
+      );
+      expect(service.sentConsoleLines, isEmpty);
+      expect(tester.widget<TextField>(command).controller!.text, 'board status');
+
+      service.publishOwnerStatus(
+        const OwnerPairingSessionStatus(
+          state: OwnerPairingSessionState.ownerReady,
+          flags: 7,
+        ),
+      );
+      service.publishReady();
+      service.emitConnection('board-1', DeviceConnectionState.connected);
+      await tester.pump();
+      await tester.pump();
+      expect(command.hitTestable(), findsOneWidget);
+      await tester.tap(command);
+      await tester.showKeyboard(command);
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pump();
+      expect(service.sentConsoleLines, <String>['board status']);
+      expect(tester.widget<TextField>(command).controller!.text, isEmpty);
+      peer.publishHome();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Settings Manual remains open through a background same-board reconnect',
+    (tester) async {
+      _usePortraitPhone(tester);
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final peer = SettingsSessionBoard(includeHomeSnapshot: true);
+      final service = _WarmPlayReconnectBleService(peer: peer);
+      addTearDown(service.dispose);
+      await _pumpConnectedGate(tester, service);
+      service.reportHome();
+      await tester.pumpAndSettle();
+      await tester.tap(_navigationAction(tester, 'setup'));
+      await tester.pumpAndSettle();
+      final settings = tester.state(find.byType(SettingsScreen));
+      final settingsScroll = find.descendant(
+        of: find.byKey(const ValueKey('settings-scroll')),
+        matching: find.byType(Scrollable),
+      ).first;
+      final lights = find.byKey(const ValueKey('setup-open:lights'));
+      await tester.drag(settingsScroll, const Offset(0, -240));
+      await tester.pumpAndSettle();
+      await tester.tap(lights);
+      await tester.pumpAndSettle();
+      final manualLink = find.byKey(const ValueKey('board-lights-manual'));
+      await tester.drag(settingsScroll, const Offset(0, -240));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(manualLink);
+      await tester.tap(manualLink);
+      await tester.pumpAndSettle();
+      final manual = find.byType(ManualScreen);
+      final manualState = tester.state(manual);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(manual, findsOneWidget);
+
+      _sendAppToBackground(tester);
+      await tester.pump();
+      service.emitConnection('board-1', DeviceConnectionState.disconnected);
+      await tester.pump();
+      service.holdSavedOwnerProof = true;
+      final enumerationsWhenProofHeld = peer.enumerationReads;
+      service.emitAvailability(BleAvailability.ready);
+      service.emitBoards(const <LitchBoard>[
+        LitchBoard(id: 'board-1', name: 'Foxie One', rssi: -40),
+      ]);
+      _sendAppToForeground(tester);
+      await tester.pump();
+      service.emitBoards(const <LitchBoard>[
+        LitchBoard(id: 'board-1', name: 'Foxie One', rssi: -40),
+      ]);
+      for (var turn = 0; turn < 8; ++turn) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(service.connectCalls, <String>['board-1', 'board-1']);
+      service.completeNextConnect(true);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(service.productReady, isFalse);
+      expect(peer.enumerationReads, enumerationsWhenProofHeld);
+      expect(tester.state(manual), same(manualState));
+      expect(find.byType(SettingsScreen, skipOffstage: false), findsOneWidget);
+
+      service.publishOwnerStatus(
+        const OwnerPairingSessionStatus(
+          state: OwnerPairingSessionState.ownerReady,
+          flags: 7,
+        ),
+      );
+      service.publishReady();
+      service.emitConnection('board-1', DeviceConnectionState.connected);
+      await tester.pump();
+      peer.publishHome();
+      await tester.pumpAndSettle();
+      expect(peer.enumerationReads, enumerationsWhenProofHeld + 1);
+      expect(tester.state(manual), same(manualState));
+      expect(tester.state(find.byType(SettingsScreen, skipOffstage: false)), same(settings));
+      Navigator.of(tester.element(manual)).pop();
+      await tester.pumpAndSettle();
+      expect(tester.state(find.byType(SettingsScreen)), same(settings));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'ordinary Firmware header and screen survive an early replacement drop',
+    (tester) async {
+      _usePortraitPhone(tester);
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final peer = SettingsSessionBoard(includeHomeSnapshot: true);
+      final service = _WarmPlayReconnectBleService(peer: peer);
+      final download = _OfflineFirmwareDownloadService();
+      addTearDown(() async {
+        await service.dispose();
+        download.dispose();
+      });
+      await _pumpConnectedGate(
+        tester,
+        service,
+        firmwarePageBuilder:
+            (
+              bleService,
+              boardId,
+              onRequestShowFirmwareTab,
+              onUpdateActivityChanged,
+              onAvailabilityChanged,
+            ) => FirmwareScreen(
+              bleService: bleService,
+              boardId: boardId,
+              onRequestShowFirmwareTab: onRequestShowFirmwareTab,
+              onUpdateActivityChanged: onUpdateActivityChanged,
+              onAvailabilityChanged: onAvailabilityChanged,
+              downloadService: download,
+            ),
+      );
+      service.reportHome();
+      await tester.pumpAndSettle();
+      await tester.tap(_navigationAction(tester, 'setup'));
+      await tester.pumpAndSettle();
+      final openSoftware = find.byKey(const ValueKey('open-board-software'));
+      final settingsScroll = find.descendant(
+        of: find.byKey(const ValueKey('settings-scroll')),
+        matching: find.byType(Scrollable),
+      ).first;
+      for (var turn = 0; turn < 5; ++turn) {
+        await tester.drag(settingsScroll, const Offset(0, -320));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(openSoftware);
+      await tester.pumpAndSettle();
+      expect(find.byType(FirmwareScreen), findsOneWidget);
+      final firmware = tester.state(find.byType(FirmwareScreen));
+      expect(find.text('Board update'), findsOneWidget);
+
+      _sendAppToBackground(tester);
+      await tester.pump();
+      service.emitConnection('board-1', DeviceConnectionState.disconnected);
+      await tester.pump();
+      service.holdSavedOwnerProof = true;
+      service.emitAvailability(BleAvailability.ready);
+      service.emitBoards(const <LitchBoard>[
+        LitchBoard(id: 'board-1', name: 'Foxie One', rssi: -40),
+      ]);
+      _sendAppToForeground(tester);
+      await tester.pump();
+      service.emitBoards(const <LitchBoard>[
+        LitchBoard(id: 'board-1', name: 'Foxie One', rssi: -40),
+      ]);
+      for (var turn = 0; turn < 8; ++turn) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(service.connectCalls, <String>['board-1', 'board-1']);
+      service.completeNextConnect(true);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(tester.state(find.byType(FirmwareScreen)), same(firmware));
+      expect(find.text('Board update'), findsOneWidget);
+      expect(
+        find.text(lookupAppLocalizations(const Locale('en')).boardConnecting),
+        findsOneWidget,
+      );
+
+      // The replacement native link drops before owner verification. The
+      // firmware page stays mounted for the next same-board retry.
+      service.emitConnection('board-1', DeviceConnectionState.disconnected);
+      await tester.pump();
+      expect(tester.state(find.byType(FirmwareScreen)), same(firmware));
+      service.emitConnection('board-1', DeviceConnectionState.connected);
+      await tester.pump();
+      expect(tester.state(find.byType(FirmwareScreen)), same(firmware));
+      expect(find.text('Board update'), findsOneWidget);
+
+      service.publishOwnerStatus(
+        const OwnerPairingSessionStatus(
+          state: OwnerPairingSessionState.ownerReady,
+          flags: 7,
+        ),
+      );
+      service.publishReady();
+      service.emitConnection('board-1', DeviceConnectionState.connected);
+      await tester.pump();
+      peer.publishHome();
+      await tester.pumpAndSettle();
+      expect(tester.state(find.byType(FirmwareScreen)), same(firmware));
+      expect(find.text('Board update'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final destination in <String>['litchcraft', 'setup', 'console']) {
+    testWidgets(
+      'background same-board reconnect retains $destination from Play',
+      (tester) async {
+        _usePortraitPhone(tester);
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          if (destination == 'console') 'enable_app_console': true,
+          'litchcraft_discovery_dismissed': true,
+        });
+        final service = _ConnectionGateBleService(
+          useProductionConsoleStream: true,
+        );
+        final craft = destination == 'litchcraft'
+            ? (_NavigationCraftController(service)..forceLiveStatus = true)
+            : null;
+        final craftLibrary = craft == null ? null : LitchcraftLibrary(craft);
+        if (craftLibrary != null) await craftLibrary.ready;
+        addTearDown(() async {
+          craftLibrary?.dispose();
+          craft?.dispose();
+          await service.dispose();
+        });
+
+        await _pumpConnectedGate(
+          tester,
+          service,
+          craftController: craft,
+          craftLibrary: craftLibrary,
+        );
+        service.reportHome();
+        await tester.pumpAndSettle();
+        if (destination == 'litchcraft') {
+          craft!.connectedBoardActive = true;
+        }
+        await tester.tap(_navigationAction(tester, destination));
+        await tester.pumpAndSettle();
+        final mainPages = tester.state(find.byKey(const ValueKey('main-pages')));
+        final Object pageState = switch (destination) {
+          'litchcraft' => tester.state(find.byType(LitchcraftScreen)),
+          'setup' => tester.state(find.byType(SettingsScreen)),
+          _ => tester.state(find.byType(AppConsoleScreen)),
+        };
+        LitchcraftAnimationDocument? retainedArtwork;
+        double? retainedSettingsOffset;
+        String? retainedConsoleDraft;
+        if (destination == 'litchcraft') {
+          craft!.paintSquares(<int>[7, 8]);
+          await tester.pump();
+          retainedArtwork = craftLibrary!.animationDocument;
+          expect(craftLibrary.dirty, isTrue);
+        } else if (destination == 'setup') {
+          final settingsScroll = find.descendant(
+            of: find.byKey(const ValueKey('settings-scroll')),
+            matching: find.byType(Scrollable),
+          ).first;
+          await tester.drag(settingsScroll, const Offset(0, -240));
+          await tester.pumpAndSettle();
+          retainedSettingsOffset = tester
+              .state<ScrollableState>(settingsScroll)
+              .position
+              .pixels;
+        } else {
+          service.debugAppendConsolePacket('history before sleep\n'.codeUnits);
+          await tester.pumpAndSettle();
+          final command = find.byKey(const ValueKey('console-command-input'));
+          await tester.enterText(command, 'keep this draft');
+          FocusManager.instance.primaryFocus?.unfocus();
+          retainedConsoleDraft = tester.widget<TextField>(command).controller!.text;
+        }
+        expect(
+          tester.state(find.byKey(const ValueKey('main-pages'))),
+          same(mainPages),
+        );
+
+        _sendAppToBackground(tester);
+        await tester.pump();
+        _sendAppToForeground(tester);
+        await tester.pump();
+        expect(
+          tester.state(find.byKey(const ValueKey('main-pages'))),
+          same(mainPages),
+        );
+        expect(tester.state(switch (destination) {
+          'litchcraft' => find.byType(LitchcraftScreen),
+          'setup' => find.byType(SettingsScreen),
+          _ => find.byType(AppConsoleScreen),
+        }), same(pageState));
+
+        _sendAppToBackground(tester);
+        await tester.pump();
+        service.emitConnection('board-1', DeviceConnectionState.disconnected);
+        await tester.pump();
+        expect(
+          tester.state(find.byKey(const ValueKey('main-pages'))),
+          same(mainPages),
+        );
+        _sendAppToForeground(tester);
+        await tester.pump();
+        service.emitBoards(const <LitchBoard>[
+          LitchBoard(id: 'board-1', name: 'Foxie One', rssi: -40),
+        ]);
+        for (var turn = 0; turn < 8; ++turn) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(service.connectCalls, <String>['board-1', 'board-1']);
+        service.completeNextConnect(true);
+        await tester.pump();
+        await tester.pump();
+        for (var turn = 0; turn < 8; ++turn) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await tester.pumpAndSettle();
+
+        expect(service.isConnected, isTrue);
+        expect(service.latestHomeState, isNotNull);
+        expect(tester.state(find.byKey(const ValueKey('main-pages'))), same(mainPages));
+        expect(tester.state(switch (destination) {
+          'litchcraft' => find.byType(LitchcraftScreen),
+          'setup' => find.byType(SettingsScreen),
+          _ => find.byType(AppConsoleScreen),
+        }), same(pageState));
+        expect(
+          find.byKey(const ValueKey('connection-gate-content')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('discovered-board-board-1')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('connection-progress-overlay')),
+          findsNothing,
+        );
+        expect(_activeNavigationIndex(tester), switch (destination) {
+          'litchcraft' => 1,
+          'setup' => 2,
+          _ => 3,
+        });
+        if (destination == 'litchcraft') {
+          expect(craftLibrary!.animationDocument, same(retainedArtwork));
+          expect(craftLibrary.dirty, isTrue);
+        } else if (destination == 'setup') {
+          final settingsScroll = find.descendant(
+            of: find.byKey(const ValueKey('settings-scroll')),
+            matching: find.byType(Scrollable),
+          ).first;
+          expect(
+            tester.state<ScrollableState>(settingsScroll).position.pixels,
+            retainedSettingsOffset,
+          );
+        } else {
+          final command = find.byKey(const ValueKey('console-command-input'));
+          expect(
+            tester.widget<TextField>(command).controller!.text,
+            retainedConsoleDraft,
+          );
+          expect(find.textContaining('history before sleep'), findsOneWidget);
+          expect(service.sentConsoleLines, isNot(contains(retainedConsoleDraft)));
+        }
+        expect(tester.takeException(), isNull);
       },
       variant: const TargetPlatformVariant({
         TargetPlatform.android,
@@ -7626,7 +8550,35 @@ void main() {
     }
 
     await openMenu('0.9.0-7', '0.9.0-7');
-    expect(find.text('Current firmware version: 0.9.0-7'), findsOneWidget);
+    final popover = find.byKey(const ValueKey('connected-board-popover'));
+    expect(popover, findsOneWidget);
+    expect(
+      find.descendant(
+        of: popover,
+        matching: find.text('Current firmware version: 0.9.0-7'),
+      ),
+      findsOneWidget,
+    );
+    publishAvailability(
+      FirmwareUpdateAvailability(
+        installedVersion: '0.9.0-8',
+        latestVersion: '0.9.0-9',
+        supportsUpdate: true,
+        loading: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: popover, matching: find.text('Check for updates')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: popover,
+        matching: find.text('Current firmware version: 0.9.0-8 → 0.9.0-9'),
+      ),
+      findsOneWidget,
+    );
     tester.state<NavigatorState>(find.byType(Navigator)).pop();
     await tester.pumpAndSettle();
     await openMenu('0.9.0-8', '0.9.0-8');
@@ -10285,6 +11237,192 @@ void main() {
   }
 
   testWidgets(
+    'occupied app-only return stays on the editable Litchcraft tab',
+    (tester) async {
+      _usePortraitPhone(tester);
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final service = _ConnectionGateBleService();
+      final craft = _AppOnlyTransitionCraftController(service);
+      final library = LitchcraftLibrary(craft);
+      await library.ready;
+      try {
+        await _pumpConnectedGate(
+          tester,
+          service,
+          craftController: craft,
+          craftLibrary: library,
+        );
+        await _selectAdjacentMainPage(tester, forward: true);
+        expect(_activeNavigationIndex(tester), 1);
+        expect(find.byType(LitchcraftScreen), findsOneWidget);
+
+        craft.simulatePhysicalMode(true);
+        craft.offerOccupiedChoice = true;
+        await tester.pump();
+        final choice = find.byKey(const ValueKey('craft-use-app-only'));
+        expect(choice.hitTestable(), findsOneWidget);
+
+        await tester.tap(choice);
+        await tester.pumpAndSettle();
+        expect(
+          _activeNavigationIndex(tester),
+          1,
+          reason: 'The return intermediate state must not auto-select Play.',
+        );
+        expect(find.byType(HomeScreen), findsNothing);
+        expect(find.byType(LitchcraftScreen), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('litchcraft-canvas')).hitTestable(),
+          findsOneWidget,
+          reason: 'The first choice tap must leave the canvas editable.',
+        );
+
+        await tester.tap(_navigationAction(tester, 'play'));
+        await tester.pumpAndSettle();
+        expect(_activeNavigationIndex(tester), 0);
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(craft.leaveCalls, 1);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        await library.flush();
+        library.dispose();
+        craft.dispose();
+        await service.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'occupied prompt Back to Play action leaves Craft without editing artwork',
+    (tester) async {
+      _usePortraitPhone(tester);
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final service = _ConnectionGateBleService();
+      final craft = _AppOnlyTransitionCraftController(service);
+      final library = LitchcraftLibrary(craft);
+      await library.ready;
+      final savedDocument = craft.documentSession.document;
+      try {
+        await _pumpConnectedGate(
+          tester,
+          service,
+          craftController: craft,
+          craftLibrary: library,
+        );
+        await _selectAdjacentMainPage(tester, forward: true);
+        expect(_activeNavigationIndex(tester), 1);
+        craft.simulatePhysicalMode(true);
+        craft.offerOccupiedChoice = true;
+        await tester.pump();
+
+        final backToPlay = find.byKey(
+          const ValueKey('craft-entry-return-to-play'),
+        );
+        expect(backToPlay.hitTestable(), findsOneWidget);
+        await tester.tap(backToPlay);
+        await tester.pumpAndSettle();
+
+        expect(_activeNavigationIndex(tester), 0);
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(craft.leaveCalls, 1);
+        expect(
+          sameLitchcraftDocument(craft.documentSession.document, savedDocument),
+          isTrue,
+          reason: 'Back to Play must preserve the existing artwork document.',
+        );
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        await library.flush();
+        library.dispose();
+        craft.dispose();
+        await service.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'compact landscape occupied entry keeps a safe Play exit in the tools',
+    (tester) async {
+      tester.view.physicalSize = const Size(844, 390);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final service = _ConnectionGateBleService();
+      final craft = _AppOnlyTransitionCraftController(service);
+      final library = LitchcraftLibrary(craft);
+      await library.ready;
+      final savedDocument = craft.documentSession.document;
+      try {
+        await _pumpConnectedGate(
+          tester,
+          service,
+          craftController: craft,
+          craftLibrary: library,
+          layoutSize: const Size(844, 390),
+        );
+        await tester.tap(_navigationAction(tester, 'litchcraft'));
+        await tester.pumpAndSettle();
+        expect(_activeNavigationIndex(tester), 1);
+
+        final canvas = find.byKey(const ValueKey('litchcraft-canvas'));
+        final inspector = find.byKey(const ValueKey('craft-inspector'));
+        final footer = find.byKey(
+          const ValueKey('craft-landscape-navigation'),
+        );
+        expect(canvas, findsOneWidget);
+        expect(inspector, findsOneWidget);
+        expect(footer, findsOneWidget);
+        expect(
+          find.ancestor(of: footer, matching: inspector),
+          findsOneWidget,
+          reason: 'Compact landscape navigation belongs inside the tools.',
+        );
+
+        craft.simulatePhysicalMode(true);
+        craft.offerOccupiedChoice = true;
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 32));
+        expect(find.byKey(const ValueKey('craft-occupied-board-dialog')),
+            findsOneWidget);
+        expect(find.byKey(const ValueKey('craft-clear-board')), findsOneWidget);
+        expect(find.byKey(const ValueKey('craft-use-app-only')).hitTestable(),
+            findsOneWidget);
+        expect(canvas, findsOneWidget,
+            reason: 'Occupied status overlays, rather than replaces, the editor.');
+        expect(find.byKey(const ValueKey('craft-connecting-game')), findsNothing);
+
+        await tester.tap(find.byKey(const ValueKey('craft-use-app-only')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('craft-occupied-board-dialog')),
+            findsNothing);
+        expect(find.byKey(const ValueKey('landscape-play-action')).hitTestable(),
+            findsOneWidget,
+            reason: 'Dismissal must leave the embedded Play exit reachable.');
+        await tester.tap(find.byKey(const ValueKey('landscape-play-action')));
+        await tester.pumpAndSettle();
+        expect(_activeNavigationIndex(tester), 0);
+        expect(find.byType(HomeScreen), findsOneWidget);
+        expect(craft.leaveCalls, 1);
+        expect(
+          sameLitchcraftDocument(craft.documentSession.document, savedDocument),
+          isTrue,
+          reason: 'Leaving the occupied prompt must not edit artwork.',
+        );
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        await library.flush();
+        library.dispose();
+        craft.dispose();
+        await service.dispose();
+      }
+    },
+  );
+
+  testWidgets(
     'Litchcraft Play control leaves immediately and autosaves its draft',
     (tester) async {
       _usePortraitPhone(tester);
@@ -10403,6 +11541,134 @@ void main() {
       );
     },
   );
+
+  testWidgets('cold Craft departure respects saved game status', (tester) async {
+    _usePortraitPhone(tester);
+
+    Future<void> exercise(
+      GameResumePhase phase, {
+      bool replaceDuringRefresh = false,
+      bool disposeDuringRefresh = false,
+      bool witnessedCraft = false,
+      GameResumePhase craftReturnPhase = GameResumePhase.setup,
+    }) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final service = _ConnectionGateBleService();
+      service.emitConnection('board-1', DeviceConnectionState.connected);
+      final craft = _NavigationCraftController(service)
+        ..retained = true
+        ..connectedBoardActive = true;
+      final library = LitchcraftLibrary(craft);
+      await library.ready;
+      final transport = FakeGameResumeTransport()
+        ..craftReturnPhase = craftReturnPhase
+        ..current = GameResumeBoardState(
+          phase: phase,
+          requestId: phase == GameResumePhase.unavailable ? 0 : 42,
+          suspended: phase == GameResumePhase.craft,
+          connectionEpoch: service.connectionSessionToken,
+        )
+        ..returnPosition = GameResumePosition.fromFen(
+          'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        );
+      final resume = GameResumeController(transport);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (_, child) => _withTestPreferences(child!),
+          home: GameResumeScope(
+            controller: resume,
+            child: LitchMainScaffold(
+              bleService: service,
+              boardId: 'board-1',
+              boards: const <LitchBoard>[],
+              onDisconnect: () async {},
+              craftController: craft,
+              craftLibrary: library,
+              initialPageIndex: 0,
+              initialCraftModeResolved: true,
+              firmwarePageBuilder: (_, _, _, _, _) => const SizedBox(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(HomeScreen), findsNothing);
+      if (witnessedCraft) {
+        final terminal = transport.current;
+        transport.emit(GameResumeBoardState(
+          phase: GameResumePhase.craft,
+          requestId: terminal.requestId,
+          suspended: true,
+          connectionEpoch: terminal.connectionEpoch,
+        ));
+        transport.emit(terminal);
+      }
+      if (phase == GameResumePhase.craft) {
+        transport.refreshResult = Completer<GameResumeBoardState>();
+        final pendingRefresh = resume.refresh();
+        await tester.pump();
+        await tester.tap(_navigationAction(tester, 'play'));
+        await tester.pump();
+        expect(craft.leaveCalls, 0);
+        expect(_activeNavigationIndex(tester), 0);
+        if (replaceDuringRefresh) {
+          service.emitConnection('board-2', DeviceConnectionState.connected);
+        }
+        if (disposeDuringRefresh) {
+          await tester.pumpWidget(const SizedBox.shrink());
+        }
+        transport.refreshResult!.complete(transport.current);
+        transport.refreshResult = null;
+        await pendingRefresh;
+      } else {
+        await tester.tap(_navigationAction(tester, 'play'));
+      }
+      await tester.pumpAndSettle();
+
+      expect(
+        transport.calls.where((call) => call.startsWith('confirmReturn:')),
+        isEmpty,
+      );
+      if (replaceDuringRefresh || disposeDuringRefresh) {
+        if (replaceDuringRefresh) expect(service.connectedId, 'board-2');
+        expect(craft.leaveCalls, 0);
+        expect(transport.calls.where((call) => call.startsWith('return:')), isEmpty);
+      } else {
+        expect(craft.leaveCalls, 1);
+        expect(find.byType(HomeScreen), findsOneWidget);
+      }
+      if (phase == GameResumePhase.craft &&
+          !replaceDuringRefresh &&
+          !disposeDuringRefresh) {
+        expect(transport.calls, contains('return:42'));
+        expect(craft.guidedReturnCalls, 1);
+        expect(resume.state.phase, craftReturnPhase);
+        expect(resume.state.occupancyMatches, isFalse);
+      } else if (!replaceDuringRefresh && !disposeDuringRefresh) {
+        expect(transport.calls.where((call) => call.startsWith('return:')), isEmpty);
+        expect(craft.guidedReturnCalls,
+            (phase == GameResumePhase.reconcile || witnessedCraft) ? 1 : 0);
+        expect(resume.state.phase, phase);
+      }
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      resume.dispose();
+      library.dispose();
+      craft.dispose();
+      await service.dispose();
+    }
+
+    await exercise(GameResumePhase.craft);
+    await exercise(GameResumePhase.craft, craftReturnPhase: GameResumePhase.reconcile);
+    await exercise(GameResumePhase.craft, replaceDuringRefresh: true);
+    await exercise(GameResumePhase.craft, disposeDuringRefresh: true);
+    await exercise(GameResumePhase.reconcile);
+    for (final terminal in [GameResumePhase.idle, GameResumePhase.committed]) {
+      await exercise(terminal, witnessedCraft: true);
+      await exercise(terminal);
+    }
+    await exercise(GameResumePhase.unavailable);
+  });
 
   testWidgets('Play does not show a Litchcraft discovery card', (tester) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -11400,6 +12666,8 @@ void main() {
       expect(tester.getRect(canvas), disconnectedCanvas);
       await tester.pump(const Duration(milliseconds: 700));
       expect(find.byKey(const ValueKey('chosen-board-phase')), findsNothing);
+      expect(find.text('Connecting your canvas…'), findsNothing);
+      expect(find.text('Preparing artwork…'), findsNothing);
       final paintsBeforeReconnect = craft.paintCalls;
       await tester.tapAt(
         disconnectedCanvas.center +
@@ -11421,7 +12689,8 @@ void main() {
       expect(find.byType(LitchcraftScreen), findsOneWidget);
       expect(tester.state(find.byType(LitchcraftScreen)), same(editor));
       expect(craft.leaveCalls, 0);
-      expect(find.text('Connecting your canvas'), findsNothing);
+      expect(find.text('Connecting your canvas…'), findsNothing);
+      expect(find.text('Preparing artwork…'), findsNothing);
       expect(
         find.byKey(const ValueKey('craft-context-progress')),
         findsNothing,
@@ -11581,7 +12850,8 @@ void main() {
       await tester.pumpAndSettle();
       final Finder canvas = find.byKey(const ValueKey('litchcraft-canvas'));
       final Rect restingCanvas = tester.getRect(canvas);
-      expect(find.text('Connecting your canvas'), findsNothing);
+      expect(find.text('Connecting your canvas…'), findsNothing);
+      expect(find.text('Preparing artwork…'), findsNothing);
 
       service.emitConnection('board-1', DeviceConnectionState.disconnected);
       await tester.pump();
@@ -11600,7 +12870,8 @@ void main() {
       craft.adoptGate!.complete(false);
       await tester.pump();
       expect(craft.enterCalls, 1);
-      expect(find.text('Connecting your canvas'), findsNothing);
+      expect(find.text('Connecting your canvas…'), findsNothing);
+      expect(find.text('Preparing artwork…'), findsNothing);
       expect(
         find.byKey(const ValueKey('craft-context-progress')),
         findsNothing,
@@ -13746,6 +15017,133 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  void rememberAliasGroups([List<String> shared = const []]) {
+    const saved = '11111111111111111111111111111111';
+    const nearby = '22222222222222222222222222222222';
+    SharedPreferences.setMockInitialValues({
+      'last_connected_board_id': 'board-1',
+      'owned_litch_boards_v1': jsonEncode({
+        saved: {
+          'aliases': ['board-1', 'alternate', 'third'],
+          'historyStorageKey': saved,
+          'bluetoothSuffix': 'ABCD',
+        },
+        nearby: {
+          'aliases': ['nearby', ...shared],
+          'historyStorageKey': nearby,
+          'bluetoothSuffix': 'ABCD',
+        },
+      }),
+    });
+  }
+
+  List<LitchBoard> sameNameBoards(List<String> ids) => [
+    for (final id in ids) LitchBoard(id: id, name: 'Foxie Litch', rssi: -40),
+  ];
+
+  Future<void> pumpAliasGate(
+    WidgetTester tester,
+    _ConnectionGateBleService service,
+  ) async {
+    addTearDown(service.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ConnectionGateScreen(
+          bleService: service,
+          appUpgradeNoticeService: firstInstallNoticeService(),
+        ),
+      ),
+    );
+    await tester.pump();
+  }
+
+  for (final (scenario, ids, disputed, expected)
+      in <(String, List<String>, List<String>, String?)>[
+    ('sole saved alternate', ['alternate'], [], 'alternate'),
+    ('saved alternate and nearby board', ['nearby', 'alternate'], [], 'alternate'),
+    ('exact saved ID preferred', ['alternate', 'nearby', 'board-1'], [], 'board-1'),
+    ('same name and suffix only', ['nearby', 'unseen'], [], null),
+    ('one unseen board', ['unseen'], [], null),
+    ('two visible saved alternates', ['third', 'alternate'], [], null),
+    ('alternate claimed by two records', ['alternate'], ['alternate'], null),
+    ('last ID claimed by two records', ['alternate'], ['board-1'], null),
+  ]) {
+    testWidgets('OwnedAliasDiscovery cold $scenario', (tester) async {
+      rememberAliasGroups(disputed);
+      final service = _ConnectionGateBleService();
+      await pumpAliasGate(tester, service);
+      service.emitBoards(sameNameBoards(ids));
+      await tester.pump(Duration.zero);
+      expect(service.connectCalls, expected == null ? isEmpty : [expected]);
+      await tester.pump(const Duration(seconds: 3));
+      expect(service.connectCalls, expected == null ? isEmpty : [expected]);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final action in ['none', 'manual connect', 'background']) {
+    testWidgets('OwnedAliasDiscovery first advertisement before metadata with $action', (tester) async {
+      rememberAliasGroups();
+      final service = _HeldAliasRegistryService();
+      await pumpAliasGate(tester, service);
+      service.emitBoards(sameNameBoards(['nearby']));
+      await tester.pump(const Duration(seconds: 3));
+      expect(service.connectCalls, isEmpty);
+      service.emitBoards(sameNameBoards(['alternate', 'nearby']));
+      await tester.pump();
+      if (action == 'manual connect') {
+        await tester.tap(find.descendant(
+          of: find.byKey(const ValueKey('discovered-board-nearby')),
+          matching: find.widgetWithText(FilledButton, 'Connect'),
+        ));
+        await tester.pump();
+        expect(service.connectCalls, ['nearby']);
+      } else if (action == 'background') {
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        service.emitBoards(sameNameBoards(['alternate']));
+      }
+      service.registry.complete();
+      await tester.pump();
+      await tester.pump(Duration.zero);
+      if (action == 'background') {
+        expect(service.connectCalls, isEmpty);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump(const Duration(seconds: 3));
+        expect(service.connectCalls, isEmpty);
+        service.emitBoards(sameNameBoards(['alternate']));
+        await tester.pump(Duration.zero);
+      }
+      expect(service.connectCalls, [action == 'manual connect' ? 'nearby' : 'alternate']);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final updating in [false, true]) {
+    testWidgets('OwnedAliasDiscovery warm ${updating ? 'OTA keeps exact target' : 'saved alternate among nearby boards'}', (tester) async {
+      rememberAliasGroups();
+      final service = _PagedSettingsBleService();
+      await pumpAliasGate(tester, service);
+      service.emitBoards(sameNameBoards(['board-1', 'nearby']));
+      await tester.pump(Duration.zero);
+      expect(service.connectCalls, ['board-1']);
+      service.completeNextConnect(true);
+      await tester.pumpAndSettle();
+      if (updating) await service.rememberPendingOtaVerification(_otaTarget);
+      service.emitConnection('board-1', DeviceConnectionState.disconnected);
+      await tester.pump();
+      service.emitBoards(sameNameBoards(['alternate', 'nearby']));
+      await tester.pump(Duration.zero);
+      expect(service.connectCalls, updating ? ['board-1'] : ['board-1', 'alternate']);
+      if (updating) {
+        service.emitBoards(sameNameBoards(['board-1', 'alternate']));
+        await tester.pump(Duration.zero);
+        expect(service.connectCalls, ['board-1', 'board-1']);
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets('auto-connect grace leaves manual board actions available', (
     tester,
   ) async {
@@ -14605,7 +16003,7 @@ void main() {
       );
       expect(
         find.text(
-          'The board has not confirmed exit. Press X and Circle together to try again.',
+          'The board has not confirmed exit. Reconnect to try again.',
         ),
         findsOneWidget,
       );
@@ -15145,6 +16543,112 @@ void main() {
     },
   );
 
+  testWidgets('cold Litchcraft Connected menu tracks live board health', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final service = _ConnectionGateBleService();
+    addTearDown(service.dispose);
+    service.emitConnection('board-1', DeviceConnectionState.connected);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: LitchMainScaffold(
+          bleService: service,
+          boardId: 'board-1',
+          boards: const <LitchBoard>[
+            LitchBoard(id: 'board-1', name: 'Foxie One', rssi: -40),
+          ],
+          onDisconnect: () async {},
+          initialPageIndex: 0,
+          initialCraftModeResolved: true,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(LitchcraftScreen), findsOneWidget);
+    expect(find.byType(HomeScreen), findsNothing);
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('connected-board-status-action')),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    final popover = find.byKey(
+      const ValueKey<String>('connected-board-popover'),
+    );
+    final health = find.descendant(
+      of: popover,
+      matching: find.byKey(const ValueKey<String>('board-menu-health')),
+    );
+    expect(popover, findsOneWidget);
+    expect(health, findsNothing);
+
+    service.reportHealth(stateCode: 1, causeMask: 0x10);
+    await tester.pump();
+    await tester.pump();
+    expect(
+      health,
+      findsOneWidget,
+      reason: 'Same-board health should update the open menu while Home is unmounted.',
+    );
+
+    service.reportHealth();
+    await tester.pump();
+    await tester.pump();
+    expect(health, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('cold Litchcraft Connected menu consumes retained board health', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    final service = _ConnectionGateBleService();
+    addTearDown(service.dispose);
+    service.emitConnection('board-1', DeviceConnectionState.connected);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await tester.pump();
+    service.reportHealth(stateCode: 1, causeMask: 0x10);
+    expect(service.latestBoardHealth, isNotNull);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: LitchMainScaffold(
+          bleService: service,
+          boardId: 'board-1',
+          boards: const <LitchBoard>[
+            LitchBoard(id: 'board-1', name: 'Foxie One', rssi: -40),
+          ],
+          onDisconnect: () async {},
+          initialPageIndex: 0,
+          initialCraftModeResolved: true,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('connected-board-status-action')),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    final popover = find.byKey(
+      const ValueKey<String>('connected-board-popover'),
+    );
+    expect(
+      find.descendant(
+        of: popover,
+        matching: find.byKey(const ValueKey<String>('board-menu-health')),
+      ),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('health warning clears in an already open Connected menu', (
     tester,
   ) async {
@@ -15511,6 +17015,354 @@ void main() {
     library.dispose();
     craft.dispose();
     await service.dispose();
+  });
+
+  group('bundled app upgrade notes at launch', () {
+    const package = 'com.foxieproducts.litchMobile';
+    const board = LitchBoard(id: 'board-1', name: 'Litch', rssi: -40);
+    final notice = find.byKey(const ValueKey('app-upgrade-notice'));
+    late String? identity;
+
+    setUp(() {
+      identity = jsonEncode({
+        'schema': 1,
+        'platform': 'iOS',
+        'package': package,
+        'version': '1.0.4',
+        'build': '55',
+        'installed': null,
+      });
+      SharedPreferences.setMockInitialValues({
+        'last_connected_board_id': board.id,
+      });
+    });
+
+    AppUpgradeNoticeService release(Future<String> Function() loadNotes) =>
+        AppUpgradeNoticeService(
+          platform: TargetPlatform.iOS,
+          loadPackageInfo: () async => PackageInfo(
+            appName: 'Foxie Litch',
+            packageName: package,
+            version: '1.0.6',
+            buildNumber: '56',
+          ),
+          readIdentity: () async => identity,
+          writeIdentity: (value) async {
+            identity = value;
+            return true;
+          },
+          loadReleaseNotes: loadNotes,
+        );
+
+    Widget gate(
+      _ConnectionGateBleService service,
+      AppUpgradeNoticeService notes,
+    ) => MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: ConnectionGateScreen(
+        bleService: service,
+        appUpgradeNoticeService: notes,
+      ),
+    );
+
+    Future<String> bundled(WidgetTester tester) async => (await tester.runAsync(
+      () => rootBundle.loadString(AppUpgradeNoticeService.notesAsset),
+    ))!;
+
+    Future<void> pumpDialogFrames(WidgetTester tester) async {
+      // Discovery may keep animating behind the dialog. Wait only for the
+      // release lookup, route insertion or removal, and its transition.
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump();
+    }
+
+    testWidgets('visible while Bluetooth availability is still checking', (
+      tester,
+    ) async {
+      final catalog = await bundled(tester);
+      final service = _ConnectionGateBleService();
+      addTearDown(service.dispose);
+      await tester.pumpWidget(gate(service, release(() async => catalog)));
+      await pumpDialogFrames(tester);
+      expect(service.bleAvailability, BleAvailability.checking);
+      expect(service.isConnected, isFalse);
+      expect(notice, findsOneWidget);
+      expect(find.text('App update: 1.0.6'), findsOneWidget);
+      final data = jsonDecode(catalog) as Map<String, dynamic>;
+      final releases = data['releases'] as List<dynamic>;
+      final entry = releases.cast<Map<String, dynamic>>().singleWhere(
+        (release) =>
+            release['version'] == '1.0.6' && release['build_number'] == '56',
+      );
+      expect(find.text(entry['notes'] as String), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
+      await pumpDialogFrames(tester);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(gate(service, release(() async => catalog)));
+      await pumpDialogFrames(tester);
+      expect(
+        notice,
+        findsNothing,
+        reason: 'This installation already displayed build 56.',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets(
+      'reconnect starts after the first visible notice frame while reading',
+      (tester) async {
+        final catalog = await bundled(tester);
+        final lookup = Completer<String>();
+        final service = _ConnectionGateBleService();
+        addTearDown(service.dispose);
+        service.noticeVisibilityAtConnect = () => notice.evaluate().isNotEmpty;
+        final previous = identity;
+        await tester.pumpWidget(gate(service, release(() => lookup.future)));
+        await tester.pump();
+        service.emitAvailability(BleAvailability.ready);
+        service.emitBoards(const [board]);
+        await tester.pump(Duration.zero);
+        expect(
+          service.connectCalls,
+          isEmpty,
+          reason: 'Only the local upgrade check is pending.',
+        );
+        expect(identity, previous);
+        lookup.complete(catalog);
+        await pumpDialogFrames(tester);
+        expect(notice, findsOneWidget);
+        expect(
+          service.connectCalls,
+          [board.id],
+          reason: 'The notice must not delay the saved-board reconnect.',
+        );
+        expect(
+          notice,
+          findsOneWidget,
+          reason: 'The notice remains visible during normal verification.',
+        );
+        expect(service.noticeVisibleAtConnect, [true]);
+        service.completeNextConnect(true);
+        await tester.pump();
+        await tester.pump(Duration.zero);
+        expect(service.isConnected, isTrue);
+        expect(notice, findsOneWidget);
+        await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
+        await pumpDialogFrames(tester);
+        expect(notice, findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    for (final condition in [
+      'first install',
+      'no matching notes',
+      'notices disabled',
+    ]) {
+      testWidgets('remembered board connects immediately with $condition', (
+        tester,
+      ) async {
+        if (condition == 'first install') identity = null;
+        if (condition == 'notices disabled') {
+          SharedPreferences.setMockInitialValues({
+            'last_connected_board_id': board.id,
+            'app_update_notices_disabled': true,
+          });
+        }
+        final unread = Completer<String>();
+        final service = _ConnectionGateBleService();
+        addTearDown(service.dispose);
+        final notes = release(
+          () => condition == 'no matching notes'
+              ? Future.value('{"schema_version":1,"releases":[]}')
+              : unread.future,
+        );
+        await tester.pumpWidget(gate(service, notes));
+        await tester.pump();
+        service.emitAvailability(BleAvailability.ready);
+        service.emitBoards(const [board]);
+        await tester.pump(Duration.zero);
+        expect(
+          service.connectCalls,
+          [board.id],
+          reason: 'A remembered ID keeps its zero-delay reconnect.',
+        );
+        expect(notice, findsNothing);
+        unread.complete('{"schema_version":1,"releases":[]}');
+        service.completeNextConnect(false);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+
+    testWidgets(
+      'a manual connection retains its progress while release notes load',
+      (tester) async {
+        final catalog = await bundled(tester);
+        final lookup = Completer<String>();
+        final service = _ConnectionGateBleService();
+        addTearDown(service.dispose);
+        final previous = identity;
+        await tester.pumpWidget(gate(service, release(() => lookup.future)));
+        await tester.pump();
+        service.emitAvailability(BleAvailability.ready);
+        service.emitBoards(const [board]);
+        await tester.pump();
+        await tester.tap(find.widgetWithText(FilledButton, 'Connect'));
+        await tester.pump();
+        expect(service.connectCalls, [board.id]);
+        lookup.complete(catalog);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(notice, findsNothing);
+        expect(
+          find.byKey(const ValueKey('chosen-board-connection')),
+          findsOneWidget,
+        );
+        expect(
+          identity,
+          previous,
+          reason: 'Loading an eligible release must not acknowledge it.',
+        );
+        service.completeNextConnect(false);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'an offline shell waits for an active touch before acknowledging notes',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({'enable_app_console': true});
+        final catalog = await bundled(tester);
+        final lookup = Completer<String>();
+        final service = _ConnectionGateBleService();
+        addTearDown(service.dispose);
+        final previous = identity;
+        await tester.pumpWidget(gate(service, release(() => lookup.future)));
+        await tester.pump();
+        final pointer = await tester.startGesture(
+          tester.getCenter(find.byKey(const ValueKey('discovery-support'))),
+        );
+        lookup.complete(catalog);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(notice, findsNothing);
+        expect(identity, previous);
+        await pointer.cancel();
+        await pumpDialogFrames(tester);
+        expect(notice, findsOneWidget);
+        expect(identity, isNot(previous));
+        await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
+        await pumpDialogFrames(tester);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'unfinished firmware verification owns the remembered reconnect',
+      (tester) async {
+        final catalog = await bundled(tester);
+        final savedUpdate = MemoryOtaTargetStore()..target = _otaTarget;
+        final service = _ConnectionGateBleService(pendingOtaStore: savedUpdate);
+        addTearDown(service.dispose);
+        final previous = identity;
+        expect(service.pendingOtaVerification, isNull);
+        await tester.pumpWidget(gate(service, release(() async => catalog)));
+        await tester.pump();
+        service.emitAvailability(BleAvailability.ready);
+        service.emitBoards(const [board]);
+        await tester.pump(Duration.zero);
+        expect(service.connectCalls, [board.id]);
+        expect(service.pendingOtaVerification, same(_otaTarget));
+        expect(notice, findsNothing);
+        expect(identity, previous);
+        service.completeNextConnect(false);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets('a new OTA verification interrupts a visible launch note', (
+      tester,
+    ) async {
+      final catalog = await bundled(tester);
+      final savedUpdate = MemoryOtaTargetStore();
+      final service = _ConnectionGateBleService(pendingOtaStore: savedUpdate);
+      addTearDown(service.dispose);
+      await tester.pumpWidget(gate(service, release(() async => catalog)));
+      await pumpDialogFrames(tester);
+      expect(notice, findsOneWidget);
+
+      await service.rememberPendingOtaVerification(_otaTarget);
+      service.emitAvailability(BleAvailability.ready);
+      await tester.pump();
+      await tester.pump();
+
+      expect(service.pendingOtaVerification, same(_otaTarget));
+      expect(notice, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('pairing recovery interrupts a visible launch note', (
+      tester,
+    ) async {
+      final catalog = await bundled(tester);
+      final service = _ConnectionGateBleService();
+      addTearDown(service.dispose);
+      await tester.pumpWidget(gate(service, release(() async => catalog)));
+      await pumpDialogFrames(tester);
+      expect(notice, findsOneWidget);
+
+      service.recoveryState = const BluetoothPairingRecoveryState(
+        deviceId: 'board-1',
+        reason: BluetoothPairingRecoveryReason.savedEncryptionKeyMissing,
+        canRepair: true,
+        stage: BluetoothPairingRecoveryStage.ready,
+      );
+      service.emitAvailability(BleAvailability.ready);
+      await tester.pump();
+      await tester.pump(Duration.zero);
+
+      expect(notice, findsNothing);
+      expect(
+        find.byKey(const ValueKey('bluetooth-pairing-recovery')),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets(
+      'resume keeps the launch note and requires a current advertisement',
+      (tester) async {
+        final catalog = await bundled(tester);
+        final service = _ConnectionGateBleService();
+        addTearDown(service.dispose);
+        await tester.pumpWidget(gate(service, release(() async => catalog)));
+        await pumpDialogFrames(tester);
+        expect(notice, findsOneWidget);
+        _sendAppToBackground(tester);
+        await tester.pump(const Duration(seconds: 2));
+        // The OS hides the app and Flutter suspends frames. Its last rendered
+        // route can remain mounted while no connection or input is active.
+        expect(tester.binding.framesEnabled, isFalse);
+        expect(service.foregroundCalls, [false]);
+        expect(service.connectCalls, isEmpty);
+        _sendAppToForeground(tester);
+        await pumpDialogFrames(tester);
+        expect(service.foregroundCalls, [false, true]);
+        expect(notice, findsOneWidget);
+        await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
+        await pumpDialogFrames(tester);
+        expect(service.connectCalls, isEmpty);
+        service.emitAvailability(BleAvailability.ready);
+        service.emitBoards(const [board]);
+        await tester.pump(Duration.zero);
+        expect(service.connectCalls, [board.id]);
+        service.completeNextConnect(false);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
   });
 
   testWidgets('startup timing: absent board never becomes ready', (
@@ -16665,6 +18517,7 @@ void main() {
             home: ConnectionGateScreen(
               bleService: service,
               gameLibrary: repository,
+              appUpgradeNoticeService: firstInstallNoticeService(),
             ),
           ),
         );
@@ -18783,6 +20636,67 @@ void main() {
   );
 
   testWidgets(
+    'active firmware page stays mounted through unavailable radio and same-board rejoin without Console',
+    (tester) async {
+      _usePortraitPhone(tester);
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final service = _RecoveryNavigationBle();
+      service.debugSetDeviceCapabilities(
+        'board-1',
+        _RecoveryNavigationBle.normal,
+      );
+      final craft = _NavigationCraftController(service);
+      final library = LitchcraftLibrary(craft);
+      await library.ready;
+      final download = _OfflineFirmwareDownloadService();
+      ValueChanged<bool>? reportActivity;
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        library.dispose();
+        craft.dispose();
+        await service.dispose();
+        download.dispose();
+      });
+
+      await _pumpConnectedOtaGate(
+        tester,
+        service,
+        download,
+        const LitchBoard(id: 'board-1', name: 'Litch Recovery', rssi: -40),
+        craftController: craft,
+        craftLibrary: library,
+        captureUpdateActivity: (callback) => reportActivity = callback,
+      );
+      await tester.tap(find.byKey(const ValueKey('open-board-software')));
+      await tester.pumpAndSettle();
+      expect(find.byType(FirmwareScreen), findsOneWidget);
+      final firmwarePage = tester.state(find.byType(FirmwareScreen));
+      expect(reportActivity, isNotNull);
+      reportActivity!(true);
+      await tester.pump();
+
+      service.emitAvailability(BleAvailability.poweredOff);
+      service.emitConnection('board-1', DeviceConnectionState.disconnected);
+      await tester.pumpAndSettle();
+      expect(find.byType(LitchMainScaffold), findsOneWidget);
+      expect(tester.state(find.byType(FirmwareScreen)), same(firmwarePage));
+      expect(find.text('Board update'), findsOneWidget);
+
+      service.emitAvailability(BleAvailability.ready);
+      service.emitBoards(<LitchBoard>[
+        const LitchBoard(id: 'board-1', name: 'Litch Recovery', rssi: -40),
+      ]);
+      service.emitConnection('board-1', DeviceConnectionState.connected);
+      await tester.pumpAndSettle();
+      expect(find.byType(LitchMainScaffold), findsOneWidget);
+      expect(tester.state(find.byType(FirmwareScreen)), same(firmwarePage));
+      expect(find.text('Board update'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      reportActivity!(false);
+    },
+  );
+
+  testWidgets(
     'recovery Setup opens software and retains the updater and unresolved target across reconnect and exit',
     (tester) async {
       _usePortraitPhone(tester);
@@ -19168,6 +21082,7 @@ void main() {
               home: ConnectionGateScreen(
                 bleService: service,
                 gameLibrary: repository,
+                appUpgradeNoticeService: firstInstallNoticeService(),
                 firmwarePageBuilder: (_, _, _, _, _) => const SizedBox(),
               ),
             ),

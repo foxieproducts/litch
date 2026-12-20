@@ -16,6 +16,7 @@
 #include "modules/async_think_worker.hpp"
 #include <litch_max/chess_notation.hpp>
 #include "modules/coach_insight.hpp"
+#include "modules/game_persistence_coordinator.hpp"
 #include "modules/led_frame_composer.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/orientation.hpp"
@@ -57,6 +58,7 @@ struct CastleJourney {
 struct CpuCastleJourney {
     const char* name;
     const char* fen;
+    const char* nnueFen;
     uint64_t before;
     uint8_t kingFrom;
     uint8_t kingTo;
@@ -848,6 +850,18 @@ bool MutateSetting(runtime::VirtualLitchSession& session,
     return session.MutateSetting(request, outcome) == VIRTUAL_LITCH_OK &&
            (outcome.status == modules::ControlMutationStatus::Applied ||
             outcome.status == modules::ControlMutationStatus::Noop);
+}
+
+bool LoadSearchedCpuPosition(runtime::VirtualLitchSession& session, const char* fen) {
+#if defined(LITCH_CLASSIC_QUICK_LEVELS) && LITCH_CLASSIC_QUICK_LEVELS
+    // The first novice roll from seed 56 is 99, keeping the real engine's
+    // searched move for this physical script at levels 1 and 3.
+    session.RunControlIngress(
+        [](void*, modules::SettingsStore&, modules::ControlMutationService&,
+           modules::GamePersistenceCoordinator& game) { game.SetRngSeed(56U); },
+        nullptr);
+#endif
+    return session.LoadExternalFen(fen);
 }
 
 bool WaitForWorkerInactive(const modules::AsyncThinkWorker& worker) {
@@ -2011,6 +2025,7 @@ constexpr std::array<CpuCastleJourney, 4> CPU_CASTLES{{
     {
         "cpu-white-kingside",
         "r1bqk2r/ppp1bppp/2np1n2/1B2p3/4P3/2NP1N2/PPP2PPP/R1BQK2R w KQkq - 0 6",
+        "r1bqk2r/ppp1bppp/2np1n2/1N2p3/4P3/2NP1B2/PPP2PPP/R1BQK2R w KQkq - 0 6",
         UINT64_C(0x9DE72C10122CF79D),
         60U,
         62U,
@@ -2021,6 +2036,7 @@ constexpr std::array<CpuCastleJourney, 4> CPU_CASTLES{{
     {
         "cpu-white-queenside",
         "rnb1k2r/ppp1qpbp/5np1/8/8/2N1BNP1/PPP1Q1BP/R3K2R w Qkq - 0 1",
+        "rnb1k2r/ppp1qpbp/5np1/8/8/2N1PNB1/PPP1Q1BP/R3K2R w Qkq - 0 1",
         UINT64_C(0x91D774000060F797),
         60U,
         58U,
@@ -2031,6 +2047,7 @@ constexpr std::array<CpuCastleJourney, 4> CPU_CASTLES{{
     {
         "cpu-black-kingside",
         "r1bqk2r/ppp2ppp/2np1n2/4p3/1b2P3/2NP1N2/PPP1BPPP/R1BQK2R b KQkq - 0 6",
+        "r1bqk2r/ppp2ppp/2np1b2/4p3/1n2P3/2NP1N2/PPP1BPPP/R1BQK2R b KQkq - 0 6",
         UINT64_C(0x9DF72C12102CE79D),
         4U,
         6U,
@@ -2041,6 +2058,7 @@ constexpr std::array<CpuCastleJourney, 4> CPU_CASTLES{{
     {
         "cpu-black-queenside",
         "r3k2r/ppp1q1bp/2n1bnp1/8/8/5NP1/PPP1QPBP/RNB1K2R b KQq - 0 1",
+        "r3k2r/ppp1q1bp/2n1pnb1/8/8/5NP1/PPP1QPBP/RNB1K2R b KQq - 0 1",
         UINT64_C(0x97F760000074D791),
         4U,
         2U,
@@ -2160,6 +2178,13 @@ void RunCpuCastleJourney(const CpuCastleJourney& journey,
         initialized = EnableCoaching(
             session, physicalMoverOwner, runName);
     }
+#if defined(LITCH_CLASSIC_NNUE) && LITCH_CLASSIC_NNUE
+    // Each pair has identical occupied squares and castling rights. Exchanging
+    // two non-king pieces produces a natural searched castle for this evaluator.
+    const char* fen = journey.nnueFen;
+#else
+    const char* fen = journey.fen;
+#endif
     initialized = initialized &&
         // This fixture exercises the searched castle, without intentional
         // novice replacement. Novice policy and level-1 physical execution
@@ -2169,7 +2194,7 @@ void RunCpuCastleJourney(const CpuCastleJourney& journey,
                       802U,
                       "VS_CPU_PLAYER",
                       journey.moverBlack ? "2" : "1") &&
-        session.LoadExternalFen(journey.fen) &&
+        LoadSearchedCpuPosition(session, fen) &&
         session.ObserveHallMask(MapMask(journey.before, squareRotate)) ==
             VIRTUAL_LITCH_OK &&
         session.Advance(200U) == VIRTUAL_LITCH_OK;
@@ -2489,7 +2514,7 @@ void RunCpuPromotionJourney(const bool moverBlack,
         session.BoardRotate() == boardRotate &&
         MutateSetting(session, 944U, "VS_CPU_LEVEL", "1") &&
         MutateSetting(session, 945U, "VS_CPU_PLAYER", moverBlack ? "2" : "1") &&
-        session.LoadExternalFen(fen) &&
+        LoadSearchedCpuPosition(session, fen) &&
         session.ObserveHallMask(MapMask(before, squareRotate)) ==
             VIRTUAL_LITCH_OK &&
         session.Advance(200U) == VIRTUAL_LITCH_OK;
@@ -3642,7 +3667,7 @@ void RunCpuPlacementSettleJourney(const bool firstPlayerIsP2,
         session.Advance(200U) == VIRTUAL_LITCH_OK &&
         MutateSetting(session, 921U, "VS_CPU_LEVEL", "1") &&
         MutateSetting(session, 922U, "VS_CPU_PLAYER", "2") &&
-        session.LoadExternalFen(FEN) &&
+        LoadSearchedCpuPosition(session, FEN) &&
         session.ObserveHallMask(MapMask(BEFORE, squareRotate)) ==
             VIRTUAL_LITCH_OK &&
         session.Advance(200U) == VIRTUAL_LITCH_OK;
@@ -3666,14 +3691,16 @@ void RunCpuPlacementSettleJourney(const bool firstPlayerIsP2,
             break;
         }
     }
-    Check(planReady,
-          runName,
-          "real engine supplies a prompted CPU relocation");
-    if (!planReady) {
+    constexpr uint8_t source = 4U;       // e8
+    constexpr uint8_t destination = 12U; // e7
+    const auto home = session.HomeStateSnapshot();
+    const bool selected = planReady && home.physicalMoveValid &&
+        home.physicalFromSquare == source && home.physicalToSquare == destination;
+    Check(selected, runName, "real engine prompts e8-e7 before the scripted placement");
+    if (!selected) {
         return;
     }
 
-    constexpr uint8_t source = 4U;
     uint64_t occupancy = BEFORE & ~(UINT64_C(1) << source);
     Check(session.ObserveHallMask(MapMask(occupancy, squareRotate)) ==
                   VIRTUAL_LITCH_OK &&
@@ -3681,11 +3708,6 @@ void RunCpuPlacementSettleJourney(const bool firstPlayerIsP2,
                                                      runtime::RequiredPhysicalAction::PlacePrimary),
           runName,
           "prompted CPU piece pickup advances to placement");
-    // This deliberately sparse position has one stable level-1 result in the
-    // real engine: e8-e7. Keep the physical journey explicit so a change in
-    // engine choice fails at the prompt instead of silently testing another
-    // interaction.
-    constexpr uint8_t destination = 12U;
     occupancy |= UINT64_C(1) << destination;
     Check(session.ObserveHallMask(MapMask(occupancy, squareRotate)) ==
                   VIRTUAL_LITCH_OK &&
@@ -3909,6 +3931,18 @@ void RunCpuPlacementSettleJourney(const bool firstPlayerIsP2,
                   VIRTUAL_LITCH_OK &&
         session.Advance(leaveDestinationAbsent ? 1U : 1901U) ==
                   VIRTUAL_LITCH_OK;
+    // Check the physical settle at its original deadline. The turn handoff
+    // can still be blending at this point, so inspect its final owner below.
+    const bool settledAtReseat = reseated &&
+        session.State().now_ms - settleStartedMs >= 2000U &&
+        session.State().interaction_phase == static_cast<uint8_t>(runtime::ChessInteractionPhase::Idle) &&
+        session.State().required_action == static_cast<uint8_t>(runtime::RequiredPhysicalAction::None) &&
+        session.State().physical_occupied_mask == occupancy &&
+        session.State().expected_occupied_mask == cpuResultOccupancy &&
+        session.State().side_to_move_black == 0U && session.State().pending_action_token == 0U &&
+        session.State().human_illegal_mask == 0ULL && session.State().cpu_illegal_mask == 0ULL &&
+        session.State().correction_mask == 0ULL && !session.IsUndoActionPending();
+    const bool blendComplete = session.Advance(300U) == VIRTUAL_LITCH_OK;
     const modules::UiOwner humanHome = PhysicalOwnerForSide(
         modules::SideToMove::White, firstPlayerIsP2, squareRotate);
     const uint8_t humanHomeStart = humanHome == modules::UiOwner::P2 ? 0U : 16U;
@@ -3924,20 +3958,7 @@ void RunCpuPlacementSettleJourney(const bool firstPlayerIsP2,
             onlyHumanHomeLit = false;
         }
     }
-    const bool completedCleanly = reseated &&
-              session.State().now_ms - settleStartedMs >= 2000U &&
-              session.State().interaction_phase == static_cast<uint8_t>(
-                                                       runtime::ChessInteractionPhase::Idle) &&
-              session.State().required_action == static_cast<uint8_t>(
-                                                       runtime::RequiredPhysicalAction::None) &&
-              session.State().physical_occupied_mask == occupancy &&
-              session.State().expected_occupied_mask == cpuResultOccupancy &&
-              session.State().side_to_move_black == 0U &&
-              session.State().pending_action_token == 0U &&
-              session.State().human_illegal_mask == 0ULL &&
-              session.State().cpu_illegal_mask == 0ULL &&
-              session.State().correction_mask == 0ULL &&
-              !session.IsUndoActionPending() &&
+    const bool completedCleanly = settledAtReseat && blendComplete &&
               humanTurnVisible && onlyHumanHomeLit &&
               !StatusIsFullRedFault(session.SemanticFrame());
     Check(completedCleanly,
@@ -3976,7 +3997,8 @@ void RunCpuPlacementSettleJourney(const bool firstPlayerIsP2,
 void RunHumanPromotionJourney(const virtual_litch_config config,
                               const bool choose, const bool requireO,
                               const bool cancel = false,
-                              const bool minimal = false) {
+                              const bool minimal = false,
+                              const bool instant = false) {
     constexpr uint64_t BEFORE = (UINT64_C(1) << 7U) | (UINT64_C(1) << 8U) |
         (UINT64_C(1) << 50U) | (UINT64_C(1) << 63U);
     constexpr char FEN[] = "7k/P7/8/8/8/8/2P5/7K w - - 0 1";
@@ -4092,12 +4114,26 @@ void RunHumanPromotionJourney(const virtual_litch_config config,
               (!minimal || MutateSetting(session, 984U, "MINIMAL_ANIMATIONS", "true")) &&
               (!choose || MutateSetting(session, 981U, "PROMOTION_MODE", "\"choose\"")) &&
               (!requireO || MutateSetting(session, 982U, "MOVE_CONFIRM", "\"press_circle_to_confirm\"")) &&
+              (!instant || MutateSetting(session, 985U, "MOVE_CONFIRM", "\"no_settling\"")) &&
               session.LoadExternalFen(FEN) && observe() && session.Advance(200U) == VIRTUAL_LITCH_OK,
           name, "real settings mutation, FEN seed and raw Hall scan initialize the production journey");
     physical &= ~(UINT64_C(1) << 8U);
     Check(observe(), name, "raw pawn lift accepted");
     physical |= UINT64_C(1);
-    Check(observe() && session.Advance(25U) == VIRTUAL_LITCH_OK,
+    Check(observe(), name, "accepted last-rank Hall placement");
+    if (instant) {
+        if (choose) {
+            Check(session.PromotionActive() && session.UndoHistoryMoveCount() == 0U &&
+                  tap(runtime::VirtualLitchPhysicalButton::Left) &&
+                  tap(runtime::VirtualLitchPhysicalButton::O), name,
+                  "instant placement opens Choose and still requires an explicit piece choice");
+        }
+        Check(!session.PromotionActive() && session.UndoHistoryMoveCount() == 1U &&
+              std::strstr(session.HomeStateLine().CStr(), choose ? "N6k/" : "Q6k/") != nullptr,
+              name, "instant promotion records exactly the chosen Knight or automatic Queen");
+        return;
+    }
+    Check(session.Advance(25U) == VIRTUAL_LITCH_OK,
           name, "raw last-rank placement begins the ordinary move gate");
     const auto arrivalEnergy = [&]() {
         const auto revision = dedicated ? hardware::BoardRevision::V3_3S3
@@ -4189,6 +4225,9 @@ void RunHumanPromotionJourney(const virtual_litch_config config,
 
 int main() {
     std::puts("[SPECIAL_MOVE_VIRTUAL_LITCH_JOURNEYS] start");
+    for (const bool choose : {false, true}) {
+        RunHumanPromotionJourney(MakeConfig(false, false), choose, false, false, false, true);
+    }
     for (const auto hardware : {VIRTUAL_LITCH_HARDWARE_V3, VIRTUAL_LITCH_HARDWARE_V3_3}) {
         for (const bool firstP2 : {false, true}) {
             for (const bool rotate : {false, true}) {

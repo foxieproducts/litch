@@ -1,0 +1,726 @@
+{
+  "sources": [
+    {
+      "id": "SRC-RULE-FIDE-2023",
+      "url": "https://handbook.fide.com/chapter/e012023",
+      "title": "FIDE Laws of Chess taking effect from 1 January 2023",
+      "date": "2023-01-01 (effective; approved 2022-08-07)",
+      "access_status": "accessible 2026-12-03",
+      "notes": "Official FIDE English text. Useful clauses: 3.7.3.1\u20133.7.3.2 en passant; 3.7.3.3\u20133.7.3.4 promotion; 3.8 castling rights and attacked/transit squares; 3.9 king safety; 3.10 legality; 5.1.1 checkmate immediately ends the game; 5.1.2 resignation is a draw if the opponent cannot mate by any legal series; 5.2.1 stalemate; 5.2.2 dead position; 6.9 the same opponent-mating-possibility exception applies to timeout; 9.2.1\u20139.2.3 threefold claim and same-position identity; 9.3 fifty-move claim; 9.6 fivefold and seventy-five-move automatic draws, with checkmate precedence under 9.6.2. FIDE rules apply to orthodox chess, not Duck Chess."
+    },
+    {
+      "id": "SRC-SF-6563",
+      "url": "https://github.com/official-stockfish/Stockfish/issues/6563",
+      "title": "Repetition detection fails to work correctly for FENs with \u2018illegal\u2019 EP square set",
+      "date": "reported 2026-01-22; closed 2026-02-04",
+      "access_status": "accessible 2026-12-03",
+      "notes": "Primary report contains full FEN, UCI move list, expected/observed search outputs and affected development revision dev-20260118-f61d4317. Closure references fix commit 7f0b5d1; intermediate related commits are also listed."
+    },
+    {
+      "id": "SRC-SF-2707",
+      "url": "https://github.com/official-stockfish/Stockfish/issues/2707",
+      "title": "Wrong mate scores?",
+      "date": "reported 2020-05-31",
+      "access_status": "accessible 2026-12-03",
+      "notes": "Primary issue report includes two FENs, two moves, and links to a Stockfish Fishtest STC run described as a correction. No affected Stockfish version or maintainer discussion is recorded in the issue."
+    },
+    {
+      "id": "SRC-LILA-19199",
+      "url": "https://github.com/lichess-org/lila/issues/19199",
+      "title": "FENs that are illegal because they have an impossible en passant square set crash stockfish",
+      "date": "reported 2026-01-23; comment says fixed 2026-09-06 via 6ab88c6 (presumably)",
+      "access_status": "accessible 2026-12-03",
+      "notes": "Primary Lichess issue. Report describes an impossible EP square FEN passed to Stockfish by the analysis UI, producing a crash. A maintainer calls it a regression and later says fixed, qualifying the commit attribution as presumptive. Related to Stockfish issue #6563 but a separate boundary-validation defect."
+    },
+    {
+      "id": "SRC-CPW-PERFT",
+      "url": "https://www.chessprogramming.org/Perft_Results",
+      "title": "Perft Results \u2014 Chess Programming Wiki",
+      "date": null,
+      "access_status": "search-index accessible 2026-12-03; page itself not opened in this run",
+      "notes": "Canonical published move-tree counts and reference FEN corpus. The gathered counts below are corroborated by the repository README at https://github.com/Wasserpuncher/chess-perft and the Grand Chess Tree perft page at https://grandchesstree.com/perft-test. These are verification references, not historical product defect claims. No engine binary/version pin was established in this research pass."
+    },
+    {
+      "id": "SRC-TALKCHESS-PERFT42463",
+      "url": "https://talkchess.com/viewtopic.php?t=42463",
+      "title": "REPORT: wrong perft result by qperft",
+      "date": "thread opened 2012-02-14; relevant bug reports/fixes 2012-02-15; Position 5 count correction 2015-07-18",
+      "access_status": "accessible 2026-12-03",
+      "notes": "Primary technical thread with exact FENs, perft counts, source-level explanations and author confirmation of a Pr\u00e9dateur castling-rights bug fix. It also identifies an independent qperft hash-key defect affecting underpromotions. Later posts clarify the Position 5 table discrepancy: correct counts are 44, 1486, 62379, 2103487, 89941194; older displayed 42/1352/53392 values were wrong."
+    },
+    {
+      "id": "SRC-TALKCHESS-MOVEGEN75806",
+      "url": "https://talkchess.com/viewtopic.php?t=75806",
+      "title": "Finding bugs in legal move generation or make/unmake move functions (Python)",
+      "date": "2020-11-15 to 2020-11-16",
+      "access_status": "accessible 2026-12-03",
+      "notes": "Primary developer discussion includes Affinity Chess perft mismatch and an observed line where a pinned pawn moves and the engine later captures the king. A contributor traces it to pin/check state setup order and discusses EP discovered-check legality, capture of a corner rook clearing castling rights, and all four promotion choices. The accessible discussion gives a code-level diagnosis but no final author confirmation of a merged fix."
+    },
+    {
+      "id": "SRC-TALKCHESS-PINNEDEP48811",
+      "url": "https://talkchess.com/viewtopic.php?t=48811",
+      "title": "Impossible perft question",
+      "date": "2013-08-01 to 2013-08-05",
+      "access_status": "accessible 2026-12-03",
+      "notes": "Primary developer thread includes exact Position 3 perft mismatch (ccore v0.7.0 returned 674469 instead of reference 674624 at depth 5) and a later minimized FEN where author reports failing to generate legal f4xg3 en passant after a prior \u2018en-passant pinned\u2019 fix. The author states the bug was finally fixed after recursively tracing the failing subtree."
+    },
+    {
+      "id": "SRC-SF-7280",
+      "url": "https://github.com/official-stockfish/Stockfish/issues/7280",
+      "title": "Stockfish misses threefold repetitions when there are castling rights but castling is illegal",
+      "date": "reported 2026-11-02; discussion through 2026-11-05",
+      "access_status": "accessible 2026-12-03",
+      "notes": "Primary Stockfish issue gives exact FEN/move sequence and Stockfish dev revision. Reporter explicitly notes no agreement on FIDE interpretation; maintainers discuss competing readings of \u2018possible moves\u2019 in FIDE 9.2.3. A member asked FIDE for clarification. The author later says the current wording appears to support castling flags mattering, but issue remained open at access time."
+    },
+    {
+      "id": "SRC-SF-7279",
+      "url": "https://github.com/official-stockfish/Stockfish/issues/7279",
+      "title": "Zobrist hash collision leading to Stockfish declaring false 3-fold draws",
+      "date": "reported 2026-11-02; fix merged 2026-11-14",
+      "access_status": "accessible 2026-12-03",
+      "notes": "Primary issue contains several exact FEN/move sequences and outputs. Reporter says one reproduction works since Stockfish 6. Maintainer confirmed hash-only repetition checking caused false draws, stated several examples, and closed after commit 54a85ce (\u2018Verify repetitions exactly and constexpr-generate the hash keys\u2019)."
+    },
+    {
+      "id": "SRC-DUCK-INVENTOR",
+      "url": "https://duckchess.com/",
+      "title": "Duck Chess \u2014 rules and history by inventor Tim Paulden",
+      "date": "site states invention in early 2016; rules page update includes 2022-10-12",
+      "access_status": "accessible 2026-12-03",
+      "notes": "Primary variant rule source. Explicitly defines two-action turns, mandatory duck relocation, duck blocking, king capture, no check, castling without check restrictions, and \u2018fowling\u2019 (the player on turn with no possible move is fowled and wins immediately). It does not settle repetition, halfmove draw rules, or simultaneous terminal-condition precedence."
+    },
+    {
+      "id": "SRC-PYCHESS-DUCK",
+      "url": "https://www.pychess.org/variants/duck",
+      "title": "PyChess Duck Chess variant rules",
+      "date": null,
+      "access_status": "accessible 2026-12-03",
+      "notes": "Independent production implementation's rule page repeats the inventor's Duck rules, including the exact fowling condition: if the player on turn has no possible moves, even a king move onto an attacked square, the player without a move wins immediately."
+    },
+    {
+      "id": "SRC-CHESSCOM-DUCK",
+      "url": "https://support.chess.com/en/articles/8615411-what-is-duck-chess",
+      "title": "What is Duck Chess? \u2014 Chess.com Help Center",
+      "date": "2026-04-23",
+      "access_status": "accessible 2026-12-03",
+      "notes": "Independent current implementation documentation agrees on two-stage turns, duck obstruction, king capture and no check/checkmate. It explicitly says the stalemated player wins when they have no legal move anywhere. This corroborates the inventor's fowling winner and resolves a potentially misleading distinction in the term \u2018player without a move\u2019."
+    },
+    {
+      "id": "SRC-FAIRY-DUCK-TEST",
+      "url": "https://github.com/fairy-stockfish/Fairy-Stockfish/blob/master/test.py#L3231-L3237",
+      "title": "Fairy-Stockfish Duck Chess en-passant FEN test",
+      "date": null,
+      "access_status": "accessible 2026-12-03",
+      "notes": "Open-source reference test named \u2018duck chess en passant\u2019 round-trips a Duck FEN containing a duck marker and an en-passant target. It tests FEN serialization, not execution/legal availability of the EP move. File is on moving master; a commit/version pin was not captured."
+    },
+    {
+      "id": "SRC-FAIRY-VARIANTS",
+      "url": "https://github.com/fairy-stockfish/Fairy-Stockfish/blob/master/src/variants.ini",
+      "title": "Fairy-Stockfish variant definitions",
+      "date": null,
+      "access_status": "accessible 2026-12-03",
+      "notes": "Implementation source documents Duck as a mobile duck blocker and configures a capturable commoner king, extinction-on-capture and a win-valued no-move outcome. Duck inherits ordinary chess pawn movement including promotion and en passant and has castling enabled. Master is moving; no revision pin captured."
+    }
+  ],
+  "issues": [
+    {
+      "id": "RULE-001",
+      "source_ids": [
+        "SRC-SF-6563",
+        "SRC-RULE-FIDE-2023"
+      ],
+      "product": "Stockfish",
+      "affected_version": "dev-20260118-f61d4317 (reported); prior versions \u2018probably\u2019 affected per reporter",
+      "report_date": "2026-01-22",
+      "description": "A FEN with an en-passant target that is syntactically present but cannot be captured legally because the adjacent pawn is pinned was retained as a distinct repetition state. Search then missed a third occurrence and reported mate instead of repetition draw behavior.",
+      "categories": [
+        "repetition identity",
+        "en passant",
+        "FEN state normalization",
+        "search terminal/draw handling"
+      ],
+      "classification": "exact",
+      "reproduction": {
+        "fen": "5kbq/3Q2n1/6p1/r3PpKn/2n5/8/8/q7 w - f6 7 4",
+        "moves": [
+          "d7c8",
+          "f8f7",
+          "c8d7",
+          "f7f8",
+          "d7d8",
+          "f8f7",
+          "d8d7"
+        ],
+        "physical_sequence": null,
+        "timing": "UCI search go depth 16; reported from the development build above"
+      },
+      "expected": "With the pinned white pawn on e5, e5xf6 en passant would expose the white king on g5 to the black rook on a5; it is illegal under FIDE 3.9.2/3.10.1. The EP right therefore does not change the available legal moves for repetition identity under FIDE 9.2.3. The issue author reports that removing the unusable FEN EP target makes Stockfish recognize the repeat and return draw score.",
+      "observed": "Reported output with the EP target: score mate 6, nodes 31525, PV begins f7f8. After that first PV move the position is said to be reached for the third time. With EP field \u2018-\u2019, output is score cp 0, nodes 16. The reporter says the move-history position is a third occurrence.",
+      "acknowledgement": "Issue closed completed on 2026-02-04, referencing fix commit 7f0b5d1; report and commit sequence are visible on the issue. This is evidence of a fix in Stockfish, not of current behavior in later builds independently retested here.",
+      "correctness_sources": [
+        "SRC-RULE-FIDE-2023"
+      ],
+      "confidence": "high for the reported reproduction and fix provenance; expected legality follows FIDE rules, but this research pass did not run Stockfish or independently reconstruct the complete repetition history beyond the supplied move list",
+      "related_issues": [
+        "LIB-002"
+      ],
+      "coverage": [],
+      "verification_status": "research_only_not_run",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "RULE-002",
+      "source_ids": [
+        "SRC-SF-2707"
+      ],
+      "product": "Stockfish",
+      "affected_version": null,
+      "report_date": "2020-05-31",
+      "description": "A Stockfish search was reported to give a mate score at depth 1 after a move sequence described as producing a draw by repetition. The issue links to an STC Fishtest attempt titled as a correction, but does not document the exact Stockfish revision or final merge state.",
+      "categories": [
+        "repetition",
+        "search terminal/draw handling",
+        "mate score reporting"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": "1q3rk1/2R3p1/5p2/5P1Q/3ppP1P/4n3/6PK/2R5 b - - 2 41",
+        "moves": [
+          "Nd5",
+          "Rxg7"
+        ],
+        "physical_sequence": null,
+        "timing": "Second search reported at depth 1; original report gives no binary/revision pin"
+      },
+      "expected": "If the supplied game history establishes a FIDE third repetition, a draw claim is available under FIDE 9.2; at minimum, engine search must not falsely represent a forced mate when the described repetition is available. Exact adjudication depends on the omitted full history and whether the player has claimed the draw.",
+      "observed": "Reporter states Stockfish returned a mate score in the second position at depth 1 and that ordinary Fishtest games could resign because of this shallow result. The exact UCI output is not included.",
+      "acknowledgement": "Issue links a Fishtest STC correction run described as passing with a small Elo gain; no maintainer comments, merge commit, or affected version appear on the issue itself.",
+      "correctness_sources": [
+        "SRC-RULE-FIDE-2023"
+      ],
+      "confidence": "low to medium: two exact FENs and move sequence are reported, but complete game history, UCI output, affected revision and final fix status are missing",
+      "related_issues": [
+        "RULE-001"
+      ],
+      "coverage": [],
+      "verification_status": "research_only_not_run",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "RULE-004",
+      "source_ids": [
+        "SRC-CPW-PERFT"
+      ],
+      "product": "Reference corpus for Litch-Max orthodox move generation",
+      "affected_version": null,
+      "report_date": null,
+      "description": "Canonical published perft positions provide aggregate regression references for legal move generation, make/unmake state, castling, en passant and promotion. These are generalized adversarial references, not historical defects attributed to a product.",
+      "categories": [
+        "legal move generation",
+        "perft",
+        "castling",
+        "en passant",
+        "promotion",
+        "make/unmake state"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": [],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": {
+        "perft_positions": [
+          {
+            "name": "Startpos",
+            "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+            "nodes_by_depth": {
+              "1": 20,
+              "2": 400,
+              "3": 8902,
+              "4": 197281,
+              "5": 4865609,
+              "6": 119060324
+            }
+          },
+          {
+            "name": "Kiwipete",
+            "fen": "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+            "nodes_by_depth": {
+              "1": 48,
+              "2": 2039,
+              "3": 97862,
+              "4": 4085603,
+              "5": 193690690,
+              "6": 8031647685
+            }
+          },
+          {
+            "name": "Position 3",
+            "fen": "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+            "nodes_by_depth": {
+              "1": 14,
+              "2": 191,
+              "3": 2812,
+              "4": 43238,
+              "5": 674624,
+              "6": 11030083
+            }
+          },
+          {
+            "name": "Position 4",
+            "fen": "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+            "nodes_by_depth": {
+              "1": 6,
+              "2": 264,
+              "3": 9467,
+              "4": 422333,
+              "5": 15833292
+            }
+          },
+          {
+            "name": "Position 5",
+            "fen": "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
+            "nodes_by_depth": {
+              "1": 44,
+              "2": 1486,
+              "3": 62379,
+              "4": 2103487,
+              "5": 89941194
+            }
+          },
+          {
+            "name": "Position 6",
+            "fen": "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10",
+            "nodes_by_depth": {
+              "1": 46,
+              "2": 2079,
+              "3": 89890,
+              "4": 3894594,
+              "5": 164075551
+            }
+          }
+        ]
+      },
+      "observed": null,
+      "acknowledgement": null,
+      "correctness_sources": [
+        "SRC-CPW-PERFT"
+      ],
+      "confidence": "high for the published figures, cross-referenced in independent code repositories; benchmark image/engine version provenance was not captured in this research pass",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "reference_values_not_run_against_Litch",
+      "record_kind": "reference_position",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "RULE-005",
+      "source_ids": [
+        "SRC-DUCK-INVENTOR",
+        "SRC-PYCHESS-DUCK",
+        "SRC-FAIRY-VARIANTS"
+      ],
+      "product": "Duck Chess rule profile (Litch configuration adjudication needed)",
+      "affected_version": null,
+      "report_date": null,
+      "description": "Duck Chess is a distinct variant profile: each turn consists of an orthodox piece move followed by mandatory relocation of one shared blocker duck; king capture wins; check is absent; castling ignores check restrictions; and fowling means the player with no possible piece move wins. These rules agree between the inventor and PyChess. Fairy-Stockfish independently encodes Duck with a capturable commoner king and a win-valued no-move outcome.",
+      "categories": [
+        "Duck phase transition",
+        "king capture",
+        "duck obstruction",
+        "castling",
+        "fowling",
+        "terminal priority"
+      ],
+      "classification": "hypothetical",
+      "reproduction": {
+        "fen": null,
+        "moves": [],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Variant invariant targets: piece move completes before duck placement; duck must move to a different empty square and blocks destination/transit for non-knights; knights may jump it; king may be captured and this wins; no check-based king legality; castling remains blocked by occupied intervening squares and unmoved king/rook requirements but may cross attacked squares; if player to move has no piece move, including unsafe king moves, that immobile player wins by fowling. No authoritative source found for repetition/halfmove draw semantics or which result takes priority if multiple terminal conditions arise in one turn; parent/product owner must explicitly decide these.",
+      "observed": null,
+      "acknowledgement": null,
+      "correctness_sources": [
+        "SRC-DUCK-INVENTOR",
+        "SRC-PYCHESS-DUCK",
+        "SRC-FAIRY-VARIANTS"
+      ],
+      "confidence": "high for inventor rule text and agreement from PyChess; Fairy-Stockfish supports the encoding independently, but exact revision is not pinned",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "research_only_product_adjudication_required",
+      "record_kind": "rules_profile",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "RULE-006",
+      "source_ids": [
+        "SRC-FAIRY-DUCK-TEST",
+        "SRC-DUCK-INVENTOR",
+        "SRC-FAIRY-VARIANTS"
+      ],
+      "product": "Fairy-Stockfish Duck variant reference test",
+      "affected_version": null,
+      "report_date": null,
+      "description": "Fairy-Stockfish has a Duck en-passant FEN round-trip test. It establishes serialization of duck marker and EP target, but does not prove the EP move itself is legal, executable, or blocked correctly by the duck.",
+      "categories": [
+        "Duck en passant",
+        "FEN serialization",
+        "duck obstruction"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": "r1b1k3/pp3pb1/4p3/2p2p2/2PpP2q/1P1P1P2/P1K1*3/RN1Q2N1 b q e3 0 17",
+        "moves": [],
+        "physical_sequence": null,
+        "timing": "Fairy-Stockfish test calls get_fen(\"duck\", fen, []) and asserts exact round-trip"
+      },
+      "expected": "Exact FEN round-trip is expected by the cited source test. As a follow-up rule test, the product should verify actual EP capture, EP expiration, and the invalidity of an EP destination or required path occupied by the duck. The latter is a logical consequence of the inventor's blocker rule, not an explicit Duck-EP example in the source.",
+      "observed": "Fairy-Stockfish test source asserts FEN round-trip only. No move-generation or play result observed in this research pass.",
+      "acknowledgement": null,
+      "correctness_sources": [
+        "SRC-DUCK-INVENTOR",
+        "SRC-FAIRY-VARIANTS"
+      ],
+      "confidence": "high for the existence and exact contents of the reference round-trip test; no claim that it tests EP legality",
+      "related_issues": [
+        "RULE-005"
+      ],
+      "coverage": [],
+      "verification_status": "reference_test_not_run",
+      "record_kind": "reference_position",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "RULE-007",
+      "source_ids": [
+        "SRC-TALKCHESS-PERFT42463",
+        "SRC-CPW-PERFT"
+      ],
+      "product": "Pr\u00e9dateur chess engine",
+      "affected_version": "Pr\u00e9dateur v2.2.1_x64, build dated 2012-02-08 in the report",
+      "report_date": "2012-02-15",
+      "description": "After a white pawn promoted to a rook and the promoted rook was later captured, Pr\u00e9dateur incorrectly revoked White's king-side castling right. The capture handler assumed any rook captured on the king-side corner was the original rook. The report author confirmed the fix. The standard Position 5 reference is a compact depth-3 detector for this class.",
+      "categories": [
+        "promotion",
+        "castling rights",
+        "capture",
+        "move state mutation",
+        "perft"
+      ],
+      "classification": "reconstructed",
+      "reproduction": {
+        "fen": "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
+        "moves": [],
+        "physical_sequence": null,
+        "timing": "Perft depth 3 is stated by the report author to detect the bug class. The discussion provides this FEN as a compact case, not an exact failing move line.",
+        "initial_fen_and_moves_for_deeper_case": {
+          "fen": "rnbqkb1r/pp1p1ppp/2p5/4P3/2B5/8/PPP1NnPP/RNBQK2R w KQkq - 0 6",
+          "moves": [
+            "e2e4",
+            "e7e5",
+            "f1c4",
+            "g8f6",
+            "d2d4",
+            "c7c6",
+            "d4e5",
+            "f6e4",
+            "g1e2",
+            "e4f2"
+          ],
+          "perft_depth": 7
+        }
+      },
+      "expected": "On capture of a promoted rook, preserve castling rights unless the actual original rook on its original corner is captured. For Position 5, CPW reference counts are depth 1=44, 2=1486, 3=62379, 4=2103487, 5=89941194.",
+      "observed": "Pr\u00e9dateur v2.2.1_x64 reported the `e5e6` root branch at depth 7 as 2,461,804,506 nodes, 1,520 below expected because king-side castle continuations were missing after the promoted-rook/capture sequence.",
+      "acknowledgement": "Author posted: bug found and corrected; described the erroneous capture-rights branch and correction, and states the engine then agreed with JetChess.",
+      "correctness_sources": [
+        "SRC-CPW-PERFT"
+      ],
+      "confidence": "high for the author-confirmed source-level bug/fix and observed count; medium for compact Position 5 as exact reproduction because source says it detects the class but gives no failing move sequence",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "historical_fix_reported_not_retested",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "RULE-008",
+      "source_ids": [
+        "SRC-TALKCHESS-PERFT42463"
+      ],
+      "product": "qperft by H. G. Muller",
+      "affected_version": "qperft revision/build unspecified; report author identifies hash-table mode",
+      "report_date": "2012-02-15",
+      "description": "The qperft transposition-table key was not changed between underpromotion branches, so hashed perft reused counts for distinct promoted-piece states. H. G. Muller confirmed the error and described removal of a spurious key restore and invalidation of the key when selecting a promotion piece.",
+      "categories": [
+        "promotion",
+        "underpromotion",
+        "transposition table",
+        "position hashing",
+        "perft"
+      ],
+      "classification": "reconstructed",
+      "reproduction": {
+        "fen": "rnbqkb1r/pp1p1ppp/2p1P3/8/2B5/8/PPP1NnPP/RNBQK2R b KQkq - 0 6",
+        "moves": [],
+        "physical_sequence": null,
+        "timing": "Perft depth 6 with transposition-table/hash mode enabled; source also gives depth-7 parent position"
+      },
+      "expected": "Distinct promotion choices must produce distinct position keys and correct independent perft subtree counts. For the cited post-e5e6 position, no-hash perft depth 6 is 2,461,806,026 according to the discussion's qperft output.",
+      "observed": "The discussion reports hashed perft depth 6 as 2,461,934,832, versus 2,461,806,026 without hashing; an earlier qperft/JetChess comparison differed by 128,957 nodes at depth 7. Maintainer diagnosis ties this to collisions among underpromotion branches.",
+      "acknowledgement": "qperft author confirmed the bug, described the correction and thanked the reporter. The specific release/commit containing the fix was not recorded.",
+      "correctness_sources": [
+        "SRC-TALKCHESS-PERFT42463"
+      ],
+      "confidence": "high for the cited output and maintainer diagnosis; medium for fix status because no release or commit is pinned",
+      "related_issues": [
+        "RULE-007"
+      ],
+      "coverage": [],
+      "verification_status": "historical_fix_reported_not_retested",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "RULE-009",
+      "source_ids": [
+        "SRC-TALKCHESS-MOVEGEN75806",
+        "SRC-RULE-FIDE-2023"
+      ],
+      "product": "Affinity Chess (Python engine)",
+      "affected_version": "Repository source shown in a debugging thread dated 2020-11-15; commit/build pin unavailable",
+      "report_date": "2020-11-15",
+      "description": "The engine generated a line in which Black moved a pinned d-pawn, then White captured the black king. The thread attributes the illegal move generation to pin/check state not being initialized before legal-move enumeration. It also reports start-position perft depth 5 at 4,872,754 rather than 4,865,609.",
+      "categories": [
+        "pinned piece",
+        "king safety",
+        "illegal move generation",
+        "terminal king capture",
+        "perft",
+        "state initialization"
+      ],
+      "classification": "reconstructed",
+      "reproduction": {
+        "fen": "r1bqkbnr/pppppppp/n7/1B6/4P3/8/PPPP1PPP/RNBQK1NR b KQkq - 1 2",
+        "moves": [
+          "e2e4",
+          "b8a6",
+          "f1b5",
+          "d7d6",
+          "b5e8"
+        ],
+        "physical_sequence": null,
+        "timing": "Bug report generated during AI self-play/move logging; no binary/commit pin",
+        "position_before_illegal_move": "r1bqkbnr/pppppppp/n7/1B6/4P3/8/PPPP1PPP/RNBQK1NR b KQkq - 1 2",
+        "fen_provenance": "Reconstructed from the exact reported move line 1.e4 Na6 2.Bb5, because the thread supplies no FEN for this example. The thread's separately reported start-position perft mismatch is recorded independently; its actual engine repository snapshot is not pinned."
+      },
+      "expected": "Black's d7 pawn is pinned on the b5-e8 diagonal; d7-d6 exposes the black king to the bishop and is illegal under FIDE 3.9.2/3.10.1. A legal chess engine must never include king captures as ordinary moves in orthodox chess. Standard start-position perft depth 5 is 4,865,609.",
+      "observed": "Author says this king-capture line occurred in 188 logged variations, although it could not be reproduced through the human-vs-human GUI. The thread later reports that initialization order (pin/check calculation before move generation) appears to correct the generator; no final fix confirmation is present in the accessible posts.",
+      "acknowledgement": "Contributor gave a specific proposed correction; author\u2019s final verified fix status was not captured.",
+      "correctness_sources": [
+        "SRC-RULE-FIDE-2023",
+        "SRC-CPW-PERFT"
+      ],
+      "confidence": "high that the concrete line and perft discrepancy were reported; medium that initialization order was the root cause because code-level diagnosis came from a thread responder and no final confirmation was captured",
+      "related_issues": [
+        "RULE-004"
+      ],
+      "coverage": [],
+      "verification_status": "historical_report_not_retested",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "RULE-010",
+      "source_ids": [
+        "SRC-TALKCHESS-PINNEDEP48811",
+        "SRC-CPW-PERFT",
+        "SRC-RULE-FIDE-2023"
+      ],
+      "product": "ccore chess engine / move generator",
+      "affected_version": "ccore v0.7.0 (1992) x64 Debug, as printed in report; no commit hash",
+      "report_date": "2013-08-01",
+      "description": "After changing its handling of en-passant-pinned pawns, ccore undercounted Position 3. The author later isolated a legal f4xg3 en-passant capture that the patched generator incorrectly omitted. This is the inverse failure mode of admitting illegal pinned en-passant captures: an overbroad pin shortcut can also suppress a legal EP evasion/capture.",
+      "categories": [
+        "en passant",
+        "pinned pawn",
+        "legal move generation",
+        "perft",
+        "false-negative move generation"
+      ],
+      "classification": "reconstructed",
+      "reproduction": {
+        "fen": "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+        "moves": [],
+        "physical_sequence": null,
+        "timing": "Perft depth 5; later minimization yields the board where black f4xg3 is the missing legal move.",
+        "minimized_fen": "8/2p5/3p4/KP6/R1r2pPk/4P3/8/8 b - g3 0 3",
+        "missing_move": "f4xg3 e.p."
+      },
+      "expected": "Position 3 perft depth 5 is 674624. In the minimized FEN, the author reports f4xg3 en passant is legal and must be generated; FIDE Articles 3.7.3.1\u20133.7.3.2 define the right, and 3.9.2/3.10.1 determine legality by the resulting king safety.",
+      "observed": "ccore v0.7.0 reports 674469 nodes at depth 5 (155 too few). The author later reports the precise minimized missing move and says the generator bug was finally fixed.",
+      "acknowledgement": "Author states \u2018Finally fixed the move generator bug\u2019 on 2013-08-05 and identifies the missing fxg3 EP move caused by the previous en-passant-pinned fix.",
+      "correctness_sources": [
+        "SRC-CPW-PERFT",
+        "SRC-RULE-FIDE-2023"
+      ],
+      "confidence": "high for reported counts, minimized FEN and author-described fix; exact repository revision after fix is not pinned",
+      "related_issues": [
+        "RULE-001"
+      ],
+      "coverage": [],
+      "verification_status": "historical_fix_reported_not_retested",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "RULE-011",
+      "source_ids": [
+        "SRC-SF-7280",
+        "SRC-RULE-FIDE-2023"
+      ],
+      "product": "Stockfish",
+      "affected_version": "dev-20261028-ff7cee42",
+      "report_date": "2026-11-02",
+      "description": "An open report alleges Stockfish does not treat a repeated position as a draw when Black retains castling rights even though castling is illegal in the current arrangement. The report itself and ensuing maintainer discussion acknowledge that the FIDE phrase \u2018possible moves\u2019 has competing interpretations for the non-moving side; no final ruling or fix is established.",
+      "categories": [
+        "threefold repetition",
+        "castling-right identity",
+        "position hashing",
+        "rules interpretation"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": "r3k2r/1p3ppp/p2Q1n2/5P2/4p1P1/1N2q3/PPP4P/1K1R3R w kq - 0 19",
+        "moves": [
+          "d6e5",
+          "e8f8",
+          "e5d6",
+          "f8e8",
+          "d6e5",
+          "e8f8"
+        ],
+        "physical_sequence": null,
+        "timing": "UCI go depth 10",
+        "uncertainty": "The report claims the repeated positions are the same because black's temporarily unusable castling rights do not affect available moves. Maintainer discussion contests this interpretation; FIDE clarification was requested but not present by last observed issue activity."
+      },
+      "expected": "Unresolved at research time. FIDE 9.2.3 defines same-position by available moves and 9.2.3.2 says positions differ when a king had castling rights with an unmoved rook but forfeited them after moving; whether still-retained but temporarily unusable rights distinguish repetition remains disputed in the issue. Do not use this as a regression expected value until interpretation is adjudicated.",
+      "observed": "Stockfish reports score cp 654 and a winning PV after the supplied sequence; reporter says the position after e5d6 f8e8 is a threefold draw. Issue is open and there is no agreed ruling/fix.",
+      "acknowledgement": "Contributor discussion directly contests the reporter's initial interpretation; one member contacted FIDE for clarification, and the author later agrees current wording appears to support tracking castling flags. No final response or fix was recorded.",
+      "correctness_sources": [
+        "SRC-RULE-FIDE-2023"
+      ],
+      "confidence": "high that the issue and disagreement exist with this exact supplied UCI sequence; low on asserted expected draw because interpretation and repetition construction were not independently resolved",
+      "related_issues": [
+        "RULE-001"
+      ],
+      "coverage": [],
+      "verification_status": "unverified_rule_interpretation",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "RULE-012",
+      "source_ids": [
+        "SRC-SF-7279",
+        "SRC-RULE-FIDE-2023"
+      ],
+      "product": "Stockfish",
+      "affected_version": "Reporter states example reproduces since Stockfish 6; issue was reported against current development on 2026-11-02",
+      "report_date": "2026-11-02",
+      "description": "Stockfish's repetition checker accepted equality of 64-bit Zobrist hashes as sufficient evidence of position identity. A constructed collision caused a checkmate position to be treated as a third repetition and returned draw rather than mate. The reporter states 732 false-draw examples were found; maintainers confirmed the hash-only comparison was the underlying defect.",
+      "categories": [
+        "repetition identity",
+        "Zobrist collision",
+        "checkmate terminal priority",
+        "search scoring"
+      ],
+      "classification": "exact",
+      "reproduction": {
+        "fen": "8/8/1N1k4/8/8/K2nR3/8/5n2 b - - 0 1",
+        "moves": [
+          "f1g3",
+          "a3a2",
+          "g3f1",
+          "a2a3",
+          "d6c5",
+          "b6c4",
+          "c5b5",
+          "e3e6",
+          "f1d2",
+          "e6e5",
+          "d3c5",
+          "a3b2",
+          "b5a4",
+          "b2c3",
+          "d2b1",
+          "c3d4",
+          "c5d7",
+          "e5b5",
+          "d7b6",
+          "d4c5",
+          "b1a3"
+        ],
+        "physical_sequence": null,
+        "timing": "UCI go searchmoves c4b2",
+        "additional_short_case": "position fen k1K5/4QQ2/4n3/8/8/r3QbQr/4Q3/2R5 b - - 0 1 moves h3h1 e3d3 h1h3 d3e3 f3d5 e3f4 e6f8 e7e6 h3h6 c1h1 a3f3; go searchmoves e2d2"
+      },
+      "expected": "The true move is checkmate, which immediately ends the game under FIDE 5.1.1. A hash collision between distinct positions must not be treated as repetition; FIDE 9.2.3 defines same position by same side to move, same colored pieces on the same squares, and same possible moves.",
+      "observed": "Stockfish reports score cp 0 for the forced checkmate move. The reporter demonstrates that the starting position and checkmated position share hash 9BE61EF7806EFE4F, so the search treats the hash as a repetition. Issue discussion attributes false-draw records and fixes the exact repetition comparison.",
+      "acknowledgement": "Maintainer states the bug is matching Zobrist keys without comparing actual positions; issue closed completed on 2026-11-14 with commit 54a85ce. Multiple Fishtest fixes are linked in activity.",
+      "correctness_sources": [
+        "SRC-RULE-FIDE-2023"
+      ],
+      "confidence": "high for reported exact reproduction, source diagnosis, and fix commit; current post-fix runtime was not independently executed",
+      "related_issues": [
+        "RULE-001",
+        "RULE-002",
+        "RULE-011"
+      ],
+      "coverage": [],
+      "verification_status": "historical_fix_reported_not_retested",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    }
+  ],
+  "search_log": [
+    {
+      "query": "FIDE 2023 Laws en passant, castling, repetition identity, terminal draws; official FIDE Handbook",
+      "result": "Official 2023 FIDE Laws located; clauses 3.7\u20133.10, 5, 9.2\u20139.6 are relevant. FIDE applies orthodox chess rules only.",
+      "boundary": "No arbiter-specific interpretation was needed for the identified move-legality cases. FIDE rules do not define Duck Chess."
+    },
+    {
+      "query": "site:github.com/official-stockfish/Stockfish/issues en passant repetition FEN",
+      "result": "Found exact pinned-EP repetition report #6563 with sequence, output, version and fix references; also found 2020 report #2707 on mate scores in a repetition scenario.",
+      "boundary": "Could not independently run binaries or verify the complete history for #2707. The current Stockfish history is extensive; this pass did not exhaust issue search."
+    },
+    {
+      "query": "Lichess impossible en passant FEN crash Stockfish issue",
+      "result": "Found Lichess lila issue #19199 with exact FEN, UI steps, crash report and tentative fix attribution. This overlaps library integration case LIB-002 and is retained as a source only to avoid duplicate issue records.",
+      "boundary": "No Lichess production revision was pinned; fix attribution in maintainer comment is qualified as presumptive."
+    },
+    {
+      "query": "Chess Programming Wiki perft results canonical positions",
+      "result": "Located six standard perft positions and node counts; cross-referenced via Grand Chess Tree and a separate repository's published reference table.",
+      "boundary": "No specific reference engine binary/version or source computation artifact pinned; these are consensus regression vectors, not reports of competitor defects."
+    },
+    {
+      "query": "official inventor Duck Chess rules; PyChess independent implementation; Fairy-Stockfish tests",
+      "result": "Inventor and PyChess rules agree on king capture, no check, blocker, castling and fowling. The fowled/immobile player wins; Chess.com Help confirms that the stalemated player wins. Fairy-Stockfish provides an EP FEN serialization test and a separate variant configuration.",
+      "boundary": "No primary source resolves Duck repetition/draw-clock rules or simultaneous terminal-condition precedence. Fairy-Stockfish source is moving master, no commit SHA pinned."
+    },
+    {
+      "query": "TalkChess engine bugs pinned en passant perft, Position 5 promotion/castling-right loss, plus current Stockfish repetition issue searches",
+      "result": "Found exact 2013 ccore EP false-negative minimized position and author-reported fix (RULE-010); 2012 perft thread provides author-confirmed Pr\u00e9dateur promotion/castling-right defect and qperft hash defect (RULE-007/008); current Stockfish issue #7279 has a full hash-collision false draw reproduction and fix commit (RULE-012). A separate current castling-right identity report #7280 remains explicitly contested (RULE-011).",
+      "boundary": "After repeated searches using issue, forum, and canonical perft terms, high-quality sources with exact board/move/output evidence became sparse; remaining results were mostly unspecific advice, unpinned personal implementation anecdotes, or duplicate reports. Historical coverage is intentionally bounded to found primary sources; other manufacturer research is handled by sibling campaigns."
+    }
+  ],
+  "schema_version": 1,
+  "researched_on": "2026-12-03"
+}

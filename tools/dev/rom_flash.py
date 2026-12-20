@@ -277,8 +277,7 @@ def detect_esptool_dialect(
 def _flash_parameter_args(dialect: EsptoolDialect) -> tuple[str, ...]:
     """Return the standard S3 image-header parameters."""
 
-    # PlatformIO intentionally maps the S3 Arduino `qio` memory type to a DIO
-    # ROM image header. Forcing QIO here makes this board reset in the loader.
+    # The native S3 build uses a DIO ROM header and QIO application memory.
     return (
         dialect.flash_mode_option,
         "dio",

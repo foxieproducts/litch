@@ -23,7 +23,7 @@ class VerifyBootPolicyDescriptorTests(unittest.TestCase):
             row["name"]: bytes.fromhex(row["image_hex"])
             for row in json.loads(corpus.read_text())["cases"]
         }
-        self.provider = ".pio/build/litch-esp32s3/src/firmware_boot_policy_descriptor.cpp.o"
+        self.provider = "esp-idf/main/libmain.a(firmware_boot_policy_descriptor.cpp.obj)"
 
     def verify(self, *, image: str = "sdk_policy_2", address: int = 0x3C000120,
                size: int = 16, provider: str | None = None,
@@ -83,7 +83,7 @@ class VerifyOtaRollbackHookTests(unittest.TestCase):
 
     def test_accepts_litch_strong_hook_provider(self) -> None:
         path = self._map(
-            "verifyRollbackLater  .pio/build/litch-esp32s3/src/ota_boot_health.cpp.o\n"
+            "verifyRollbackLater  esp-idf/main/libmain.a(ota_boot_health.cpp.obj)\n"
         )
         verify_ota_rollback_hook(path)
 
@@ -155,8 +155,8 @@ class VerifyTinyUsbPowerHookTests(unittest.TestCase):
 
     def test_accepts_litch_power_descriptor_hook_provider(self) -> None:
         path = self._map(
-            "__wrap_tinyusb_init  .pio/build/litch-esp32s3/"
-            "src/usb_device_power_descriptor.cpp.o\n"
+            "__wrap_tinyusb_init  esp-idf/main/"
+            "libmain.a(usb_device_power_descriptor.cpp.obj)\n"
         )
         verify_tinyusb_power_hook(path)
 

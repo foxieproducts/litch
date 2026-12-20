@@ -1,0 +1,19 @@
+name: Litch pull request checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Firmware and app smoke tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Check the firmware image reader and console command list
+        run: python3 -m unittest -v tools.dev.tests.test_firmware_digest_worker tools.qa.tests.test_console_command_inventory

@@ -16,8 +16,14 @@ bool GamePersistenceCoordinator::TryGetBootResumeOccupancy(uint64_t& outOccupanc
 
 bool GamePersistenceCoordinator::BeginNewGameHistory(
     const bool captureIncomplete) {
+    ClearPhoneUse();
     m_gameHasAcceptedMove = captureIncomplete;
-    m_gameHistoryPersistence = {};
+    return MakeNewGameHistory(m_gameHistoryPersistence, captureIncomplete);
+}
+
+bool GamePersistenceCoordinator::MakeNewGameHistory(
+    GameHistoryPersistenceState& state, const bool captureIncomplete) const {
+    state = {};
     if (m_gameHistoryIdentityGenerator == nullptr) {
         return false;
     }
@@ -27,14 +33,14 @@ bool GamePersistenceCoordinator::BeginNewGameHistory(
         !game_history::IsValidGameId(identity)) {
         return false;
     }
-    m_gameHistoryPersistence.present = true;
-    m_gameHistoryPersistence.gameId = identity;
-    m_gameHistoryPersistence.lineRevision = 1U;
+    state.present = true;
+    state.gameId = identity;
+    state.lineRevision = 1U;
     // A partial capture uses ply one as a bounded unknown-prefix sentinel, so
     // the phone cannot mistake an externally supplied position for a complete
     // game beginning at ply zero.
-    m_gameHistoryPersistence.currentPly = captureIncomplete ? 1U : 0U;
-    m_gameHistoryPersistence.captureIncomplete = captureIncomplete;
+    state.currentPly = captureIncomplete ? 1U : 0U;
+    state.captureIncomplete = captureIncomplete;
     return true;
 }
 
@@ -92,7 +98,12 @@ void GamePersistenceCoordinator::CaptureGameHistoryPersistenceState(
         s.gameHistory.status = game_history::ArchiveStatus::Unfinished;
         s.gameHistory.outcome = game_history::Outcome::Ongoing;
         s.gameHistory.winner = game_history::Winner::None;
-        if (s.clockStatePresent && s.clockState.clock.timedOut) {
+        if (m_clockTerminalWinner == GameWinner::Draw || m_variantOutcome.winner == GameWinner::Draw) {
+            s.gameHistory.shouldSeal = true;
+            s.gameHistory.status = game_history::ArchiveStatus::Completed;
+            s.gameHistory.outcome = game_history::Outcome::Draw;
+            s.gameHistory.winner = game_history::Winner::Draw;
+        } else if (s.clockStatePresent && s.clockState.clock.timedOut) {
             s.gameHistory.shouldSeal = true;
             s.gameHistory.status = game_history::ArchiveStatus::Completed;
             s.gameHistory.outcome = game_history::Outcome::Timeout;

@@ -449,6 +449,49 @@ void TestSavedPhonesConsentAndRollback() {
               (failed.runtime.Status().flags & modules::owner_pairing_session_wire::OwnerRetained) != 0U,
           "failed new-phone attempt restores prior saved-phone custody and retry availability");
 }
+void TestSavedReconnectAfterAnotherPhonesAddTimeout() {
+    namespace wire = modules::owner_pairing_session_wire;
+    Fixture f(Record::Active);
+    modules::BoardOwnerAddBaseline baseline{};
+    baseline.saved.count = 1U;
+    baseline.saved.peers[0U].address[0U] = 1U;
+    Check(f.runtime.Begin({Action::Begin, 1U, 1U}, LINK, baseline), "unlisted phone starts Add");
+    const auto prompt = f.runtime.Status(LINK);
+    Check(prompt.state == State::AwaitPhysical && prompt.attempt == 1U && prompt.physicalEnd == 1U,
+          "the claimant sees its own physical consent request");
+    f.Advance(Runtime::CLAIM_WINDOW_MS);
+    const auto expired = f.runtime.Status(LINK);
+    Check(expired.state == State::OwnedOther && expired.reason == Runtime::Reason::Timeout &&
+              expired.attempt == 1U && expired.physicalEnd == 1U && !f.runtime.OwnerReady(LINK),
+          "the original claimant keeps its own terminal attempt and timeout");
+    f.runtime.Retire(LINK);
+    f.runtime.Disconnected(LINK);
+    auto reconnect = LINK;
+    ++reconnect.epoch; // The native handle and shared-session token can both be reused.
+    auto sameEpochOtherSession = LINK;
+    ++sameEpochOtherSession.sessionToken;
+    for (const auto other : {sameEpochOtherSession, reconnect}) {
+        const auto waiting = f.runtime.Status(other);
+        Check(waiting.state == State::OwnedOther && waiting.reason == Runtime::Reason::None &&
+                  waiting.attempt == 0U && waiting.physicalEnd == 0U &&
+                  !(waiting.flags & wire::ConnectionOwnerReady),
+              "a different session sees quiet saved-owner status before fresh encryption proof");
+    }
+    Controller::ConnectionSecurity security{{true, 1U}, true, false, true, true};
+    Check(!f.runtime.RegisterOwnerConnection(reconnect, security) && !f.runtime.OwnerReady(reconnect),
+          "unsecured saved identity cannot become ready");
+    security.encrypted = true;
+    Check(f.runtime.RegisterOwnerConnection(reconnect, security), "fresh encrypted saved-peer evidence registers");
+    const auto ready = f.runtime.Status(reconnect);
+    Check(ready.state == State::OwnerReady && ready.reason == Runtime::Reason::None &&
+              ready.flags == (wire::IdentityDurable | wire::OwnerRetained | wire::ConnectionOwnerReady) &&
+              ready.attempt == 0U && ready.physicalEnd == 0U,
+          "fresh saved owner receives its own proven Ready without the previous attempt");
+    Check(f.runtime.Status().reason == Runtime::Reason::Timeout &&
+              f.runtime.Status(LINK).attempt == 1U && !f.runtime.OwnerReady(LINK) &&
+              f.persistence.saves == 0U && f.runtime.Custody().SavedPhoneCount() == 1U,
+          "retained board diagnostics and saved custody survive the subsequent link");
+}
 void TestUnconfirmedAddDisconnectThenExplicitAllPhoneClear() {
     Fixture f(Record::Active);
     f.runtime.Boot(Record::Active, {true, 2U}, true);
@@ -623,6 +666,7 @@ int main() {
     TestAlreadyClearAcknowledgementAndAuthority();
     TestClearFeedbackReceiptsAndExpiry();
     TestSavedPhonesConsentAndRollback();
+    TestSavedReconnectAfterAnotherPhonesAddTimeout();
     TestUnconfirmedAddDisconnectThenExplicitAllPhoneClear();
     TestClearCosmeticDeadlineWhilePersistenceStalls();
     std::printf("[PAIRING_RUNTIME] failures=%d\n", failures);

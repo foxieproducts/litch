@@ -40,6 +40,8 @@ class _ReportBle implements LitchBleService {
   @override
   BoardHealthStatus? get latestBoardHealth => null;
   @override
+  SupportCrashEvidence? get earlierUpdateCrashForCurrentOwner => null;
+  @override
   LitchSupportSessionDiagnostics get supportSessionDiagnostics =>
       const LitchSupportSessionDiagnostics(
         settingsWriteAttempts: 2,

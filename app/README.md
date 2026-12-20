@@ -2,10 +2,15 @@
 
 The companion app connects to a physical Litch over Bluetooth. In **Play**, follow a live board game or open a saved game to replay its moves. **Litchcraft** lets you paint squares and create animations. You can edit artwork offline and send it when your board is connected. Use **Setup** to select a board, change settings or install firmware.
 
-In portrait, the Litchcraft tools span the workspace between the same side
-margins as the canvas. This also gives the tools the full available width on
-shorter screens where the square canvas has to shrink. In landscape the tools
-stay in the dock beside the canvas.
+When connected to LITCH, the app can accelerate hint and computer move calculation. In Classic at Level 11, your phone can complete the same search budget faster. On its own, the board thinks for up to 11 seconds. Press **Hint** on Play or tap Circle on your board. A small phone icon beside a move means the board used your phone’s calculation. Litch-Max 1.1.0 uses a trained neural network (NNUE) for Classic chess. The board can also play on its own. [Phone engine and benchmarks](native/litch_hint/README.md) · [Board playing strength](../README.md#classic-cpu-difficulty)
+
+To start over, choose **New game** in Play. On the board, hold X and Circle together at the same end for one second when they pulse green, or about two seconds during ordinary play.
+
+In **Games**, open Game Review, select a move and choose **Play from here on Litch** to start a new board game from that position. You can also paste a Classic FEN. The app guides you through placement and keeps the original game in Games.
+
+With firmware 1.0.6, you can open **Litchcraft** during a game. If pieces are on the board, choose **Use app only** to leave them in place and edit on your phone or tablet. To paint on the board, remove the pieces. An empty board opens your artwork without asking. Choose **Play** and follow the lights to put the pieces back. The same game resumes once the position settles.
+
+During a firmware update, the app shows elapsed time and an estimate of the time remaining. If Bluetooth drops, keep the board powered on and the app open nearby. The app reconnects automatically and can resume from the last point the board verifies. If the update stops after repeated attempts, tap **Contact Support** to open a report.
 
 ## Help and privacy
 
@@ -23,6 +28,13 @@ The app uses Flutter 3.41.2. Install Xcode for iOS or the Android development to
 ```
 
 To run on a connected device, use `./litch app run ios` or `./litch app run android`. If several devices are connected, use `./litch app run --device <flutter-device-id>`. Use `./litch app analyze` for static analysis and `./litch app test -- test/owner_pairing_session_test.dart` to run a selected test.
+
+For the complete app suite, prepare the [host test backends](../tools/qa/README.md#interactive-sync-backend-preparation) and run `./litch app test --all`. This runs Flutter without a test filter and checks that the app-to-firmware and native phone-engine cases executed.
+
+The iOS and Android builds compile the connected move engine from the pinned
+`lib/litch-max` submodule. Initialize submodules before building. iOS Runner
+uses host CMake 3.20 or newer. Android Gradle uses SDK CMake 3.22.1 and the NDK
+selected by the Flutter toolchain.
 
 The [technical reference](../docs/spec/README.md) describes the board connection, firmware updates and settings. The app gets official firmware from the [release and beta catalogs](../docs/release/ci_foundation.md).
 
@@ -100,6 +112,7 @@ plutil -extract MinimumOSVersion raw "$runner/Info.plist"
 launch=$(plutil -extract UILaunchStoryboardName raw "$runner/Info.plist")
 find "$runner" -type d -name "$launch.storyboardc" -print
 xcrun vtool -show-build "$runner/Runner"
+ios/scripts/verify_litch_hint_exports.sh "$ARCHIVE_PATH"
 ```
 
 Use Organizer’s **Validate App** on the intended archive. For an authorized upload, use **Distribute App → Custom → App Store Connect → Upload**. Turn off **Manage version and build number** and leave **TestFlight internal testing only** off so the build remains eligible for the App Store. Use the team's authorized signing method. Organizer supports Apple's cloud-managed distribution certificate. Automatic signing can create or update provisioning profiles, App IDs and certificates.
@@ -109,8 +122,7 @@ For App Store review starting in April 2027, include iPhone Duo screenshots when
 For an inspection-only IPA, choose **Export** in the same Organizer flow. A Mac with the matching local distribution signing identity and profile can also export an existing archive from `app/` with the checked-in [export settings](ios/AppStoreExportOptions.plist). Set `ARCHIVE_PATH` to the signed `.xcarchive`. If command-line export reports a missing distribution certificate and the team uses cloud signing, use Organizer with the authorized Apple account.
 
 ```sh
-xcodebuild -exportArchive -archivePath "$ARCHIVE_PATH" \
-  -exportOptionsPlist ios/AppStoreExportOptions.plist -exportPath build/ios/store-export
+ios/scripts/export_verified_ipa.sh "$ARCHIVE_PATH" build/ios/store-export
 ```
 
 Before delivery, verify the distribution signature and embedded profile, and check that every embedded executable targets physical iOS. An arm64 simulator binary also reports arm64, so inspect its platform with `xcrun vtool -show-build`. After Apple processes the upload, select that build on the intended App Store version. Submitting the version for review and releasing it are separate store actions. [Apple's distribution guide](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)

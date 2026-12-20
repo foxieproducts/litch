@@ -3,7 +3,10 @@
 #include <cstring>
 
 #include "logger.hpp"
+#include "modules/duck_game_persistence.hpp"
+#include "modules/first_player_migration.hpp"
 #include "modules/game_persistence_engine_helpers.hpp"
+#include "modules/initial_fen.hpp"
 #include "runtime/chess_interaction_persistence.hpp"
 
 #if defined(LITCH_ESP32S3)
@@ -47,6 +50,49 @@ bool GamePersistenceCoordinator::LoadSettingsForRecovery() {
     const bool loaded = m_settings.Load(&m_snapshotDocument);
     m_snapshotDocument.clear();
     return loaded;
+}
+
+// Compose the ordinary fresh game and its discard receipt in one settings
+// transaction. The held engine and the previous on-disk line remain intact
+// until the normal storage worker reports this exact generation durable.
+[[gnu::noinline]] bool GamePersistenceCoordinator::StageHeldDiscardSnapshot() {
+    SnapshotScratchLease lease(m_snapshotScratchBusy);
+    if (!lease) return false;
+    auto& doc = m_settings.Doc();
+    GamePersistenceState fresh;
+    const char* initial = InitialFenForFirstPlayerIsP2(first_player_migration::ReadFirstPlayerIsP2FromDoc(doc));
+    char variant[32]{};
+    if (!fresh.fen.Assign(initial) || !fresh.undoBaseFen.Assign(initial) ||
+        !EncodeDuckGameDurableState({}, variant, sizeof(variant)) || !fresh.variantState.Assign(variant) ||
+        !MakeNewGameHistory(fresh.gameHistory, false) || fresh.gameHistory.gameId == m_gameHistoryPersistence.gameId)
+        return false;
+
+    const uint32_t timer = ReadTimerSetting();
+    runtime::GameClock clock;
+    clock.ResetFromTimerSetting(timer, runtime::ClockSide::White);
+    fresh.clockStatePresent = true;
+    fresh.clockState.sessionId = NextClockIdentity(m_clockSessionId);
+    fresh.clockState.durableEpoch = NextClockIdentity(m_clockDurableEpoch);
+    fresh.clockState.timerSetting = timer;
+    fresh.clockState.baseMs = runtime::TimerPresetForTimerSetting(timer).baseSeconds * 1000U;
+    fresh.clockState.clock = clock.CaptureState();
+    if (!PrepareGamePersistenceDocument(m_snapshotDocument, doc, fresh)) return false;
+    m_snapshotDocument.remove(guided_resume::BRANCH_KEY);
+    const uint32_t generation = m_guidedSaveGeneration.load() + 1U;
+    auto marker = m_snapshotDocument[guided_resume::HOLD_KEY].to<JsonArray>();
+    // For terminal Idle only, the original game's paused bit is no longer
+    // needed. The typed operation distinguishes discard from ordinary return
+    // while preserving the four-field hold marker understood by old boards.
+    if (!marker.add(m_guidedRequest.id) || !marker.add(static_cast<uint8_t>(guided_resume::Phase::Idle)) ||
+        !marker.add(static_cast<uint8_t>(guided_resume::Operation::DiscardHeldGame)) ||
+        !marker.add(generation) || m_snapshotDocument.overflowed() ||
+        measureJson(m_snapshotDocument) >= fxe::SETTINGS_STORE_MAX_FILE_SIZE_BYTES)
+        return false;
+    (void)doc.set(m_snapshotDocument);
+    m_guidedSaveGeneration.store(generation, std::memory_order_release);
+    m_heldDiscardRequest.store(m_guidedRequest.id, std::memory_order_release);
+    m_heldDiscard = HeldDiscard::Saving;
+    return true;
 }
 
 void GamePersistenceCoordinator::SetRngSeed(const uint32_t rngSeed) {
@@ -143,6 +189,9 @@ void GamePersistenceCoordinator::RetireThinkDiagnostics(const ThinkRequestKind k
 }
 
 void GamePersistenceCoordinator::RecordAcceptedHintDiagnostic() {
+    // External acceptance has its own counter; it is not a publication from
+    // the local worker whose diagnostics happen to share this position.
+    if (m_connectedResultPending || HasAcceptedConnectedHint()) return;
     RefreshThinkDiagnostics();
     if (m_hintDiagnostics.requestId == 0U || m_hintDiagnostics.retired ||
         !m_diagnosticFen.Equals(m_cachedFen.View()) ||
@@ -183,6 +232,9 @@ GamePersistenceCoordinator::CaptureGameClockPersistenceState(
 #endif
 [[gnu::noinline]] bool GamePersistenceCoordinator::PersistSnapshot(
     const bool clearUndo, const bool scheduleSave) {
+    // A late snapshot of the still-held game must not overwrite its queued
+    // replacement while the flash worker is committing it.
+    if (m_heldDiscard == HeldDiscard::Saving) return false;
     // Capture the clock exactly once at the semantic boundary. CaptureState()
     // performs current-time accounting and can be the operation that reaches
     // zero, so promote that result before capturing any dependent game state.
@@ -225,7 +277,8 @@ GamePersistenceCoordinator::CaptureGameClockPersistenceState(
     }
 
     GamePersistenceState s;
-    s.fen = m_cachedFen;
+    if (m_guidedImportedBranch && m_clockTerminalFen.Empty()) (void)s.fen.Assign(GetHomePresentationFen());
+    else s.fen=m_cachedFen;
     s.hasAcceptedMove = m_gameHasAcceptedMove;
 
     const uint64_t movedMask = m_stateMachine.GetMovedSquaresMask();
@@ -375,6 +428,22 @@ GamePersistenceCoordinator::CaptureGameClockPersistenceState(
         return false;
     }
 
+    if (m_guidedImportedBranch) {
+        if (!m_snapshotDocument[guided_resume::BRANCH_KEY].set(true)) {
+            return false;
+        }
+    } else {
+        (void)m_snapshotDocument.remove(guided_resume::BRANCH_KEY);
+    }
+    if (m_guidedSnapshotPending) {
+        auto marker = m_snapshotDocument[guided_resume::HOLD_KEY].to<JsonArray>();
+        if (!marker.add(m_guidedRequest.id) ||
+            !marker.add(static_cast<uint8_t>(m_guidedSavedPhase)) ||
+            !marker.add(m_guidedWasPaused) || !marker.add(m_guidedSaveGeneration.load()) ||
+            m_snapshotDocument.overflowed()) {
+            return false;
+        }
+    }
     // Both documents use SettingsStore's capacity. The candidate owns copied
     // retained strings, so committing cannot refer into the replaced document.
     (void)doc.set(m_snapshotDocument);

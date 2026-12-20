@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:typed_data';
 
 import 'connection_session_codec.dart';
+import 'connection_ota_codec.dart';
 
 typedef ConnectionSessionSend = Future<void> Function(Uint8List packet);
 typedef ConnectionSessionBatchSend =
@@ -30,6 +31,7 @@ final class _ObjectSubmission {
     required this.priority,
     required this.atomicMessage,
     required this.messageEnds,
+    required this.firmwareData,
     this.observation,
     this.onAdmissionProgress,
   });
@@ -38,6 +40,7 @@ final class _ObjectSubmission {
   final ConnectionSessionObjectPriority priority;
   final bool atomicMessage;
   final List<int> messageEnds;
+  final bool firmwareData;
   final _ObjectSubmissionObservation? observation;
   void Function(int admittedObjects, int totalObjects)? onAdmissionProgress;
   int admittedPackets = 0;
@@ -153,6 +156,12 @@ final class _ObjectSubmissionObservation {
   }
 }
 
+/// A queued intent lost its owner before receiving an Ordered sequence number.
+final class ConnectionSessionOrderedCancelled extends StateError {
+  ConnectionSessionOrderedCancelled()
+    : super('Connection-session ordered intent was retired');
+}
+
 final class ConnectionSessionOutcome {
   const ConnectionSessionOutcome({
     required this.sequence,
@@ -173,6 +182,7 @@ final class ConnectionSession {
   ConnectionSession({
     required Stream<List<int>> packets,
     required ConnectionSessionSend send,
+    Stream<List<int>> Function()? reopenNotifications,
     ConnectionSessionBatchSend? sendBatch,
     required this.clientNonce,
     this.packetMaximum = ConnectionSessionCodec.minimumPacketBytes,
@@ -186,6 +196,7 @@ final class ConnectionSession {
     bool Function(int opcode)? canSubmitObject,
     int Function()? observationMicroseconds,
   }) : _canSubmitObject = canSubmitObject,
+       _reopenNotifications = reopenNotifications,
        _observationMicroseconds = observationMicroseconds,
        _send = send,
        _sendBatch = sendBatch {
@@ -216,11 +227,7 @@ final class ConnectionSession {
     ]) {
       reply.future.ignore();
     }
-    _subscription = packets.listen(
-      _onBytes,
-      onError: _onError,
-      onDone: _onDone,
-    );
+    _subscription = _listen(packets);
   }
 
   static const orderedFeature = 1;
@@ -272,7 +279,8 @@ final class ConnectionSession {
       _observationMicroseconds?.call() ?? _observationClock.elapsedMicroseconds;
   final ConnectionSessionSend _send;
   final ConnectionSessionBatchSend? _sendBatch;
-  late final StreamSubscription<List<int>> _subscription;
+  final Stream<List<int>> Function()? _reopenNotifications;
+  late StreamSubscription<List<int>> _subscription;
   final Completer<ConnectionSessionPacket> _welcome = Completer();
   final Completer<ConnectionSessionPacket> _identity = Completer();
   final Completer<ConnectionSessionPacket> _activated = Completer();
@@ -333,6 +341,7 @@ final class ConnectionSession {
   bool _recoveryWriteInFlight = false;
   bool _objectRecoveryWriteInFlight = false;
   Future<void> _issueTail = Future<void>.value();
+  int _unissuedOrdered = 0;
   Future<void> _recoveryTail = Future<void>.value();
   Future<void> _objectRecoveryTail = Future<void>.value();
   bool _reverseObjectProgressSending = false;
@@ -343,6 +352,7 @@ final class ConnectionSession {
   Timer? _recoveryTimer;
   Timer? _objectRecoveryTimer;
   Stopwatch? _recoveryDeadline;
+  int? _deferredOrderedOpcode;
   int _receivedHeadSequence = 0;
   Stopwatch? _receivedHeadDeadline;
   Stopwatch? _objectRecoveryDeadline;
@@ -353,6 +363,8 @@ final class ConnectionSession {
   final Set<int> _retransmissionQueued = {};
   final Map<int, Completer<void>> _objectPending = {};
   final Map<int, Uint8List> _objectIssued = {};
+  final Set<int> _firmwareDataIssued = {};
+  bool _firmwareDataGrantWait = false;
   final Queue<_ObjectSubmission> _interactiveObjectSubmissions = Queue();
   final Queue<_ObjectSubmission> _bulkObjectSubmissions = Queue();
   _ObjectSubmission? _activeObjectSubmission;
@@ -389,6 +401,41 @@ final class ConnectionSession {
       _objectStreamToken != 0 &&
       _reverseObjectStreamToken != 0;
 
+  StreamSubscription<List<int>> _listen(Stream<List<int>> packets) =>
+      packets.listen(_onBytes, onError: _onError, onDone: _onDone);
+
+  /// The next reply needed to finish startup, for a timed-out session.
+  String get pendingActivationReply {
+    if (_welcomeBytes == null) {
+      return _identityBytes == null ? 'welcome_and_identity' : 'welcome';
+    }
+    if (_identityBytes == null) return 'identity';
+    if (!_activated.isCompleted) return 'activated';
+    if (!_opened.isCompleted) return 'ordered_opened';
+    if (!_objectOpened.isCompleted) return 'object_opened';
+    if (!_stateOpened.isCompleted) {
+      return _stateOpenRequest == null ? 'state_open' : 'state_opened_write';
+    }
+    if (!_reverseObjectOpened.isCompleted) {
+      return _reverseObjectOpenRequest == null
+          ? 'reverse_object_open'
+          : 'reverse_object_opened_write';
+    }
+    return 'none';
+  }
+
+  Future<void> _renewSilentHelloNotifications() async {
+    final reopen = _reopenNotifications;
+    if (reopen == null || _welcomeBytes != null || _identityBytes != null) {
+      return;
+    }
+    // Complete the old native disable before enabling the same characteristic.
+    // The existing Hello nonce remains valid if the board already received it.
+    await _subscription.cancel();
+    if (_disposed) throw _retirementError;
+    _subscription = _listen(reopen());
+  }
+
   Future<void> activate({
     Duration timeout = const Duration(seconds: 10),
   }) async {
@@ -415,6 +462,9 @@ final class ConnectionSession {
       reply: Future.wait([_welcome.future, _identity.future]),
       timeout: timeout,
       description: 'Hello transcript',
+      afterThreeUnansweredProbes: _reopenNotifications == null
+          ? null
+          : _renewSilentHelloNotifications,
     );
     final welcome = transcriptReplies[0];
     final identity = transcriptReplies[1];
@@ -592,6 +642,7 @@ final class ConnectionSession {
     ConnectionSessionObjectPriority priority =
         ConnectionSessionObjectPriority.bulk,
     bool atomicMessage = false,
+    bool firmwareData = false,
     Future<void>? cancellationFuture,
     List<int>? messageEnds,
     void Function(Map<String, Object?> fields)? onObservation,
@@ -619,6 +670,13 @@ final class ConnectionSession {
     )) {
       throw StateError('Connection-session object exceeds negotiated bounds');
     }
+    if (firmwareData &&
+        (priority != ConnectionSessionObjectPriority.bulk ||
+            immutable.any(
+              (object) => object.opcode != ConnectionOtaCodec.dataObjectOpcode,
+            ))) {
+      throw ArgumentError('Firmware recovery requires OTA data Objects.');
+    }
     final canSubmit = _canSubmitObject;
     if (canSubmit != null &&
         immutable.any((object) => !canSubmit(object.opcode))) {
@@ -640,6 +698,7 @@ final class ConnectionSession {
       priority: priority,
       atomicMessage: atomicMessage,
       messageEnds: ends,
+      firmwareData: firmwareData,
       onAdmissionProgress: onAdmissionProgress,
       observation: onObservation == null
           ? null
@@ -660,6 +719,7 @@ final class ConnectionSession {
             : submission.submitted.future)
         .ignore();
     _objectQueueFor(priority).addLast(submission);
+    if (_objectGrantWaiter != null && !firmwareData) _armObjectRecovery();
     cancellationFuture?.then<void>((_) {
       submission.cancelUnissued();
       if (submission.cancelledEnd != null &&
@@ -713,7 +773,18 @@ final class ConnectionSession {
             return;
           }
           grantWaitStarted ??= _observeNow();
-          _objectGrantWaiter ??= Completer<void>();
+          if (_objectGrantWaiter == null) {
+            // A shared grant wait gets the longer allowance only when every
+            // producer waiting on it is firmware data.
+            final waiting = [
+              ..._interactiveObjectSubmissions,
+              ..._bulkObjectSubmissions,
+              ?atomicContinuation,
+            ];
+            _firmwareDataGrantWait =
+                waiting.isNotEmpty && waiting.every((s) => s.firmwareData);
+            _objectGrantWaiter = Completer<void>();
+          }
           _armObjectRecovery();
           await _objectGrantWaiter!.future;
         }
@@ -814,6 +885,7 @@ final class ConnectionSession {
       final completion = Completer<void>();
       _objectPending[sequence] = completion;
       _objectIssued[sequence] = packet;
+      if (submission.firmwareData) _firmwareDataIssued.add(sequence);
       submission.track(completion.future);
       encoded.add(packet);
     }
@@ -970,8 +1042,9 @@ final class ConnectionSession {
 
   Future<ConnectionSessionOutcome> sendOrdered(
     int opcode,
-    Uint8List body,
-  ) async {
+    Uint8List body, {
+    bool Function()? canIssue,
+  }) async {
     if (_disposed ||
         !isActivated ||
         opcode < 0 ||
@@ -984,26 +1057,42 @@ final class ConnectionSession {
     // that early error now; the returned future still reports it to the caller.
     completer.future.ignore();
     final immutableBody = Uint8List.fromList(body);
+    // The native write ahead of us may still be held. A waiting caller counts
+    // as work even before it gets a sequence or reaches the receiver credit check.
+    ++_unissuedOrdered;
+    if (_recoveryDeadline?.isRunning == false) _armRecovery();
     final issue = _issueTail.then((_) async {
-      while (!_disposed && _nextSequence > _grantThrough) {
-        final waiter = _grantWaiter ??= Completer<void>();
+      late final Uint8List encoded;
+      try {
+        if (canIssue?.call() == false) {
+          throw ConnectionSessionOrderedCancelled();
+        }
+        while (!_disposed && _nextSequence > _grantThrough) {
+          final waiter = _grantWaiter ??= Completer<void>();
+          _armRecovery();
+          await waiter.future.timeout(const Duration(seconds: 10));
+        }
+        if (_disposed) throw StateError('Connection session ended');
+        // Optional work may lose authority while queued or waiting for credit.
+        if (canIssue?.call() == false) {
+          throw ConnectionSessionOrderedCancelled();
+        }
+        final sequence = _nextSequence++;
+        _pending[sequence] = completer;
+        encoded = ConnectionSessionCodec.encode(
+          ConnectionSessionPacket(
+            kind: ConnectionSessionKind.ordered,
+            code: opcode,
+            token: _streamToken,
+            sequence: sequence,
+            body: immutableBody,
+          ),
+        );
+        _issued[sequence] = encoded;
+      } finally {
+        --_unissuedOrdered;
         _armRecovery();
-        await waiter.future.timeout(const Duration(seconds: 10));
       }
-      if (_disposed) throw StateError('Connection session ended');
-      final sequence = _nextSequence++;
-      _pending[sequence] = completer;
-      final encoded = ConnectionSessionCodec.encode(
-        ConnectionSessionPacket(
-          kind: ConnectionSessionKind.ordered,
-          code: opcode,
-          token: _streamToken,
-          sequence: sequence,
-          body: immutableBody,
-        ),
-      );
-      _issued[sequence] = encoded;
-      _armRecovery();
       try {
         await _send(encoded);
       } catch (error, stack) {
@@ -1084,11 +1173,13 @@ final class ConnectionSession {
     required Duration timeout,
     required String description,
     bool Function()? canSend,
+    Future<void> Function()? afterThreeUnansweredProbes,
   }) async {
     // A response can fail while its SDK write is still pending. Observe that
     // early error without changing the failure returned to the caller.
     reply.ignore();
     final clock = Stopwatch()..start();
+    var unansweredProbes = 0;
     while (true) {
       if (_disposed) throw _retirementError;
       var remaining = timeout - clock.elapsed;
@@ -1125,6 +1216,11 @@ final class ConnectionSession {
             'Connection-session $description was not acknowledged',
             timeout,
           );
+        }
+        if (afterThreeUnansweredProbes != null && ++unansweredProbes == 3) {
+          await _untilEnded(
+            afterThreeUnansweredProbes(),
+          ).timeout(timeout - clock.elapsed);
         }
       }
     }
@@ -1598,6 +1694,7 @@ final class ConnectionSession {
       if (sequence > accepted) continue;
       _objectPending.remove(sequence)?.complete();
       _objectIssued.remove(sequence);
+      _firmwareDataIssued.remove(sequence);
     }
     if (_nextObjectSequence <= grant) {
       final waiter = _objectGrantWaiter;
@@ -1642,18 +1739,36 @@ final class ConnectionSession {
       _objectRecoveryBackoff = 1;
     }
     _objectRecoveryTimer = Timer(
-      _nextRecoveryDelay(_objectRecoveryDeadline!, _objectRecoveryBackoff),
+      _nextRecoveryDelay(
+        _objectRecoveryDeadline!,
+        _objectRecoveryBackoff,
+        timeout: _objectRecoveryTimeout,
+      ),
       _recoverObject,
     );
   }
 
+  // Only explicitly marked image data may wait through a longer silence.
+  // Mixed traffic retains the ordinary deadline.
+  Duration get _objectRecoveryTimeout {
+    final firmwareOnly =
+        _firmwareDataIssued.length == _objectPending.length &&
+        (_objectPending.isNotEmpty || _firmwareDataGrantWait) &&
+        (_objectGrantWaiter == null || _firmwareDataGrantWait) &&
+        _interactiveObjectSubmissions.isEmpty &&
+        _bulkObjectSubmissions.every((s) => s.firmwareData);
+    return firmwareOnly ? const Duration(seconds: 8) : recoveryFailureTimeout;
+  }
+
   void _recoverObject() {
     if (_disposed || !_hasOutstandingObjectRecovery) return;
-    if (_recoveryExpired(_objectRecoveryDeadline)) {
+    final timeout = _objectRecoveryTimeout;
+    if (_objectRecoveryDeadline == null ||
+        _objectRecoveryDeadline!.elapsed >= timeout) {
       _retireForRecovery(
         TimeoutException(
           'Connection-session object stream exceeded its recovery deadline',
-          recoveryFailureTimeout,
+          timeout,
         ),
       );
       return;
@@ -1689,6 +1804,8 @@ final class ConnectionSession {
     }
     _objectPending.clear();
     _objectIssued.clear();
+    _firmwareDataIssued.clear();
+    _firmwareDataGrantWait = false;
     _activeObjectSubmission?.fail(error, stack);
     for (final queue in [
       _interactiveObjectSubmissions,
@@ -1808,6 +1925,27 @@ final class ConnectionSession {
     return false;
   }
 
+  /// Pause acknowledgement deadlines only while this optional command is the
+  /// sole outstanding work on the Ordered stream. Pass null on resume to probe
+  /// the original sequence with its remaining foreground time budget.
+  void deferOrderedTimeoutFor(int? opcode) {
+    if (_deferredOrderedOpcode == opcode) return;
+    _deferredOrderedOpcode = opcode;
+    _armRecovery();
+  }
+
+  bool get _onlyDeferredCommandsPending =>
+      _deferredOrderedOpcode != null &&
+      _pending.isNotEmpty &&
+      _unissuedOrdered == 0 &&
+      _grantWaiter == null &&
+      !_confirmInFlight &&
+      !_confirmReplayInFlight &&
+      _confirmedThrough == _receiverConfirmedThrough &&
+      _pending.keys.every(
+        (sequence) => _issued[sequence]?[1] == _deferredOrderedOpcode,
+      );
+
   void _armRecovery({bool progress = false, bool reply = false}) {
     if (_disposed || !_hasOutstandingRecovery) {
       _recoveryTimer?.cancel();
@@ -1818,7 +1956,10 @@ final class ConnectionSession {
       return;
     }
     final headStarted = _updateReceivedHeadRecovery();
-    if (_hasReceivedPendingHead &&
+    final pauseForBackground = _onlyDeferredCommandsPending;
+    final resuming = _recoveryDeadline?.isRunning == false;
+    if (!pauseForBackground &&
+        _hasReceivedPendingHead &&
         !headStarted &&
         !reply &&
         _recoveryTimer?.isActive == true) {
@@ -1835,6 +1976,18 @@ final class ConnectionSession {
       // Query replies refresh silence detection, never completion. Keep the
       // probe backoff so a responsive slow worker does not cause a repair storm.
       _recoveryDeadline = Stopwatch()..start();
+    }
+    if (pauseForBackground) {
+      _recoveryDeadline!.stop();
+      _receivedHeadDeadline?.stop();
+      return;
+    }
+    _recoveryDeadline!.start();
+    _receivedHeadDeadline?.start();
+    if (resuming) {
+      // Probe before another same-turn submission can defer the timer again.
+      _recover();
+      return;
     }
     var delay = _nextRecoveryDelay(_recoveryDeadline!, _recoveryBackoff);
     final completion = _receivedHeadDeadline;
@@ -1891,9 +2044,11 @@ final class ConnectionSession {
         break;
       }
     }
-    _sendControl(
-      ConnectionSessionControl.query,
-      sequence: requestedOutcome,
+    Future<void>.sync(
+      () => _sendControl(
+        ConnectionSessionControl.query,
+        sequence: requestedOutcome,
+      ),
     ).then((_) {
       _recoveryWriteInFlight = false;
       _armRecovery();
@@ -1902,8 +2057,12 @@ final class ConnectionSession {
     _armRecovery();
   }
 
-  Duration _nextRecoveryDelay(Stopwatch deadline, int backoff) {
-    final remaining = recoveryFailureTimeout - deadline.elapsed;
+  Duration _nextRecoveryDelay(
+    Stopwatch deadline,
+    int backoff, {
+    Duration? timeout,
+  }) {
+    final remaining = (timeout ?? recoveryFailureTimeout) - deadline.elapsed;
     if (remaining <= Duration.zero) return Duration.zero;
     final proposed = Duration(
       microseconds: recoveryProbeDelay.inMicroseconds * backoff,

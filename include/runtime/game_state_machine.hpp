@@ -18,6 +18,7 @@ class GamePersistenceCoordinator;
 namespace runtime {
 
 struct ChessInteractionDurableState;
+struct OccupancyDiff;
 
 struct GameStateMachineConfig {
     uint32_t settleDurationMs = 2000;
@@ -50,9 +51,13 @@ class GameStateMachine {
     void Reset();
 
     void Tick();
+    void RetireEmptyBoardCorrectionForPlacement();
 
     void SetMoveConfirmPolicy(uint32_t settleDurationMs,
                               bool requireOConfirm);
+    bool UsesInstantMoveConfirmation() const {
+        return m_cpuExecution.queued ? m_cpuExecution.instantConfirmation : m_instantMoveConfirmation;
+    }
 
     void HandleSensorChange(uint8_t square, bool nowOccupied);
     void HandleSensorChange(uint8_t square,
@@ -299,7 +304,19 @@ class GameStateMachine {
     bool ForceEnterPlacementMode();
     void ExitPlacementMode();
 
-    bool IsPlacementModeActive() const { return m_placementModeActive; }
+    bool IsPlacementModeActive() const { return m_placementModeActive || m_guidedSetupHold; }
+    void SetGuidedSetupHold(bool active, uint64_t occupancy);
+    bool IsGuidedSetupHold() const { return m_guidedSetupHold; }
+    uint64_t GetPlacementTargetOccupancy() const {
+        return m_guidedSetupHold ? m_guidedSetupOccupancy : GetExpectedOccupancyMask();
+    }
+    bool IsPlacementTargetReady(uint64_t target) const;
+    bool GuidedSetupReady() const {
+        return GuidedOccupancyReady(m_guidedSetupOccupancy);
+    }
+    bool GuidedOccupancyReady(uint64_t occupancy) const {
+        return m_guidedSetupHold && IsPlacementTargetReady(occupancy);
+    }
     uint64_t GetPlacementMissingMask() const { return m_placementMissingMask; }
     uint64_t GetPlacementExtraMask() const { return m_placementExtraMask; }
     bool DidCurrentInteractionStartFromMismatch() const { return m_interactionStartedFromMismatch; }
@@ -608,6 +625,7 @@ class GameStateMachine {
         uint64_t occupiedMask) const;
 
     bool IsSensorsStableForPlacement() const;
+    bool PlacementMatchIsSettled(const OccupancyDiff& diff) const;
     bool HasPlacementMismatch() const;
     void EnterPlacementMode();
     void ClearMovePreviewForPlacementMode();
@@ -617,6 +635,9 @@ class GameStateMachine {
     void ClearKingQueenSwapPrompt();
     void UpdateKingQueenSwapPromptProgress();
 
+    void ApplyBoardObservation(uint64_t changedMask, uint64_t occupiedMask, uint32_t tMs,
+                               uint32_t sequence, uint8_t deferredDuckDestinationSquare);
+    bool FinishExpiredMoveSettling();
     void StartSettling(uint8_t toSquare);
     void StartCpuMoveSettling(uint8_t settleSquare);
     void FinalizeMove();
@@ -682,6 +703,7 @@ class GameStateMachine {
 
     struct CpuExecutionState {
         bool queued = false;
+        bool instantConfirmation = false;
         char promotionSuffixLower = '\0';
         bool undoCanceledQueuedMove = false;
         fxe::ElapsedTime promptElapsed;
@@ -724,6 +746,8 @@ class GameStateMachine {
 
     // Placement mode state (mismatch recovery).
     bool m_placementModeActive = false;
+    bool m_guidedSetupHold = false;
+    uint64_t m_guidedSetupOccupancy = 0;
     uint64_t m_placementMissingMask = 0;
     uint64_t m_placementExtraMask = 0;
     bool m_interactionStartedFromMismatch = false;
@@ -745,6 +769,7 @@ class GameStateMachine {
     // Pending move metadata for the current settle.
     // Human move settle policy (runtime-configurable from settings).
     uint32_t m_humanSettleDurationMs = 2000;
+    bool m_instantMoveConfirmation = false;
     bool m_humanSettleRequiresO = false;
     bool m_activeHumanSettleRequiresO = false;
     bool m_humanSettleActive = false;

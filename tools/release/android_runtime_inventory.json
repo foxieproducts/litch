@@ -4,13 +4,13 @@
     "gradle_version": "8.14",
     "flutter_version": "3.41.2",
     "inputs": {
-        "app/android/app/build.gradle.kts": "7283ef7b880062018ce8bef215b5355847a76baa418dd3dc2b66df4f8d124697",
+        "app/android/app/build.gradle.kts": "66bf21ca3d2fdcd095b055190f838b5243a272d515adda514de8cc0901286ba8",
         "app/android/build.gradle.kts": "6a26dba2cb8dfba1e74f540b0d17a89d96c1301d3c3bfda14348bed257fddcba",
         "app/android/gradle.properties": "5539cf5f17c53900a72cf0065e450f0a8ba5b929dd2b364724c1296d0285d9dc",
         "app/android/gradle/wrapper/gradle-wrapper.properties": "297c9e63b6fa6e7e8b221900fa1787c1a0e38869d8957da66389fd0f6b00f78e",
         "app/android/settings.gradle.kts": "a9b5756048f668d4ebf355116678fd334cd5f2169b7d4518ad19b8df14d3af36",
-        "app/pubspec.lock": "c4d575d16a0d6bf116cac89d7ed73be8d1feeeb3e4e0686ff34ad7fdcb67d177",
-        "app/pubspec.yaml": "f8c91a7bd18a7dab50048b615ec3f4f1195d737602095459239076d19871a181",
+        "app/pubspec.lock": "d9f3c39a0109e3f77a6ec292aa8fb08a9a6070d28fd8fa7868bc47a0b93b02f2",
+        "app/pubspec.yaml": "250ed71ad33218711ff68a5c89493fb25ed385eda9dfc65565dd91eaa99205a0",
         "app/third_party/flutter_reactive_ble/pubspec.yaml": "08294ac74687b19b1675f6805255db7bcad469267e790b6c3bef2794e8591145",
         "app/third_party/reactive_ble_mobile/android/build.gradle": "2854de0b1caaeb596530c39dd1ef3d7f51609da848c9b0e31e182c6a67615d94",
         "app/third_party/reactive_ble_mobile/pubspec.yaml": "12d374185ac3f53d751b5f52d71471305788c21d3590338c4f66a18ee1fbbcf5"

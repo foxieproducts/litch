@@ -38,7 +38,8 @@ void LitchcraftSession::FillControlFeedbackInputs(ControlLedFeedbackInputs& inpu
 void LitchcraftSession::ObserveButton(const ButtonEvent& event) {
     ObserveButton(event, fxe::Millis());
 }
-void LitchcraftSession::ObserveButton(const ButtonEvent& event, const uint32_t eventTimeMs) {
+void LitchcraftSession::ObserveButton(const ButtonEvent& event, const uint32_t eventTimeMs,
+                                     const bool verifyOnScan) {
     PhysicalEditScope edit(*this);
     if (!m_active || m_mutationsPaused) return;
     const bool face = IsXButton(event.button) || IsOButton(event.button);
@@ -59,7 +60,16 @@ void LitchcraftSession::ObserveButton(const ButtonEvent& event, const uint32_t e
             stillDown[bank] &= static_cast<uint8_t>(~(IsXButton(event.button) ? 1U : 2U));
             CancelEntryHold();
             m_physicalFaceDown = stillDown;
-            if (complete) Exit();
+            if (complete && m_occupancy == 0U) {
+                if (verifyOnScan) {
+                    m_modeChordReleasePending = true;
+                    m_modeChordStartedMs = fxe::Millis();
+                } else {
+                    Exit();
+                }
+            } else if (complete) {
+                ReportPhysicalFeedback(ControlFeedbackAction::Unavailable, event.owner, ControlRole::X);
+            }
         }
         return;
     }
@@ -97,6 +107,7 @@ void LitchcraftSession::ObserveButton(const ButtonEvent& event, const uint32_t e
     } else if (event.event == fxe::Button::Event::Release) {
         m_physicalFaceDown[bank] &= static_cast<uint8_t>(~bit);
     }
+    if (m_guidedEntry != GuidedEntry::Ready) return;
     if (m_quickPaletteVisible && event.event == fxe::Button::Event::Press) CloseQuickPalette();
     TapHoldAction action;
     const bool x = IsXButton(event.button);
@@ -134,6 +145,7 @@ void LitchcraftSession::PerformPhysicalFaceAction(const bool x, const TapHoldAct
     Ack(0U, status);
 }
 void LitchcraftSession::ObservePhysicalButton(const ButtonEvent& event) {
+    if (m_guidedEntry != GuidedEntry::Ready) return;
     if (event.event != fxe::Button::Event::Press && event.event != fxe::Button::Event::Repeat) return;
     if (event.button == UserButton::Up || event.button == UserButton::Down) {
         const int16_t step = event.event == fxe::Button::Event::Repeat ? 2 : 1;

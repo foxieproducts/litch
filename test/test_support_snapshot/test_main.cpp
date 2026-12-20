@@ -2,6 +2,7 @@
 #include <cstdio>
 #include "foxie_embedded/byte_order.hpp"
 #include "modules/support_snapshot.hpp"
+#include "runtime/crash_record_internal.hpp"
 #include "trace/trace_recorder.hpp"
 namespace {
 int failures = 0;
@@ -52,6 +53,17 @@ int main() {
     Check(modules::support_snapshot::EncodeIncident(bytes.data(), bytes.size(), 9U, progress, 7U, 2U, 3U) == 136U &&
           fxe::ReadU32LE(bytes.data() + 127U) == 7U && bytes[135U] == 3U,
           "typed compact incident preserves existing inventory without Console");
+    runtime::crash_record::Evidence crash{};
+    crash.flags = runtime::crash_record::PcValid;
+    crash.pc = 0x42001234U;
+    Check(runtime::crash_record::AppendIncident(bytes.data(), bytes.size(), 136U, 0xd1000001U,
+          &crash) == 180U && bytes[136U] == 1U &&
+          bytes[137U] == 2U && fxe::ReadU32LE(bytes.data() + 144U) == crash.pc,
+          "opted-in private incident appends exact extension");
+    Check(runtime::crash_record::AppendIncident(bytes.data(), bytes.size(), 136U, 9U, &crash) == 136U &&
+          runtime::crash_record::AppendIncident(bytes.data(), bytes.size(), 136U, 0xd1000001U, nullptr) == 136U &&
+          runtime::crash_record::AppendIncident(bytes.data(), 179U, 136U, 0xd1000001U, &crash) == 0U,
+          "legacy and missing evidence stay unchanged");
     trace::TraceRecorder recorder;
     recorder.RecordBoardObservation(0x0fU, 0x03U, 10U);
     recorder.RecordTick(); recorder.RecordCheckpointFrame(123U, "board");

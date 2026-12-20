@@ -686,10 +686,10 @@ class HomeBoardSnapshot {
     return side == HomeSide.white ? 'P1' : 'P2';
   }
 
-  /// Engine coordinates project into a fixed near/far viewer frame.
-  int viewSquare(int logicalSquare) => physicalStatus?.p1AtOppositeEnd == true
-      ? 63 - logicalSquare
-      : logicalSquare;
+  /// Setup draws both the board pose and the player assigned to each end.
+  bool get p1AtTop => physicalStatus?.squareRotated ?? false;
+
+  int viewSquare(int square) => p1AtTop ? 63 - square : square;
 
   String? get primaryAssistanceText {
     if (isExpectedBoardInteraction ||

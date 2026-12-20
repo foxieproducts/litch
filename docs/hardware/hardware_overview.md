@@ -71,9 +71,8 @@ prototype against the wiring notes in the [pin map](pin_map.md).
 
 ## Primary Source Files
 
-- [platformio.ini](../../platformio.ini)
-- [boards/litch_esp32s3.json](../../boards/litch_esp32s3.json)
-- [boards/litch_esp32c3.json](../../boards/litch_esp32c3.json)
+- [ESP32-S3 SDK configuration](../../tools/idf6/sdkconfig.defaults)
+- [Firmware compile definitions and linker flags](../../tools/idf6/main/CMakeLists.txt)
 - [variants/litch_esp32s3/pins_arduino.h](../../variants/litch_esp32s3/pins_arduino.h)
 - [variants/litch_esp32c3/pins_arduino.h](../../variants/litch_esp32c3/pins_arduino.h)
 - [tools/partitions/partitions-8MB-ota-spiffs.csv](../../tools/partitions/partitions-8MB-ota-spiffs.csv)

@@ -13,6 +13,10 @@ enum class DrawReason : uint8_t {
     ThreefoldRepetition = 2,
     FiftyMoveRule = 3,
     InsufficientMaterial = 4,
+    // The opponent of the player who resigned/flagged cannot possibly mate.
+    // The resigning/flagged player may still have abundant mating material.
+    OpponentCannotMate = 5,
+    DeadPosition = 6,
 };
 
 // Builds a raw position/cache key; en-passant metadata is preserved.
@@ -49,5 +53,15 @@ constexpr bool IsFiftyMoveDraw(const uint16_t halfmoveClockPlies) {
 // Returns true when the position is an immediate dead draw because neither side
 // has mating material.
 bool IsInsufficientMaterialDraw(const char* fen);
+
+// Classic only. True proves that this side cannot mate with any legal series,
+// accounting for opposing material that can block its own king's escape.
+// False means no proof was established, not that a forced mate exists.
+bool IsProvenUnableToMate(const char* fen, bool white);
+
+// Narrow exact proof for kings and fixed pawns only. Every pawn must be blocked
+// by a pawn, and neither king may be able to reach the first pawn capture.
+// Other positions return false; this is not a general dead-position solver.
+bool IsProvenDeadPawnPosition(const char* fen);
 
 } // namespace modules

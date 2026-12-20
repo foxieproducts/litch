@@ -10,7 +10,6 @@ the former is the exact update image delivered to a device.
 from __future__ import annotations
 
 import copy
-import configparser
 import hashlib
 import json
 import os
@@ -23,6 +22,7 @@ from typing import Any, Mapping
 SCHEMA_VERSION = 1
 _HASH_CHUNK_BYTES = 1024 * 1024
 _MAX_PLATFORMIO_LOG_BYTES = 16_000_000
+_MAX_NATIVE_SIZE_REPORT_BYTES = 4_000_000
 
 _ANSI_ESCAPE_RE = re.compile(
     r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))"
@@ -56,12 +56,11 @@ _TARGET_CONFIGURATIONS: dict[str, dict[str, Any]] = {
             "source": "boards/litch_esp32c3.json",
             "field": "upload.flash_size",
         },
-        "application_slot_bytes": 0x140000,
+        "application_slot_bytes": 0x280000,
         "application_slot_provenance": {
-            "source": "platformio.ini",
-            "field": "env:litch-esp32c3 board_build.partitions",
-            "selector": "implicit Arduino default.csv app0/ota_0",
-            "platform": "platformio/espressif32@6.12.0",
+            "source": "tools/partitions/partitions-4MB-c3-usb.csv",
+            "field": "app0.size",
+            "selector": "app0",
         },
         "static_ram_bytes": 327680,
         "static_ram_provenance": {
@@ -70,15 +69,15 @@ _TARGET_CONFIGURATIONS: dict[str, dict[str, Any]] = {
         },
     },
     "litch-esp32s3": {
-        "environment": "litch-esp32s3",
         "chip": "esp32s3",
-        "framework": "arduino",
-        "platform": "platformio/espressif32@6.12.0",
-        "platformio_section": "env:litch-esp32s3",
+        "build_system": "esp-idf-6",
+        "framework": "arduino-esp32",
+        "framework_version": "4.0.0",
+        "toolchain": "xtensa-esp-elf-gcc 15.2.0",
         "physical_flash_bytes": 8 * 1024 * 1024,
         "physical_flash_provenance": {
-            "source": "boards/litch_esp32s3.json",
-            "field": "upload.flash_size",
+            "source": "tools/partitions/partitions-8MB-ota-spiffs.csv",
+            "field": "flash size selected by the native S3 product profile",
         },
         "application_slot_bytes": 0x330000,
         "application_slot_provenance": {
@@ -88,8 +87,8 @@ _TARGET_CONFIGURATIONS: dict[str, dict[str, Any]] = {
         },
         "static_ram_bytes": 327680,
         "static_ram_provenance": {
-            "source": "boards/litch_esp32s3.json",
-            "field": "upload.maximum_ram_size",
+            "source": "ESP-IDF 6.1.1 linked size report",
+            "field": "DRAM.total",
         },
     },
 }
@@ -107,117 +106,18 @@ SUPPORTED_TARGETS = tuple(sorted(_TARGET_CONFIGURATIONS))
 def validate_repository_size_configuration(
     repository_root: str | Path,
 ) -> dict[str, Any]:
-    """Fail closed when capacity constants drift from authoritative repo files."""
+    """Fail closed when native S3 size capacities drift from product inputs."""
 
     root = Path(repository_root).resolve()
-    ini_path = root / "platformio.ini"
-    try:
-        ini_text = ini_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise ValueError(f"cannot read platformio.ini for size validation: {exc}") from exc
-    if len(ini_text.encode("utf-8")) > 1_000_000:
-        raise ValueError("platformio.ini exceeds size-validation read limit")
-    parser = configparser.ConfigParser(interpolation=None, strict=False)
-    try:
-        parser.read_string(ini_text)
-    except configparser.Error as exc:
-        raise ValueError(f"cannot parse platformio.ini for size validation: {exc}") from exc
-
-    checks: list[dict[str, Any]] = []
-
-    def require_equal(target: str, field: str, observed: Any, expected: Any) -> None:
-        if observed != expected:
-            raise ValueError(
-                f"size configuration drift for {target} {field}: "
-                f"observed {observed!r}, expected {expected!r}"
-            )
-        checks.append(
-            {
-                "target": target,
-                "field": field,
-                "observed": observed,
-                "expected": expected,
-                "status": "verified",
-            }
-        )
-
-    for target in SUPPORTED_TARGETS:
-        configuration = _TARGET_CONFIGURATIONS[target]
-        section = str(configuration["platformio_section"])
-        if not parser.has_section(section):
-            raise ValueError(f"platformio.ini is missing [{section}]")
-        require_equal(
-            target,
-            "platformio.platform",
-            parser.get(section, "platform", fallback="").strip(),
-            configuration["platform"],
-        )
-        expected_board = "litch_esp32c3" if target.endswith("c3") else "litch_esp32s3"
-        require_equal(
-            target,
-            "platformio.board",
-            parser.get(section, "board", fallback="").strip(),
-            expected_board,
-        )
-        board_path = root / "boards" / f"{expected_board}.json"
-        try:
-            board_bytes = board_path.read_bytes()
-            if len(board_bytes) > 1_000_000:
-                raise ValueError(f"{board_path.name} exceeds size-validation read limit")
-            board = json.loads(board_bytes)
-        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-            raise ValueError(f"cannot parse {board_path.name}: {exc}") from exc
-        upload = board.get("upload")
-        if not isinstance(upload, dict):
-            raise ValueError(f"{board_path.name} has no upload object")
-        require_equal(
-            target,
-            "board.upload.flash_size",
-            _parse_capacity_bytes(upload.get("flash_size")),
-            configuration["physical_flash_bytes"],
-        )
-        require_equal(
-            target,
-            "board.upload.maximum_ram_size",
-            _parse_capacity_bytes(upload.get("maximum_ram_size")),
-            configuration["static_ram_bytes"],
-        )
-
-    c3 = _TARGET_CONFIGURATIONS["litch-esp32c3"]
-    c3_section = str(c3["platformio_section"])
-    c3_partition = parser.get(c3_section, "board_build.partitions", fallback="").strip()
-    require_equal(
-        "litch-esp32c3",
-        "platformio.board_build.partitions",
-        c3_partition or None,
-        None,
-    )
-    require_equal(
-        "litch-esp32c3",
-        "pinned_platform_default_app_slot_bytes",
-        c3["application_slot_bytes"],
-        0x140000,
-    )
-
-    s3 = _TARGET_CONFIGURATIONS["litch-esp32s3"]
-    s3_section = str(s3["platformio_section"])
-    partition_relative = parser.get(
-        s3_section, "board_build.partitions", fallback=""
-    ).strip()
-    require_equal(
-        "litch-esp32s3",
-        "platformio.board_build.partitions",
-        partition_relative,
-        "tools/partitions/partitions-8MB-ota-spiffs.csv",
-    )
-    partition_path = root / partition_relative
+    partition_path = root / "tools/partitions/partitions-8MB-ota-spiffs.csv"
     try:
         partition_text = partition_path.read_text(encoding="utf-8")
     except OSError as exc:
-        raise ValueError(f"cannot read {partition_relative}: {exc}") from exc
+        raise ValueError(f"cannot read {partition_path.relative_to(root)}: {exc}") from exc
     if len(partition_text.encode("utf-8")) > 1_000_000:
-        raise ValueError("partition table exceeds size-validation read limit")
-    partition_sizes: dict[str, int] = {}
+        raise ValueError("S3 partition table exceeds size-validation read limit")
+
+    rows: dict[str, tuple[int, int]] = {}
     for raw_line in partition_text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#"):
@@ -225,21 +125,26 @@ def validate_repository_size_configuration(
         columns = [column.strip() for column in line.split(",")]
         if len(columns) < 5 or not columns[0]:
             continue
-        parsed_size = _parse_capacity_bytes(columns[4])
-        if parsed_size is not None:
-            partition_sizes[columns[0]] = parsed_size
-    require_equal(
-        "litch-esp32s3",
-        "partition.ota_0.size",
-        partition_sizes.get("ota_0"),
-        s3["application_slot_bytes"],
-    )
-    require_equal(
-        "litch-esp32s3",
-        "partition.ota_1.size",
-        partition_sizes.get("ota_1"),
-        s3["application_slot_bytes"],
-    )
+        offset, size = _parse_capacity_bytes(columns[3]), _parse_capacity_bytes(columns[4])
+        if offset is not None and size is not None:
+            rows[columns[0]] = (offset, size)
+
+    expected_slot = int(_TARGET_CONFIGURATIONS["litch-esp32s3"]["application_slot_bytes"])
+    checks = []
+    for name, expected_offset in (("ota_0", 0x10000), ("ota_1", 0x340000)):
+        observed = rows.get(name)
+        if observed != (expected_offset, expected_slot):
+            raise ValueError(
+                f"native S3 partition drift for {name}: observed {observed!r}, "
+                f"expected {(expected_offset, expected_slot)!r}"
+            )
+        checks.append({"field": f"partition.{name}", "offset": observed[0],
+                       "size": observed[1], "status": "verified"})
+    spiffs = rows.get("spiffs")
+    if spiffs != (0x670000, 0x190000):
+        raise ValueError(f"native S3 SPIFFS partition drift: observed {spiffs!r}")
+    checks.append({"field": "partition.spiffs", "offset": spiffs[0],
+                   "size": spiffs[1], "status": "verified"})
     return {"status": "verified", "checks": checks}
 
 
@@ -603,8 +508,20 @@ def _linked_usage(
     configuration: Mapping[str, Any],
     platformio_log_text: str | None,
     platformio_log_path: str | Path | None,
+    native_size_report: Mapping[str, Any] | None,
+    native_toolchain: str | None,
+    native_size_source_path: str | Path | None,
     repository_root: str | Path | None,
 ) -> dict[str, Any]:
+    if native_size_report is not None:
+        return _native_linked_usage(
+            target=target,
+            configuration=configuration,
+            report=native_size_report,
+            source_path=native_size_source_path,
+            toolchain=native_toolchain,
+            repository_root=repository_root,
+        )
     if platformio_log_text is not None and platformio_log_path is not None:
         raise ValueError("provide PlatformIO log text or a log path, not both")
 
@@ -668,6 +585,72 @@ def _linked_usage(
     }
 
 
+def _native_linked_usage(
+    *,
+    target: str,
+    configuration: Mapping[str, Any],
+    report: Mapping[str, Any],
+    source_path: str | Path | None,
+    toolchain: str | None,
+    repository_root: str | Path | None,
+) -> dict[str, Any]:
+    """Normalize the pinned ESP-IDF json2 layout into comparison metrics."""
+
+    layout = report.get("layout")
+    if not isinstance(layout, list):
+        raise ValueError("ESP-IDF size report has no layout list")
+    by_name = {
+        entry.get("name", "").casefold(): entry
+        for entry in layout
+        if isinstance(entry, Mapping) and isinstance(entry.get("name"), str)
+    }
+
+    def metric(name: str) -> tuple[int, int]:
+        entry = by_name.get(name.casefold())
+        if not isinstance(entry, Mapping):
+            raise ValueError(f"ESP-IDF size report has no {name} memory row")
+        used, total = entry.get("used"), entry.get("total")
+        if (isinstance(used, bool) or not isinstance(used, int) or used < 0 or
+                isinstance(total, bool) or not isinstance(total, int) or total <= 0):
+            raise ValueError(f"ESP-IDF size report has invalid {name} usage")
+        return used, total
+
+    ram_row = "DIRAM" if "diram" in by_name else "DRAM"
+    ram_used, ram_capacity = metric(ram_row)
+    # json2 total_size is the linked image size. Flash Code/Data rows are
+    # section subtotals and their total fields are zero for ESP32-S3 maps.
+    flash_used = report.get("total_size")
+    if isinstance(flash_used, bool) or not isinstance(flash_used, int) or flash_used < 0:
+        raise ValueError("ESP-IDF size report has invalid total_size")
+    flash_capacity = int(configuration["application_slot_bytes"])
+    ram = _measured_usage(ram_used, ram_capacity)
+    flash = _measured_usage(flash_used, flash_capacity)
+    for kind, value in (("ram", ram), ("flash", flash)):
+        capacity = ram_capacity if kind == "ram" else flash_capacity
+        value["configured_capacity_bytes"] = capacity
+        value["capacity_matches_configuration"] = True
+
+    stable_source_path = (
+        scrub_path(source_path, repository_root=repository_root) if source_path else None
+    )
+    return {
+        "source": {"kind": "esp_idf_size_json2", "path": stable_source_path},
+        "environment": target,
+        "ram": ram,
+        "flash": flash,
+        "toolchain": {
+            "status": "measured" if toolchain else "unavailable",
+            "platform": None,
+            "framework_packages": [],
+            "toolchain_packages": ([{"name": "xtensa-esp-elf-gcc", "version": toolchain}]
+                                   if toolchain else []),
+            "packages": [],
+            "compiler": toolchain,
+            "unavailable_reason": None if toolchain else "Xtensa compiler version unavailable",
+        },
+    }
+
+
 def create_firmware_size_snapshot(
     *,
     target: str,
@@ -676,6 +659,9 @@ def create_firmware_size_snapshot(
     repository_root: str | Path | None = None,
     platformio_log_text: str | None = None,
     platformio_log_path: str | Path | None = None,
+    native_size_report: Mapping[str, Any] | None = None,
+    native_size_source_path: str | Path | None = None,
+    native_toolchain: str | None = None,
     revision: str | None = None,
 ) -> dict[str, Any]:
     """Create one deterministic current or baseline firmware size snapshot."""
@@ -684,6 +670,21 @@ def create_firmware_size_snapshot(
         raise ValueError("firmware size snapshot role must be 'baseline' or 'current'")
     canonical = canonical_target(target)
     configuration = target_configuration(canonical)
+    if native_size_report is not None:
+        layout = native_size_report.get("layout")
+        by_name = {
+            entry.get("name", "").casefold(): entry
+            for entry in layout if isinstance(entry, Mapping)
+            and isinstance(entry.get("name"), str)
+        } if isinstance(layout, list) else {}
+        ram_row = by_name.get("diram") or by_name.get("dram")
+        if not isinstance(ram_row, Mapping) or not isinstance(ram_row.get("total"), int):
+            raise ValueError("ESP-IDF size report has no valid DIRAM capacity")
+        configuration["static_ram_bytes"] = ram_row["total"]
+        configuration["static_ram_provenance"] = {
+            "source": "ESP-IDF 6.1.1 linked size report",
+            "field": f"{ram_row['name']}.total",
+        }
     artifact = _artifact_details(
         artifact_path,
         repository_root=repository_root,
@@ -694,6 +695,9 @@ def create_firmware_size_snapshot(
         configuration=configuration,
         platformio_log_text=platformio_log_text,
         platformio_log_path=platformio_log_path,
+        native_size_report=native_size_report,
+        native_toolchain=native_toolchain,
+        native_size_source_path=native_size_source_path,
         repository_root=repository_root,
     )
     return {

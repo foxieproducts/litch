@@ -59,7 +59,7 @@ void PublishConnectionSettingsState(modules::BleService& ble,
         modules::settings_state_wire::LIVE_PALETTE_STATE_CODE,
         paletteIdentity, palette.data(), palette.size());
     modules::settings_state_wire::Payload payload;
-    if (!modules::settings_state_wire::Encode(settings, payload)) return;
+    if (!modules::settings_state_wire::Encode(settings, payload, ble.SupportsNoSettlingReadback())) return;
     uint32_t identity = fxe::Crc32(payload.data(), payload.size());
     if (identity == 0U) identity = 1U;
     for (uint8_t fragment = 0U;

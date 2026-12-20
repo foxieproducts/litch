@@ -56,6 +56,11 @@ final class OwnerPairingSessionStatus {
   bool get nativeBondAllowed => flags & 16 != 0;
   bool get canBegin =>
       state == OwnerPairingSessionState.unpaired || canAddPhone;
+  bool get quietSavedOwner =>
+      state == OwnerPairingSessionState.ownedOther &&
+      reason == OwnerPairingSessionReason.none &&
+      flags == 0x05 && // Owner retained and durable identity only.
+      attempt == 0;
   bool get foreignOwnerRefused =>
       state == OwnerPairingSessionState.ownedOther &&
       reason == OwnerPairingSessionReason.wrongConnection &&

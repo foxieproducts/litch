@@ -330,8 +330,11 @@ int main() {
                 modules::promotion_piece_cue::BoardMask(
                     modules::PromotionPiece::Queen),
             "t=800ms: CPU promotion shows a Queen silhouette, not a letter");
-        results.Check(LitEdgeMask(edgeFrame) == 0U,
-                      "CPU promotion never advertises human selection controls");
+        // White is at the P1 end. While its pawn awaits pickup the four
+        // middle home pixels stay visible beneath the Queen prompt.
+        constexpr uint32_t p1ReadyMarker = UINT32_C(0xF) << 18U;
+        results.Check(LitEdgeMask(edgeFrame) == p1ReadyMarker,
+                      "CPU promotion shows only its home marker while the pawn awaits pickup");
     }
 
     // Remove square-background light for exact silhouette-mask comparisons.

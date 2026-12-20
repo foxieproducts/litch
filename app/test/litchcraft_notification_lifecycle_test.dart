@@ -34,6 +34,8 @@ class _NativePlatform implements ReactiveBlePlatform {
   int enableCalls = 0;
   bool notificationsEnabled = false;
   int silentEnables = 0;
+  StreamController<void>? heldEnable;
+  bool failNextEnable = false;
 
   @override
   Stream<CharacteristicValue> get charValueUpdateStream => updates.stream;
@@ -41,6 +43,15 @@ class _NativePlatform implements ReactiveBlePlatform {
   @override
   Stream<void> subscribeToNotifications(CharacteristicInstance characteristic) {
     enableCalls++;
+    if (failNextEnable) {
+      failNextEnable = false;
+      return Stream<void>.error(StateError('controlled enable failure'));
+    }
+    if (heldEnable case final gate?) {
+      return gate.stream.map((_) {
+        notificationsEnabled = true;
+      });
+    }
     notificationsEnabled = enableCalls > silentEnables;
     return Stream<void>.value(null);
   }
@@ -67,6 +78,7 @@ class _NativePlatform implements ReactiveBlePlatform {
   Future<void> dispose() async {
     if (!firstDisableFinished.isCompleted) firstDisableFinished.complete();
     if (!disconnected.isCompleted) disconnected.complete();
+    if (heldEnable case final gate? when !gate.isClosed) await gate.close();
     await updates.close();
   }
 
@@ -592,6 +604,71 @@ void main() {
       );
     },
   );
+
+  test(
+    'notification readiness follows enable confirmation and precedes packets',
+    () async {
+      final platform = _NativePlatform()
+        ..firstDisableFinished.complete()
+        ..heldEnable = StreamController<void>(sync: true);
+      final operation = ConnectedDeviceOperationImpl(blePlatform: platform);
+      var readyCalls = 0;
+      final received = <List<int>>[];
+      final subscription = operation
+          .subscribeToCharacteristic(
+            _characteristic,
+            platform.disconnected.future,
+            onReady: () {
+              readyCalls++;
+              expect(platform.updates.hasListener, isTrue);
+            },
+          )
+          .listen(received.add);
+
+      await _eventTurns();
+      expect(platform.enableCalls, 1);
+      expect(platform.notificationsEnabled, isFalse);
+      expect(platform.updates.hasListener, isFalse);
+      expect(readyCalls, 0);
+
+      platform.heldEnable!.add(null);
+      expect(platform.notificationsEnabled, isTrue);
+      expect(platform.updates.hasListener, isTrue);
+      expect(readyCalls, 1);
+      expect(received, isEmpty);
+
+      platform.emit(<int>[7, 8]);
+      await _eventTurns();
+      expect(received, <List<int>>[
+        <int>[7, 8],
+      ]);
+      await subscription.cancel();
+      await platform.dispose();
+    },
+  );
+
+  test('failed notification enable never reports readiness', () async {
+    final platform = _NativePlatform()
+      ..firstDisableFinished.complete()
+      ..failNextEnable = true;
+    final operation = ConnectedDeviceOperationImpl(blePlatform: platform);
+    var readyCalls = 0;
+    final failed = Completer<Object>();
+    final subscription = operation
+        .subscribeToCharacteristic(
+          _characteristic,
+          platform.disconnected.future,
+          onReady: () => readyCalls++,
+        )
+        .listen((_) {}, onError: failed.complete);
+
+    await _eventTurns();
+    expect(await failed.future, isA<StateError>());
+    expect(readyCalls, 0);
+    expect(platform.notificationsEnabled, isFalse);
+    await subscription.cancel();
+    await platform.dispose();
+  });
 
   testWidgets('Litchcraft retry retains native ownership until cleanup settles', (
     tester,

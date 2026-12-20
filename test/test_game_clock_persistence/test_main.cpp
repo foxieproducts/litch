@@ -580,6 +580,130 @@ int main() {
                       "timeout cannot be authorized to resume");
         results.Check(!coordinator.RequestUndo(1U),
                       "undo cannot resurrect restored timeout");
+        results.Check(coordinator.ResetEngine(),
+                      "ordinary new-game reset remains available after timeout");
+        results.Check(!coordinator.HasClockTerminalOutcome() &&
+                          !coordinator.GetEngineDerivedState().inDraw &&
+                          coordinator.GetEngineDerivedState().drawReason ==
+                              modules::DrawReason::None,
+                      "ordinary reset clears both terminal and derived timeout state");
+    }
+
+    // A real timeout by the side with mating material is a draw when its
+    // opponent has only a bare king. Replacing that result must start a new
+    // playable clock session rather than leaving the game terminal.
+    {
+        constexpr const char* path = "build/t_clock_timeout_replacement.json";
+        RemoveSettingsFiles(path);
+        const modules::SettingsStoreConfig cfg = SettingsConfig(path);
+        modules::SettingsStore settings(cfg);
+        results.Check(settings.Load(), "replacement-timeout settings load");
+        settings.Doc()["TIMER"] = 1U;
+        runtime::GameStateMachine sm(StateMachineConfig());
+        sm.Reset();
+        test_support::BoundedHintEngine engine;
+        engine.Reset();
+        modules::GamePersistenceCoordinator coordinator(settings, engine, sm);
+        unsigned identities = 0U;
+        const auto identity = [](void* context,
+                                 modules::game_history::GameId& id) {
+            id = {};
+            id.bytes[0U] = static_cast<uint8_t>(
+                ++*static_cast<unsigned*>(context));
+            return true;
+        };
+        coordinator.SetGameHistoryIdentityGenerator(identity, &identities);
+        results.Check(coordinator.LoadOrInitialize(),
+                      "replacement-timeout coordinator init");
+        results.Check(coordinator.LoadExternalFen(PLAYABLE_FEN),
+                      "replacement-timeout bare-king root loads");
+        sm.DebugSetPhysicalOccupancyMask(PLAYABLE_OCCUPANCY);
+        sm.Tick();
+        coordinator.Update();
+        StartOpeningClockAtE2(clock, sm, coordinator);
+        results.Check(coordinator.GetGameClock().IsRunning(),
+                      "replacement-timeout real clock starts on White pickup");
+        clock.AdvanceMs(60000U);
+        sm.Tick();
+        coordinator.Update();
+        const auto timedOutHistory =
+            coordinator.GetGameHistoryPersistenceState();
+        results.Check(coordinator.HasClockTerminalOutcome() &&
+                          coordinator.GetClockTerminalWinner() ==
+                              modules::GameWinner::Draw &&
+                          coordinator.GetGameClock().HasTimedOut(),
+                      "real timeout against a bare king latches a draw");
+        results.Check(settings.SaveNow(),
+                      "replacement-timeout draw persists before import");
+
+        constexpr const char* REPLACEMENT_FEN =
+            "8/8/8/8/8/8/3P4/4K2k w - - 0 1";
+        results.Check(coordinator.LoadExternalFen(REPLACEMENT_FEN),
+                      "external FEN replaces a timed-out draw");
+        results.Check(!coordinator.GetEngineDerivedState().inDraw &&
+                          coordinator.GetEngineDerivedState().drawReason ==
+                              modules::DrawReason::None,
+                      "external FEN clears the old derived timeout draw immediately");
+        const auto replacementHistory =
+            coordinator.GetGameHistoryPersistenceState();
+        results.Check(!coordinator.HasClockTerminalOutcome() &&
+                          !coordinator.GetGameClock().HasTimedOut() &&
+                          coordinator.GetGameClock().IsEnabled() &&
+                          replacementHistory.gameId != timedOutHistory.gameId &&
+                          replacementHistory.currentPly == 1U &&
+                          replacementHistory.captureIncomplete,
+                      "external FEN starts a new playable clock and history identity");
+        results.Check(settings.Doc()["TIMER"].as<uint32_t>() == 1U &&
+                          coordinator.GetGameClock().GetRemainingMs(
+                              runtime::ClockSide::White) == 60000U &&
+                          coordinator.GetGameClock().GetRemainingMs(
+                              runtime::ClockSide::Black) == 60000U,
+                      "external FEN retains the selected timer preset with fresh balances");
+
+        sm.ApplyPhysicalOccupancySnapshot((1ULL << 51U) | (1ULL << 60U) |
+                                          (1ULL << 63U));
+        sm.ExitPlacementMode();
+        sm.Tick();
+        coordinator.Update();
+        clock.AdvanceMs(750U);
+        coordinator.Update();
+        coordinator.UpdateLegalDestinationsMask();
+        sm.HandleSensorChange(51U, false);
+        coordinator.UpdateLegalDestinationsMask();
+        coordinator.Update();
+        results.Check(coordinator.GetGameClock().IsRunning(),
+                      "imported FEN starts its fresh clock at first legal pickup");
+        sm.HandleSensorChange(43U, true);
+        coordinator.Update();
+        clock.AdvanceMs(11U);
+        sm.Tick();
+        coordinator.Update();
+        clock.AdvanceMs(11U);
+        coordinator.Update();
+        const auto afterFirstMove =
+            coordinator.GetGameHistoryPersistenceState();
+        results.Check(afterFirstMove.gameId == replacementHistory.gameId &&
+                          afterFirstMove.currentPly == 2U &&
+                          !coordinator.HasClockTerminalOutcome() &&
+                          !coordinator.GetEngineDerivedState().inDraw &&
+                          coordinator.GetEngineDerivedState().drawReason ==
+                              modules::DrawReason::None &&
+                          coordinator.GetGameClock().IsRunning() &&
+                          coordinator.GetGameClock().GetActiveSide() ==
+                              runtime::ClockSide::Black &&
+                          coordinator.GetGameClock().GetRemainingMs(
+                              runtime::ClockSide::Black) < 60000U,
+                      "the imported position accepts its first move and keeps the fresh clock");
+        results.Check(settings.SaveNow(),
+                      "replacement game and clock persist after first move");
+        modules::GamePersistenceState replacementState;
+        results.Check(modules::ReadGamePersistenceState(
+                          settings.Doc(), replacementState) &&
+                          !replacementState.clockState.clock.timedOut &&
+                          replacementState.gameHistory.gameId ==
+                              replacementHistory.gameId &&
+                          replacementState.gameHistory.currentPly == 2U,
+                      "durable state contains the new playable game, not the old timeout draw");
     }
 
     // Present malformed data rejects the whole restore rather than refilling.

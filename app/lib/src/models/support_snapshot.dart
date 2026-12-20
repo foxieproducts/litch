@@ -258,11 +258,16 @@ class SupportBoardHistory {
 }
 
 SupportIncident decodeSupportIncident(Uint8List bytes, int request) {
-  if (bytes.length != 136 || bytes[0] != 1 || bytes[1] != 1) {
+  final optedIn = request & 0xff000000 == 0xd1000000 && request & 0xffffff != 0;
+  if ((bytes.length != 136 && !(optedIn && bytes.length == 180)) ||
+      bytes[0] != 1 ||
+      bytes[1] != 1) {
     throw const FormatException('Invalid support incident');
   }
   final d = ByteData.sublistView(bytes);
-  if (d.getUint32(2, Endian.little) != request || bytes[18] > 1) {
+  if (d.getUint32(2, Endian.little) != request ||
+      bytes[18] > 1 ||
+      (bytes.length == 180 && d.getUint32(6, Endian.little) != 4)) {
     throw const FormatException('Invalid incident request');
   }
   final fields = <String, Object>{
@@ -302,7 +307,10 @@ SupportIncident decodeSupportIncident(Uint8List bytes, int request) {
   fields['saved'] = d.getUint32(127, Endian.little);
   fields['failed'] = d.getUint32(131, Endian.little);
   fields['be'] = bytes[135];
-  final result = SupportIncident.tryParse(jsonEncode(fields));
+  final crash = bytes.length == 180
+      ? SupportCrashEvidence.decode(Uint8List.sublistView(bytes, 136))
+      : null;
+  final result = SupportIncident.tryParse(jsonEncode(fields), crash: crash);
   if (result == null) throw const FormatException('Invalid incident field');
   return result;
 }

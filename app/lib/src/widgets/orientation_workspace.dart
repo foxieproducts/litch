@@ -21,14 +21,21 @@ class OrientationWorkspace extends StatefulWidget {
 }
 
 class _OrientationWorkspaceState extends State<OrientationWorkspace>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   static const _settleDelay = Duration(milliseconds: 100);
   static const _channel = MethodChannel(
     'com.foxieproducts.litch/interface_orientation',
   );
+  static const _portraitArrivalDuration = Duration(milliseconds: 280);
+  static const _portraitArrivalStartScale = 0.985;
   late final _turn = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 220),
+    value: 1,
+  );
+  late final _portraitArrival = AnimationController(
+    vsync: this,
+    duration: _portraitArrivalDuration,
     value: 1,
   );
   MediaQueryData? _coherent;
@@ -104,7 +111,24 @@ class _OrientationWorkspaceState extends State<OrientationWorkspace>
   }
 
   @override
-  void didChangeMetrics() => _readSide();
+  void didChangeMetrics() {
+    final viewport = View.of(context).physicalSize;
+    if (_coherent?.orientation == Orientation.landscape &&
+        viewport.height > viewport.width &&
+        Theme.of(context).platform == TargetPlatform.iOS) {
+      final reduceMotion =
+          MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+      if (reduceMotion) {
+        _portraitArrival.value = 1;
+      } else if (!_portraitArrival.isAnimating && _portraitArrival.value == 1) {
+        unawaited(_portraitArrival.forward(from: 0));
+      }
+    } else if (viewport.width > viewport.height && _portraitArrival.value < 1) {
+      _portraitArrival.stop();
+      _portraitArrival.value = 1;
+    }
+    _readSide();
+  }
 
   Future<void> _readSide() async {
     final generation = ++_readGeneration;
@@ -122,7 +146,17 @@ class _OrientationWorkspaceState extends State<OrientationWorkspace>
     // Android can briefly report an unresolved display rotation between the
     // configuration and display callbacks. Keep the last coherent side and
     // any turn already in flight instead of making that transient cancel it.
-    if (next == null) return;
+    if (next == null) {
+      if (snapshot.nativeRotationTransition && _pendingSide != null) {
+        // A transient unknown pose can arrive while UIKit takes over an
+        // unfinished phone compensation. Stop that obsolete content motion;
+        // the last resolved side remains valid until a new one is reported.
+        ++_turnGeneration;
+        _turn.value = 1;
+        setState(() => _pendingSide = null);
+      }
+      return;
+    }
     final viewport = View.of(context).physicalSize;
     final landscape = viewport.width > viewport.height;
     final startsLandscapePose = landscape && !_hasLandscapePose;
@@ -132,6 +166,18 @@ class _OrientationWorkspaceState extends State<OrientationWorkspace>
     if (startsLandscapePose ||
         _side == null ||
         _coherent?.orientation != Orientation.landscape) {
+      ++_turnGeneration;
+      _turn.value = 1;
+      setState(() {
+        _side = next;
+        _pendingSide = null;
+      });
+      return;
+    }
+    if (snapshot.nativeRotationTransition) {
+      // Android rotates the Activity window natively. A second Flutter turn
+      // (or one already in flight) would compete with the host's smooth turn.
+      if (next == _side && _pendingSide == null) return;
       ++_turnGeneration;
       _turn.value = 1;
       setState(() {
@@ -215,6 +261,7 @@ class _OrientationWorkspaceState extends State<OrientationWorkspace>
     FocusManager.instance.removeListener(_focusChanged);
     if (widget.sideReader == null) _channel.setMethodCallHandler(null);
     _turn.dispose();
+    _portraitArrival.dispose();
     super.dispose();
   }
 
@@ -223,6 +270,9 @@ class _OrientationWorkspaceState extends State<OrientationWorkspace>
     final incoming = MediaQuery.of(context);
     _observeGeometry(incoming);
     final coherent = _coherent!;
+    final arrivalBackdrop = Theme.of(
+      context,
+    ).scaffoldBackgroundColor.withValues(alpha: 1);
     // Text scale, accessibility and keyboard insets remain live. Only viewport
     // geometry is retained; a keyboard must never wait on a rotation timer.
     EdgeInsets orientInsets(EdgeInsets value) => !_compensateHalfTurn
@@ -271,18 +321,32 @@ class _OrientationWorkspaceState extends State<OrientationWorkspace>
       viewInsets: orientInsets(incoming.viewInsets),
     );
     return ClipRect(
-      child: RotatedBox(
-        // An instantaneous coordinate correction, not a shell animation.
-        // UIKit's actual scene state, never OS version alone, authorizes it.
-        quarterTurns: _compensateHalfTurn ? 2 : 0,
-        child: MediaQuery(
-          data: media,
-          child: OrientationWorkspaceScope(
-            side: _side,
-            turn: _turn,
-            tabletToolsOnLeft: _tabletToolsOnLeft,
-            moveTabletToolsToOtherSide: _moveTabletToolsToOtherSide,
-            child: widget.child,
+      child: ColoredBox(
+        color: arrivalBackdrop,
+        child: AnimatedBuilder(
+          animation: _portraitArrival,
+          builder: (context, child) => Transform.scale(
+            scale:
+                _portraitArrivalStartScale +
+                (1 - _portraitArrivalStartScale) *
+                    Curves.easeOutCubic.transform(_portraitArrival.value),
+            alignment: Alignment.center,
+            child: child,
+          ),
+          child: RotatedBox(
+            // An instantaneous coordinate correction, not a shell animation.
+            // UIKit's actual scene state, never OS version alone, authorizes it.
+            quarterTurns: _compensateHalfTurn ? 2 : 0,
+            child: MediaQuery(
+              data: media,
+              child: OrientationWorkspaceScope(
+                side: _side,
+                turn: _turn,
+                tabletToolsOnLeft: _tabletToolsOnLeft,
+                moveTabletToolsToOtherSide: _moveTabletToolsToOtherSide,
+                child: widget.child,
+              ),
+            ),
           ),
         ),
       ),

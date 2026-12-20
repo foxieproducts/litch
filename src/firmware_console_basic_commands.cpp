@@ -5,6 +5,10 @@
 #if defined(LITCH_ESP32)
 #include <esp_heap_caps.h>
 #endif
+#if defined(LITCH_ESP32S3)
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
 
 #include "firmware/firmware_console_internal.hpp"
 
@@ -255,6 +259,14 @@ bool HeapCommand(Console& console, const Console::Args&) {
                         static_cast<unsigned long>(info.allocated_blocks),
                         static_cast<unsigned long>(info.total_blocks));
     }
+#endif
+#if defined(LITCH_ESP32S3)
+    // The worker is created on its first search and persists for this boot.
+    // ESP-IDF reports the smallest free stack in bytes, including active work.
+    const auto worker = xTaskGetHandle("cpu_think");
+    console.PrintLn("cpu_stack: available=%u min_free_bytes=%lu",
+                    static_cast<unsigned>(worker != nullptr),
+                    static_cast<unsigned long>(worker ? uxTaskGetStackHighWaterMark(worker) : 0U));
 #endif
 
     return true;

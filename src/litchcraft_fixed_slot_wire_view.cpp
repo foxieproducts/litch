@@ -15,18 +15,6 @@ constexpr size_t HEADER_BYTES = litchcraft_frame_store::WIRE_RECORD_HEADER_BYTES
 constexpr size_t RECORD_CAPACITY = HEADER_BYTES +
     litchcraft_frame_store::WIRE_FRAME_MAX_BYTES;
 
-uint32_t UpdateCrc32(uint32_t state, const uint8_t* const bytes,
-                     const size_t size) {
-    for (size_t index = 0U; index < size; ++index) {
-        state ^= bytes[index];
-        for (uint8_t bit = 0U; bit < 8U; ++bit) {
-            const uint32_t mask = (state & 1U) != 0U ? 0xedb88320U : 0U;
-            state = (state >> 1U) ^ mask;
-        }
-    }
-    return state;
-}
-
 } // namespace
 
 WireView::Status WireView::LoadFrame(const uint16_t index, Frame& out) const {
@@ -252,7 +240,7 @@ WireView::Status WireView::MeasureBlocks(Root& identity, bool (*continueWork)(vo
                 Reset();
                 return loaded;
             }
-            crc = UpdateCrc32(crc, m_record, m_recordSize);
+            crc = fxe::UpdateCrc32(crc, m_record, m_recordSize);
             identity.blockBytes[block] +=
                 static_cast<uint32_t>(m_recordSize);
             m_recordRead = m_recordSize;
@@ -317,7 +305,7 @@ WireView::Status WireView::MeasureChangedBlock(const uint16_t editedIndex,
             Reset();
             return loaded;
         }
-        crc = UpdateCrc32(crc, m_record, m_recordSize);
+        crc = fxe::UpdateCrc32(crc, m_record, m_recordSize);
         identity.blockBytes[block] += static_cast<uint32_t>(m_recordSize);
         m_recordRead = m_recordSize;
     }

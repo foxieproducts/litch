@@ -22,7 +22,7 @@ python3 tools/vendor/compare_vendor.py \
   --upstream /absolute/path/to/caller-supplied/mcu-max-checkout
 ```
 
-The `mcu-max` key audits [the vendor tree inside Litch-Max](https://github.com/foxieproducts/litch-max/tree/9594558de4a95065d455e996471affb188b08a99/vendor/mcu-max)
+The `mcu-max` key audits [the vendor tree inside the pinned Litch-Max checkout](../../lib/litch-max/vendor/mcu-max/)
 against the pinned Gissio upstream. The other keys are `pca95x5` and
 `sparkfun-veml6030`. Add `--semantic-diff` to print a whitespace- and
 comment-insensitive token diff for modified C, C++, header, and Arduino source

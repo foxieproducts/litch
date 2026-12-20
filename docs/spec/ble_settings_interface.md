@@ -17,6 +17,8 @@ and descriptions. A complete binary State snapshot supplies live values to Setup
 layout, stable key order and mutation indices are defined by
 [settings_state_wire_codec.hpp](../../include/modules/settings_state_wire_codec.hpp) and the shared settings fixture.
 
+`MOVE_CONFIRM` stays at index 6. Its existing values 0, 1 and 2 select two seconds, five seconds and Circle. A supporting board includes `"extra":"no_settling"` beside its three baseline enumeration options. A supporting app opts in on that connection’s authenticated Ordered stream with opcode 24 and body `03 06`. This read-only request does not change the settings revision. Once accepted, value 3 in the full snapshot reports No settling and `02 06 03 00` selects it. Each new stream starts with the baseline representation. If No settling is active, an older app sees the two-second default and can write any of the three earlier choices. The persisted board policy changes only on an actual setting edit.
+
 Per-player Legal Moves, Check Cue and Automatic Hints are additive typed settings
 at mutation indices 41..46. State 43 supplies their six preference bits and the
 same settings revision as the unchanged 84-byte base. They are deliberately
@@ -148,7 +150,7 @@ The persisted `PLAYER_PALETTE_V1` marker records synchronization of the end
 slots and aliases. When loading a record without that marker, firmware keeps
 a canonical slot when present and imports its same-numbered alias when
 missing. Loading and resaving artwork, games or settings preserves their
-stored data formats. See [saved settings and game state](../spec/behavioral_requirements_current.md).
+stored data formats. See [saved settings and game state](saved_game_data.md#persisted-game-state).
 
 ### Automatic brightness
 
@@ -187,3 +189,39 @@ and old acknowledgements cannot replace the finger-owned draft.
 The app omits controls whose descriptors are unavailable.
 All resulting output continues through global/ambient brightness, RGBW
 conversion, and current limiting.
+
+## Capacity and a larger catalog for other games
+
+The 1.0.6 registry has 57 flash-resident descriptors. Of these, 53 are marked for persistence and four are retired. Legacy discovery exposes 35 active settings across 39 stable indices including the retired positions. Other values, including the six assistance preferences, have explicit typed access. These counts describe the registry. The saved document also contains data outside the registry, including board identity, owner records, recovery state and chess history. [Descriptor list](../../include/modules/detail/settings_catalog.inc) · [Access rules](../../src/settings_registry.cpp) · [Board ownership journal](../../src/board_owner_add_journal.cpp)
+
+| Existing limit | What it protects |
+| --- | --- |
+| 9,600 B per JSON arena | Live settings, the game coordinator's candidate snapshot and the storage worker's private writer have separate arenas. The existing maximum-schema regression requires at least 2,048 B of headroom for its current-format fixture after reloading owned strings. |
+| 5,375 B of serialized JSON in a queued save | The 5,376 B snapshot includes its terminator. A resident snapshot lets settings persist while artwork owns the shared transfer buffers. |
+| 8,191 B of serialized file data | Streamed file I/O requires a size below 8,192 B. This limit also covers existing recovery files. The product stores `/settings.json` on LittleFS. Native Bluetooth bonds use a separate NVS partition. |
+| 64 legacy notification slots and 64 descriptor-page reads per app attempt | These are independent limits. A page can contain multiple descriptors. Current live Settings uses an 84-byte base across nine fragments, with additional typed fields for specific settings. |
+
+The existing maximum-schema fixture covers 128 undo entries, embedded legacy artwork, manufacturing evidence and per-player preferences. S3 keeps current artwork in its flash frame store. A separate host fixture exercised the S3 settings layout with full-width preferences and manufacturing fields, 128 history entries, the owner journal, a matching game-log pointer and support counters. Both records passed the current save and reload path. [Store-only artwork](../../src/firmware_litchcraft_persistence_runtime.cpp) · [Store limits](../../lib/foxie_embedded/include/foxie_embedded/settings_store.hpp) · [Worker buffers](../../include/firmware/settings_persistence_worker.hpp)
+
+| S3-format fixture on host | Serialized JSON | Space left in worker snapshot | Space left under file limit | Estimated space left in S3 JSON arena |
+| --- | ---: | ---: | ---: | ---: |
+| Classic | 4,174 B | 1,201 B | 4,017 B | 3,793 B |
+| Duck, including 128 Duck undo pairs | 4,703 B | 672 B | 3,488 B | 3,252 B |
+
+The Classic line remained active through 129 legal plies with 130 distinct position keys. The serializer retained its last 128 moves. The serialized lengths are measured. The S3 arena column uses the target compiler's 16-byte ArduinoJson slot, the fixture's slot count and its owned strings. The 64-bit host uses 32-byte slots and measured 1,524 B and 967 B remaining after reload. The queued snapshot is the first capacity constraint in these two cases. Future additions must account for unknown keys, older records and free space to finish an interrupted save. [Existing maximum-schema test](../../test/test_undo_history_persistence_roundtrip/test_main.cpp) · [App discovery](../../app/lib/src/services/litch_ble_service.dart) · [State codec](../../include/modules/settings_state_wire_codec.hpp)
+
+A separate migration test loaded an older file containing embedded artwork, settings, game and manufacturing data. The Duck file occupied 5,253 B. Preparing boot statistics briefly brought its serialized form to 5,406 B. The subsequent S3 Store-only initialization removed the legacy artwork key and reduced it to 4,304 B before the fixture checked the worker snapshot limit. Removing the key did not immediately reclaim its allocation in the host JSON arena. The Classic file similarly went from 4,724 B to 4,877 B and then to 3,775 B. This older-file case excluded the owner-add journal and game-log pointer, which were present in the current-format cases above. [Boot integration](../../src/firmware_litchcraft_persistence_runtime.cpp) · [Store-only migration](../../src/litchcraft_persistence.cpp)
+
+Legacy Bluetooth notifications now compare the 26 numeric or Boolean values directly and retain the full 32-byte comparison cell for each of the nine text-valued settings. The cache layout comes from the same descriptors that firmware enumerates. It keeps the 64-position protocol limit, retired indices and pending-notification retries. On the S3 this saves **1,712 bytes** of resident storage without changing the JSON arenas, file format, value sizes or app protocol. [Cache layout](../../include/modules/detail/settings_snapshot_layout.hpp) · [Change detection](../../src/ble_settings_notify.cpp)
+
+### Design option
+
+Keep the current chess keys, descriptor indices and wire snapshots as the compatibility interface. Give a new game's catalog its own stable ID and schema version. Compile its descriptor names, defaults, types and constraints into flash. Store explicit user choices in a separately versioned LittleFS file. An explicit choice must survive a later change to the default even if the original choice equalled the old default. Preserve unknown records when a newer file passes through an older reader.
+
+Use an on-flash page index and a bounded page buffer. Keep values used on every input or LED frame in a small typed RAM cache, and load other values on the storage worker. Coalesce ordinary edits, acknowledge must-save edits only at their documented durability point, and publish a checksummed generation after its data is durable. Retain the previous generation until recovery can verify the new one. This makes the working RAM depend on page size, hot values and outstanding edits. Adding 1,000 cold descriptors need not add 1,000 resident values or slow the frame loop. Flash space, write amplification and recovery time still grow with the data. [Current persistence worker](../../src/settings_persistence_worker.cpp) · [Current mutation path](../../src/control_mutation_settings.cpp)
+
+Extend discovery with a negotiated catalog identifier, revision and explicit cursor. The app can request only a page or group it needs, cache metadata by game and schema, and fetch or subscribe to values by stable ID. Preserve access permissions and reconnect semantics for each value. A game with more settings can use this extension while older clients retain the present descriptor and State contracts. The board's identity, pairing and protected settings need a common owner across all binaries. [Existing session](connection_session_wire.md) · [Application boundaries](reusable_board_services.md)
+
+For a sizing example, 1,024 choices consisting of 512 booleans, 256 one-byte enums and 256 full-width unsigned integers require 1,472 bytes per dense value snapshot. This includes a presence bit per choice to distinguish a user value from a default. Two copies with an assumed 32-byte header each total **3,008 logical flash bytes**. The same mix at 4,096 entries totals **11,840 bytes**. Text, file allocation, indexing, checksums beyond the assumed header, migration scratch and filesystem free space require their own budgets. The existing S3 layout leaves 332,345 logical bytes shared among settings, filesystem metadata and recovery after maximum artwork and both game-log slots. That space also serves the existing firmware. An on-device, near-full write and rollback test is needed before promising a catalog size for a build. [Flash budget](../../include/modules/litchcraft_frame_store.hpp) · [S3 partition layout](../../tools/partitions/partitions-8MB-ota-spiffs.csv)
+
+A host experiment exercised a different trade-off. A streaming format with an individual record for every explicit four-byte choice used **16,420 bytes per bank at 1,024 overrides** and **65,572 bytes at 4,096**. Both used the same **588-byte declared workspace**, including a 512-byte transfer buffer. The reader recovered the previous complete bank after a simulated interrupted publication, preserved unknown records over two saves, and distinguished an explicit value from a deliberate reset through two changes in schema defaults. The experiment used host memory to stand in for flash. S3 stack and filesystem overhead, indexed lookup latency, write amplification and actual power-loss recovery remain to be measured.

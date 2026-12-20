@@ -27,7 +27,7 @@ void LitchcraftSession::SetMutationsPaused(const bool paused) {
     m_pickConfirmed = false;
     CloseQuickPalette();
     m_replacing = false;
-    m_received.reset();
+    if (auto* const legacy = LegacyRgbTransfer()) legacy->received.reset();
     m_restoreOccupancyPending = m_active;
 }
 void LitchcraftSession::MarkCanvasChanged() {
@@ -35,6 +35,7 @@ void LitchcraftSession::MarkCanvasChanged() {
     m_canvasChangedAtMs = fxe::Millis();
 }
 void LitchcraftSession::MarkModeChanged() {
+    m_modeChordReleasePending = false;
     CancelPendingStoreHistory();
     if (m_pendingStoreStructural && m_frameStream != nullptr) {
         m_frameStream->CancelStructuralEdit();
@@ -92,6 +93,7 @@ void LitchcraftSession::RestoreArtwork(const Canvas& canvas, const bool active,
     m_pickConfirmed = false;
     m_modeChordFormed = false;
     m_active = active;
+    m_guidedEntry = GuidedEntry::Ready;
     m_exitFlushRequested = false;
     m_exited = false;
     m_occupancy = occupancy;

@@ -263,6 +263,7 @@ struct FirmwareSystem {
     // Reset-game hold gesture state.
     bool gameResetHoldActive = false;
     uint32_t gameResetHoldStartMs = 0;
+    uint32_t gameResetHoldDurationMs = modules::ResetHoldGestureControllerConfig::DEFAULT_HOLD_MS;
     modules::UiOwner gameResetHoldOwner = modules::UiOwner::None;
     bool gameResetHoldTriggered = false;
     bool gameResetHoldRejected = false;

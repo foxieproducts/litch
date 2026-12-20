@@ -1,3 +1,5 @@
+import '../widgets/game_resume_scope.dart';
+import '../controllers/game_resume_controller.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -21,6 +23,7 @@ import '../controllers/litchcraft_controller.dart';
 import '../controllers/litchcraft_library.dart';
 import '../localization/litch_strings.dart';
 import '../models/litch_piece_color.dart';
+import '../models/home_state_notification.dart';
 import '../models/litchcraft_animation.dart';
 import '../models/litchcraft_animation_renderer.dart';
 import '../models/litchcraft_artwork.dart';
@@ -30,6 +33,7 @@ import '../models/user_text.dart';
 import '../services/litchcraft_phone_shake.dart';
 import '../services/litchcraft_artwork_store.dart';
 import '../services/litchcraft_media.dart';
+import '../services/litch_ble_service.dart';
 import '../services/device_landscape_side.dart';
 import '../widgets/orientation_workspace.dart';
 import '../widgets/litch_workspace_geometry.dart';
@@ -44,6 +48,17 @@ typedef _ArtworkSelection = ({
   LitchcraftArtwork? art,
   LitchcraftOpenSource source,
 });
+
+enum _CraftEntryAction { useApp, useBoard, discard, refresh }
+
+enum _EntryClockProtection {
+  checking,
+  pausing,
+  paused,
+  pausedByBoard,
+  notRunning,
+  failed,
+}
 
 class _QuickActionWell extends StatefulWidget {
   const _QuickActionWell({
@@ -236,6 +251,7 @@ class LitchcraftScreen extends StatefulWidget {
     this.landscapeHeader,
     this.landscapeFooter,
     this.landscapeFooterHeight = 48,
+    this.onReturnToPlay,
     this.portraitBoardStatus,
     this.phoneMotionSamples,
     this.monotonicMilliseconds,
@@ -252,6 +268,7 @@ class LitchcraftScreen extends StatefulWidget {
   final Widget? landscapeHeader;
   final Widget? landscapeFooter;
   final double landscapeFooterHeight;
+  final VoidCallback? onReturnToPlay;
 
   /// Shell-owned connection/status access, shown once in the portrait footer.
   final Widget? portraitBoardStatus;
@@ -318,6 +335,20 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
   bool _reopenConflictSheet = false;
   bool _gameEntryDialogVisible = false;
   BuildContext? _gameEntryDialogContext;
+  int _craftVisit = 0;
+  bool _entryClockCheckQueued = false;
+  bool _entryClockDecisionBusy = false;
+  int _entryClockGeneration = 0;
+  int? _entryClockEpoch;
+  String? _entryClockDeviceId;
+  int _entryClockVisit = -1;
+  _EntryClockProtection? _entryClockProtection;
+  Future<void>? _entryClockWork;
+  GameResumeController? _entryClockResume;
+  GameResumeBoardState? _entryClockHold;
+  bool _entryClockHoldOwned = false;
+  bool _entryClockRetainedEarlySetup = false;
+  StreamSubscription<HomeStateNotification>? _entryClockHomeSubscription;
   late final Ticker _previewTicker;
   final ValueNotifier<bool> _localPreviewPlaying = ValueNotifier<bool>(false);
   Timer? _authoritativePreviewTimer;
@@ -421,7 +452,7 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
   void _syncGameEntryChoice() {
     final owner = controller;
     final choice = owner.gameEntryChoice;
-    if (!widget.active || choice == null) {
+    if (!widget.active || choice == null || _showEntryDialog) {
       final dialogContext = _gameEntryDialogContext;
       if (dialogContext != null) {
         _gameEntryDialogContext = null;
@@ -437,15 +468,69 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
     if (_gameEntryDialogVisible) return;
     _gameEntryDialogVisible = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      bool current() =>
+          mounted &&
+          widget.active &&
+          !_showEntryDialog &&
+          identical(owner, controller) &&
+          identical(choice, owner.gameEntryChoice);
+      var refreshRequested = false;
       try {
-        if (!mounted ||
-            !widget.active ||
-            !identical(owner, controller) ||
-            !identical(choice, owner.gameEntryChoice)) {
-          return;
-        }
+        if (!mounted || !current()) return;
+        // Localizations and Navigator belong to the visible entry frame. Read
+        // them before the game-status awaits so later UI work can be fenced.
         final strings = litchStrings(context);
-        final discard = await showDialog<bool>(
+        final resume = GameResumeScope.maybeOf(context)?.controller;
+        GameResumeBoardState? state;
+        if (resume != null) {
+          await resume.waitUntilIdle();
+          if (!mounted || !current()) return;
+          await resume.refresh();
+          if (!mounted || !current()) return;
+          if (resume.state.connectionEpoch ==
+              owner.bleService.connectionSessionToken) {
+            state = resume.state;
+          }
+        }
+        if (!mounted || !current()) return;
+        if (state?.phase == GameResumePhase.craft) {
+          if (await owner.adoptGuidedBoard(game: resume) || !current()) return;
+        }
+        final held =
+            state != null &&
+                state.phase == GameResumePhase.reconcile &&
+                state.requestId != 0
+            ? state
+            : null;
+        final ordinary =
+            resume == null ||
+            switch (state?.phase) {
+              GameResumePhase.idle ||
+              GameResumePhase.committed ||
+              GameResumePhase.cancelled ||
+              GameResumePhase.unavailable => true,
+              _ => false,
+            };
+        final canPause = state != null && resume!.canSuspendToCraft;
+        final canDiscard =
+            owner.gameEntryBoardEmpty &&
+            (ordinary ||
+                (held != null && await resume.canDiscardHeldGame(held)));
+        if (!mounted || !current()) return;
+        final ready = canPause || canDiscard;
+        final unfinishedSetup = !ready && (state?.pending ?? false);
+        final guidance = switch (state?.phase) {
+          GameResumePhase.reconcile when held != null =>
+            canDiscard
+                ? strings.craftHeldGameChoice
+                : strings.craftHeldGameKeep,
+          _ when unfinishedSetup => strings.resumeOtherSetup,
+          _ when !ready => strings.craftCheckGameStatus,
+          _ when !canDiscard => strings.resumeCraftPauseBody,
+          _ => strings.craftGameEntryBody,
+        };
+        if (!mounted || !current()) return;
+        final action = await showDialog<_CraftEntryAction>(
           context: context,
           routeSettings: const RouteSettings(
             name: 'litchcraft-game-entry-choice',
@@ -454,52 +539,172 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
             _gameEntryDialogContext = dialogContext;
             return AlertDialog(
               key: const ValueKey('craft-game-entry-choice'),
-              title: Text(strings.craftGameEntryQuestion),
-              content: SingleChildScrollView(
-                child: Text(strings.craftGameEntryBody),
+              scrollable: true,
+              title: Text(
+                held != null
+                    ? strings.resumeGamePaused
+                    : strings.craftGameEntryQuestion,
               ),
+              content: Text(guidance),
               actions: [
+                if (canPause)
+                  FilledButton(
+                    key: const ValueKey('craft-game-entry-pause'),
+                    onPressed: () => Navigator.of(
+                      dialogContext,
+                    ).pop(_CraftEntryAction.useBoard),
+                    child: Text(
+                      held != null
+                          ? strings.craftContinue
+                          : strings.resumeCraftPause,
+                    ),
+                  ),
                 TextButton(
                   key: const ValueKey('craft-game-entry-keep'),
-                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  onPressed: () =>
+                      Navigator.of(dialogContext).pop(_CraftEntryAction.useApp),
                   child: Text(strings.craftKeepGameUseApp),
                 ),
-                FilledButton(
-                  key: const ValueKey('craft-game-entry-discard'),
-                  onPressed: () => Navigator.of(dialogContext).pop(true),
-                  child: Text(strings.craftDiscardGameUseBoard),
-                ),
+                if (canDiscard)
+                  TextButton(
+                    key: const ValueKey('craft-game-entry-discard'),
+                    onPressed: () => Navigator.of(
+                      dialogContext,
+                    ).pop(_CraftEntryAction.discard),
+                    style: TextButton.styleFrom(
+                      foregroundColor: Theme.of(
+                        dialogContext,
+                      ).colorScheme.error,
+                    ),
+                    child: Text(strings.craftDiscardGameUseBoard),
+                  ),
+                if (!ready && !unfinishedSetup)
+                  FilledButton(
+                    onPressed: () => Navigator.of(
+                      dialogContext,
+                    ).pop(_CraftEntryAction.refresh),
+                    child: Text(strings.tryAgain),
+                  ),
               ],
             );
           },
         );
         _gameEntryDialogContext = null;
-        if (!mounted ||
-            !widget.active ||
-            !identical(owner, controller) ||
-            !identical(choice, owner.gameEntryChoice)) {
-          return;
+        if (!current()) return;
+        switch (action) {
+          case _CraftEntryAction.useBoard:
+            await _pauseGameForCraft(confirmed: true, held: held);
+          case _CraftEntryAction.discard:
+            await owner.discardGameAndEnter(
+              choice,
+              discardHeld: held == null
+                  ? null
+                  : () => resume!.discardHeldGame(held, confirmed: true),
+              readHeldReceipt: held == null
+                  ? null
+                  : () async {
+                      if (await resume!.reconcilePendingHeldDiscard(held)) {
+                        return HeldDiscardReceipt.confirmed;
+                      }
+                      return resume.hasPendingHeldDiscard
+                          ? HeldDiscardReceipt.pending
+                          : HeldDiscardReceipt.noPendingRequest;
+                    },
+            );
+          case _CraftEntryAction.refresh:
+            refreshRequested = true;
+          case _CraftEntryAction.useApp:
+          case null:
+            owner.keepGameForLocalArtwork(choice);
         }
-        if (discard != true) {
-          owner.keepGameForLocalArtwork(choice);
-          return;
-        }
-        await owner.discardGameAndEnter(choice);
       } finally {
         _gameEntryDialogContext = null;
         _gameEntryDialogVisible = false;
         if (mounted &&
             widget.active &&
             controller.gameEntryChoice != null &&
-            !identical(choice, controller.gameEntryChoice)) {
+            (refreshRequested ||
+                !identical(choice, controller.gameEntryChoice))) {
           _syncGameEntryChoice();
         }
       }
     });
   }
 
+  Future<void> _pauseGameForCraft({
+    bool confirmed = false,
+    GameResumeBoardState? held,
+  }) async {
+    final resume = GameResumeScope.maybeOf(context)?.controller;
+    if (resume == null) return;
+    final owner = controller;
+    final epoch = owner.bleService.connectionSessionToken;
+    final visit = _craftVisit;
+    final strings = litchStrings(context);
+    final messenger = ScaffoldMessenger.of(context);
+    bool current() =>
+        mounted &&
+        widget.active &&
+        visit == _craftVisit &&
+        identical(owner, controller) &&
+        owner.bleService.productReady &&
+        epoch == owner.bleService.connectionSessionToken;
+    await resume.waitUntilIdle();
+    if (!mounted || !current()) return;
+    if (!confirmed) await resume.refresh();
+    if (!mounted || !current()) return;
+    if (!resume.canSuspendToCraft) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(strings.resumeUnavailable)),
+      );
+      return;
+    }
+    final heldGame =
+        held ??
+        (resume.state.phase == GameResumePhase.reconcile ? resume.state : null);
+    final label = heldGame == null
+        ? strings.resumeCraftPause
+        : strings.craftContinue;
+    final accepted =
+        confirmed ||
+        mounted &&
+            current() &&
+            await showDialog<bool>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: Text(label),
+                    content: Text(strings.resumeCraftPauseBody),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context, false),
+                        child: Text(strings.cancelAction),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(context, true),
+                        child: Text(label),
+                      ),
+                    ],
+                  ),
+                ) ==
+                true;
+    if (!accepted || !mounted || !current()) return;
+    final granted = await resume.suspendToCraft(
+      held: heldGame,
+      stillCurrent: current,
+    );
+    if (!mounted || !current()) return;
+    if (granted &&
+        resume.ownsState &&
+        resume.state.phase == GameResumePhase.craft) {
+      await owner.adoptGuidedBoard(game: resume);
+    } else {
+      messenger.showSnackBar(SnackBar(content: Text(strings.resumeUncertain)));
+    }
+  }
+
   void _showBoardNotEmptyToastAfterFrame() {
     if (!widget.active ||
+        controller.clearingBoardForCraft ||
         controller.status != LitchcraftStatus.boardNotEmpty ||
         _occupiedBoardNoticeShown) {
       return;
@@ -508,6 +713,7 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted &&
           widget.active &&
+          !controller.clearingBoardForCraft &&
           controller.status == LitchcraftStatus.boardNotEmpty) {
         _showToolStatus(_connectionText(controller.status));
       }
@@ -536,6 +742,13 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
   @override
   void didUpdateWidget(covariant LitchcraftScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active ||
+        oldWidget.controller != controller) {
+      // The connected shell owns a Craft tab departure and serializes its
+      // exact witnessed hold with the existing leave transaction.
+      _craftVisit++;
+      _retireEntryClockListener();
+    }
     if (oldWidget.landscapeRibbonSide != widget.landscapeRibbonSide) {
       didChangeMetrics();
     }
@@ -674,7 +887,7 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
   }
 
   void _maybeReopenConflictSheet() {
-    if (!mounted || !widget.active) return;
+    if (!mounted || !widget.active || controller.clearingBoardForCraft) return;
     final pageCurrent = ModalRoute.isCurrentOf(context) ?? true;
     if (!_reopenConflictSheet ||
         _conflictSheetVisible ||
@@ -685,7 +898,12 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
     }
     _reopenConflictSheet = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !widget.active || _conflictSheetVisible) return;
+      if (!mounted ||
+          !widget.active ||
+          _conflictSheetVisible ||
+          controller.clearingBoardForCraft) {
+        return;
+      }
       if (controller.status == LitchcraftStatus.conflict &&
           !controller.boardArtworkUnresolved) {
         if (ModalRoute.isCurrentOf(context) ?? true) {
@@ -723,7 +941,11 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
         widget.active &&
         _appResumed &&
         controller.selected &&
+        !controller.preparingGameForCraft &&
+        !controller.clearingBoardForCraft &&
+        !controller.gameEntryRecoveryRequired &&
         !controller.boardArtworkUnresolved &&
+        !controller.canUseAppOnlyForOccupiedSetup &&
         controller.shakeEraseSupported;
     if (!eligible) {
       _phoneMotionGeneration++;
@@ -768,7 +990,11 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
       widget.active &&
       _appResumed &&
       controller.selected &&
+      !controller.preparingGameForCraft &&
+      !controller.clearingBoardForCraft &&
+      !controller.gameEntryRecoveryRequired &&
       !controller.boardArtworkUnresolved &&
+      !controller.canUseAppOnlyForOccupiedSetup &&
       controller.shakeEraseSupported &&
       controller.status == LitchcraftStatus.live &&
       _activePointers == 0 &&
@@ -808,6 +1034,8 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
     _presentationFlip.dispose();
     _localPreviewPlaying.dispose();
     _authoritativePreviewTimer?.cancel();
+    ++_entryClockGeneration;
+    unawaited(_entryClockHomeSubscription?.cancel());
     unawaited(_phoneMotionSubscription?.cancel() ?? Future<void>.value());
     _gestureCancellation.dispose();
     super.dispose();
@@ -1032,23 +1260,511 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
     }
   }
 
+  bool get _entryPending =>
+      controller.preparingGameForCraft ||
+      controller.clearingBoardForCraft ||
+      controller.canUseAppOnlyForOccupiedSetup;
+
+  // Legacy game recovery already has an actionable status in the editor.
+  // Only a blocked entry needs its retry action inside the dialog.
+  bool get _showEntryDialog =>
+      widget.active &&
+      (controller.canUseAppOnlyForOccupiedSetup ||
+          (_entryPending && controller.gameEntryRecoveryRequired));
+
+  void _queueEntryClockCheck() {
+    if (!_showEntryDialog ||
+        _entryClockCheckQueued ||
+        (!controller.needsTimedEntryClockProtection &&
+            !_entryClockRetainedEarlySetup &&
+            !_entryClockHoldOwned)) {
+      return;
+    }
+    final currentService = controller.bleService;
+    if (_entryClockDeviceId == currentService.connectedId &&
+        _entryClockEpoch == currentService.connectionSessionToken &&
+        _entryClockVisit == _craftVisit &&
+        (_entryClockWork != null || _entryClockProtection != null)) {
+      return;
+    }
+    _entryClockCheckQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _entryClockCheckQueued = false;
+      if (!mounted || !_showEntryDialog) return;
+      final service = controller.bleService;
+      final deviceId = service.connectedId;
+      final epoch = service.connectionSessionToken;
+      if (!service.isConnected || deviceId == null || epoch == 0) {
+        _setEntryClockProtection(_EntryClockProtection.failed);
+        return;
+      }
+      if (_entryClockDeviceId != deviceId ||
+          _entryClockEpoch != epoch ||
+          _entryClockVisit != _craftVisit) {
+        ++_entryClockGeneration;
+        unawaited(_entryClockHomeSubscription?.cancel());
+        _entryClockDeviceId = deviceId;
+        _entryClockEpoch = epoch;
+        _entryClockVisit = _craftVisit;
+        _entryClockResume = GameResumeScope.maybeOf(context)?.controller;
+        _entryClockProtection = null;
+        _entryClockWork = null;
+        _entryClockHold = null;
+        _entryClockHoldOwned = false;
+        final generation = _entryClockGeneration;
+        _entryClockHomeSubscription = service.homeStateStream.listen((home) {
+          if (_entryClockGeneration == generation &&
+              service.connectedId == deviceId &&
+              service.connectionSessionToken == epoch &&
+              !_entryClockDecisionBusy) {
+            final held = _entryClockHold;
+            final resume = _entryClockResume;
+            final confirmsOwnedHold =
+                held != null &&
+                _entryClockHoldOwned &&
+                resume?.state.phase == GameResumePhase.craft &&
+                resume?.state.requestId == held.requestId &&
+                resume?.state.connectionEpoch == held.connectionEpoch &&
+                home.clockStatus?.paused == true;
+            if (_entryClockProtection != _EntryClockProtection.failed ||
+                confirmsOwnedHold) {
+              _considerEntryClock(home);
+            }
+          }
+        });
+      }
+      if (_entryClockResume == null) {
+        _setEntryClockProtection(_EntryClockProtection.failed);
+        return;
+      }
+      final home = service.latestHomeState;
+      if (home?.clockStatus != null) {
+        // Home is cleared by LitchBleService on each link change. Use the
+        // newest current-link packet without adding latency to an untimed
+        // choice; request a snapshot only when clock state is unavailable.
+        _considerEntryClock(home!);
+      } else {
+        _setEntryClockProtection(_EntryClockProtection.checking);
+        _startEntryClockRead(service, deviceId, epoch);
+      }
+    });
+  }
+
+  void _retireEntryClockListener() {
+    ++_entryClockGeneration;
+    final deviceId = _entryClockDeviceId;
+    final epoch = _entryClockEpoch;
+    final owner = controller;
+    if (_entryClockRetainedEarlySetup && deviceId != null && epoch != null) {
+      _endTimedEntrySetupHold(owner, deviceId, epoch);
+    }
+    final subscription = _entryClockHomeSubscription;
+    _entryClockHomeSubscription = null;
+    if (subscription != null) unawaited(subscription.cancel());
+    _entryClockWork = null;
+    _entryClockDeviceId = null;
+    _entryClockEpoch = null;
+    _entryClockVisit = -1;
+    _entryClockProtection = null;
+    _entryClockResume = null;
+    _entryClockHold = null;
+    _entryClockHoldOwned = false;
+  }
+
+  void _setEntryClockProtection(_EntryClockProtection value) {
+    if (!mounted || _entryClockProtection == value) return;
+    setState(() => _entryClockProtection = value);
+  }
+
+  void _considerEntryClock(HomeStateNotification home) {
+    if (!_showEntryDialog || _entryClockWork != null) return;
+    final clock = home.clockStatus;
+    if (clock == null) {
+      _setEntryClockProtection(_EntryClockProtection.checking);
+      return;
+    }
+    if (!clock.enabled || !clock.running) {
+      final deviceId = _entryClockDeviceId;
+      final epoch = _entryClockEpoch;
+      if (deviceId != null && epoch != null) {
+        _endTimedEntrySetupHold(controller, deviceId, epoch);
+      }
+      _setEntryClockProtection(_EntryClockProtection.notRunning);
+      return;
+    }
+    if (clock.paused) {
+      final held = _entryClockHold;
+      if (held != null &&
+          _entryClockHoldOwned &&
+          _entryClockResume?.state.phase == GameResumePhase.craft &&
+          _entryClockResume?.state.requestId == held.requestId &&
+          _entryClockResume?.state.connectionEpoch == held.connectionEpoch) {
+        _setEntryClockProtection(_EntryClockProtection.paused);
+        return;
+      }
+      // The board itself can pause while it resolves a correction. Keep that
+      // distinct from the app's acknowledged game hold; the Home stream will
+      // start the hold if the board resumes the clock while this prompt stays.
+      final deviceId = _entryClockDeviceId;
+      final epoch = _entryClockEpoch;
+      if (deviceId != null && epoch != null) {
+        _endTimedEntrySetupHold(controller, deviceId, epoch);
+      }
+      _setEntryClockProtection(_EntryClockProtection.pausedByBoard);
+      return;
+    }
+    _setEntryClockProtection(_EntryClockProtection.pausing);
+    _startEntryClockHold();
+  }
+
+  void _startEntryClockRead(
+    LitchBleService service,
+    String deviceId,
+    int epoch,
+  ) {
+    final generation = _entryClockGeneration;
+    late final Future<void> work;
+    work = () async {
+      try {
+        final fresh = await service.requestCurrentHomeStateSnapshot(deviceId);
+        if (!mounted ||
+            generation != _entryClockGeneration ||
+            service.connectionSessionToken != epoch ||
+            service.connectedId != deviceId) {
+          return;
+        }
+        final home = fresh ? service.latestHomeState : null;
+        if (home?.clockStatus == null) {
+          _endTimedEntrySetupHold(controller, deviceId, epoch);
+          _setEntryClockProtection(_EntryClockProtection.failed);
+          return;
+        }
+        if (identical(_entryClockWork, work)) _entryClockWork = null;
+        _considerEntryClock(home!);
+      } catch (_) {
+        if (mounted && generation == _entryClockGeneration) {
+          _endTimedEntrySetupHold(controller, deviceId, epoch);
+          _setEntryClockProtection(_EntryClockProtection.failed);
+        }
+      }
+    }();
+    _entryClockWork = work;
+    unawaited(
+      work.whenComplete(() {
+        if (identical(_entryClockWork, work)) _entryClockWork = null;
+      }),
+    );
+  }
+
+  void _startEntryClockHold() {
+    if (_entryClockWork != null || !_showEntryDialog) return;
+    final resume = _entryClockResume;
+    if (resume == null) {
+      _setEntryClockProtection(_EntryClockProtection.failed);
+      return;
+    }
+    final owner = controller;
+    final service = owner.bleService;
+    final deviceId = _entryClockDeviceId;
+    final epoch = _entryClockEpoch;
+    final visit = _craftVisit;
+    final generation = _entryClockGeneration;
+    if (deviceId == null || epoch == null) {
+      _setEntryClockProtection(_EntryClockProtection.failed);
+      return;
+    }
+    bool current() =>
+        mounted &&
+        widget.active &&
+        visit == _craftVisit &&
+        generation == _entryClockGeneration &&
+        identical(owner, controller) &&
+        service.isConnected &&
+        service.productReady &&
+        service.connectedId == deviceId &&
+        service.connectionSessionToken == epoch &&
+        owner.selected;
+    late final Future<void> work;
+    work = () async {
+      try {
+        await resume.waitUntilIdle();
+        if (!current()) return;
+        // The visible prompt is already painted. Refreshing the durable game
+        // state now is safe; it never delays the initial canvas or message.
+        await resume.refresh();
+        if (!current()) return;
+        final home = service.latestHomeState;
+        var clock = home?.clockStatus;
+        if (clock == null) {
+          _setEntryClockProtection(_EntryClockProtection.failed);
+          return;
+        }
+        var existing = resume.state;
+        if (resume.busy) {
+          await resume.waitUntilIdle();
+          if (!current()) return;
+          existing = resume.state;
+          clock = service.latestHomeState?.clockStatus;
+        }
+        if (clock == null) {
+          _setEntryClockProtection(_EntryClockProtection.failed);
+          return;
+        }
+        final alreadyHeld =
+            existing.phase == GameResumePhase.craft &&
+            existing.requestId != 0 &&
+            existing.connectionEpoch == epoch &&
+            existing.reason == 0;
+        if (!clock.enabled || !clock.running) {
+          _setEntryClockProtection(_EntryClockProtection.notRunning);
+          return;
+        }
+        if (clock.paused && !alreadyHeld) {
+          _setEntryClockProtection(_EntryClockProtection.pausedByBoard);
+          return;
+        }
+        _entryClockRetainedEarlySetup =
+            owner.beginTimedCraftEntryHold(
+              deviceId: deviceId,
+              connectionEpoch: epoch,
+            ) ||
+            _entryClockRetainedEarlySetup;
+        if (!_entryClockRetainedEarlySetup) {
+          _setEntryClockProtection(_EntryClockProtection.failed);
+          return;
+        }
+
+        if (alreadyHeld) {
+          _entryClockHoldOwned = true;
+          _entryClockHold = existing;
+        } else {
+          if (!resume.canSuspendToCraft) {
+            _endTimedEntrySetupHold(owner, deviceId, epoch);
+            _setEntryClockProtection(_EntryClockProtection.failed);
+            return;
+          }
+          final staged =
+              existing.phase == GameResumePhase.setup ||
+                  existing.phase == GameResumePhase.reconcile
+              ? existing
+              : null;
+          final granted = await resume.suspendToCraft(
+            held: staged,
+            expectedState: existing,
+            stillCurrent: current,
+          );
+          if (!current()) {
+            return;
+          }
+          if (!granted) {
+            _endTimedEntrySetupHold(owner, deviceId, epoch);
+            _setEntryClockProtection(_EntryClockProtection.failed);
+            return;
+          }
+          final held = resume.state;
+          if (held.phase != GameResumePhase.craft ||
+              held.requestId == 0 ||
+              held.connectionEpoch != epoch ||
+              held.reason != 0) {
+            _endTimedEntrySetupHold(owner, deviceId, epoch);
+            _setEntryClockProtection(_EntryClockProtection.failed);
+            return;
+          }
+          _entryClockHoldOwned = true;
+          _entryClockHold = held;
+        }
+        // The hold protects the clock while the user decides; it does not
+        // enter board Craft. Physical admission remains owned by the existing
+        // empty-board path after every piece has been cleared.
+        if (resume.state.phase != GameResumePhase.craft ||
+            resume.state.requestId != _entryClockHold?.requestId ||
+            resume.state.connectionEpoch != epoch) {
+          _setEntryClockProtection(_EntryClockProtection.failed);
+          return;
+        }
+        final pauseVerified = await service.requestCurrentHomeStateSnapshot(
+          deviceId,
+        );
+        if (!current()) return;
+        final confirmedClock = pauseVerified
+            ? service.latestHomeState?.clockStatus
+            : null;
+        if (confirmedClock == null || !confirmedClock.paused) {
+          _endTimedEntrySetupHold(owner, deviceId, epoch);
+          _setEntryClockProtection(_EntryClockProtection.failed);
+          return;
+        }
+        _setEntryClockProtection(_EntryClockProtection.paused);
+      } catch (_) {
+        if (current()) {
+          _endTimedEntrySetupHold(owner, deviceId, epoch);
+          _setEntryClockProtection(_EntryClockProtection.failed);
+        }
+      }
+    }();
+    _entryClockWork = work;
+    unawaited(
+      work.whenComplete(() {
+        if (identical(_entryClockWork, work)) _entryClockWork = null;
+      }),
+    );
+  }
+
+  void _endTimedEntrySetupHold(
+    LitchcraftController owner,
+    String deviceId,
+    int epoch,
+  ) {
+    if (!_entryClockRetainedEarlySetup) return;
+    final held = _entryClockHold;
+    final resume = _entryClockResume;
+    final service = owner.bleService;
+    if (_entryClockHoldOwned &&
+        held != null &&
+        held.requestId != 0 &&
+        held.connectionEpoch == epoch &&
+        resume?.state.phase == GameResumePhase.craft &&
+        resume?.state.requestId == held.requestId &&
+        resume?.state.connectionEpoch == epoch &&
+        service.isConnected &&
+        service.connectedId == deviceId &&
+        service.connectionSessionToken == epoch) {
+      // A Home verification timeout does not revoke the acknowledged op4
+      // receipt. Keep the early-entry witness until return or session change.
+      return;
+    }
+    owner.endTimedCraftEntryHold(deviceId: deviceId, connectionEpoch: epoch);
+    _entryClockRetainedEarlySetup = false;
+  }
+
+  String? _entryClockProtectionMessage(AppLocalizations strings) =>
+      switch (_entryClockProtection) {
+        _EntryClockProtection.checking => strings.craftClockChecking,
+        _EntryClockProtection.pausing => strings.craftClockPausing,
+        _EntryClockProtection.paused => strings.craftClockPaused,
+        _EntryClockProtection.pausedByBoard => strings.craftClockPausedByBoard,
+        _EntryClockProtection.failed => strings.craftClockPauseFailed,
+        _EntryClockProtection.notRunning || null => null,
+      };
+
+  void _returnToPlayFromEntry() {
+    if (_entryClockDecisionBusy) return;
+    // The shell's _departCraft transaction owns the return receipt and the
+    // matching Litchcraft leave. Do not race it with a second hold return.
+    widget.onReturnToPlay?.call();
+  }
+
+  Future<void> _useAppOnlyForEntry() async {
+    if (_entryClockDecisionBusy) return;
+    _entryClockDecisionBusy = true;
+    final owner = controller;
+    final generation = _entryClockGeneration;
+    final visit = _craftVisit;
+    final service = owner.bleService;
+    final deviceId = _entryClockDeviceId ?? service.connectedId;
+    final epoch = _entryClockEpoch ?? service.connectionSessionToken;
+    final resume =
+        _entryClockResume ?? GameResumeScope.maybeOf(context)?.controller;
+    bool current() =>
+        mounted &&
+        widget.active &&
+        identical(owner, controller) &&
+        generation == _entryClockGeneration &&
+        visit == _craftVisit &&
+        service.connectedId == deviceId &&
+        service.connectionSessionToken == epoch;
+    GameResumeBoardState? currentHold() {
+      final state = resume?.state;
+      if (state == null ||
+          state.phase != GameResumePhase.craft ||
+          state.connectionEpoch != epoch ||
+          state.requestId == 0) {
+        return null;
+      }
+      return state;
+    }
+
+    // A Craft receipt can arrive before its Home snapshot. Bind that exact
+    // hold to this visit even if the clock verification subsequently times out.
+    bool retain(GameResumeBoardState held) {
+      if (!owner.needsTimedEntryClockProtection) return true;
+      if (deviceId == null ||
+          !owner.beginTimedCraftEntryHold(
+            deviceId: deviceId,
+            connectionEpoch: epoch,
+          )) {
+        return false;
+      }
+      _entryClockRetainedEarlySetup = true;
+      _entryClockHoldOwned = true;
+      _entryClockHold = held;
+      return true;
+    }
+
+    if (mounted) setState(() {});
+    try {
+      final atTap = currentHold();
+      if (atTap != null && !retain(atTap)) return;
+      await _entryClockWork;
+      if (!current() || !owner.canUseAppOnlyForOccupiedSetup) return;
+      final held = currentHold();
+      // A user action for one paused game must never return a replacement.
+      if (atTap != null && held?.requestId != atTap.requestId) return;
+      if (held != null) {
+        if (atTap == null && !retain(held)) return;
+      } else if (!_entryClockHoldOwned && deviceId != null) {
+        _endTimedEntrySetupHold(owner, deviceId, epoch);
+      }
+      await owner.useAppOnlyForOccupiedSetup();
+      if (!current()) return;
+      if (owner.appOnlyChoiceNeedsRetry) return;
+      if (!owner.appOnlyForCurrentVisit) {
+        _setEntryClockProtection(_EntryClockProtection.failed);
+        return;
+      }
+      _entryClockHold = null;
+      _entryClockHoldOwned = false;
+      _retireEntryClockListener();
+    } finally {
+      _entryClockDecisionBusy = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _retryEntryClockProtection() {
+    if (_entryClockWork != null || _entryClockDecisionBusy) return;
+    _setEntryClockProtection(_EntryClockProtection.checking);
+    _entryClockWork = null;
+    if (_entryClockHoldOwned && _entryClockHold != null) {
+      _setEntryClockProtection(_EntryClockProtection.pausing);
+      _startEntryClockHold();
+    } else {
+      _entryClockProtection = null;
+      _queueEntryClockCheck();
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge(<Listenable>[controller, library]),
     builder: (context, _) {
       _maybeReopenConflictSheet();
-      // Brush changes are local-first and the controller serializes transport.
-      // Keep the editor usable while BLE catches up instead of exposing command
-      // latency by dimming the whole interface.
-      final editingEnabled = !_working && !controller.boardArtworkUnresolved;
+      final entryInputBlocked = !widget.active || _entryPending;
+      // Keep the editor subtree mounted while entry checks run. Its controls
+      // stay disabled until the board has confirmed the entry decision.
+      final editingEnabled =
+          !entryInputBlocked && !_working && !controller.boardArtworkUnresolved;
       final workspace = FocusTraversalGroup(
         policy: OrderedTraversalPolicy(),
         child: LayoutBuilder(
-          builder: (context, bounds) =>
-              _ribbonWorkspace(bounds, editingEnabled),
+          builder: (context, bounds) => _ribbonWorkspace(
+            bounds,
+            editingEnabled,
+            entryInputBlocked: entryInputBlocked,
+          ),
         ),
       );
-      return Listener(
+      final content = Listener(
         behavior: HitTestBehavior.translucent,
         onPointerDown: _beginInteraction,
         onPointerUp: _endInteraction,
@@ -1069,15 +1785,161 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
                 child: workspace,
               ),
       );
+      final showEntryDialog = _showEntryDialog;
+      if (showEntryDialog) _queueEntryClockCheck();
+      final guardedContent = ExcludeSemantics(
+        excluding: showEntryDialog,
+        child: ExcludeFocus(excluding: showEntryDialog, child: content),
+      );
+      return PopScope<Object?>(
+        canPop:
+            !showEntryDialog ||
+            (widget.onReturnToPlay == null &&
+                !controller.appOnlyChoiceBusy &&
+                !_entryClockDecisionBusy),
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop &&
+              showEntryDialog &&
+              !controller.appOnlyChoiceBusy &&
+              !_entryClockDecisionBusy) {
+            _returnToPlayFromEntry();
+          }
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            guardedContent,
+            if (showEntryDialog)
+              Positioned.fill(
+                child: Stack(
+                  children: [
+                    ModalBarrier(
+                      dismissible: false,
+                      color: Theme.of(
+                        context,
+                      ).colorScheme.scrim.withValues(alpha: 0.22),
+                    ),
+                    SafeArea(
+                      child: BlockSemantics(
+                        child: Align(
+                          alignment: Alignment.center,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 560),
+                            child: FocusScope(
+                              autofocus: true,
+                              child: _craftEntryDialog(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      );
     },
   );
 
-  Widget _ribbonWorkspace(BoxConstraints bounds, bool editingEnabled) {
+  Widget _craftEntryDialog() {
+    final strings = litchStrings(context);
+    final canChooseAppOnly = controller.canUseAppOnlyForOccupiedSetup;
+    final recovering = controller.gameEntryRecoveryRequired;
+    final clockMessage = _entryClockProtectionMessage(strings);
+    return AlertDialog(
+      key: const ValueKey('craft-occupied-board-dialog'),
+      scrollable: true,
+      title: Text(
+        recovering
+            ? strings.craftGameEntryFailed
+            : strings.craftOccupiedSetupTitle,
+        key: ValueKey(
+          recovering ? 'craft-game-entry-failed' : 'craft-clear-board',
+        ),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (controller.appOnlyChoiceNeedsRetry) ...[
+            Text(strings.craftHeldGamePending),
+            const SizedBox(height: 12),
+          ],
+          if (canChooseAppOnly) Text(strings.craftOccupiedSetupBody),
+          if (clockMessage != null) ...[
+            if (canChooseAppOnly) const SizedBox(height: 12),
+            Semantics(
+              liveRegion: true,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_entryClockProtection == _EntryClockProtection.checking ||
+                      _entryClockProtection == _EntryClockProtection.pausing)
+                    const Padding(
+                      padding: EdgeInsets.only(right: 8, top: 2),
+                      child: SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  Expanded(child: Text(clockMessage)),
+                  if (_entryClockProtection == _EntryClockProtection.failed)
+                    TextButton(
+                      onPressed: _retryEntryClockProtection,
+                      child: Text(strings.tryAgain),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        if (widget.onReturnToPlay != null)
+          TextButton(
+            key: const ValueKey('craft-entry-return-to-play'),
+            onPressed: controller.appOnlyChoiceBusy || _entryClockDecisionBusy
+                ? null
+                : _returnToPlayFromEntry,
+            child: Text(strings.backToPlay),
+          ),
+        if (recovering)
+          TextButton(
+            autofocus: true,
+            onPressed: controller.retryGameEntry,
+            child: Text(strings.tryAgain),
+          ),
+        if (canChooseAppOnly && !recovering)
+          FilledButton(
+            key: const ValueKey('craft-use-app-only'),
+            autofocus: true,
+            onPressed: controller.appOnlyChoiceBusy || _entryClockDecisionBusy
+                ? null
+                : _useAppOnlyForEntry,
+            child: Text(
+              controller.appOnlyChoiceNeedsRetry
+                  ? strings.tryAgain
+                  : strings.craftUseAppOnly,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _ribbonWorkspace(
+    BoxConstraints bounds,
+    bool editingEnabled, {
+    required bool entryInputBlocked,
+  }) {
     final window = MediaQuery.sizeOf(context);
     if (LitchWorkspaceGeometry.isTabletWindow(window) &&
         bounds.maxWidth >= 300 &&
         bounds.maxHeight >= 320) {
-      return _tabletWorkspace(bounds.biggest, editingEnabled);
+      return _guardCraftEntryInput(
+        _tabletWorkspace(bounds.biggest, editingEnabled),
+        blocked: entryInputBlocked,
+      );
     }
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape &&
@@ -1163,10 +2025,13 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
           );
     final portraitControlWidth = inspectorWidth;
     final portraitQuickActionWidth = math.min(144.0, portraitControlWidth);
-    final board = SizedBox.square(
-      key: const ValueKey('craft-ribbon-board'),
-      dimension: boardSide,
-      child: _ordered(2, _canvasWithStatus(editingEnabled)),
+    final board = _guardCraftEntryInput(
+      SizedBox.square(
+        key: const ValueKey('craft-ribbon-board'),
+        dimension: boardSide,
+        child: _ordered(2, _canvasWithStatus(editingEnabled)),
+      ),
+      blocked: landscape && entryInputBlocked,
     );
     final inspector = SizedBox(
       key: const ValueKey('craft-persistent-inspector'),
@@ -1180,25 +2045,32 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
           compactLandscape: false,
           compactTabsHorizontal: false,
           tabsOnLeft: landscape && onLeft,
+          entryInputBlocked: landscape && entryInputBlocked,
         ),
       ),
     );
-    final quickActions = SizedBox(
-      key: const ValueKey('craft-quick-actions'),
-      width: quickRailWidth,
-      height: inspectorHeight,
-      child: _quickActions(editingEnabled, axis: Axis.vertical),
-    );
-    final paletteRail = SizedBox(
-      key: const ValueKey('craft-color-wheel-rail'),
-      width: landscape ? paletteRailWidth : null,
-      height: landscape
-          ? math.min(inspectorHeight, 48 * 8)
-          : portraitPaletteDragHeight,
-      child: _paletteRail(
-        editingEnabled,
-        landscape ? Axis.vertical : Axis.horizontal,
+    final quickActions = _guardCraftEntryInput(
+      SizedBox(
+        key: const ValueKey('craft-quick-actions'),
+        width: quickRailWidth,
+        height: inspectorHeight,
+        child: _quickActions(editingEnabled, axis: Axis.vertical),
       ),
+      blocked: landscape && entryInputBlocked,
+    );
+    final paletteRail = _guardCraftEntryInput(
+      SizedBox(
+        key: const ValueKey('craft-color-wheel-rail'),
+        width: landscape ? paletteRailWidth : null,
+        height: landscape
+            ? math.min(inspectorHeight, 48 * 8)
+            : portraitPaletteDragHeight,
+        child: _paletteRail(
+          editingEnabled,
+          landscape ? Axis.vertical : Axis.horizontal,
+        ),
+      ),
+      blocked: landscape && entryInputBlocked,
     );
     final workspace = SizedBox(
       key: ValueKey(
@@ -1287,13 +2159,28 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
               ),
       ),
     );
-    if (portraitScrollFallback) {
-      return SingleChildScrollView(
-        key: const ValueKey('craft-short-portrait-scroll'),
-        child: workspace,
-      );
-    }
-    return workspace;
+    final responsiveWorkspace = portraitScrollFallback
+        ? SingleChildScrollView(
+            key: const ValueKey('craft-short-portrait-scroll'),
+            child: workspace,
+          )
+        : workspace;
+    return landscape
+        ? responsiveWorkspace
+        : _guardCraftEntryInput(
+            responsiveWorkspace,
+            blocked: entryInputBlocked,
+          );
+  }
+
+  Widget _guardCraftEntryInput(Widget child, {required bool blocked}) {
+    return ExcludeSemantics(
+      excluding: blocked,
+      child: ExcludeFocus(
+        excluding: blocked,
+        child: AbsorbPointer(absorbing: blocked, child: child),
+      ),
+    );
   }
 
   Widget _paletteRail(bool editingEnabled, Axis axis) => LitchcraftPaletteRail(
@@ -3011,6 +3898,7 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
     required bool compactLandscape,
     required bool compactTabsHorizontal,
     bool tabsOnLeft = false,
+    bool entryInputBlocked = false,
   }) {
     const toolRailWidth = 48.0;
     final tabs = _inspectorTabs(
@@ -3034,10 +3922,13 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
           ? Column(
               children: [
                 Expanded(
-                  child: Row(
-                    children: tabsOnLeft
-                        ? [tabs, Expanded(child: content)]
-                        : [Expanded(child: content), tabs],
+                  child: _guardCraftEntryInput(
+                    Row(
+                      children: tabsOnLeft
+                          ? [tabs, Expanded(child: content)]
+                          : [Expanded(child: content), tabs],
+                    ),
+                    blocked: entryInputBlocked,
                   ),
                 ),
                 if (widget.landscapeFooter != null)
@@ -4138,6 +5029,11 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
       _working &&
       controller.fullAnimationSyncDirection != null;
 
+  bool get _hasPauseAction =>
+      (controller.status == LitchcraftStatus.gameActive ||
+          controller.status == LitchcraftStatus.boardNotEmpty) &&
+      GameResumeScope.maybeOf(context) != null;
+
   bool _hasPersistentStatus() {
     if (!widget.active) return false;
     final status = controller.status;
@@ -4163,7 +5059,8 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
                 status != LitchcraftStatus.boardNotEmpty));
     final libraryWarning =
         library.saveFailed || library.recovered || library.rejected;
-    return controller.gameEntryRecoveryRequired ||
+    return _hasPauseAction ||
+        controller.gameEntryRecoveryRequired ||
         _storeOpenRecoveryPending ||
         controller.artworkReadbackPending ||
         controller.boardArtworkLoading ||
@@ -4263,6 +5160,7 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
     final strings = litchStrings(context);
     final status = controller.status;
     final includeSync = showSync && !_urgentCanvasStatus;
+    if (_showEntryDialog) return null;
     final rootPublicationPending =
         includeSync && controller.storeRootPublicationPending;
     final openRecoveryPending = includeSync && _storeOpenRecoveryPending;
@@ -4323,6 +5221,7 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
         : status == LitchcraftStatus.conflict && _boardArtworkReadFailed
         ? strings.craftReadBoardFailed
         : requiredConnection &&
+              !_entryPending &&
               !(status == LitchcraftStatus.conflict && _readingBoardArtwork)
         ? _connectionText(status)
         : controller.animationPlaybackFailed
@@ -4338,14 +5237,13 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
         : null;
     final String? message =
         urgentMessage ??
+        (_hasPauseAction ? strings.resumeCraftPause : null) ??
         (fullSyncDirection == LitchcraftFullSyncDirection.sendingToBoard
             ? strings.craftSendingAnimationToBoard
             : fullSyncDirection == LitchcraftFullSyncDirection.readingFromBoard
             ? strings.craftReadingAnimationFromBoard
             : rootPublicationPending || openRecoveryPending
             ? strings.craftSendingArtwork
-            : includeSync && controller.preparingBoardArtwork
-            ? strings.craftMediaBusy
             : readingArtwork
             ? strings.craftReadingBoardArtwork
             : controller.storeArtworkUnavailable
@@ -4358,13 +5256,9 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
             ? strings.craftActionFailed
             : artworkReadbackPending
             ? strings.syncingLabel
-            : includeSync &&
-                  status == LitchcraftStatus.connecting &&
-                  controller.usesFrameStoreDocument
-            ? strings.craftConnecting
             : null) ??
         (_hasPersistentStatus() ? null : _toolStatus) ??
-        (requiredConnection
+        (requiredConnection && !_entryPending
             ? _connectionText(status)
             : physicalShakeErased
             ? strings.craftAllErasedUndo
@@ -4472,7 +5366,14 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
         showLibraryWarning ||
         _toolStatus != null ||
         (_frameTimingStatus != null && _frameTimingStatusAnnounces);
-    final Widget? statusAction = controller.gameEntryRecoveryRequired
+    final Widget? statusAction = _hasPauseAction
+        ? IconButton.filledTonal(
+            key: const ValueKey('craft-pause-game'),
+            tooltip: strings.resumeCraftPause,
+            onPressed: _pauseGameForCraft,
+            icon: const Icon(Icons.pause_circle_outline),
+          )
+        : controller.gameEntryRecoveryRequired
         ? TextButton(
             key: const ValueKey('craft-game-entry-retry'),
             onPressed: () => unawaited(controller.retryGameEntry()),
@@ -4527,6 +5428,8 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
             icon: const Icon(Icons.chevron_right),
           )
         : null;
+    final bool inlineStatusAction =
+        controller.gameEntryRecoveryRequired || (compact && _hasPauseAction);
     return Semantics(
       key: const ValueKey('craft-status-card'),
       container: true,
@@ -4552,84 +5455,96 @@ class _LitchcraftScreenState extends State<LitchcraftScreen>
                     compact ? 6 : 12,
                     6,
                   ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      if (statusIcon != null &&
-                          (activityPending ||
-                              (!compact &&
-                                  (_toolStatus == null ||
-                                      _toolStatusShowsUndo ||
-                                      artworkReadbackPending)))) ...<Widget>[
-                        IconTheme(
-                          data: IconThemeData(
-                            size: 20,
-                            color:
-                                showLibraryWarning ||
-                                    status == LitchcraftStatus.error
-                                ? Theme.of(context).colorScheme.error
-                                : Theme.of(context).colorScheme.onSurface,
-                          ),
-                          child: statusIcon,
-                        ),
-                        const SizedBox(width: 8),
-                      ],
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(
-                              message,
-                              maxLines: compact ? 1 : maxLines,
-                              overflow: !compact && maxLines == null
-                                  ? TextOverflow.visible
-                                  : TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall,
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: <Widget>[
+                          if (statusIcon != null &&
+                              (activityPending ||
+                                  (!compact &&
+                                      (_toolStatus == null ||
+                                          _toolStatusShowsUndo ||
+                                          artworkReadbackPending)))) ...<
+                            Widget
+                          >[
+                            IconTheme(
+                              data: IconThemeData(
+                                size: 20,
+                                color:
+                                    showLibraryWarning ||
+                                        status == LitchcraftStatus.error
+                                    ? Theme.of(context).colorScheme.error
+                                    : Theme.of(context).colorScheme.onSurface,
+                              ),
+                              child: statusIcon,
                             ),
-                            if (fullSyncDirection != null) ...<Widget>[
-                              const SizedBox(height: 4),
-                              LinearProgressIndicator(
-                                key: const ValueKey(
-                                  'craft-full-animation-sync',
-                                ),
-                                value: fullSyncProgress,
-                                semanticsLabel: message,
-                              ),
-                            ] else if (rootPublicationPending ||
-                                artworkReadbackPending) ...<Widget>[
-                              const SizedBox(height: 4),
-                              SizedBox(
-                                height: 2,
-                                child: LinearProgressIndicator(
-                                  key: ValueKey(
-                                    rootPublicationPending
-                                        ? 'craft-store-root-pending'
-                                        : 'craft-interactive-sync-pending',
-                                  ),
-                                  semanticsLabel: message,
-                                ),
-                              ),
-                            ],
+                            const SizedBox(width: 8),
                           ],
-                        ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Text(
+                                  message,
+                                  maxLines: compact ? 1 : maxLines,
+                                  overflow: !compact && maxLines == null
+                                      ? TextOverflow.visible
+                                      : TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                                if (fullSyncDirection != null) ...<Widget>[
+                                  const SizedBox(height: 4),
+                                  LinearProgressIndicator(
+                                    key: const ValueKey(
+                                      'craft-full-animation-sync',
+                                    ),
+                                    value: fullSyncProgress,
+                                    semanticsLabel: message,
+                                  ),
+                                ] else if (rootPublicationPending ||
+                                    artworkReadbackPending) ...<Widget>[
+                                  const SizedBox(height: 4),
+                                  SizedBox(
+                                    height: 2,
+                                    child: LinearProgressIndicator(
+                                      key: ValueKey(
+                                        rootPublicationPending
+                                            ? 'craft-store-root-pending'
+                                            : 'craft-interactive-sync-pending',
+                                      ),
+                                      semanticsLabel: message,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          if (statusAction != null && !inlineStatusAction)
+                            SizedBox(width: compact ? 0 : 48),
+                        ],
                       ),
-                      if (statusAction != null)
-                        SizedBox(width: compact ? 0 : 48),
+                      if (inlineStatusAction) const SizedBox(height: 48),
                     ],
                   ),
                 ),
               ),
             ),
           ),
-          if (!compact && statusAction != null)
-            Positioned(
-              right: 12,
-              top: 0,
-              bottom: 0,
-              width: 48,
-              child: Center(child: statusAction),
-            ),
+          if (statusAction != null && (inlineStatusAction || !compact))
+            if (inlineStatusAction)
+              Positioned(right: 4, bottom: 0, child: statusAction)
+            else
+              Positioned(
+                right: 12,
+                top: 0,
+                bottom: 0,
+                width: 48,
+                child: Center(child: statusAction),
+              ),
         ],
       ),
     );

@@ -42,6 +42,7 @@ void GameStateMachine::ApplyResetOptions(const uint32_t nowMs, const ResetOption
     if (options.resetHumanSettlePolicy) {
         m_humanSettleDurationMs = m_config.settleDurationMs;
         m_humanSettleRequiresO = false;
+        m_instantMoveConfirmation = false;
     }
     m_activeSettleDurationMs = 0;
     m_humanSettleActive = false;
@@ -64,6 +65,8 @@ void GameStateMachine::ApplyResetOptions(const uint32_t nowMs, const ResetOption
     m_kingSafetyAttackerSquare = INVALID_SQUARE;
 
     m_placementModeActive = false;
+    m_guidedSetupHold = false;
+    m_guidedSetupOccupancy = 0;
     m_placementMissingMask = 0;
     m_placementExtraMask = 0;
     m_interactionStartedFromMismatch = false;
@@ -114,13 +117,17 @@ void GameStateMachine::Reset() {
 
 void GameStateMachine::SetMoveConfirmPolicy(const uint32_t settleDurationMs,
                                             const bool requireOConfirm) {
+    const bool instant = settleDurationMs == 0U && !requireOConfirm;
     if (m_humanSettleDurationMs == settleDurationMs &&
-        m_humanSettleRequiresO == requireOConfirm) {
+        m_humanSettleRequiresO == requireOConfirm && m_instantMoveConfirmation == instant) {
         return;
     }
     m_humanSettleDurationMs = settleDurationMs;
     m_humanSettleRequiresO = requireOConfirm;
-    if (!m_humanSettleActive ||
+    m_instantMoveConfirmation = instant;
+    // A placement observed before instant mode used the old input policy.
+    // Keep its existing confirmation boundary and qualify the next placement.
+    if (!m_humanSettleActive || instant ||
         (m_activeHumanSettleRequiresO && m_settleTimer.IsActive())) {
         // A valid O already owns its final second. Preference changes apply
         // to the next settle without replacing that accepted deadline.

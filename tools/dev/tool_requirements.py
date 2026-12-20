@@ -9,16 +9,16 @@ import sys
 from pathlib import Path
 
 
-ESPTOOL_REQUIREMENT = "esptool==4.9.0"
+ESPTOOL_REQUIREMENT = "esptool>=5,<6"
 PYSERIAL_REQUIREMENT = "pyserial==3.5"
 ESPTOOL_INSTALL_REMEDIATION = (
     "run ./litch bootstrap firmware; direct install: "
-    f"python3 -m pip install {ESPTOOL_REQUIREMENT}"
+    f"python3 -m pip install {shlex.quote(ESPTOOL_REQUIREMENT)}"
 )
 
 
-def pyserial_install_argv() -> tuple[str, ...]:
-    """Install serial verification support into the ``./litch`` Python."""
+def firmware_python_install_argv() -> tuple[str, ...]:
+    """Install the native firmware serial and ROM tools into the ``./litch`` Python."""
 
     return (
         str(Path(sys.executable)),
@@ -26,6 +26,7 @@ def pyserial_install_argv() -> tuple[str, ...]:
         "pip",
         "install",
         PYSERIAL_REQUIREMENT,
+        ESPTOOL_REQUIREMENT,
     )
 
 
@@ -34,8 +35,9 @@ def firmware_python_setup_remediation() -> str:
 
     create = shlex.join((str(Path(sys.executable)), "-m", "venv", ".venv"))
     return (
+        f"activate the ESP-IDF 6.1.1 Python environment. For serial tools alone, "
         f"create a writable virtual environment with the same Python: {create}; "
-        ". .venv/bin/activate; python -m pip install platformio==6.1.19; "
+        ". .venv/bin/activate; "
         "./litch bootstrap firmware. If venv/ensurepip is unavailable, install "
         "your distribution's Python venv package first. Keep this environment "
         "active when running ./litch (including from your editor)."
@@ -54,15 +56,4 @@ def resolve_esptool_argv() -> tuple[str, ...] | None:
     executable = shutil.which("esptool") or shutil.which("esptool.py")
     if executable is not None:
         return (str(Path(executable).resolve()),)
-    pio = shutil.which("pio")
-    if pio is not None:
-        return (
-            str(Path(pio).resolve()),
-            "pkg",
-            "exec",
-            "--package",
-            "tool-esptoolpy",
-            "--",
-            "esptool.py",
-        )
     return None

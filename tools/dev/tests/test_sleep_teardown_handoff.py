@@ -1,47 +1,28 @@
 #!/usr/bin/env python3
 """Compile actual S3 sleep owners; native shutdown refusal and SDK hardware are leaves."""
 import argparse
-import hashlib
 from pathlib import Path
 import subprocess
 import sys
 import os
 import unittest
 import tempfile
-
-
-# Arduino-ESP32 2.0.17 / repository-pinned 3.20017.241212+sha.dcc1105b.
-SDK_HEADERS = {
-    'include/soc/esp32s3/include/soc/reset_reasons.h': '145dfe1b777844e685d57edc6a4ec507ce0d2e1269f0dc719f7de914c9fbcfaa',
-    'include/esp_rom/include/esp_rom_sys.h': '66f7d2bed4bf521ff4edd6bf355d06136454be7820a317996aeab3805f852b83',
-    'include/esp_hw_support/include/esp_sleep.h': '23601e8aea2eac11146689a1236eb571e7006108e43e8043351553c3ce72c291',
-    'include/ulp/include/esp32s3/ulp.h': '07a75058eceede7706cb2fe54528d258e1808ad360cb7bfc253dd411d8fd140e',
-    'include/ulp/include/ulp_common.h': 'ac5fb51c0d727a1001ef655269fb0629407465614d280ae93d036014676db912',
-    'include/soc/esp32s3/include/soc/rtc_io_reg.h': 'e92ff8b2737c30ad88df65f2b296dbfd4ecb25fecf1b10fa8bef9d9db460ff37',
-    'include/soc/esp32s3/include/soc/rtc_cntl_reg.h': '9dd6a1eceb3990d4a9552017a7f98bae2288ceb7e18d22b3267deaaa35d43a96',
-    'include/hal/include/hal/gpio_types.h': '6fe36a52957c80d62db884b919cf29964e03b7b4d929f76d7d6c1437f0056a02',
-    'include/hal/include/hal/rtc_io_types.h': '91e66d4248a689ceda008c20e830b19097ec1efb15352a765fdf80428297139f',
-}
+from tools.dev.tests.sdk_test_inputs import arduinojson_include, idf_include_paths, pinned_idf_path
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--sdk', type=Path, default=Path.home() / '.platformio/packages/framework-arduinoespressif32/tools/sdk/esp32s3')
+    parser.add_argument('--idf-path', type=Path)
     parser.add_argument('--json-include', type=Path)
     args = parser.parse_args()
     root = Path(os.environ.get('LITCH_SLEEP_TEST_ROOT', str(Path(__file__).resolve().parents[3])))
     fixture = Path(__file__).resolve().parent / 'sleep_teardown'
-    ulp = args.sdk / 'include/ulp/include'
-    for relative, expected in SDK_HEADERS.items():
-        header = args.sdk / relative
-        if not header.is_file() or hashlib.sha256(header.read_bytes()).hexdigest() != expected:
-            parser.error(f'pinned installed S3 SDK header missing or changed: {header}')
-    json_include = args.json_include
-    if json_include is None:
-        cached = list((root / '.pio/libdeps').glob('*/ArduinoJson/src/ArduinoJson.h'))
-        if not cached:
-            parser.error('provide --json-include for cached ArduinoJson/src')
-        json_include = cached[0].parent
+    try:
+        idf_root = pinned_idf_path(root, args.idf_path)
+        include_paths = idf_include_paths(idf_root)
+        json_include = arduinojson_include(root, args.json_include)
+    except ValueError as error:
+        parser.error(str(error))
     with tempfile.TemporaryDirectory(prefix='litch-sleep-teardown-') as temporary:
         build = Path(temporary)
         # These are SDK hardware boundaries, not copied SDK implementations.
@@ -49,7 +30,7 @@ def main():
                      'esp_system.h', 'esp_err.h', 'esp_assert.h', 'tusb.h',
                      'esp_task_wdt.h', 'freertos/FreeRTOS.h', 'freertos/task.h', 'sdkconfig.h',
                      'foxie_embedded/console.hpp',
-                     'driver/gpio.h', 'driver/rtc_io.h', 'soc/soc_caps.h',
+                     'driver/gpio.h', 'driver/rtc_io.h',
                      'hal/touch_sensor_types.h', 'soc/gpio_periph.h'):
             header = build / name
             header.parent.mkdir(parents=True, exist_ok=True)
@@ -91,12 +72,8 @@ def main():
         dead_strip = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'
         subprocess.run(['c++', '-std=c++17', '-Wno-c99-designator', '-Wno-c++11-narrowing',
                         '-ffunction-sections', '-fdata-sections', dead_strip,
-                        '-I' + str(build), '-I' + str(fixture), '-I' + str(ulp),
-                        '-I' + str(args.sdk / 'include/esp_hw_support/include'),
-                        '-I' + str(args.sdk / 'include/soc/esp32s3/include'),
-                        '-I' + str(args.sdk / 'include/esp_common/include'),
-                        '-I' + str(args.sdk / 'include/esp_rom/include'),
-                        '-I' + str(args.sdk / 'include/hal/include'),
+                        '-I' + str(build), '-I' + str(fixture),
+                        *[flag for path in include_paths for flag in ('-I', str(path))],
                         '-I' + str(root / 'include'),
                         '-I' + str(root / 'lib/foxie_embedded/include'),
                         '-I' + str(json_include), *source_defines, *map(str, sources),

@@ -1,0 +1,414 @@
+{
+  "rows": [
+    {
+      "advantaged": "white",
+      "duck": "a2",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "8/8/8/1Q6/5k2/1K6/8/8 w - - 0 1",
+      "id": "dev-Q-1",
+      "material": "Q",
+      "mover": "white",
+      "split": "dev"
+    },
+    {
+      "advantaged": "black",
+      "duck": "b8",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "5K2/8/2q5/8/8/3k4/8/8 w - - 0 1",
+      "id": "dev-Q-2",
+      "material": "Q",
+      "mover": "white",
+      "split": "dev"
+    },
+    {
+      "advantaged": "white",
+      "duck": "a4",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "8/8/8/Q7/8/8/K7/7k b - - 0 1",
+      "id": "dev-Q-3",
+      "material": "Q",
+      "mover": "black",
+      "split": "dev"
+    },
+    {
+      "advantaged": "black",
+      "duck": "d4",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "8/8/8/8/2k4r/8/8/6K1 b - - 0 1",
+      "id": "dev-R-1",
+      "material": "R",
+      "mover": "black",
+      "split": "dev"
+    },
+    {
+      "advantaged": "white",
+      "duck": "e4",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "8/8/2R5/k7/8/8/K7/8 b - - 0 1",
+      "id": "dev-R-2",
+      "material": "R",
+      "mover": "black",
+      "split": "dev"
+    },
+    {
+      "advantaged": "black",
+      "duck": "b8",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "8/8/1rk5/8/8/K7/8/8 w - - 0 1",
+      "id": "dev-R-3",
+      "material": "R",
+      "mover": "white",
+      "split": "dev"
+    },
+    {
+      "advantaged": "white",
+      "duck": "c6",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "4R3/8/R2k4/8/8/K7/8/8 w - - 0 1",
+      "id": "dev-RR-1",
+      "material": "RR",
+      "mover": "white",
+      "split": "dev"
+    },
+    {
+      "advantaged": "black",
+      "duck": "f7",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "8/2k5/r7/2r5/8/8/7K/8 w - - 0 1",
+      "id": "dev-RR-2",
+      "material": "RR",
+      "mover": "white",
+      "split": "dev"
+    },
+    {
+      "advantaged": "white",
+      "duck": "f6",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "8/6K1/8/8/8/8/1R5R/3k4 b - - 0 1",
+      "id": "dev-RR-3",
+      "material": "RR",
+      "mover": "black",
+      "split": "dev"
+    },
+    {
+      "advantaged": "black",
+      "duck": "g2",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "4k1b1/8/8/8/5r2/8/r7/2K5 b - - 0 1",
+      "id": "dev-RRB-1",
+      "material": "RRB",
+      "mover": "black",
+      "split": "dev"
+    },
+    {
+      "advantaged": "white",
+      "duck": "b3",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "k4B2/5R2/8/8/8/8/2R5/5K2 b - - 0 1",
+      "id": "dev-RRB-2",
+      "material": "RRB",
+      "mover": "black",
+      "split": "dev"
+    },
+    {
+      "advantaged": "black",
+      "duck": "e1",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "8/3r4/5b2/8/6K1/4r3/8/3k4 w - - 0 1",
+      "id": "dev-RRB-3",
+      "material": "RRB",
+      "mover": "white",
+      "split": "dev"
+    },
+    {
+      "advantaged": "white",
+      "duck": "e2",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "7k/3K4/8/8/8/8/8/4Q3 w - - 0 1",
+      "id": "heldout-Q-1",
+      "material": "Q",
+      "mover": "white",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "black",
+      "duck": "e6",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "8/8/1k6/8/8/8/K7/5q2 w - - 0 1",
+      "id": "heldout-Q-2",
+      "material": "Q",
+      "mover": "white",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "white",
+      "duck": "g7",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "5K2/4Q3/8/8/8/2k5/8/8 b - - 0 1",
+      "id": "heldout-Q-3",
+      "material": "Q",
+      "mover": "black",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "black",
+      "duck": "a3",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "8/k3K3/8/8/5q2/8/8/8 b - - 0 1",
+      "id": "heldout-Q-4",
+      "material": "Q",
+      "mover": "black",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "white",
+      "duck": "a3",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "8/2K5/5k2/8/8/6Q1/8/8 w - - 0 1",
+      "id": "heldout-Q-5",
+      "material": "Q",
+      "mover": "white",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "black",
+      "duck": "a5",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "8/5K2/8/8/3k4/8/1q6/8 w - - 0 1",
+      "id": "heldout-Q-6",
+      "material": "Q",
+      "mover": "white",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "black",
+      "duck": "c2",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "8/1r6/8/8/8/1k6/8/4K3 b - - 0 1",
+      "id": "heldout-R-1",
+      "material": "R",
+      "mover": "black",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "white",
+      "duck": "h5",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "8/4k3/8/8/8/8/K7/1R6 b - - 0 1",
+      "id": "heldout-R-2",
+      "material": "R",
+      "mover": "black",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "black",
+      "duck": "d2",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "8/8/2k5/7K/8/8/5r2/8 w - - 0 1",
+      "id": "heldout-R-3",
+      "material": "R",
+      "mover": "white",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "white",
+      "duck": "b7",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "8/8/7k/8/8/5R1K/8/8 w - - 0 1",
+      "id": "heldout-R-4",
+      "material": "R",
+      "mover": "white",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "black",
+      "duck": "g7",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "8/8/8/5k2/6r1/8/3K4/8 b - - 0 1",
+      "id": "heldout-R-5",
+      "material": "R",
+      "mover": "black",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "white",
+      "duck": "d8",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "8/8/7k/8/8/8/6R1/5K2 b - - 0 1",
+      "id": "heldout-R-6",
+      "material": "R",
+      "mover": "black",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "white",
+      "duck": "g8",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "8/8/6R1/5K2/8/2R5/8/k7 w - - 0 1",
+      "id": "heldout-RR-1",
+      "material": "RR",
+      "mover": "white",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "black",
+      "duck": "a4",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "2r5/7K/8/8/8/8/4r2k/8 w - - 0 1",
+      "id": "heldout-RR-2",
+      "material": "RR",
+      "mover": "white",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "white",
+      "duck": "h7",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "8/5R2/1R6/8/6k1/8/8/4K3 b - - 0 1",
+      "id": "heldout-RR-3",
+      "material": "RR",
+      "mover": "black",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "black",
+      "duck": "h8",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "2k5/2r5/7K/8/8/r7/8/8 b - - 0 1",
+      "id": "heldout-RR-4",
+      "material": "RR",
+      "mover": "black",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "white",
+      "duck": "d6",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "8/8/4R1R1/3K4/8/8/8/3k4 w - - 0 1",
+      "id": "heldout-RR-5",
+      "material": "RR",
+      "mover": "white",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "black",
+      "duck": "e8",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "8/8/8/1r6/r3k3/8/8/5K2 w - - 0 1",
+      "id": "heldout-RR-6",
+      "material": "RR",
+      "mover": "white",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "black",
+      "duck": "g3",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "1b3r2/8/8/5r2/K7/4k3/8/8 b - - 0 1",
+      "id": "heldout-RRB-1",
+      "material": "RRB",
+      "mover": "black",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "white",
+      "duck": "c7",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "8/8/3R3K/k7/8/3R4/6B1/8 b - - 0 1",
+      "id": "heldout-RRB-2",
+      "material": "RRB",
+      "mover": "black",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "black",
+      "duck": "b6",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "1k6/5K2/6r1/8/8/8/8/5br1 w - - 0 1",
+      "id": "heldout-RRB-3",
+      "material": "RRB",
+      "mover": "white",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "white",
+      "duck": "a1",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "3R4/8/2R5/2B5/3K4/8/6k1/8 w - - 0 1",
+      "id": "heldout-RRB-4",
+      "material": "RRB",
+      "mover": "white",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "black",
+      "duck": "c7",
+      "duck_blocks_advantaged_ray": true,
+      "fen": "b7/4r3/K2k4/8/8/1r6/8/8 b - - 0 1",
+      "id": "heldout-RRB-5",
+      "material": "RRB",
+      "mover": "black",
+      "split": "heldout"
+    },
+    {
+      "advantaged": "white",
+      "duck": "f6",
+      "duck_blocks_advantaged_ray": false,
+      "fen": "1B5k/1K2R3/8/6R1/8/8/8/8 b - - 0 1",
+      "id": "heldout-RRB-6",
+      "material": "RRB",
+      "mover": "black",
+      "split": "heldout"
+    },
+    {
+      "duck": "d4",
+      "fen": "8/8/8/4rk2/8/R7/8/K3Q3 w - - 0 1",
+      "id": "control-sparse-1",
+      "material": "two-sided",
+      "mover": "white",
+      "split": "smoke"
+    },
+    {
+      "duck": "a1",
+      "fen": "1Q5k/8/5K2/8/8/7r/8/6R1 b - - 0 1",
+      "id": "control-sparse-2",
+      "material": "two-sided",
+      "mover": "black",
+      "split": "smoke"
+    },
+    {
+      "duck": "d4",
+      "fen": "8/1k6/3Q2K1/1r6/8/8/R7/8 w - - 0 1",
+      "id": "control-sparse-3",
+      "material": "two-sided",
+      "mover": "white",
+      "split": "smoke"
+    },
+    {
+      "duck": "g7",
+      "fen": "KR6/8/1r6/1Q6/8/2k5/8/8 b - - 0 1",
+      "id": "control-sparse-4",
+      "material": "two-sided",
+      "mover": "black",
+      "split": "smoke"
+    },
+    {
+      "duck": "d4",
+      "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "id": "control-normal-1",
+      "material": "normal",
+      "mover": "white",
+      "split": "smoke"
+    },
+    {
+      "duck": "c4",
+      "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2",
+      "id": "control-normal-2",
+      "material": "normal",
+      "mover": "white",
+      "split": "smoke"
+    }
+  ],
+  "schema": 1,
+  "seed": 20261215
+}

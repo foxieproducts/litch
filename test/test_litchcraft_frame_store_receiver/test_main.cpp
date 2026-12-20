@@ -1009,7 +1009,49 @@ void DownloadsCommittedBodyWithoutCreatingAnotherAuthority() {
     Check(reversePackets == (body.size() + 437U) / 438U,
           "256-frame read uses one bounded reverse Object packet per chunk");
 
-    receiver.SetSnapshotPacketMaximum(20U);
+    struct Link {
+        uint16_t value, reverseBody;
+        uint8_t credits;
+        uint16_t expected;
+    };
+    const Link links[] = {
+        {182U, 172U, 1U, 168U}, {182U, 172U, 2U, 338U},
+        {182U, 172U, 8U, 498U}, {244U, 234U, 8U, 462U},
+        {476U, 234U, 8U, 462U}, {495U, 485U, 8U, 481U},
+        {512U, 502U, 8U, 498U}, {182U, 0U, 0U, 168U},
+    };
+    uint16_t nextRequest = 100U;
+    const size_t savedWrites = file.writeCalls;
+    for (const auto& link : links) {
+        const uint16_t limit = store::SnapshotResponseMaximum(
+            link.value, link.reverseBody, link.credits);
+        Check(limit == link.expected, "receipt fits negotiated reverse body and credits");
+        receiver.SetSnapshotResponseMaximum(limit);
+        size_t offset = body.size() - 601U;
+        auto suffix = Packet(store::STORE_SNAPSHOT, SESSION, nextRequest++, 8U);
+        fxe::WriteU32LE(1U, suffix.data() + 9U);
+        fxe::WriteU32LE(static_cast<uint32_t>(offset), suffix.data() + 13U);
+        auto part = Handle(receiver, suffix.data(), suffix.size(), OWNER);
+        while (offset < body.size()) {
+            const size_t count = std::min<size_t>(link.expected - 60U, body.size() - offset);
+            if (!part.responseReady || part.responseSize != 60U + count) {
+                Check(false, "saved snapshot supplies exact full chunk or suffix");
+                break;
+            }
+            Check(part.response[13U] == 0U &&
+                      fxe::ReadU32LE(part.response.data() + 28U) == offset &&
+                      fxe::ReadU32LE(part.response.data() + 24U) == frames.CurrentBodyCrc32() &&
+                      std::equal(part.response.begin() + 60U,
+                                 part.response.begin() + part.responseSize, body.begin() + offset),
+                  "each resumed chunk preserves cursor, full-body CRC and bytes");
+            offset += count;
+            if (offset < body.size()) part = ContinueRead(receiver, OWNER);
+        }
+        Check(offset == body.size() && !receiver.ReadActive() && file.writeCalls == savedWrites,
+              "resumed snapshot finishes with the same durable root");
+    }
+
+    receiver.SetSnapshotResponseMaximum(store::SnapshotResponseMaximum(20U, 10U, 8U));
     const size_t tailCursor = body.size() - 120U;
     auto smallLink = Packet(store::STORE_SNAPSHOT, SESSION, request + 1U, 8U);
     fxe::WriteU32LE(1U, smallLink.data() + 9U);
@@ -1212,7 +1254,7 @@ void Cold256FrameCurrentPreviewIsBoundedAndFrozenDuringPlayback() {
                   fullBody.begin() + 438U),
           "unchanged 17-byte Snapshot resumes canonical full body after preview");
     receiver.EndOwner(OWNER);
-    receiver.SetSnapshotPacketMaximum(20U);
+    receiver.SetSnapshotResponseMaximum(store::SnapshotResponseMaximum(20U, 10U, 8U));
     const auto small = PreviewPacket(SESSION, 24U, 1U, SELECTED,
         static_cast<uint32_t>(expected.size() - 45U));
     result = Handle(receiver, small.data(), small.size(), OWNER);

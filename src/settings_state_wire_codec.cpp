@@ -96,7 +96,7 @@ bool Normalize(const SettingsStore& settings,
 
 } // namespace
 
-bool Encode(const SettingsStore& settings, Payload& out) {
+bool Encode(const SettingsStore& settings, Payload& out, const bool includesNoSettling) {
     Payload encoded{};
     // Code range and exact payload length identify this retained-state schema;
     // mutation packets keep their independent explicit VERSION byte.
@@ -108,6 +108,9 @@ bool Encode(const SettingsStore& settings, Payload& out) {
         uint16_t value = 0U;
         if (descriptor == nullptr || !Normalize(settings, *descriptor, value)) {
             return false;
+        }
+        if (index == MOVE_CONFIRM_INDEX && value == NO_SETTLING_VALUE && !includesNoSettling) {
+            value = 0U; // Deployed clients require one of the original three enum values.
         }
         fxe::WriteU16LE(value, encoded.data() + 4U + index * 2U);
     }

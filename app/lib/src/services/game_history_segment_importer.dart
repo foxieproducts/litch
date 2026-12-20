@@ -18,6 +18,8 @@ class GameHistorySegmentImporter {
     List<GameHistoryRecord> records, {
     required DateTime observedAt,
     bool firstRecordIsAcknowledgedOverlap = false,
+    bool isCurrentBoardSnapshot = false,
+    bool previouslyCapturedOnBoard = false,
   }) async {
     if (records.isEmpty) {
       throw const FormatException('Game-history segment contains no records.');
@@ -160,6 +162,8 @@ class GameHistorySegmentImporter {
       winner: winner,
       positions: positions,
       transitions: transitions,
+      isCurrentBoardSnapshot: isCurrentBoardSnapshot,
+      previouslyCapturedOnBoard: previouslyCapturedOnBoard,
     );
     final players = await loadPlayers?.call();
     ArchivedPlayerAttribution attribution(LocalPlayerChessSide side) {

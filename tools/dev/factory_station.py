@@ -12,7 +12,7 @@ import time
 
 from .batch_flash import _flash_file_hashes
 from .batch_input import BatchInput
-from .build_paths import platformio_build_directory
+from .build_paths import firmware_build_directory
 from .devices import LITCH_APP_PID, PhysicalUsbIdentity
 from .factory_camera import CameraChoice, FactoryCamera
 from .factory_records import FactoryRecords, FactoryRecordsError, _board_number
@@ -20,9 +20,7 @@ from .factory_serial import FactoryCommandNotSent, FactorySerial, FactorySerialE
 from .factory_status import FactoryStatus
 from .hardware import (
     FIRMWARE_VERSION_HEADER,
-    TARGET_ENVIRONMENTS,
     BuildTarget,
-    CoreDirectory,
     discover_possible_usb_boards,
     flash_exact_device,
 )
@@ -61,9 +59,9 @@ class FactoryFirmware:
 def build_factory_firmware(*, workspace: Workspace, lock_timeout: float,
                            build_target: BuildTarget) -> FactoryFirmware:
     """Finish and identify one build before any operator prompts or camera use."""
-    build_dir = platformio_build_directory(workspace.root, TARGET_ENVIRONMENTS["s3"])
+    build_dir = firmware_build_directory(workspace.root)
     _say("WAIT", "factory", "Building and validating S3 firmware before batch setup.")
-    with LockManager(workspace, argv=sys.argv).lane("platformio", timeout=lock_timeout):
+    with LockManager(workspace, argv=sys.argv).lane("firmware", timeout=lock_timeout):
         build_target("s3")
         try:
             version = read_firmware_header_version(workspace.root / FIRMWARE_VERSION_HEADER)
@@ -215,7 +213,6 @@ def run_factory_station(
     runner: Runner,
     lock_timeout: float,
     firmware: FactoryFirmware,
-    platformio_core_dir: CoreDirectory,
     batch_name: str,
     records_path: Path,
     camera_choice: CameraChoice,
@@ -224,7 +221,7 @@ def run_factory_station(
 ) -> None:
     """Bind new scans or confirmed recorded labels to exact USB boards before erasing."""
     locks = LockManager(workspace, argv=sys.argv)
-    with locks.lane("platformio", timeout=lock_timeout):
+    with locks.lane("firmware", timeout=lock_timeout):
         firmware.verify()
     with ExitStack() as resources:
         records = resources.enter_context(FactoryRecords(
@@ -264,7 +261,7 @@ def run_factory_station(
                                        discover_possible_usb_boards(workspace, runner, min(lock_timeout, _POLL_SECONDS))
                                        if candidate.target_hint in (None, "s3"))
                 except LockTimeoutError:
-                    wait = "Waiting for PlatformIO to finish its current operation before checking USB."
+                    wait = "Waiting for the firmware command to finish before checking USB."
                     if wait != last_wait:
                         _say("WAIT", batch_name, wait)
                         last_wait = wait
@@ -527,7 +524,7 @@ def run_factory_station(
                         flash_exact_device(
                             workspace=workspace, target="s3", usb_identity=identity.serial, ble_identity=None,
                             runner=runner, lock_timeout=lock_timeout, build_target=firmware.verify,
-                            platformio_core_dir=platformio_core_dir, verbose=verbose, factory_provision=True,
+                            verbose=verbose, factory_provision=True,
                             expected_usb_identity=identity,
                         )
                     except (DevError, LockError) as error:

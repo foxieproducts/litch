@@ -18,6 +18,11 @@ void GameStateMachine::ReduceInteraction(
             ? phase.plan.moveFrom : INVALID_SQUARE;
     const bool continuingDuckHint = IsContinuousDuckHint();
     ReduceChessInteraction(m_chessInteractionModel, event, captureLegality);
+    if (event.type == ChessInteractionEventType::ResetPreservingPosition ||
+        event.type == ChessInteractionEventType::PlanCanceled ||
+        event.type == ChessInteractionEventType::PlanRequested) {
+        m_renderState.cpuLanding = {};
+    }
 
     auto& reveal = m_renderState.legalDestinationReveal;
     if (phase.tag != ChessInteractionPhase::PieceLifted || phase.selectedSquare >= 64U) {
@@ -35,9 +40,30 @@ void GameStateMachine::ReduceInteraction(
     }
 
     const bool wasIdle = beforeTag == ChessInteractionPhase::Idle;
-    m_renderState.turnIndicator.Request(
-        m_chessInteractionModel.phase.tag == ChessInteractionPhase::Idle,
-        m_chessInteractionModel.acknowledged.sideToMoveBlack);
+    using TurnCue = TurnIndicatorPresentation::Cue;
+    TurnCue turnCue = TurnCue::Hidden;
+    const bool ordinaryPlacement =
+        phase.plan.kind != PhysicalTransitionKind::None &&
+        phase.plan.kind != PhysicalTransitionKind::Undo &&
+        phase.plan.kind != PhysicalTransitionKind::DuckRelocation &&
+        (phase.tag == ChessInteractionPhase::Settling ||
+         (phase.tag == ChessInteractionPhase::AwaitingAction &&
+          phase.requiredAction == RequiredPhysicalAction::AwaitAcknowledgement) ||
+         (phase.tag == ChessInteractionPhase::ExecutingPlan &&
+          (phase.plan.progress.actionAcknowledged ||
+           phase.plan.source == PhysicalTransitionSource::Human)));
+    const bool ordinaryHandling = phase.tag == ChessInteractionPhase::PieceLifted ||
+        phase.tag == ChessInteractionPhase::CaptureStaged;
+    if (phase.tag == ChessInteractionPhase::Idle || ordinaryPlacement || ordinaryHandling) {
+        // Keep the mover's motion visible through handling and settling. The
+        // acknowledged side changes at the action boundary, starting the handoff.
+        turnCue = TurnCue::Turn;
+    } else if (AwaitingDirectedPickup(phase, m_chessInteractionModel.board.occupiedMask)) {
+        // The move is visible and actionable. Keep a quiet mark at the moving
+        // player's end until the first physical step, including a victim lift.
+        turnCue = TurnCue::MoveReady;
+    }
+    m_renderState.turnIndicator.Request(turnCue, m_chessInteractionModel.acknowledged.sideToMoveBlack);
     if (event.type == ChessInteractionEventType::ResetPreservingPosition ||
         m_chessInteractionModel.phase.tag != ChessInteractionPhase::Idle ||
         m_chessInteractionModel.board.occupiedMask !=
@@ -150,6 +176,9 @@ void GameStateMachine::HandleInteractionPositionAcknowledged(
         CommitCastlingComposite();
     }
     (void)ProjectInteractionCorrection();
+    if (replaysAcknowledgedFollowup && m_instantMoveConfirmation && m_humanSettleActive) {
+        (void)FinishExpiredMoveSettling();
+    }
 }
 
 void GameStateMachine::HandleInteractionActionResult(

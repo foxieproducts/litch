@@ -617,6 +617,14 @@ void main() {
     const String evidence = '../tools/release/license_evidence';
     for (final (String label, String path) in <(String, String)>[
       (
+        'Companion app — Litch-Max native chess engine',
+        'native/litch_hint/NOTICE',
+      ),
+      (
+        'Board firmware and companion app — Classic trained network and search code attribution',
+        '../lib/litch-max/vendor/esp32-rust-chess/README.md',
+      ),
+      (
         'MaterialIcons ',
         '$evidence/flutter-sdk/3.41.2/material-icons/MaterialIcons_LICENSE.txt',
       ),
@@ -633,16 +641,20 @@ void main() {
         '$evidence/maven/terms/Apache-2.0.txt',
       ),
       (
-        'Board firmware — Arduino core and source libraries',
-        '$evidence/platformio-framework/arduino-3.20017.241212+sha.dcc1105b/arduino/LICENSE.md',
+        'Board firmware — arduino-esp32 4.0.0',
+        '$evidence/idf6/arduino-esp32/LGPL-2.1.txt',
       ),
       (
-        'Board firmware — GCC runtime',
-        '$evidence/platformio-runtime/espressif__toolchain-xtensa-esp32s3-8.4.0+2021r2-patch5/gcc/COPYING.RUNTIME',
+        'Board firmware — Xtensa GCC runtime esp-15.2.0_20251204',
+        '$evidence/idf6/xtensa-esp-elf/gcc/COPYING.RUNTIME',
       ),
       (
-        'Board firmware — makuna/NeoPixelBus 2.8.4',
-        '$evidence/platformio-lib/makuna__NeoPixelBus-2.8.4/COPYING',
+        'Board firmware — Newlib 4.5.0',
+        '$evidence/idf6/xtensa-esp-elf/newlib/COPYING.NEWLIB',
+      ),
+      (
+        'Board firmware — tinyusb db48be663bc5ee8b7958fce005f42b7689090642',
+        '$evidence/idf6/tinyusb/LICENSE',
       ),
     ]) {
       final String canonical = File(path)
@@ -709,7 +721,7 @@ void main() {
         ('Litch hardware designs', 'Litch hardware design'),
       ('Litch licensing overview', 'Mobile app'),
       (
-        'Board firmware — Arduino core and source libraries',
+        'Board firmware — arduino-esp32 4.0.0',
         'GNU LESSER GENERAL PUBLIC LICENSE',
       ),
       ('MaterialIcons ', 'Attribution 4.0 International'),

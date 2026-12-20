@@ -152,7 +152,8 @@ std::array<uint8_t, 20U> CompleteBegin(const uint16_t id, const Storage& storage
     return bytes;
 }
 
-bool Take(CurrentGameSyncTransfer& transfer, uint32_t epoch, const CommitPointer& pointer, Frame& frame, bool accept = true) {
+template <class Transfer>
+bool Take(Transfer& transfer, uint32_t epoch, const CommitPointer& pointer, Frame& frame, bool accept = true) {
     std::array<uint8_t, 512U> bytes{};
     size_t length = 0U;
     if (!transfer.NextNotification(epoch, pointer, bytes.data(), bytes.size(), length) ||
@@ -194,9 +195,11 @@ struct StreamedSegment {
     modules::game_history::SegmentDescriptor descriptor{};
     std::vector<uint8_t> bytes;
     uint16_t commitSequence = 0U;
+    uint16_t dataFrames = 0U;
 };
 
-StreamedSegment DrainToCommit(CurrentGameSyncTransfer& transfer, uint32_t epoch,
+template <class Transfer>
+StreamedSegment DrainToCommit(Transfer& transfer, uint32_t epoch,
                               const CommitPointer& pointer) {
     Frame frame;
     TEST_ASSERT_TRUE(Take(transfer, epoch, pointer, frame));
@@ -214,12 +217,14 @@ StreamedSegment DrainToCommit(CurrentGameSyncTransfer& transfer, uint32_t epoch,
         result.bytes.insert(result.bytes.end(), frame.payload.begin(),
                             frame.payload.begin() + frame.payloadLength);
         result.commitSequence = static_cast<uint16_t>(frame.frameSequence + 1U);
+        ++result.dataFrames;
     } while (!transfer.AwaitingCommit());
     TEST_ASSERT_EQUAL_UINT32(result.descriptor.encodedBytes, result.bytes.size());
     return result;
 }
 
-void CommitSegment(CurrentGameSyncTransfer& transfer, uint32_t epoch,
+template <class Transfer>
+void CommitSegment(Transfer& transfer, uint32_t epoch,
                    const CommitPointer& pointer, uint16_t transactionId,
                    const StreamedSegment& segment) {
     const auto commit = Commit(transactionId, segment.commitSequence, segment.descriptor);
@@ -458,6 +463,45 @@ void ChangedCapacityAndSameIdBeginRejected() {
                       static_cast<int>(completed.HandleBegin(
                           changedAfterDone.data(), changedAfterDone.size(), 31U,
                           true, false, 20U, pointer)));
+}
+
+template <class Transfer>
+void CheckSegmentWidth(Storage& storage, const CommitPointer& pointer, const uint16_t width) {
+    CurrentGameSyncSource source(storage.Ops());
+    Transfer transfer(source);
+    std::vector<uint8_t> received;
+    uint32_t nextSequence = 1U;
+    uint16_t transaction = 1U;
+    while (received.size() < storage.bytes.size()) {
+        const auto begin = received.empty() ? Begin(transaction)
+                                            : BeginAt(transaction, received, nextSequence);
+        TEST_ASSERT_EQUAL(static_cast<int>(TransferInputResult::Accepted), static_cast<int>(
+            transfer.HandleBegin(begin.data(), begin.size(), 1U, true, false, width, pointer)));
+        const auto segment = DrainToCommit(transfer, 1U, pointer);
+        const uint16_t stride = width - modules::game_history::FRAME_HEADER_BYTES;
+        TEST_ASSERT_EQUAL_UINT16((segment.bytes.size() + stride - 1U) / stride, segment.dataFrames);
+        received.insert(received.end(), segment.bytes.begin(), segment.bytes.end());
+        CommitSegment(transfer, 1U, pointer, transaction++, segment);
+        nextSequence = segment.descriptor.LastOutboxSequence() + 1U;
+    }
+    TEST_ASSERT_EQUAL_UINT32(storage.bytes.size(), received.size());
+    TEST_ASSERT_EQUAL_MEMORY(storage.bytes.data(), received.data(), received.size());
+}
+
+void EmbeddedRetryStorageBoundsDataWithoutChangingSegmentBytes() {
+    Storage storage;
+    const auto pointer = Populated(storage, 63U);
+    for (const uint16_t width : {20U, 46U, 128U})
+        CheckSegmentWidth<EmbeddedCurrentGameSyncTransfer>(storage, pointer, width);
+    CheckSegmentWidth<CurrentGameSyncTransfer>(storage, pointer, 512U);
+    CurrentGameSyncSource source(storage.Ops());
+    EmbeddedCurrentGameSyncTransfer embedded(source);
+    const auto begin = Begin(1U);
+    TEST_ASSERT_EQUAL(static_cast<int>(TransferInputResult::Rejected), static_cast<int>(
+        embedded.HandleBegin(begin.data(), begin.size(), 1U, true, false, 129U, pointer)));
+    Frame reject;
+    TEST_ASSERT_TRUE(Take(embedded, 1U, pointer, reject));
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(GOpcode::Reject), reject.opcode);
 }
 
 void PopulatedRejectReplaysIdenticallyUntilAccepted() {
@@ -845,6 +889,7 @@ void setup() {
     RUN_TEST(TestCompleteResumeArchiveAdoptionAndReplay);
     RUN_TEST(MultiSegmentTransfersEveryExactByteAcrossNewTransactionIds);
     RUN_TEST(ChangedCapacityAndSameIdBeginRejected);
+    RUN_TEST(EmbeddedRetryStorageBoundsDataWithoutChangingSegmentBytes);
     RUN_TEST(PopulatedRejectReplaysIdenticallyUntilAccepted);
     RUN_TEST(BadCommitRejectUsesNextSequence);
     RUN_TEST(MalformedCommitFlagsRejectAtNextSequence);

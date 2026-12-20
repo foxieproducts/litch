@@ -29,6 +29,7 @@ class _ProgressService extends fixtures.OtaFirmwareBleService {
     required String deviceId,
     required File firmwareFile,
     required FirmwareManifest manifest,
+    OtaResumeCheckpoint? checkpoint,
     void Function(double)? onProgress,
     void Function(String)? onStatus,
   }) async {
@@ -39,6 +40,7 @@ class _ProgressService extends fixtures.OtaFirmwareBleService {
       deviceId: deviceId,
       firmwareFile: firmwareFile,
       manifest: manifest,
+      checkpoint: checkpoint,
       onProgress: onProgress,
       onStatus: onStatus,
     );
@@ -125,11 +127,16 @@ void main() {
         expect(service.uploadCalls, 1);
         expect(card().transferInProgress, isFalse);
         expect(card().estimatedRemaining, isNull);
+        expect(
+          find.byKey(const ValueKey<String>('open-firmware-contact-support')),
+          findsNothing,
+        );
         expect(warning, findsNothing);
         // One minute spent before any bytes must never enter the rate.
         service.progress!(.125);
         await tester.pump();
         expect(warning, findsOneWidget);
+        expect(find.text('Elapsed 00:00'), findsOneWidget);
         expect(card().estimatedRemaining, isNull);
         elapsed += const Duration(seconds: 1);
         service.progress!(.1875);
@@ -139,6 +146,11 @@ void main() {
         service.progress!(.25);
         await tester.pump();
         expect(card().estimatedRemaining, const Duration(seconds: 12));
+        expect(find.text('Elapsed 00:02'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey<String>('open-firmware-contact-support')),
+          findsNothing,
+        );
         final live = tester.getSemantics(
           find.byKey(
             const ValueKey<String>('firmware-update-status-live-region'),
@@ -212,7 +224,7 @@ void main() {
         elapsed += const Duration(seconds: 4);
         await tester.pump(const Duration(seconds: 4));
         expect(card().estimatedRemaining, isNull);
-        expect(find.textContaining('eta:'), findsNothing);
+        expect(find.textContaining('ETA '), findsNothing);
         expect(warning, findsOneWidget);
         service.progress!(.3);
         await tester.pump();
@@ -285,8 +297,8 @@ void main() {
         expect(card().estimatedRemaining, isNull);
         service.progress!(1);
         await tester.pump();
-        expect(warning, findsNothing);
-        expect(find.textContaining('eta:'), findsNothing);
+        expect(warning, findsOneWidget);
+        expect(find.textContaining('ETA '), findsNothing);
         service.release.complete();
         await tester.pumpAndSettle();
         expect(card().verifying, isTrue);

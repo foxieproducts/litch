@@ -14,6 +14,8 @@ from tools.dev.devices import PhysicalUsbIdentity
 from tools.dev.locks import LockError
 from tools.dev.runner import CompletedCommand, DevError
 
+FIXTURE_S3_MAC = "24:6f:28:ab:cd:ef"
+
 
 def board(serial="board-a", *, location="1-1", port="/dev/ttyACM0", app=True):
     return {"port": port, "vid": "303A", "pid": "4001" if app else "1001",
@@ -39,23 +41,18 @@ class FixtureRunner:
     def run(self, argv, **kwargs):
         argv = tuple(str(item) for item in argv)
         self.calls.append(argv)
-        if argv == ("pio", "device", "list", "--json-output"):
+        if argv == (sys.executable, "-m", "tools.dev.serial_inventory"):
             index = min(self.index, len(self.snapshots) - 1)
             self.index += 1
             snapshot = self.snapshots[index]
             if isinstance(snapshot, Exception):
                 raise snapshot
             return CompletedCommand(argv, 0, json.dumps(snapshot), "")
-        if argv == ("pio", "system", "info", "--json-output"):
-            return CompletedCommand(argv, 0, '{"core_dir":{"value":"/fixture/pio"}}', "")
-        if any(item.endswith("/tools/dev/verify_usb_configuration.py") for item in argv):
-            return CompletedCommand(argv, 0, "fixture USB configuration verified", "")
-        if any(item.endswith("/tools/dev/check_sleep_sdk_wake.py") for item in argv):
-            return CompletedCommand(argv, 0, "fixture sleep SDK verified", "")
-        if argv[:2] == ("pio", "run"):
-            return CompletedCommand(argv, 0, "fixture build complete", "")
         if argv == ("fixture-esptool", "version"):
             return CompletedCommand(argv, 0, "esptool v5.3.1", "")
+        if argv == ("fixture-esptool", "--chip", "esp32s3", "--port", "/dev/ttyACM0",
+                    "--before", "default-reset", "--after", "no-reset", "--no-stub", "read-mac"):
+            return CompletedCommand(argv, 0, f"MAC: {FIXTURE_S3_MAC}", "")
         raise AssertionError(f"unexpected fixture command: {argv}")
 
 
@@ -134,17 +131,17 @@ class DeviceMenuTests(unittest.TestCase):
         self.assertIn("selection unchanged", output)
         dispatch.assert_not_called()
         self.assertFalse(self.state_path.exists())
-        self.assertTrue(all(argv[:3] == ("pio", "device", "list") for argv in runner.calls))
+        self.assertTrue(all(argv == (sys.executable, "-m", "tools.dev.serial_inventory") for argv in runner.calls))
 
-    def test_explicit_mixed_targets_fail_stops_remaining_and_retains_retry_selection(self):
+    def test_rom_target_failure_stops_remaining_and_retains_retry_selection(self):
         devices = [board(), board("board-b", location="1-2", port="/dev/ttyACM1", app=False),
                    board("board-c", location="1-3", port="/dev/ttyACM2")]
         def flash(**kwargs):
-            if kwargs["target"] == "c3":
+            if kwargs["usb_identity"] == "board-b":
                 raise DevError("fixture runtime proof failed")
-        result, output, _, dispatch = self.session(["1 2 3", "c3", "f", "q"], [devices], flash=flash)
+        result, output, _, dispatch = self.session(["1 2 3", "s3", "f", "q"], [devices], flash=flash)
         self.assertEqual(result, 0)
-        self.assertEqual([call.kwargs["target"] for call in dispatch.call_args_list], ["s3", "c3"])
+        self.assertEqual([call.kwargs["target"] for call in dispatch.call_args_list], ["s3", "s3"])
         self.assertIn("1 completed; 1 remaining board(s) were not flashed", output)
         self.assertNotIn("All 3 selected", output)
         choices = local_state.usb_choices(self.state_path)
@@ -267,12 +264,13 @@ class DeviceMenuTests(unittest.TestCase):
         self.assertNotIn("c3", output.casefold())
         dispatch.assert_not_called()
 
-    def test_unknown_saved_s3_target_is_editable_and_legacy_requires_explicit_input(self):
+    def test_unknown_saved_s3_target_rejects_a_retired_target(self):
         local_state.remember_usb_choices(self.state_path, {"board-a": {"target": "s3", "selected": True}})
-        result, output, _, dispatch = self.session(["t 1", "c3", "f", "q"], [[board(app=False)]])
+        result, output, _, dispatch = self.session(["t 1", "c3", "q", "q"], [[board(app=False)]])
         self.assertEqual(result, 0)
-        self.assertEqual(dispatch.call_args.kwargs["target"], "c3")
-        self.assertEqual(local_state.usb_choices(self.state_path)["board-a"]["target"], "c3")
+        dispatch.assert_not_called()
+        self.assertIn("Target not recognized", output)
+        self.assertEqual(local_state.usb_choices(self.state_path)["board-a"]["target"], "s3")
 
     def test_known_s3_never_asks_for_a_model_override(self):
         result, output, _, dispatch = self.session(["t 1", "q"], [[board()]])
@@ -396,61 +394,30 @@ class DeviceMenuTests(unittest.TestCase):
                 hardware.flash_exact_device(
                     workspace=self.workspace, target="s3", usb_identity="board-a", ble_identity=None,
                     runner=runner, lock_timeout=0, build_target=build,
-                    platformio_core_dir=lambda: Path("/fixture/pio"),
                     expected_usb_identity=PhysicalUsbIdentity("board-a", "1-1"),
                 )
         build.assert_not_called()
         write.assert_not_called()
 
-    def test_legacy_identity_drift_during_build_prevents_upload(self):
-        runner = FixtureRunner([[board(app=False)], [board(location="1-9", app=False)]])
-        with (
-            mock.patch.object(hardware.PySerialFactory, "require_available"),
-            mock.patch.object(hardware, "_platformio_upload") as write,
-        ):
-            with self.assertRaisesRegex(DevError, "selected USB identity changed during build"):
-                hardware.flash_exact_device(
-                    workspace=self.workspace, target="c3", usb_identity="board-a", ble_identity=None,
-                    runner=runner, lock_timeout=0, build_target=lambda target: None,
-                    platformio_core_dir=lambda: self.fail("legacy target must not request S3 core"),
-                    expected_usb_identity=PhysicalUsbIdentity("board-a", "1-1"),
-                )
-        write.assert_not_called()
-
-    def test_actual_cli_dispatch_builds_only_explicitly_selected_targets(self):
-        devices = [board(app=False), board("board-b", location="1-2", port="/dev/ttyACM1", app=False)]
-        runner = FixtureRunner([devices])
-        output = io.StringIO()
+    def test_actual_cli_dispatch_builds_native_image_and_probes_only_selected_board(self):
+        runner = FixtureRunner([[board(FIXTURE_S3_MAC, app=False)]])
         terminal = mock.Mock()
         terminal.isatty.return_value = True
         with (
             mock.patch.object(cli.Workspace, "discover", return_value=self.workspace),
             mock.patch.object(cli, "Runner", return_value=runner),
-            mock.patch.object(cli, "platformio_sleep_dependencies", return_value=(
-                Path("/fixture/sdk/esp32s3"), Path("/fixture/ArduinoJson/src"))),
+            mock.patch.object(cli, "run_native_firmware") as build,
             mock.patch.object(cli.sys, "stdin", terminal),
-            mock.patch("builtins.input", side_effect=["1 2", "s3", "c3", "f", "q"]),
-            mock.patch.object(hardware.PySerialFactory, "require_available"),
+            mock.patch("builtins.input", side_effect=["1", "s3", "f", "q"]),
             mock.patch.object(hardware, "_esptool_argv", return_value=("fixture-esptool",)),
-            mock.patch.object(hardware, "_flash_s3_usb", return_value=mock.sentinel.s3_context) as s3_write,
-            mock.patch.object(hardware, "_upload_c3", return_value=mock.sentinel.c3_context) as c3_write,
-            mock.patch.object(hardware, "_verify_c3_runtime") as c3_verify,
-            contextlib.redirect_stdout(output),
+            mock.patch.object(hardware, "_flash_s3_usb") as write,
+            contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(cli.main([]), 0)
-        self.assertEqual([argv[argv.index("-e") + 1] for argv in runner.calls if argv[:2] == ("pio", "run")],
-                         ["litch-esp32s3", "litch-esp32c3"])
-        self.assertEqual(s3_write.call_count, 1)
-        self.assertEqual(
-            [argv for argv in runner.calls
-             if any(item.endswith("/tools/dev/check_sleep_sdk_wake.py") for item in argv)],
-            [(sys.executable, str(self.workspace.root / "tools/dev/check_sleep_sdk_wake.py"),
-              "--sdk", "/fixture/sdk/esp32s3", "--json-include", "/fixture/ArduinoJson/src")],
-        )
-        self.assertEqual(c3_write.call_count, 1)
-        self.assertEqual(runner.calls.count(("fixture-esptool", "version")), 1)
-        c3_verify.assert_called_once_with(mock.sentinel.c3_context, workspace=self.workspace, runner=runner)
-        self.assertIn("All 2 selected board(s) flashed", output.getvalue())
+        build.assert_called_once_with(self.workspace.root, runner)
+        write.assert_called_once()
+        self.assertEqual([argv[argv.index("--port") + 1] for argv in runner.calls
+                          if argv[-1] == "read-mac"], ["/dev/ttyACM0"])
 
 
 if __name__ == "__main__":

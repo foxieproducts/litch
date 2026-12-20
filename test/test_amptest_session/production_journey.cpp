@@ -43,7 +43,7 @@ struct Leds {
     }
     void Show() { ++shows; lastShowCompleted = transferCompletes; }
     bool LastShowCompleted() const { return lastShowCompleted; }
-    void RestoreOutputPinRouting() {}
+    bool RestoreOutputPinRouting() const { return true; }
 };
 // Complete the current output-owner commands synchronously at the existing
 // controlled physical sink. FreeRTOS scheduling and RMT delivery are bypassed;

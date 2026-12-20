@@ -3,10 +3,13 @@
 #include <memory>
 
 #include "foxie_embedded/millis.hpp"
+#include <litch_max/chess_castling_patterns.hpp>
 #include <litch_max/chess_notation.hpp>
+#include "modules/classic_search_config.hpp"
 #include "modules/duck_game_persistence.hpp"
 #include "modules/game_persistence.hpp"
 #include "modules/game_persistence_coordinator.hpp"
+#include "modules/game_persistence_coordinator_update_internal.hpp"
 #include "modules/game_persistence_coordinator_vs_cpu_internal.hpp"
 #include "modules/initial_fen.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -34,6 +37,23 @@ void Check(const bool condition, const char* message) {
     }
 }
 
+constexpr bool HANDCRAFTED =
+    modules::CLASSIC_EVALUATOR == litch_max::classic_chess::EvaluationBackend::Handcrafted;
+
+// These fixtures exercise iterative search at historical budgets. The quick
+// ladder uses its static horizons through level 10 and iterates at level 11.
+modules::ThinkConfig IterativeConfig(const uint32_t historicalLevel) {
+    return modules::MakeThinkConfigForVsCpuLevel(
+        modules::CLASSIC_QUICK_LEVELS ? 11U : historicalLevel, 1U);
+}
+
+template <typename Candidate>
+modules::UciMove CandidateMove(const Candidate& candidate) {
+    modules::UciMove move;
+    litch_max::TryFormatUciMove(candidate.fromSquare, candidate.toSquare, candidate.promotion, move);
+    return move;
+}
+
 void CheckFrozenStrengthWitnesses() {
     struct Case {
         const char* name;
@@ -56,8 +76,9 @@ void CheckFrozenStrengthWitnesses() {
         for (const uint32_t level : {5U, 6U}) {
             engine.Reset();
             Check(engine.SetFen(test.fen), "frozen strength witness loads through production adapter");
-            const auto config = modules::MakeThinkConfigForVsCpuLevel(level, 1U);
-            Check(engine.StartThink(config), "unchanged real CPU profile starts");
+            auto config = IterativeConfig(level);
+            config.maxNodes = level == 5U ? 225000U : 300000U;
+            Check(engine.StartThink(config), "historical work-budget search starts");
             uint8_t progress = 0U;
             modules::UciMove best;
             const auto state = engine.PollThinkProgress(progress, best);
@@ -81,18 +102,18 @@ void CheckSmallBudgetFirstRoot() {
     constexpr const char* FEN = "4r1k1/r3q2p/p5p1/1pp5/4p1bN/4Q1P1/1P1N1PB1/R3R1K1 b - - 5 31";
     modules::LitchMaxEngine engine;
     Check(engine.SetFen(FEN), "small-budget escaped match position loads");
-    auto config = modules::MakeThinkConfigForVsCpuLevel(4U, 1U);
+    auto config = IterativeConfig(4U);
     config.maxNodes = 11200U;
     config.maxDepth = 6U;
     Check(engine.StartThink(config), "small-budget real CPU search starts");
     uint8_t progress = 0U;
     modules::UciMove best;
     Check(engine.PollThinkProgress(progress, best) == modules::ThinkState::Done &&
-              std::strcmp(best.CStr(), "e8d8") == 0,
+              best.Equals(HANDCRAFTED ? "e8d8" : "g6g5"),
           "CPU completes the first root instead of forfeiting with a missing move");
     modules::ClassicThinkResult result;
     modules::ThinkStats stats;
-    Check(engine.GetLastClassicThinkResult(result) && result.bestScoreValid && result.preliminaryOnly &&
+    Check(engine.GetLastClassicThinkResult(result) && result.bestScoreValid && result.preliminaryOnly == HANDCRAFTED &&
               engine.GetLastThinkStats(stats) && stats.nodeCount == 11200U,
           "small CPU budget returns an analyzed complete root, not an arbitrary legal fallback");
 }
@@ -123,7 +144,7 @@ void CheckFirstRootResourceBounds() {
         Check(engine.SetFen(FEN), "bounded first-root stop fixture loads");
         char before[128]{};
         Check(engine.GetFen(before, sizeof(before)), "stop fixture captures authoritative exported position");
-        auto config = modules::MakeThinkConfigForVsCpuLevel(4U, 1U);
+        auto config = IterativeConfig(4U);
         config.maxNodes = test.cap;
         config.firstRootNodeReserve = test.reserve;
         config.continuousAnalysis = test.hint;
@@ -133,7 +154,7 @@ void CheckFirstRootResourceBounds() {
             bool cancel;
             uint32_t deadline;
             uint32_t candidates = 0U;
-        } context{&engine, test.cancel, test.deadline};
+        } context{&engine, test.cancel, test.factoryDeadline ? config.maxThinkMs : test.deadline};
         config.progressObserver = {[](void* data, uint32_t) {
             auto& context = *static_cast<Context*>(data);
             if (context.cancel) context.engine->CancelThink();
@@ -166,11 +187,10 @@ void CheckFirstRootResourceBounds() {
 
 void CheckCpuDeadlineRetainsCompletedRoot() {
     constexpr const char* FEN = "4r1k1/r3q2p/p5p1/1pp5/4p1bN/4Q1P1/1P1N1PB1/R3R1K1 b - - 5 31";
-    struct Case { uint32_t level; uint32_t deadline; };
-    constexpr Case CASES[] = {{3U, 900U}, {4U, 2000U}, {7U, 10000U}, {11U, 60000U}};
+    constexpr uint32_t levels[] = {3U, 4U, 7U, 11U};
     // Advance the clock after a completed root, without overriding the factory
     // deadline. This catches a missing low/mid-level bound and clock wrap.
-    for (const auto& test : CASES) {
+    for (const auto level : levels) {
         for (uint32_t turn = 0U; turn < 3U; ++turn) {
             fxe::ManualMillis::SetNowMs(UINT32_MAX - 500U);
             modules::LitchMaxEngine engine;
@@ -179,21 +199,24 @@ void CheckCpuDeadlineRetainsCompletedRoot() {
             Check(engine.GetFen(before, sizeof(before)), "deadline captures authoritative exported position");
             // Exercise the level factory directly for the full profile,
             // including the witnessed unbounded level-4 calculation.
-            auto config = turn == 2U ? modules::MakeThinkConfigForVsCpuLevel(test.level, 1U)
-                                     : modules::MakeThinkConfigForVsCpuTurn(test.level, turn, 1U);
+            auto config = turn == 2U ? modules::MakeThinkConfigForVsCpuLevel(level, 1U)
+                                     : modules::MakeThinkConfigForVsCpuTurn(level, turn, 1U);
+            const bool staticOnly = modules::ResolveClassicSearchConfig(config).staticLeafOnly;
             struct Context {
                 uint32_t deadline;
-                uint32_t completedNodes = 0U;
-                uint8_t depth = 0U;
+                modules::ThinkRootKind stopAt;
+                modules::ThinkCandidate completed;
                 uint8_t publications = 0U;
-            } context{test.deadline};
+            } context{config.maxThinkMs, staticOnly ? modules::ThinkRootKind::ClassicPreliminary
+                                                   : modules::ThinkRootKind::ClassicFull, {}};
             config.candidateObserver = {[](void* data, const modules::ThinkCandidate& candidate) {
-            if (candidate.source == modules::ThinkCandidateSource::Seed) return;
+                if (candidate.source == modules::ThinkCandidateSource::Seed) return;
                 auto& context = *static_cast<Context*>(data);
-                if (candidate.rootKind == modules::ThinkRootKind::ClassicFull && candidate.completedDepth == 1U)
-                    context.completedNodes = candidate.completedNodes;
-                context.depth = candidate.completedDepth;
-                if (++context.publications == 2U) fxe::ManualMillis::AdvanceMs(context.deadline);
+                ++context.publications;
+                if (candidate.rootKind == context.stopAt && !context.completed.IsAvailable()) {
+                    context.completed = candidate;
+                    fxe::ManualMillis::AdvanceMs(context.deadline);
+                }
             }, &context};
             Check(engine.StartThink(config), "factory CPU profile starts");
             uint8_t progress = 0U;
@@ -201,18 +224,21 @@ void CheckCpuDeadlineRetainsCompletedRoot() {
             modules::ThinkStats stats;
             char after[128]{};
             Check(engine.PollThinkProgress(progress, best) == modules::ThinkState::Done &&
-                      best.Equals("g6g5") && context.depth == 1U && context.publications == 2U,
+                      best.Equals(CandidateMove(context.completed).View()) &&
+                      (!HANDCRAFTED || staticOnly || best.Equals("g6g5")) &&
+                      context.completed.completedDepth == (staticOnly ? config.maxDepth : 1U) &&
+                      context.publications == (staticOnly ? 1U : 2U),
                   "factory deadline retains the completed root through all tested ramp phases across wrap");
             modules::ClassicThinkResult result;
-            Check(engine.GetLastClassicThinkResult(result) && result.bestScoreValid && !result.preliminaryOnly &&
-                      context.completedNodes != 0U && engine.GetLastThinkStats(stats) &&
-                      stats.nodeCount == context.completedNodes &&
+            Check(engine.GetLastClassicThinkResult(result) && result.bestScoreValid && result.preliminaryOnly == staticOnly &&
+                      context.completed.completedNodes != 0U && engine.GetLastThinkStats(stats) &&
+                      stats.nodeCount == context.completed.completedNodes &&
                       engine.GetFen(after, sizeof(after)) && std::strcmp(after, before) == 0,
                   "factory deadline stops deeper work and restores the authoritative position");
             Check(engine.ApplyUciMove(best.CStr()), "deadline-retained analyzed move remains executable");
             std::printf("[CPU_FACTORY_DEADLINE] level=%u turn=%u profile=%u max_think_ms=%u nodes=%u depth=%u publications=%u\n",
-                        test.level, turn + 1U, config.difficulty, config.maxThinkMs,
-                        stats.nodeCount, context.depth, context.publications);
+                        level, turn + 1U, config.difficulty, config.maxThinkMs,
+                        stats.nodeCount, context.completed.completedDepth, context.publications);
         }
     }
     fxe::ManualMillis::SetNowMs(1000U);
@@ -223,38 +249,45 @@ void CheckFirstRootCompletionBoundary() {
     // Optimization may reduce work without changing either root. Establish
     // their boundaries independently, then interrupt immediately before/at
     // Full completion; a stale absolute count would stop testing that seam.
-    struct Boundaries { uint32_t preliminary = 0U; uint32_t full = 0U; } boundaries;
+    struct Boundaries { modules::ThinkCandidate preliminary, full; } boundaries;
     modules::LitchMaxEngine reference;
     Check(reference.SetFen(FEN), "boundary reference imports through the real adapter");
-    auto referenceConfig = modules::MakeThinkConfigForVsCpuLevel(4U, 1U);
+    auto referenceConfig = IterativeConfig(4U);
     referenceConfig.maxDepth = 2U;
     referenceConfig.maxThinkMs = 0U;
     referenceConfig.candidateObserver = {[](void* data, const modules::ThinkCandidate& candidate) {
-            if (candidate.source == modules::ThinkCandidateSource::Seed) return;
+        if (candidate.source == modules::ThinkCandidateSource::Seed) return;
         auto& result = *static_cast<Boundaries*>(data);
-        if (candidate.rootKind == modules::ThinkRootKind::ClassicPreliminary) result.preliminary = candidate.completedNodes;
+        if (candidate.rootKind == modules::ThinkRootKind::ClassicPreliminary) result.preliminary = candidate;
         if (candidate.rootKind == modules::ThinkRootKind::ClassicFull && candidate.completedDepth == 1U)
-            result.full = candidate.completedNodes;
+            result.full = candidate;
     }, &boundaries};
     uint8_t referenceProgress = 0U;
     modules::UciMove referenceMove;
     Check(reference.StartThink(referenceConfig) &&
               reference.PollThinkProgress(referenceProgress, referenceMove) == modules::ThinkState::Done &&
-              boundaries.preliminary == 1497U && boundaries.full > boundaries.preliminary,
+              boundaries.preliminary.scoreValid && boundaries.full.scoreValid &&
+              boundaries.full.completedNodes > boundaries.preliminary.completedNodes,
           "reference separately observes complete preliminary and first Full work");
-    if (boundaries.preliminary != 1497U || boundaries.full <= boundaries.preliminary) return;
-    struct Case { uint32_t cap; uint32_t nodes; const char* best; bool preliminary; uint8_t publications; };
+    const auto preliminaryNodes = boundaries.preliminary.completedNodes;
+    const auto fullNodes = boundaries.full.completedNodes;
+    if (fullNodes <= preliminaryNodes) return;
+    if (HANDCRAFTED) {
+        Check(preliminaryNodes == 1497U && CandidateMove(boundaries.preliminary).Equals("e8d8") &&
+                  CandidateMove(boundaries.full).Equals("g6g5"), "handcrafted first-root witness is stable");
+    }
+    struct Case { uint32_t cap; uint32_t nodes; const modules::ThinkCandidate& root; bool preliminary; uint8_t publications; };
     const Case CASES[] = {
-        {1U, boundaries.preliminary, "e8d8", true, 1U},
-        {boundaries.full - 1U, boundaries.full - 1U, "e8d8", true, 1U},
-        {boundaries.full, boundaries.full, "g6g5", false, 2U},
+        {1U, preliminaryNodes, boundaries.preliminary, true, 1U},
+        {fullNodes - 1U, fullNodes - 1U, boundaries.preliminary, true, 1U},
+        {fullNodes, fullNodes, boundaries.full, false, 2U},
     };
     modules::LitchMaxEngine engine;
     for (const auto& test : CASES) {
         Check(engine.SetFen(FEN), "completion boundary loads through real adapter");
         char before[128]{};
         Check(engine.GetFen(before, sizeof(before)), "completion boundary captures authoritative position");
-        auto config = modules::MakeThinkConfigForVsCpuLevel(4U, 1U);
+        auto config = IterativeConfig(4U);
         config.maxNodes = test.cap;
         uint8_t publications = 0U;
         config.candidateObserver = {[](void* data, const modules::ThinkCandidate& candidate) {
@@ -268,9 +301,9 @@ void CheckFirstRootCompletionBoundary() {
         modules::ThinkStats stats;
         char after[128]{};
         Check(engine.PollThinkProgress(progress, best) == modules::ThinkState::Done &&
-                  best.Equals(test.best) && publications == test.publications,
+                  best.Equals(CandidateMove(test.root).View()) && publications == test.publications,
               "reserve ends after first preliminary comparison and Full replacement requires its complete root");
-        Check(engine.GetLastClassicThinkResult(result) && result.bestScoreValid &&
+        Check(engine.GetLastClassicThinkResult(result) && result.bestScoreValid && result.bestScore == test.root.score &&
                   result.preliminaryOnly == test.preliminary &&
                   engine.GetLastThinkStats(stats) && stats.nodeCount == test.nodes &&
                   engine.GetFen(after, sizeof(after)) && std::strcmp(before, after) == 0,
@@ -311,7 +344,8 @@ void CheckReplyAwareFirstRoot() {
                   best.Equals(test.best) && context.depth == 2U && context.publications == 1U,
               "CPU retains fully compared reply-aware choice instead of forfeiting or hanging its queen");
         Check(engine.GetLastClassicThinkResult(result) && result.bestScoreValid && result.preliminaryOnly &&
-                  engine.GetLastThinkStats(stats) && stats.nodeCount == 19200U &&
+                  engine.GetLastThinkStats(stats) && stats.nodeCount > 0U &&
+                  (modules::CLASSIC_QUICK_LEVELS ? stats.nodeCount <= 4096U : stats.nodeCount == 19200U) &&
                   engine.GetFen(after, sizeof(after)) && std::strcmp(before, after) == 0,
               "interrupted Full work retains explicit preliminary provenance, cap and restored state");
         Check(engine.ApplyUciMove(best.CStr()), "reply-aware candidate applies through production rules");
@@ -321,24 +355,23 @@ void CheckReplyAwareFirstRoot() {
 }
 
 void CheckCpuDeadlineRetainsPreliminaryRoot() {
-    struct Case { uint32_t level; uint32_t deadline; };
-    constexpr Case CASES[] = {{3U, 900U}, {4U, 2000U}, {11U, 60000U}};
-    for (const auto& test : CASES) {
+    constexpr uint32_t levels[] = {3U, 4U, 11U};
+    for (const auto level : levels) {
         fxe::ManualMillis::SetNowMs(UINT32_MAX - 500U);
         modules::LitchMaxEngine engine;
         engine.Reset();
         char before[128]{};
         Check(engine.GetFen(before, sizeof(before)), "preliminary deadline captures authoritative position");
-        auto config = modules::MakeThinkConfigForVsCpuLevel(test.level, 1U);
+        auto config = modules::MakeThinkConfigForVsCpuLevel(level, 1U);
         struct Context {
             uint32_t deadline;
-            uint8_t depth = 0U;
+            modules::ThinkCandidate preliminary;
             uint8_t publications = 0U;
-        } context{test.deadline};
+        } context{config.maxThinkMs, {}};
         config.candidateObserver = {[](void* data, const modules::ThinkCandidate& candidate) {
             if (candidate.source == modules::ThinkCandidateSource::Seed) return;
             auto& context = *static_cast<Context*>(data);
-            context.depth = candidate.completedDepth;
+            context.preliminary = candidate;
             if (++context.publications == 1U) fxe::ManualMillis::AdvanceMs(context.deadline);
         }, &context};
         Check(engine.StartThink(config), "factory deadline can interrupt after the preliminary root");
@@ -348,15 +381,18 @@ void CheckCpuDeadlineRetainsPreliminaryRoot() {
         modules::ThinkStats stats;
         char after[128]{};
         Check(engine.PollThinkProgress(progress, best) == modules::ThinkState::Done &&
-                  best.Equals("b1c3") && context.depth == 2U && context.publications == 1U &&
+                  best.Equals(CandidateMove(context.preliminary).View()) && (!HANDCRAFTED || best.Equals("b1c3")) &&
+                  context.preliminary.rootKind == modules::ThinkRootKind::ClassicPreliminary &&
+                  context.preliminary.completedDepth == 2U && context.publications == 1U &&
                   engine.GetLastClassicThinkResult(result) && result.preliminaryOnly && result.bestScoreValid,
               "factory deadline retains complete preliminary analysis with provenance across wrap");
-        Check(engine.GetLastThinkStats(stats) && stats.nodeCount < config.firstRootNodeReserve &&
+        Check(engine.GetLastThinkStats(stats) && stats.nodeCount == context.preliminary.completedNodes &&
+                  stats.nodeCount < config.firstRootNodeReserve &&
                   engine.GetFen(after, sizeof(after)) && std::strcmp(before, after) == 0,
               "factory deadline adds no Full work and restores authoritative position");
         Check(engine.ApplyUciMove(best.CStr()), "deadline-retained preliminary move is legal");
         std::printf("[CPU_FACTORY_PRELIMINARY_DEADLINE] level=%u max_think_ms=%u nodes=%u publications=%u\n",
-                    test.level, config.maxThinkMs, stats.nodeCount, context.publications);
+                    level, config.maxThinkMs, stats.nodeCount, context.publications);
     }
     fxe::ManualMillis::SetNowMs(1000U);
 }
@@ -416,6 +452,9 @@ class RecordedEngine final : public modules::IEngine {
     bool GetImmediateThinkCandidate(modules::ThinkCandidate& out) override {
         return m_engine.GetImmediateThinkCandidate(out);
     }
+    bool GetImmediateThinkCandidate(modules::ThinkCandidate& out, const uint16_t reversibleHalfmoves) override {
+        return m_engine.GetImmediateThinkCandidate(out, reversibleHalfmoves);
+    }
     bool StartThink(const modules::ThinkConfig& requested) override {
         auto config = requested;
         m_currentSearchIsCpu = !requested.continuousAnalysis;
@@ -466,6 +505,10 @@ class RecordedEngine final : public modules::IEngine {
         }
         if (m_currentSearchIsCpu && state == modules::ThinkState::Done) {
             cpuBest = best;
+            modules::ClassicThinkResult result;
+            cpuChoice = {};
+            if (m_engine.GetLastClassicThinkResult(result)) cpuChoice = CandidateMove(result.noviceChoice);
+            if (cpuChoice.Empty()) cpuChoice = best;
         }
         return state;
     }
@@ -479,6 +522,7 @@ class RecordedEngine final : public modules::IEngine {
     modules::ThinkConfig cpuConfig;
     modules::ThinkConfig hintConfig;
     modules::UciMove cpuBest;
+    modules::UciMove cpuChoice;
     uint32_t cpuStarts = 0U;
     uint32_t hintStarts = 0U;
     uint32_t canceledPolls = 0U;
@@ -536,6 +580,8 @@ void CheckOpeningRampJourney(const bool cpuBlack) {
     const auto play = [&](const uint8_t from, const uint8_t to,
                           const bool capture, const uint8_t captureSquare) {
         const auto historyBefore = coordinator->GetUndoHistoryMoveCount();
+        uint64_t cpuTarget = 0U;
+        const bool cpuPrompt = state.TryGetCpuMoveTargetOccupancyMask(cpuTarget);
         fxe::ManualMillis::AdvanceMs(750U);
         state.Tick();
         observe(state.GetPhysicalOccupancyMask() & ~(1ULL << from));
@@ -544,6 +590,19 @@ void CheckOpeningRampJourney(const bool cpuBlack) {
             observe(state.GetPhysicalOccupancyMask() & ~(1ULL << captureSquare));
         }
         observe(state.GetPhysicalOccupancyMask() | (1ULL << to));
+        for (const auto& castle : litch_max::CHESS_CASTLING_PATTERNS) {
+            if (cpuPrompt && from == castle.kingFrom && to == castle.kingTo &&
+                (cpuTarget & (1ULL << castle.rookFrom)) == 0U &&
+                (cpuTarget & (1ULL << castle.rookTo)) != 0U) {
+                observe(state.GetPhysicalOccupancyMask() & ~(1ULL << castle.rookFrom));
+                observe(state.GetPhysicalOccupancyMask() | (1ULL << castle.rookTo));
+            }
+        }
+        uint8_t rookFrom = 64U, rookTo = 64U;
+        if (!cpuPrompt && state.TryGetCastlingRookPromptMove(rookFrom, rookTo)) {
+            observe(state.GetPhysicalOccupancyMask() & ~(1ULL << rookFrom));
+            observe(state.GetPhysicalOccupancyMask() | (1ULL << rookTo));
+        }
         for (uint8_t i = 0U; i < 4U; ++i) {
             fxe::ManualMillis::AdvanceMs(1U);
             tick();
@@ -554,19 +613,29 @@ void CheckOpeningRampJourney(const bool cpuBlack) {
     const auto playHuman = [&]() {
         coordinator->RequestCancelAllThinking();
         tick();
-        // Advance a fresh pawn, avoiding captures and repeated-position draws.
+        // Prefer the original fresh-pawn replies. A checking CPU move can
+        // require an interposition, king move or capture on another square.
+        char fen[128]{};
+        Check(engine.GetFen(fen, sizeof(fen)), "human reply has an authoritative position");
         const uint8_t firstPawn = cpuBlack ? 48U : 8U;
-        for (uint8_t from = firstPawn; from < firstPawn + 8U; ++from) {
-            uint64_t destinations = 0U;
-            if (!engine.GetLegalDestinationsMask(from, destinations)) continue;
-            destinations &= ~state.GetExpectedOccupancyMask();
-            for (uint8_t to = 0U; to < 64U; ++to) {
-                if ((destinations & (1ULL << to)) == 0U) continue;
-                play(from, to, false, 0U);
-                return;
+        for (const bool wantCapture : {false, true}) {
+            for (uint8_t offset = 0U; offset < 64U; ++offset) {
+                const uint8_t from = static_cast<uint8_t>((firstPawn + offset) % 64U);
+                uint64_t destinations = 0U;
+                if (!engine.GetLegalDestinationsMask(from, destinations)) continue;
+                for (uint8_t to = 0U; to < 64U; ++to) {
+                    if ((destinations & (1ULL << to)) == 0U) continue;
+                    uint8_t captureSquare = 64U;
+                    bool capture = false;
+                    if (modules::game_persistence_update_internal::TryComputeCpuCaptureSquareAndIsCapture(
+                            fen, from, to, captureSquare, capture) && capture == wantCapture) {
+                        play(from, to, capture, captureSquare);
+                        return;
+                    }
+                }
             }
         }
-        Check(false, "human has a legal fresh-pawn move");
+        Check(false, "human has a legal reply to the actual CPU move");
     };
     constexpr uint32_t EXPECTED_LEVELS[] = {3U, 7U, 11U, 11U, 11U};
     for (uint8_t turn = 0U; turn < 5U; ++turn) {
@@ -590,20 +659,23 @@ void CheckOpeningRampJourney(const bool cpuBlack) {
             observe(state.GetExpectedOccupancyMask());
         }
         const uint32_t startsBefore = engine.cpuStarts;
+        const bool alreadyAdmitted = state.HasQueuedCpuMove() || state.IsCpuThinkingActive();
         for (uint8_t i = 0U; i < 30U && !state.HasQueuedCpuMove(); ++i) {
             fxe::ManualMillis::AdvanceMs(100U);
             tick();
         }
-        const auto expected = modules::MakeThinkConfigForVsCpuLevel(
-            EXPECTED_LEVELS[turn], engine.cpuConfig.rngSeed);
-        Check(engine.cpuStarts == startsBefore + 1U &&
+        auto expected = modules::MakeThinkConfigForVsCpuLevel(
+            modules::CLASSIC_QUICK_LEVELS ? 11U : EXPECTED_LEVELS[turn], engine.cpuConfig.rngSeed);
+        expected.maxThinkMs = modules::MakeThinkConfigForVsCpuLevel(11U, engine.cpuConfig.rngSeed).maxThinkMs;
+        (void)modules::ApplyBoardClassicLevel11Cap(expected, 11U, true);
+        Check(engine.cpuStarts == startsBefore + (alreadyAdmitted ? 0U : 1U) &&
                   engine.cpuConfig.difficulty == expected.difficulty &&
                   engine.cpuConfig.maxNodes == expected.maxNodes &&
                   engine.cpuConfig.maxDepth == expected.maxDepth &&
-                  engine.cpuConfig.maxThinkMs == 60000U &&
+                  engine.cpuConfig.maxThinkMs == expected.maxThinkMs &&
                   engine.cpuConfig.firstRootNodeReserve == expected.firstRootNodeReserve &&
                   !engine.cpuConfig.continuousAnalysis,
-              "turns 1-5 use 3/7/11/11/11 work profiles with the selected one-minute deadline across reboot");
+              "turns 1-5 use the selected opening policy and level-11 deadline across reboot");
         uint8_t from = 64U, to = 64U, captureSquare = 64U;
         bool capture = false;
         modules::UciMove delivered;
@@ -699,17 +771,31 @@ void CheckCpuDeliveryJourney(const uint32_t level, const uint32_t seed) {
     modules::UciMove delivered;
     Check(queued && litch_max::TryFormatUciMove(from, to, '\0', delivered),
           "production CPU choice becomes a physical move prompt");
-    const auto expectedConfig = modules::MakeThinkConfigForVsCpuLevel(level, seed);
+    auto expectedConfig = modules::MakeThinkConfigForVsCpuLevel(level, seed);
+    (void)modules::ApplyBoardClassicLevel11Cap(expectedConfig, level, true);
     Check(engine.cpuStarts == 1U && !engine.cpuConfig.continuousAnalysis &&
               engine.cpuConfig.maxNodes == expectedConfig.maxNodes &&
               engine.cpuConfig.maxDepth == expectedConfig.maxDepth &&
-              engine.cpuBest.Equals(delivered.View()),
-          "CPU uses actual profile and delivers its selected search move once");
+              engine.cpuChoice.Equals(delivered.View()),
+          "CPU uses its actual profile and delivers its selected legal move once");
+    mcumax_position expectedPosition{};
+    mcumax_position_undo undo{};
+    const auto square88 = [](const uint8_t square) { return static_cast<uint8_t>((square / 8U) * 16U + square % 8U); };
+    Check(queued && mcumax_position_import(&expectedPosition, &mcumax) &&
+              mcumax_position_make(&expectedPosition, {square88(from), square88(to), 0U}, &undo),
+          "an owned rules snapshot accepts the foreground choice");
+    const bool terminal = !mcumax_position_any_legal(&expectedPosition);
+    const bool inCheck = mcumax_position_is_check(&expectedPosition, MCUMAX_BOARD_BLACK);
+    const bool expectedMate = terminal && inCheck;
+    const bool expectedStalemate = terminal && !inCheck;
+    if (engine.cpuBest.Equals(delivered.View())) {
+        Check(expectedMate && !expectedStalemate, "executing the analyzed move delivers its actual checkmate");
+    }
     if (queued) play(delivered.CStr());
-    Check(engine.IsInCheckmate(modules::SideToMove::Black) &&
-              !engine.IsInStalemate(modules::SideToMove::Black) &&
+    Check(engine.IsInCheckmate(modules::SideToMove::Black) == expectedMate &&
+              engine.IsInStalemate(modules::SideToMove::Black) == expectedStalemate &&
               coordinator.GetUndoHistoryMoveCount() == 13U,
-          "executing the physical CPU prompt wins instead of converting mate to stalemate");
+          "executing the physical CPU prompt commits its actual outcome exactly once");
     std::printf("[CPU_SEARCH_DELIVERY] level=%u seed=%u "
                 "searched=%s delivered=%s history=%u checkmate=%u stalemate=%u\n",
                 level, seed,
@@ -737,7 +823,6 @@ void CheckOpeningSearchJourney(const uint32_t level, const uint32_t seed,
     if (position != nullptr) { settings.Doc()[modules::KEY_GAME_FEN] = position; }
     runtime::GameStateMachineConfig stateConfig;
     stateConfig.placementStableRequiredMs = 0U;
-    stateConfig.cpuIdleDelayMs = 0U;
     runtime::GameStateMachine stateMachine(stateConfig);
     stateMachine.Reset();
     RecordedEngine engine;
@@ -754,8 +839,17 @@ void CheckOpeningSearchJourney(const uint32_t level, const uint32_t seed,
     }
     coordinator.SetRngSeed(seed);
     runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
+    coordinator.Update();
+    Check(engine.cpuStarts == 0U && !stateMachine.HasQueuedCpuMove(),
+          "a CPU turn waits for sensor occupancy to match the authoritative position");
     (void)dispatcher.DispatchBoardObservation({fxe::Millis(), 1U,
         stateMachine.GetExpectedOccupancyMask(), stateMachine.GetExpectedOccupancyMask()});
+    for (unsigned i = 0U; i < 3U; ++i) {
+        stateMachine.Tick();
+        coordinator.Update();
+    }
+    Check(engine.cpuStarts == (modules::CLASSIC_QUICK_LEVELS ? 1U : 0U),
+          "only quick Classic admits the settled matching position before the 1200-ms idle timer");
     for (uint8_t tick = 0U; tick < 30U && !stateMachine.HasQueuedCpuMove(); ++tick) {
         fxe::ManualMillis::AdvanceMs(100U);
         stateMachine.Tick();
@@ -767,7 +861,7 @@ void CheckOpeningSearchJourney(const uint32_t level, const uint32_t seed,
     Check(stateMachine.TryGetQueuedCpuMove(from, to, capture, captureSquare) &&
               litch_max::TryFormatUciMove(from, to, '\0', delivered) &&
               engine.cpuStarts == 1U && engine.cpuRootDepth >= 1U &&
-              engine.cpuBest.Equals(delivered.View()),
+              engine.cpuChoice.Equals(delivered.View()),
           "CPU completes analyzed work and delivers that result without an unintended substitution or retry loop");
     for (uint8_t tick = 0U; tick < 4U; ++tick) {
         fxe::ManualMillis::AdvanceMs(100U);
@@ -776,7 +870,8 @@ void CheckOpeningSearchJourney(const uint32_t level, const uint32_t seed,
     }
     Check(engine.cpuStarts == 1U, "one searched opening result queues exactly once");
     if (position != nullptr || importOpening) {
-        const auto expected = modules::MakeThinkConfigForVsCpuLevel(level, seed);
+        auto expected = modules::MakeThinkConfigForVsCpuLevel(level, seed);
+        (void)modules::ApplyBoardClassicLevel11Cap(expected, level, true);
         Check(engine.cpuConfig.difficulty == expected.difficulty &&
                   engine.cpuConfig.maxNodes == expected.maxNodes &&
                   engine.cpuConfig.maxDepth == expected.maxDepth,
@@ -861,13 +956,19 @@ void CheckNovicePolicy() {
         Check(engine.GetLastClassicThinkResult(result) && engine.GetLastThinkStats(stats) &&
                   stats.nodeCount <= config.maxNodes,
               "novice horizon never buys extra reserve work");
-        if (level <= 2U) Check(result.preliminaryOnly && latest.completedDepth == level,
+        if (modules::ResolveClassicSearchConfig(config).staticLeafOnly)
+            Check(result.preliminaryOnly && latest.completedDepth == config.maxDepth,
                               "one/two static plies stop before Full or quiescence");
         litch_max::ParsedUciMove parsed;
         modules::UciMove selected;
         Check(modules::game_persistence_vs_cpu_internal::TryChooseClassicCpuMove(
                   engine, searched, parsed, selected) && selected.Equals(searched.View()),
-              "every level retains its best completed move without deliberate mistakes");
+              "the analysis API retains the best completed move");
+        const auto sampled = CandidateMove(result.noviceChoice);
+        Check(modules::game_persistence_vs_cpu_internal::TryChooseClassicCpuMove(
+                  engine, searched, parsed, selected, true) &&
+                  selected.Equals(sampled.Empty() ? searched.View() : sampled.View()),
+              "foreground choice matches the exact search's independently recorded sampled move");
         Check(modules::game_persistence_vs_cpu_internal::IsParsedMoveLegalInCurrentPosition(
                   engine, parsed.fromSquare, parsed.toSquare), "selected CPU move stays legal");
         std::printf("[CPU_POLICY_MATCHING] level=%u searched=%s selected=%s nodes=%u depth=%u static=%u\n",
@@ -913,6 +1014,7 @@ int main() {
     CheckOpeningSearchJourney(11U, 1U, nullptr, true);
     CheckCpuDeliveryJourney(5U, 4U);
     CheckCpuDeliveryJourney(6U, 3U);
+    if (modules::CLASSIC_QUICK_LEVELS) CheckCpuDeliveryJourney(11U, 3U);
     std::printf("[CPU_SEARCH_QUALITY] failures=%d\n", g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -403,7 +403,7 @@ void main() {
             case 'stream_error':
               ble.console.addError(StateError('injected native error'));
             case 'replacement':
-              service.debugStartConsoleMirror('board-1');
+              unawaited(ble.console.close());
             case 'epoch':
               ble.console.add(_packet(244, request['run'] as int, 0));
               ble.connections.last.add(

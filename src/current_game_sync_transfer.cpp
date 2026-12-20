@@ -19,7 +19,8 @@ void Write16(uint8_t* out, uint16_t value) {
 }
 } // namespace
 
-void CurrentGameSyncTransfer::Abandon() {
+template <size_t RetryFrameBytes>
+void BufferedCurrentGameSyncTransfer<RetryFrameBytes>::Abandon() {
     m_source.Close();
     m_phase = Phase::Idle;
     m_connectionEpoch = 0U;
@@ -31,22 +32,26 @@ void CurrentGameSyncTransfer::Abandon() {
     m_pendingToken = 0U;
 }
 
-bool CurrentGameSyncTransfer::SameAuthority(const current_game_log::CommitPointer& a) const {
+template <size_t RetryFrameBytes>
+bool BufferedCurrentGameSyncTransfer<RetryFrameBytes>::SameAuthority(const current_game_log::CommitPointer& a) const {
     const auto& b = m_authority;
     return a.present == b.present && a.slot == b.slot && a.generation == b.generation &&
            a.byteLength == b.byteLength && a.prefixCrc32 == b.prefixCrc32 &&
            a.gameId == b.gameId && a.lineRevision == b.lineRevision &&
            a.currentPly == b.currentPly && a.archiveRequired == b.archiveRequired;
 }
-bool CurrentGameSyncTransfer::SameBegin(const uint8_t* bytes, size_t length) const {
+template <size_t RetryFrameBytes>
+bool BufferedCurrentGameSyncTransfer<RetryFrameBytes>::SameBegin(const uint8_t* bytes, size_t length) const {
     return bytes != nullptr && length != 0U && length == m_beginLength &&
            std::memcmp(bytes, m_beginBytes.data(), length) == 0;
 }
-bool CurrentGameSyncTransfer::SameCommit(const uint8_t* bytes, size_t length) const {
+template <size_t RetryFrameBytes>
+bool BufferedCurrentGameSyncTransfer<RetryFrameBytes>::SameCommit(const uint8_t* bytes, size_t length) const {
     return bytes != nullptr && length != 0U && length == m_commitLength &&
            std::memcmp(bytes, m_commitBytes.data(), length) == 0;
 }
-bool CurrentGameSyncTransfer::PlanIsCurrent(const current_game_log::CommitPointer& authority) {
+template <size_t RetryFrameBytes>
+bool BufferedCurrentGameSyncTransfer<RetryFrameBytes>::PlanIsCurrent(const current_game_log::CommitPointer& authority) {
     if (!SameAuthority(authority))
         return false;
     if (m_plan.descriptor.encodedBytes == 0U)
@@ -57,7 +62,8 @@ bool CurrentGameSyncTransfer::PlanIsCurrent(const current_game_log::CommitPointe
                SourceResult::Ready &&
            length == 1U;
 }
-void CurrentGameSyncTransfer::SetTransactionId(uint16_t id) {
+template <size_t RetryFrameBytes>
+void BufferedCurrentGameSyncTransfer<RetryFrameBytes>::SetTransactionId(uint16_t id) {
     if (m_transactionId == id)
         return;
     m_transactionId = id;
@@ -76,7 +82,8 @@ void CurrentGameSyncTransfer::SetTransactionId(uint16_t id) {
     m_archiveSucceeded = false;
     m_archivedLength = 0U;
 }
-bool CurrentGameSyncTransfer::SetReject(uint16_t id, uint8_t opcode, RejectReason reason, uint16_t expected, uint32_t detail) {
+template <size_t RetryFrameBytes>
+bool BufferedCurrentGameSyncTransfer<RetryFrameBytes>::SetReject(uint16_t id, uint8_t opcode, RejectReason reason, uint16_t expected, uint32_t detail) {
     if (id == 0U)
         return false;
     if (id != m_transactionId) {
@@ -87,7 +94,8 @@ bool CurrentGameSyncTransfer::SetReject(uint16_t id, uint8_t opcode, RejectReaso
     m_phase = Phase::Reject;
     return true;
 }
-bool CurrentGameSyncTransfer::IsArchiveAdoption(
+template <size_t RetryFrameBytes>
+bool BufferedCurrentGameSyncTransfer<RetryFrameBytes>::IsArchiveAdoption(
     const current_game_log::CommitPointer& authority) const {
     if (authority.archiveRequired || !m_authority.archiveRequired)
         return false;
@@ -98,7 +106,8 @@ bool CurrentGameSyncTransfer::IsArchiveAdoption(
            authority.prefixCrc32 == expected.prefixCrc32 && authority.gameId == expected.gameId &&
            authority.lineRevision == expected.lineRevision && authority.currentPly == expected.currentPly;
 }
-TransferInputResult CurrentGameSyncTransfer::QueueBusy(uint16_t id,
+template <size_t RetryFrameBytes>
+TransferInputResult BufferedCurrentGameSyncTransfer<RetryFrameBytes>::QueueBusy(uint16_t id,
                                                        RejectReason reason) {
     if (m_busyTransactionId != 0U)
         return TransferInputResult::Dropped;
@@ -107,7 +116,8 @@ TransferInputResult CurrentGameSyncTransfer::QueueBusy(uint16_t id,
     return TransferInputResult::Rejected;
 }
 
-TransferInputResult CurrentGameSyncTransfer::HandleBegin(
+template <size_t RetryFrameBytes>
+TransferInputResult BufferedCurrentGameSyncTransfer<RetryFrameBytes>::HandleBegin(
     const uint8_t* bytes,
     size_t length,
     uint32_t epoch,
@@ -128,7 +138,7 @@ TransferInputResult CurrentGameSyncTransfer::HandleBegin(
         (void)SetReject(id, bytes[2U], otaBusy ? RejectReason::Busy : RejectReason::BadState, 0U);
         return TransferInputResult::Rejected;
     }
-    if (capacity < game_history::MIN_ATT_PAYLOAD_BYTES || capacity > game_history::MAX_FRAME_BYTES) {
+    if (capacity < game_history::MIN_ATT_PAYLOAD_BYTES || capacity > m_pendingFrame.size()) {
         if (m_connectionEpoch == epoch && m_phase != Phase::Idle)
             return QueueBusy(id, RejectReason::Bounds);
         m_connectionEpoch = epoch;
@@ -225,7 +235,8 @@ TransferInputResult CurrentGameSyncTransfer::HandleBegin(
     return TransferInputResult::Accepted;
 }
 
-TransferInputResult CurrentGameSyncTransfer::HandleCommit(const uint8_t* bytes, size_t length, uint32_t epoch, bool ownerReady, bool otaBusy, const current_game_log::CommitPointer& authority) {
+template <size_t RetryFrameBytes>
+TransferInputResult BufferedCurrentGameSyncTransfer<RetryFrameBytes>::HandleCommit(const uint8_t* bytes, size_t length, uint32_t epoch, bool ownerReady, bool otaBusy, const current_game_log::CommitPointer& authority) {
     if (bytes == nullptr || length < game_history::FRAME_HEADER_BYTES || bytes[0U] != game_history::FRAME_MAGIC ||
         epoch != m_connectionEpoch || Read16(bytes + 4U) != m_transactionId || m_transactionId == 0U)
         return TransferInputResult::Dropped;
@@ -273,7 +284,8 @@ TransferInputResult CurrentGameSyncTransfer::HandleCommit(const uint8_t* bytes, 
     return TransferInputResult::Accepted;
 }
 
-TransferInputResult CurrentGameSyncTransfer::HandleArchiveAck(const uint8_t* bytes, size_t length, uint32_t epoch, bool ownerReady, bool otaBusy, const current_game_log::CommitPointer& authority) {
+template <size_t RetryFrameBytes>
+TransferInputResult BufferedCurrentGameSyncTransfer<RetryFrameBytes>::HandleArchiveAck(const uint8_t* bytes, size_t length, uint32_t epoch, bool ownerReady, bool otaBusy, const current_game_log::CommitPointer& authority) {
     if (bytes == nullptr || length < game_history::FRAME_HEADER_BYTES || bytes[0U] != game_history::FRAME_MAGIC || epoch != m_connectionEpoch || Read16(bytes + 4U) != m_transactionId)
         return TransferInputResult::Dropped;
     if (!ownerReady || otaBusy || !SameAuthority(authority)) {
@@ -337,7 +349,8 @@ TransferInputResult CurrentGameSyncTransfer::HandleArchiveAck(const uint8_t* byt
     return TransferInputResult::Accepted;
 }
 
-void CurrentGameSyncTransfer::ArchiveCompleted(
+template <size_t RetryFrameBytes>
+void BufferedCurrentGameSyncTransfer<RetryFrameBytes>::ArchiveCompleted(
     const uint32_t epoch,
     const uint32_t operationToken,
     const bool succeeded,
@@ -355,7 +368,8 @@ void CurrentGameSyncTransfer::ArchiveCompleted(
     m_phase = Phase::Archived;
 }
 
-bool CurrentGameSyncTransfer::BuildFrame(GOpcode opcode, const uint8_t* payload, uint16_t payloadLength, uint8_t* out, size_t capacity, size_t& length) {
+template <size_t RetryFrameBytes>
+bool BufferedCurrentGameSyncTransfer<RetryFrameBytes>::BuildFrame(GOpcode opcode, const uint8_t* payload, uint16_t payloadLength, uint8_t* out, size_t capacity, size_t& length) {
     length = game_history::FRAME_HEADER_BYTES + payloadLength;
     if (out == nullptr || m_nextFrameSequence == UINT16_MAX || length > capacity || length > m_frameCapacity || length > game_history::MAX_FRAME_BYTES) {
         length = 0U;
@@ -371,7 +385,8 @@ bool CurrentGameSyncTransfer::BuildFrame(GOpcode opcode, const uint8_t* payload,
         std::memcpy(out + 8U, payload, payloadLength);
     return true;
 }
-bool CurrentGameSyncTransfer::PrepareNotification(uint8_t* out, size_t capacity, size_t& length) {
+template <size_t RetryFrameBytes>
+bool BufferedCurrentGameSyncTransfer<RetryFrameBytes>::PrepareNotification(uint8_t* out, size_t capacity, size_t& length) {
     uint8_t payload[12] = {};
     if (m_busyTransactionId != 0U) {
         game_history::RejectPayload busy{m_reject.reason, static_cast<uint8_t>(GOpcode::CurrentBegin), 0U, 0U};
@@ -407,7 +422,7 @@ bool CurrentGameSyncTransfer::PrepareNotification(uint8_t* out, size_t capacity,
         case Phase::Data: {
             const size_t stride = m_frameCapacity - game_history::FRAME_HEADER_BYTES;
             size_t read = 0U;
-            if (stride == 0U || m_segmentOffset >= m_plan.descriptor.encodedBytes || m_source.ReadSegmentChunk(m_authority, m_plan, m_segmentOffset, out + 8U, stride, read) != SourceResult::Ready || read == 0U || m_nextFrameSequence == UINT16_MAX)
+            if (m_frameCapacity > capacity || stride == 0U || m_segmentOffset >= m_plan.descriptor.encodedBytes || m_source.ReadSegmentChunk(m_authority, m_plan, m_segmentOffset, out + 8U, stride, read) != SourceResult::Ready || read == 0U || m_nextFrameSequence == UINT16_MAX)
                 return false;
             out[0U] = game_history::FRAME_MAGIC;
             out[1U] = game_history::PROTOCOL_VERSION;
@@ -440,7 +455,8 @@ bool CurrentGameSyncTransfer::PrepareNotification(uint8_t* out, size_t capacity,
             return false;
     }
 }
-bool CurrentGameSyncTransfer::NextNotification(uint32_t epoch, const current_game_log::CommitPointer& authority, uint8_t* out, size_t capacity, size_t& length) {
+template <size_t RetryFrameBytes>
+bool BufferedCurrentGameSyncTransfer<RetryFrameBytes>::NextNotification(uint32_t epoch, const current_game_log::CommitPointer& authority, uint8_t* out, size_t capacity, size_t& length) {
     length = 0U;
     if (epoch == 0U || epoch != m_connectionEpoch || out == nullptr) {
         return false;
@@ -465,7 +481,8 @@ bool CurrentGameSyncTransfer::NextNotification(uint32_t epoch, const current_gam
     length = m_pendingLength;
     return true;
 }
-bool CurrentGameSyncTransfer::NotificationAccepted(uint32_t epoch, uint32_t token) {
+template <size_t RetryFrameBytes>
+bool BufferedCurrentGameSyncTransfer<RetryFrameBytes>::NotificationAccepted(uint32_t epoch, uint32_t token) {
     if (epoch != m_connectionEpoch || token == 0U || token != m_pendingToken || m_pendingLength == 0U)
         return false;
     if (m_pendingDataLength != 0U) {
@@ -480,10 +497,15 @@ bool CurrentGameSyncTransfer::NotificationAccepted(uint32_t epoch, uint32_t toke
     m_pendingToken = 0U;
     return true;
 }
-bool CurrentGameSyncTransfer::HasNotification() const {
+template <size_t RetryFrameBytes>
+bool BufferedCurrentGameSyncTransfer<RetryFrameBytes>::HasNotification() const {
     return m_pendingLength != 0U || m_busyTransactionId != 0U || m_phase == Phase::State || m_phase == Phase::Bounds || m_phase == Phase::SegmentBegin || m_phase == Phase::Data || m_phase == Phase::Committed || m_phase == Phase::Archived || m_phase == Phase::Reject;
 }
-bool CurrentGameSyncTransfer::AwaitingCommit() const {
+template <size_t RetryFrameBytes>
+bool BufferedCurrentGameSyncTransfer<RetryFrameBytes>::AwaitingCommit() const {
     return m_phase == Phase::AwaitCommit && m_pendingLength == 0U;
 }
+template class BufferedCurrentGameSyncTransfer<game_history::MAX_FRAME_BYTES>;
+template class BufferedCurrentGameSyncTransfer<EMBEDDED_FRAME_BYTES>;
+
 } // namespace modules::current_game_sync

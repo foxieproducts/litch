@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "modules/ota_image_identity.hpp"
+#include "modules/ota_resume.hpp"
 #include "modules/ota_post_boot_verifier.hpp"
 
 namespace modules {
@@ -40,6 +41,19 @@ class OtaPlatformAdapter {
   public:
     virtual ~OtaPlatformAdapter() = default;
     virtual bool Begin(uint32_t expectedSize) = 0;
+    // False leaves no owned operation; caller may fall back to Begin at zero.
+    virtual bool Resume(uint32_t, const OtaResumeOffer&, uint32_t&) { return false; }
+    // Scratch is synchronous and borrowed only for this call. Older adapters
+    // keep their bounded no-scratch resume path.
+    virtual bool ResumeWithScratch(uint32_t expectedSize,
+                                   const OtaResumeOffer& offer,
+                                   uint32_t& crcState,
+                                   uint8_t* scratch,
+                                   size_t scratchBytes) {
+        (void)scratch;
+        (void)scratchBytes;
+        return Resume(expectedSize, offer, crcState);
+    }
     virtual bool Write(const uint8_t* data, size_t len) = 0;
     virtual bool End() = 0;
     virtual void Abort() = 0;
@@ -67,6 +81,8 @@ struct OtaPlatformTransactionOps {
                            const OtaImageIdentity&) = nullptr;
     bool (*updateEnd)(void*) = nullptr;
     void (*updateAbort)(void*) = nullptr;
+    bool (*readTarget)(void*, const OtaPostBootSlotIdentity&, uint32_t, uint8_t*, size_t, bool) = nullptr;
+    bool (*resumeBegin)(void*, const OtaPostBootSlotIdentity&, const OtaResumeOffer&) = nullptr;
 };
 
 /**
@@ -83,6 +99,12 @@ class OtaPlatformTransaction final : public OtaPlatformAdapter {
         : m_ops(ops) {}
 
     bool Begin(uint32_t expectedSize) override;
+    bool Resume(uint32_t expectedSize, const OtaResumeOffer& offer, uint32_t& crcState) override;
+    bool ResumeWithScratch(uint32_t expectedSize,
+                           const OtaResumeOffer& offer,
+                           uint32_t& crcState,
+                           uint8_t* scratch,
+                           size_t scratchBytes) override;
     bool Write(const uint8_t* data, size_t len) override;
     bool End() override;
     void Abort() override;

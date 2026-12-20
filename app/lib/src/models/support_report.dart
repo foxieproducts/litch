@@ -42,6 +42,7 @@ class SupportBoardInfo {
     this.ownerState,
     this.ownerReason,
     this.incident,
+    this.earlierUpdateCrash,
     this.boardHealth,
     this.firmwareDigest,
     this.collectionStatus = 'current_session',
@@ -56,6 +57,7 @@ class SupportBoardInfo {
   final SupportBoardHistory? actionHistory;
   final String? ownerState, ownerReason;
   final SupportIncident? incident;
+  final SupportCrashEvidence? earlierUpdateCrash;
   final BoardHealthStatus? boardHealth;
   final String? firmwareDigest;
   final String collectionStatus;
@@ -129,6 +131,8 @@ class SupportReportBuilder {
       'board_persistence: ${board.boardHealth?.persistence?.name ?? (board.boardHealth == null ? 'unavailable' : 'no_active_failure')}',
       'incident_snapshot: ${board.incident?.diagnosticText ?? 'unavailable'}',
       ..._incidentSummary(board.incident, board.publicHealth),
+      if (board.incident?.crash == null)
+        ..._crashLines(board.earlierUpdateCrash, earlier: true),
       ..._runtimeLines(board),
       ..._actionLines(appActions, board.actionHistory),
       'privacy: reviewable_recent_actions_no_ble_device_id_no_credentials_no_fen_or_move_history_no_arbitrary_logs; no_names_colors_exact_squares',
@@ -329,10 +333,82 @@ class SupportReportBuilder {
           ? 'available'
           : 'unknown ($prior)'}',
       'incident_prior_flags: ${_incidentFlags(priorFlags)}',
+      ..._crashLines(incident?.crash),
       'firmware_settings_error_count: ${fields?['failed'] ?? 'unavailable'}',
       'firmware_settings_boot_load_error: ${fields?['be'] ?? 'unavailable'}',
     ];
   }
+
+  List<String> _crashLines(
+    SupportCrashEvidence? crash, {
+    bool earlier = false,
+  }) {
+    if (crash == null) return const <String>[];
+    final prefix = earlier ? 'earlier_update_crash' : 'crash';
+    return <String>[
+      earlier
+          ? 'earlier_update_crash: available; clues only'
+          : 'previous_boot_crash: available; clues only',
+      '${prefix}_core: ${crash.core == 255 ? 'unknown' : crash.core}',
+      '${prefix}_panic_category: ${_panicCategory(crash.category)}',
+      '${prefix}_abort: ${crash.has(32) ? 'yes' : 'not indicated'}',
+      if (crash.has(1) && !crash.has(32))
+        '${prefix}_xtensa_exception_cause: ${_xtensaCause(crash.cause)}',
+      if (crash.has(128)) '${prefix}_sdk_reason: ${_sdkReason(crash.cause)}',
+      if (crash.has(2))
+        '${prefix}_pc: 0x${crash.pc.toRadixString(16).padLeft(8, '0')}',
+      if (crash.has(4))
+        '${prefix}_return_pc: 0x${crash.returnPc.toRadixString(16).padLeft(8, '0')}',
+      if (crash.has(8)) ...<String>[
+        '${prefix}_memory_sample_uptime_ms: ${crash.sampleMs}',
+        '${prefix}_free_internal_heap_bytes: ${crash.freeHeap}',
+        '${prefix}_min_internal_heap_bytes: ${crash.minHeap}',
+        '${prefix}_loop_stack_min_bytes: ${crash.stackBytes}',
+      ],
+      if (crash.has(16)) '${prefix}_ota_received_bytes: ${crash.otaReceived}',
+      if (crash.has(64)) '${prefix}_firmware_elf_id: ${crash.elfId}',
+    ];
+  }
+
+  String _panicCategory(int category) => switch (category) {
+    0 => 'debug (0)',
+    1 => 'interrupt watchdog (1)',
+    2 => 'task watchdog (2)',
+    3 => 'abort (3)',
+    4 => 'fault (4)',
+    255 => 'unknown',
+    _ => 'unknown ($category)',
+  };
+
+  String _sdkReason(int reason) => switch (reason) {
+    1 => 'unhandled debug exception (1)',
+    2 => 'double exception (2)',
+    3 => 'unhandled kernel exception (3)',
+    4 => 'coprocessor exception (4)',
+    5 => 'interrupt watchdog CPU0 (5)',
+    6 => 'interrupt watchdog CPU1 (6)',
+    7 => 'cache error (7)',
+    0x100 => 'assertion (256)',
+    0x101 => 'FreeRTOS stack overflow (257)',
+    0x102 => 'stack smashing protection (258)',
+    0x103 => 'allocation failure (259)',
+    0x104 => 'explicit abort (260)',
+    _ => 'unknown ($reason)',
+  };
+
+  String _xtensaCause(int cause) => switch (cause) {
+    0 => 'illegal instruction (0)',
+    1 => 'syscall (1)',
+    2 => 'instruction fetch error (2)',
+    3 => 'load/store error (3)',
+    6 => 'integer divide by zero (6)',
+    8 => 'privileged instruction (8)',
+    9 => 'load/store alignment (9)',
+    20 => 'instruction fetch prohibited (20)',
+    28 => 'load prohibited (28)',
+    29 => 'store prohibited (29)',
+    _ => 'unknown ($cause)',
+  };
 
   String _incidentFlags(int? flags) {
     if (flags == null) return 'unavailable';

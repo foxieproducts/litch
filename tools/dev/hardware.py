@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-import struct
 import sys
 import time
 from contextlib import contextmanager
@@ -26,7 +25,7 @@ from .devices import (
     DeviceInventoryError,
     UsbTransitionTimeout,
     PhysicalUsbIdentity,
-    PioUsbInventory,
+    SerialUsbInventory,
     UsbParent,
     capture_exact_usb_parent,
     normalize_usb_serial,
@@ -35,11 +34,10 @@ from .devices import (
     wait_for_exact_usb_transition,
 )
 from .locks import LockManager, normalize_device_identity
-from .build_paths import platformio_build_directory
+from .build_paths import firmware_build_directory
 from .tool_requirements import ESPTOOL_INSTALL_REMEDIATION, resolve_esptool_argv
 from .local_state import read as read_local_state, remember_many as remember_local_state
 from .rom_flash import (
-    PARTITION_TABLE_BINARY_BYTES,
     EsptoolDialect,
     RomFlashError,
     detect_esptool_dialect,
@@ -64,11 +62,7 @@ from .runtime_verify import (
 from .workspace import Workspace
 
 
-PIO_ENVIRONMENT = {"PLATFORMIO_SETTING_ENABLE_TELEMETRY": "no"}
-TARGET_ENVIRONMENTS = {
-    "c3": "litch-esp32c3",
-    "s3": "litch-esp32s3",
-}
+FIRMWARE_TARGETS = ("s3",)
 FIRMWARE_VERSION_HEADER = Path("include/firmware/firmware_version.hpp")
 BLE_SCAN_SECONDS = 4.0
 BLE_SCAN_TIMEOUT_SECONDS = 15.0
@@ -97,10 +91,6 @@ _S3_BOOTLOADER_ADMISSION_SECONDS = 13.0
 
 class BuildTarget(Protocol):
     def __call__(self, target: str) -> None: ...
-
-
-class CoreDirectory(Protocol):
-    def __call__(self) -> Path: ...
 
 
 @dataclass(frozen=True)
@@ -165,7 +155,7 @@ def touch_s3_application_bootloader(port: str) -> S3RomEntryAdmission:
 
 
 def enter_s3_rom_from_application(
-    inventory: PioUsbInventory,
+    inventory: SerialUsbInventory,
     *,
     application: UsbParent,
 ) -> UsbParent:
@@ -230,7 +220,7 @@ class FlashTarget:
     ble_identity: str | None = None
 
     def __post_init__(self) -> None:
-        if self.target not in TARGET_ENVIRONMENTS:
+        if self.target not in FIRMWARE_TARGETS:
             raise ValueError(f"unknown flash target {self.target!r}")
         if self.transport not in {"usb", "ble"}:
             raise ValueError(f"unknown flash transport {self.transport!r}")
@@ -281,7 +271,7 @@ def _remembered_flash(path: Path, target: str | None) -> FlashTarget | None:
     state = read_local_state(path)
     if target is None and state is not None:
         target = state.get("last_flash")
-    if not isinstance(target, str) or target not in {"c3", "s3"}:
+    if target != "s3":
         return None
     value = None if state is None else state.get(f"{target}_firmware")
     if not isinstance(value, dict):
@@ -391,8 +381,8 @@ def _validate_flash_request(
             "use --device <usb-serial> for USB or --ble-device <ble-address> for BLE",
             exit_code=2,
         )
-    if requested_target == "c3" and ble_selector:
-        raise DevError("C3 does not support BLE OTA; select a USB board", exit_code=2)
+    if requested_target not in (None, "s3"):
+        raise DevError("only the native ESP32-S3 firmware target is supported", exit_code=2)
 
 
 def resolve_flash_target(
@@ -420,11 +410,6 @@ def resolve_flash_target(
     )
     selected = usb or ble
     if selected is None and remembered is not None:
-        if requested_target is None and remembered.target == "c3":
-            raise DevError(
-                "the remembered board is a legacy target; name that target explicitly to use it",
-                exit_code=2,
-            )
         remembered_candidates = (
             usb_candidates if remembered.transport == "usb" else ble_candidates
         )
@@ -443,8 +428,6 @@ def resolve_flash_target(
         )
         if selected is not None:
             target = requested_target or remembered.target
-            if target == "c3" and selected.transport == "ble":
-                raise DevError("C3 does not support BLE OTA; select a USB board", exit_code=2)
             return FlashTarget(
                 target,
                 selected.transport,
@@ -462,18 +445,13 @@ def resolve_flash_target(
         selected = candidates[0]
 
     target = requested_target or selected.target_hint
-    if requested_target is None and target == "c3":
-        raise DevError(
-            "the USB board is a legacy target; name that target explicitly to use it",
-            exit_code=2,
-        )
     if target is None:
         raise DevError(
             "the USB board target is not safely identifiable; rerun with an explicit target and exact USB serial",
             exit_code=2,
         )
-    if target == "c3" and selected.transport == "ble":
-        raise DevError("C3 does not support BLE OTA; select a USB board", exit_code=2)
+    if target != "s3" or selected.target_hint not in (None, "s3"):
+        raise DevError("the selected device is not an ESP32-S3 target", exit_code=2)
     return FlashTarget(
         target,
         selected.transport,
@@ -578,7 +556,7 @@ class _BoundCaptureRunner:
             for token in normalized
         )
         progress = _EsptoolProgress(self._output) if show_progress else None
-        extra_env = dict(PIO_ENVIRONMENT)
+        extra_env = {}
         if open_port_attempts is not None:
             extra_env["ESPTOOL_OPEN_PORT_ATTEMPTS"] = str(open_port_attempts)
         command = next((token.replace("_", "-") for token in normalized
@@ -675,7 +653,7 @@ def select_s3_usb_parent(parents: Sequence[UsbParent], *, serial: str) -> UsbPar
 
 
 def admit_s3_usb_parent(
-    inventory: PioUsbInventory,
+    inventory: SerialUsbInventory,
     *,
     serial: str,
     timeout_seconds: float = 5.0,
@@ -777,9 +755,9 @@ def list_devices_for_cli(
     bound = _BoundCaptureRunner(runner, cwd=workspace.root)
     try:
         with LockManager(workspace, argv=sys.argv).lane(
-            "platformio", timeout=lock_timeout
+            "firmware", timeout=lock_timeout
         ):
-            parents = PioUsbInventory(bound).snapshot()
+            parents = SerialUsbInventory(bound).snapshot()
     except DeviceInventoryError as error:
         raise DevError(str(error)) from error
     lines = _render_usb_devices(parents)
@@ -824,30 +802,6 @@ def _probe_s3_rom_entry(
     macs = {normalize_usb_serial(mac) for mac in _S3_ROM_MAC_RE.findall(output)}
     if macs != {rom.identity.serial}:
         raise DeviceInventoryError("S3 ROM probe did not confirm the selected USB serial's MAC")
-
-
-def _platformio_upload(
-    workspace: Workspace,
-    runner: Runner,
-    *,
-    target: str,
-    port: str,
-) -> None:
-    runner.run(
-        [
-            "pio",
-            "run",
-            "-e",
-            TARGET_ENVIRONMENTS[target],
-            "-t",
-            "upload",
-            "--upload-port",
-            port,
-        ],
-        cwd=workspace.root,
-        timeout_seconds=5 * 60,
-        extra_env=PIO_ENVIRONMENT,
-    )
 
 
 def _run_serial_version_probe(
@@ -910,118 +864,8 @@ def _run_serial_version_probe(
     )
 
 
-@dataclass(frozen=True)
-class _C3UploadContext:
-    inventory: PioUsbInventory
-    identity: PhysicalUsbIdentity
-    expected_version: str
-
-
-
-
-def _require_c3_image_fits_partition(build_dir: Path) -> None:
-    """Check actual image bytes; the ELF size summary can omit .eh_frame."""
-
-    firmware = build_dir / "firmware.bin"
-    partitions = build_dir / "partitions.bin"
-    try:
-        if not firmware.is_file():
-            raise DevError(f"missing C3 firmware image: {firmware}")
-        firmware_size = firmware.stat().st_size
-        with partitions.open("rb") as source:
-            table = source.read(PARTITION_TABLE_BINARY_BYTES + 1)
-    except OSError as error:
-        raise DevError(f"cannot inspect C3 build artifacts: {error}") from error
-    if len(table) != PARTITION_TABLE_BINARY_BYTES:
-        raise DevError("C3 partitions.bin must be a 3072-byte partition table")
-
-    app0_sizes: list[int] = []
-    for position in range(0, len(table), 32):
-        magic, kind, subtype, offset, size, label, _ = struct.unpack_from(
-            "<HBBII16sI", table, position,
-        )
-        if magic in (0xEBEB, 0xFFFF):
-            break
-        if magic != 0x50AA:
-            raise DevError("invalid entry in C3 partitions.bin")
-        if label.split(b"\0", 1)[0] == b"app0":
-            if (kind, subtype, offset) != (0, 0x10, 0x10000):
-                raise DevError("C3 app0 must be ota_0 at offset 0x10000")
-            app0_sizes.append(size)
-    if len(app0_sizes) != 1 or app0_sizes[0] <= 0:
-        raise DevError("C3 partitions.bin must contain one nonempty app0 slot")
-    if firmware_size <= 0:
-        raise DevError(f"C3 firmware.bin is empty: {firmware}")
-    if firmware_size > app0_sizes[0]:
-        raise DevError(
-            f"C3 firmware.bin is {firmware_size} bytes; exceeds built app0 "
-            f"capacity of {app0_sizes[0]} bytes; rebuild before flashing"
-        )
-
-
-def _upload_c3(
-    workspace: Workspace,
-    runner: Runner,
-    inventory: PioUsbInventory,
-    *,
-    serial: str,
-    expected_identity: PhysicalUsbIdentity | None = None,
-) -> _C3UploadContext:
-    parent = select_parent_by_serial(
-        inventory.snapshot(),
-        serial=serial,
-        vid=ESPRESSIF_VID,
-        pid=ESP32S3_ROM_PID,
-    )
-    if expected_identity is not None and parent.identity != expected_identity:
-        raise DeviceInventoryError(
-            "selected USB identity changed during build; list devices and select again before flashing"
-        )
-    _require_c3_image_fits_partition(
-        platformio_build_directory(workspace.root, TARGET_ENVIRONMENTS["c3"])
-    )
-    # Capture once more immediately before the upload; a build must never turn
-    # a stale port path into permission to select another board.
-    exact = capture_exact_usb_parent(
-        inventory,
-        identity=parent.identity,
-        vid=ESPRESSIF_VID,
-        pid=ESP32S3_ROM_PID,
-    )
-    expected_version = read_firmware_header_version(
-        workspace.root / FIRMWARE_VERSION_HEADER
-    )
-    _platformio_upload(workspace, runner, target="c3", port=exact.port)
-    return _C3UploadContext(inventory, exact.identity, expected_version)
-
-
-def _verify_c3_runtime(
-    context: _C3UploadContext,
-    *,
-    workspace: Workspace,
-    runner: Runner,
-) -> None:
-    application = wait_for_exact_usb_parent(
-        context.inventory,
-        identity=context.identity,
-        vid=ESPRESSIF_VID,
-        pid=ESP32S3_ROM_PID,
-    )
-    actual_version = _run_serial_version_probe(
-        workspace,
-        runner,
-        port=application.port,
-        expected_version=context.expected_version,
-        assert_dtr=False,
-    )
-    print(
-        f"C3 flash verified for USB serial {application.identity.serial} "
-        f"at location {application.identity.location}: version={actual_version}"
-    )
-
-
 def _flash_s3_usb(
-    workspace: Workspace, inventory: PioUsbInventory, *, rom: UsbParent,
+    workspace: Workspace, inventory: SerialUsbInventory, *, rom: UsbParent,
     bound: _BoundCaptureRunner, esptool_argv: Sequence[str], dialect,
     factory_provision: bool,
 ) -> None:
@@ -1030,7 +874,7 @@ def _flash_s3_usb(
     try:
         selected = capture_exact_usb_parent(inventory, identity=identity,
                                             vid=ESPRESSIF_VID, pid=ESP32S3_ROM_PID)
-        build_dir = platformio_build_directory(workspace.root, TARGET_ENVIRONMENTS["s3"])
+        build_dir = firmware_build_directory(workspace.root)
         require_direct_inputs(build_dir, factory=factory_provision)
         if factory_provision:
             print("S3 factory: erase the board, then write the initial firmware", flush=True)
@@ -1056,11 +900,11 @@ def _flash_s3_usb(
 def flash_exact_device(
     *, workspace: Workspace, target: str, usb_identity: str, ble_identity: str | None,
     runner: Runner, lock_timeout: float, build_target: BuildTarget,
-    platformio_core_dir: CoreDirectory, verbose: bool = False,
+    verbose: bool = False,
     factory_provision: bool = False,
     expected_usb_identity: PhysicalUsbIdentity | None = None,
 ) -> None:
-    if target not in TARGET_ENVIRONMENTS:
+    if target not in FIRMWARE_TARGETS:
         raise DevError(f"unsupported hardware target: {target}", exit_code=2)
     try:
         _selector_key(usb_identity)
@@ -1069,68 +913,53 @@ def flash_exact_device(
     _validate_flash_request(target, usb_identity, ble_identity)
     if factory_provision and target != "s3":
         raise DevError("--factory is only valid for S3 USB flash", exit_code=2)
-    platformio_build_directory(workspace.root, TARGET_ENVIRONMENTS[target])
     manager = LockManager(workspace, argv=sys.argv)
     bound = _BoundCaptureRunner(runner, cwd=workspace.root, verbose=verbose)
     started = time.monotonic()
     try:
-        if target == "c3":
-            PySerialFactory.require_available()
         with manager.device(normalize_device_identity(_selector_key(usb_identity)), timeout=lock_timeout):
-            with manager.lane("platformio", timeout=lock_timeout):
-                inventory = PioUsbInventory(bound)
-                if target == "c3":
-                    admitted = select_parent_by_serial(inventory.snapshot(), serial=usb_identity,
-                                                       vid=ESPRESSIF_VID, pid=ESP32S3_ROM_PID)
-                else:
-                    admitted = admit_s3_usb_parent(inventory, serial=usb_identity)
+            with manager.lane("firmware", timeout=lock_timeout):
+                inventory = SerialUsbInventory(bound)
+                admitted = admit_s3_usb_parent(inventory, serial=usb_identity)
                 if expected_usb_identity is not None and admitted.identity != expected_usb_identity:
                     raise DeviceInventoryError("selected USB identity changed; list devices and select again before flashing")
-                if target == "s3":
-                    esptool_argv = _esptool_argv()
-                    dialect = detect_esptool_dialect(bound, esptool_argv)
+                esptool_argv = _esptool_argv()
+                dialect = detect_esptool_dialect(bound, esptool_argv)
                 with bound.phase("build"):
                     build_target(target)
-                if target == "c3":
-                    c3_context = _upload_c3(workspace, runner, inventory, serial=usb_identity,
-                                             expected_identity=admitted.identity)
-                else:
-                    retry = f"./litch flash s3 --device {admitted.identity.serial}" + (" --factory" if factory_provision else "")
-                    entry_guidance = (f"USB serial {admitted.identity.serial} at location {admitted.identity.location}: "
-                                      "release P1-X and reconnect this same board. If needed, hold P1-X while reconnecting "
-                                      f"USB, release it, then retry {retry}")
-                    try:
-                        if admitted.pid == LITCH_APP_PID:
-                            with bound.phase("ROM entry"):
-                                rom = enter_s3_rom_from_application(inventory, application=admitted)
-                        else:
-                            with bound.phase("ROM entry"):
-                                # A blank chip can briefly disappear after admission.
-                                # One exact return lets the MAC probe enter its loader.
-                                print(f"S3 USB: waiting for USB serial {admitted.identity.serial} at location "
-                                      f"{admitted.identity.location}. Leave this board connected.", flush=True)
-                                rom = wait_for_exact_usb_parent(
-                                    inventory, identity=admitted.identity, vid=ESPRESSIF_VID,
-                                    pid=ESP32S3_ROM_PID, timeout_seconds=5.0, stable_reads=1,
-                                )
-                                _probe_s3_rom_entry(bound, esptool_argv, dialect, rom)
-                    except KeyboardInterrupt:
-                        print(f"litch: stopped before flashing. {entry_guidance}", file=sys.stderr, flush=True)
-                        raise
-                    except (DeviceInventoryError, RuntimeVerificationError, OSError) as error:
-                        raise DeviceInventoryError(
-                            f"Bootloader entry failed before erase or write. {entry_guidance}. Cause: {error}"
-                        ) from error
-                    _flash_s3_usb(workspace, inventory, rom=rom, bound=bound,
-                                  esptool_argv=esptool_argv, dialect=dialect,
-                                  factory_provision=factory_provision)
-            if target == "c3":
-                _verify_c3_runtime(c3_context, workspace=workspace, runner=runner)
+                retry = f"./litch flash s3 --device {admitted.identity.serial}" + (" --factory" if factory_provision else "")
+                entry_guidance = (f"USB serial {admitted.identity.serial} at location {admitted.identity.location}: "
+                                  "release P1-X and reconnect this same board. If needed, hold P1-X while reconnecting "
+                                  f"USB, release it, then retry {retry}")
+                try:
+                    if admitted.pid == LITCH_APP_PID:
+                        with bound.phase("ROM entry"):
+                            rom = enter_s3_rom_from_application(inventory, application=admitted)
+                    else:
+                        with bound.phase("ROM entry"):
+                            # A blank chip can briefly disappear after admission.
+                            # One exact return lets the MAC probe enter its loader.
+                            print(f"S3 USB: waiting for USB serial {admitted.identity.serial} at location "
+                                  f"{admitted.identity.location}. Leave this board connected.", flush=True)
+                            rom = wait_for_exact_usb_parent(
+                                inventory, identity=admitted.identity, vid=ESPRESSIF_VID,
+                                pid=ESP32S3_ROM_PID, timeout_seconds=5.0, stable_reads=1,
+                            )
+                            _probe_s3_rom_entry(bound, esptool_argv, dialect, rom)
+                except KeyboardInterrupt:
+                    print(f"litch: stopped before flashing. {entry_guidance}", file=sys.stderr, flush=True)
+                    raise
+                except (DeviceInventoryError, RuntimeVerificationError, OSError) as error:
+                    raise DeviceInventoryError(
+                        f"Bootloader entry failed before erase or write. {entry_guidance}. Cause: {error}"
+                    ) from error
+                _flash_s3_usb(workspace, inventory, rom=rom, bound=bound,
+                              esptool_argv=esptool_argv, dialect=dialect,
+                              factory_provision=factory_provision)
     except (DeviceInventoryError, RomFlashError, RuntimeVerificationError, OSError) as error:
         raise DevError(str(error)) from error
     finally:
-        if target == "s3":
-            bound.report_timings(time.monotonic() - started)
+        bound.report_timings(time.monotonic() - started)
 
 
 def _flash_ble_ota(
@@ -1146,13 +975,11 @@ def _flash_ble_ota(
     from tools.ble_update_firmware import UPDATE_END_UNCERTAIN_EXIT_CODE, UPDATE_TIMEOUT_SECONDS
 
     assert target.transport == "ble" and target.target == "s3" and target.ble_identity
-    firmware = platformio_build_directory(
-        workspace.root, TARGET_ENVIRONMENTS["s3"]
-    ) / "firmware.bin"
+    firmware = firmware_build_directory(workspace.root) / "firmware.bin"
     manager = LockManager(workspace, argv=sys.argv)
     ble_lock = f"BLE:{normalize_device_identity(target.ble_identity)}"
     with manager.device(ble_lock, timeout=lock_timeout):
-        with manager.lane("platformio", timeout=lock_timeout):
+        with manager.lane("firmware", timeout=lock_timeout):
             build_target("s3")
             expected_version = read_firmware_header_version(
                 workspace.root / FIRMWARE_VERSION_HEADER
@@ -1207,9 +1034,9 @@ def _discover_usb_flash_candidates(
     bound = _BoundCaptureRunner(runner, cwd=workspace.root, verbose=verbose)
     try:
         with LockManager(workspace, argv=sys.argv).lane(
-            "platformio", timeout=lock_timeout
+            "firmware", timeout=lock_timeout
         ):
-            return _usb_flash_candidates(PioUsbInventory(bound).snapshot())
+            return _usb_flash_candidates(SerialUsbInventory(bound).snapshot())
     except DeviceInventoryError as error:
         raise DevError(str(error)) from error
 
@@ -1225,8 +1052,8 @@ def discover_possible_usb_boards(
 
     bound = _BoundCaptureRunner(runner, cwd=workspace.root)
     try:
-        with LockManager(workspace, argv=sys.argv).lane("platformio", timeout=lock_timeout):
-            endpoints = PioUsbInventory(bound).endpoints()
+        with LockManager(workspace, argv=sys.argv).lane("firmware", timeout=lock_timeout):
+            endpoints = SerialUsbInventory(bound).endpoints()
         possible = tuple(endpoint for endpoint in endpoints
                          if endpoint.vid == ESPRESSIF_VID
                          and endpoint.pid in {LITCH_APP_PID, ESP32S3_ROM_PID})
@@ -1434,7 +1261,6 @@ def flash_selected_target(
     runner: Runner,
     lock_timeout: float,
     build_target: BuildTarget,
-    platformio_core_dir: CoreDirectory,
     interactive: bool = False,
     verbose: bool = False,
     factory_provision: bool = False,
@@ -1450,7 +1276,6 @@ def flash_selected_target(
         )
     if factory_provision and requested_target not in (None, "s3"):
         raise DevError("--factory-provision is only valid for S3 USB flash", exit_code=2)
-    platformio_build_directory(workspace.root, TARGET_ENVIRONMENTS[requested_target or "s3"])
     state_path = _local_state_path(workspace)
     remembered = (
         _remembered_flash(state_path, requested_target or "s3")
@@ -1560,7 +1385,6 @@ def flash_selected_target(
             runner=runner,
             lock_timeout=lock_timeout,
             build_target=build_target,
-            platformio_core_dir=platformio_core_dir,
             verbose=verbose,
             factory_provision=factory_provision,
             expected_usb_identity=expected_usb_identity,
@@ -1681,7 +1505,7 @@ def monitor_selected_target(
         selected_candidate = candidates[0]
         target = selected_candidate.target_hint
 
-    if (selected_candidate is None or target not in TARGET_ENVIRONMENTS) and interactive:
+    if (selected_candidate is None or target not in FIRMWARE_TARGETS) and interactive:
         options = _monitor_options(candidates, requested_target)
         if options:
             print("Choose the exact board to monitor:")
@@ -1693,7 +1517,7 @@ def monitor_selected_target(
                     target, selected_candidate, _ = options[int(raw) - 1]
                     break
                 print(f"Enter a number from 1 to {len(options)}.")
-    if selected_candidate is None or target not in TARGET_ENVIRONMENTS:
+    if selected_candidate is None or target not in FIRMWARE_TARGETS:
         raise DevError(_monitor_choices(candidates, requested_target), exit_code=2)
     if used_remembered:
         print(
@@ -1723,49 +1547,33 @@ def monitor_exact_device(
     runner: Runner,
     lock_timeout: float,
 ) -> None:
-    if target not in TARGET_ENVIRONMENTS:
+    if target not in FIRMWARE_TARGETS:
         raise DevError(f"unsupported hardware target: {target}", exit_code=2)
     try:
         _selector_key(usb_identity)
     except DeviceInventoryError as error:
         raise DevError(str(error), exit_code=2) from error
-    expected_pid = ESP32S3_ROM_PID if target == "c3" else LITCH_APP_PID
     # Assert both lines for deployed firmware whose Arduino CDC transport
     # requires them. Current S3 firmware also accepts replies after host RX
     # with inactive lines, but the monitor must remain usable with older images.
-    monitor_dtr = "1" if target == "s3" else "0"
-    monitor_rts = "1" if target == "s3" else "0"
     manager = LockManager(workspace, argv=sys.argv)
     bound = _BoundCaptureRunner(runner, cwd=workspace.root)
     try:
         with manager.device(usb_identity, timeout=lock_timeout):
             parent = select_parent_by_serial(
-                PioUsbInventory(bound).snapshot(),
+                SerialUsbInventory(bound).snapshot(),
                 serial=usb_identity,
                 vid=ESPRESSIF_VID,
-                pid=expected_pid,
+                pid=LITCH_APP_PID,
             )
             runner.run(
                 [
-                    "pio",
-                    "device",
-                    "monitor",
-                    "--port",
-                    parent.port,
-                    "--baud",
-                    "115200",
-                    "--dtr",
-                    monitor_dtr,
-                    "--rts",
-                    monitor_rts,
-                    "--filter",
-                    "direct",
-                    "--no-reconnect",
+                    sys.executable, "-m", "serial.tools.miniterm",
+                    "--raw", "--dtr", "1", "--rts", "1", parent.port, "115200",
                 ],
                 cwd=workspace.root,
                 timeout_seconds=None,
                 interactive=True,
-                extra_env=PIO_ENVIRONMENT,
             )
     except DeviceInventoryError as error:
         raise DevError(str(error)) from error

@@ -21,6 +21,8 @@
 #include "modules/board_owner_pairing_runtime.hpp"
 #include "modules/edge_led_constants.hpp"
 #include <litch_max/chess_notation.hpp>
+#include "modules/classic_search_config.hpp"
+#include <litch_max/classic_repetition_history.hpp>
 #include "modules/assistance_preferences.hpp"
 #include "modules/budget_aware_led_pipeline.hpp"
 #include "modules/cpu_thinking.hpp"
@@ -43,6 +45,80 @@ namespace modules {
 // Native diagnostic and worker-lifetime access. Diagnostic mutations happen
 // only at the existing parked Poll gate or quiescence; no writer overlaps.
 struct DiagnosticSnapshotTestAccess {
+    static bool RepetitionSnapshot(
+        const GamePersistenceCoordinator& owner,
+        litch_max::classic_chess::RepetitionHistory& out) {
+        return owner.CopyClassicRepetitionHistory(
+            out, litch_max::classic_chess::RepetitionHistory::CAPACITY);
+    }
+    struct RepetitionFixtureResult {
+        bool valid = false;
+        size_t lineSize = 0U;
+        uint64_t expectedLineSignature = 0U;
+        size_t afterPawnSize = 0U;
+        size_t afterUndoSize = 0U;
+        uint64_t afterUndoSignature = 0U;
+    };
+    static RepetitionFixtureResult BuildRepetitionFixture(GamePersistenceCoordinator& owner) {
+        RepetitionFixtureResult result;
+        constexpr const char* START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        constexpr const char* MOVES[] = {
+            "g1f3", "g8f6", "f3g1", "f6g8", "g1f3"};
+        constexpr uint8_t FROM[] = {62U, 6U, 45U, 21U, 62U};
+        constexpr uint8_t TO[] = {45U, 21U, 62U, 6U, 45U};
+        litch_max::classic_chess::RepetitionHistory expected;
+        owner.m_engine.Reset();
+        if (!owner.m_engine.SetFen(START) || !owner.m_cachedFen.Assign(START)) return result;
+        owner.ClearUndoHistory();
+        if (!owner.m_undoBaseFen.Assign(START)) return result;
+        owner.m_halfmoveClockPlies = 0U;
+        owner.SeedFenHistoryFromCurrentFen();
+        for (size_t i = 0U; i < sizeof(MOVES) / sizeof(MOVES[0]); ++i) {
+            uint64_t key = 0U;
+            if (!litch_max::classic_chess::TryRepetitionKey(owner.m_cachedFen.CStr(), key) ||
+                !expected.AddKey(key) || !owner.m_engine.ApplyUciMove(MOVES[i])) return result;
+            char fen[litch_max::FEN_BUFFER_CAPACITY]{};
+            if (!owner.m_engine.GetFen(fen, sizeof(fen)) || !owner.m_cachedFen.Assign(fen) ||
+                !owner.PushFenHistory(fen, static_cast<uint16_t>(i + 1U)) ||
+                !owner.AppendUndoHistoryEntry(static_cast<uint8_t>(i & 1U),
+                    (i & 1U) == 0U ? static_cast<uint8_t>('N') : static_cast<uint8_t>('n'),
+                    0U, 255U, 0U, FROM[i], TO[i])) return result;
+        }
+        litch_max::classic_chess::RepetitionHistory beforePawn;
+        if (!owner.CopyClassicRepetitionHistory(beforePawn, beforePawn.CAPACITY) ||
+            beforePawn.Size() != expected.Size() ||
+            beforePawn.Signature() != expected.Signature()) return result;
+        result.lineSize = beforePawn.Size();
+        result.expectedLineSignature = expected.Signature();
+
+        if (!owner.m_engine.ApplyUciMove("e7e5")) return result;
+        char fen[litch_max::FEN_BUFFER_CAPACITY]{};
+        if (!owner.m_engine.GetFen(fen, sizeof(fen)) || !owner.m_cachedFen.Assign(fen) ||
+            !owner.PushFenHistory(fen, 0U) ||
+            !owner.AppendUndoHistoryEntry(1U, static_cast<uint8_t>('p'), 0U, 255U,
+                                          0U, 12U, 28U)) return result;
+        litch_max::classic_chess::RepetitionHistory afterPawn;
+        if (!owner.CopyClassicRepetitionHistory(afterPawn, afterPawn.CAPACITY)) return result;
+        result.afterPawnSize = afterPawn.Size();
+
+        uint8_t removed[UNDO_HISTORY_FIELDS_PER_MOVE]{};
+        if (!owner.PopUndoHistoryEntry(removed) || !owner.TryUndoUsingFenHistory()) return result;
+        litch_max::classic_chess::RepetitionHistory afterUndo;
+        if (!owner.CopyClassicRepetitionHistory(afterUndo, afterUndo.CAPACITY)) return result;
+        result.afterUndoSize = afterUndo.Size();
+        result.afterUndoSignature = afterUndo.Signature();
+        result.valid = true;
+        return result;
+    }
+    static uint8_t PendingDuckDestination(const GamePersistenceCoordinator& owner) {
+        return owner.m_pendingDuckTurn.requiredDuckDestination;
+    }
+    static bool PendingDuck(const GamePersistenceCoordinator& owner) {
+        return owner.m_pendingDuckTurn.valid;
+    }
+    static bool HintThinking(const GamePersistenceCoordinator& owner) {
+        return owner.m_hintThinking;
+    }
     static void JoinNaturalCompletion(AsyncThinkWorker& worker) {
         if (worker.m_worker.joinable()) worker.m_worker.join();
     }
@@ -139,6 +215,14 @@ class GatedEngine final : public modules::IEngine {
         CheckLane(); return m_engine.GetLegalDestinationsMask(from, mask);
     }
     bool StartThink(const modules::ThinkConfig& config) override {
+        if (config.buildRepetitionHistory != nullptr) {
+            repetitionSnapshotAttempted = true;
+            litch_max::classic_chess::RepetitionHistory snapshot;
+            repetitionSnapshotValid = config.buildRepetitionHistory(
+                config.repetitionHistoryContext, snapshot,
+                litch_max::classic_chess::RepetitionHistory::CAPACITY);
+            repetitionSnapshotSize = snapshot.Size();
+        }
         // Controlled admission failure covers the production pending projection;
         // the paired Arduino fixture injects the actual worker allocation fault.
         if (rejectNextHintStart && config.continuousAnalysis) {
@@ -233,6 +317,7 @@ class GatedEngine final : public modules::IEngine {
     uint32_t budget = 0U;
     bool continuousHint = false;
     bool gateCandidates = false;
+    uint32_t continuousHintNodeCap = 0U;
     bool rejectNextHintStart = false;
     modules::ThinkCandidate completedCandidates[32]{};
     std::atomic<uint8_t> readyCandidateDepth{0U};
@@ -244,6 +329,9 @@ class GatedEngine final : public modules::IEngine {
     std::atomic<uint32_t> actualSamples{0U};
     std::atomic<bool> wrongCallbackThread{false};
     std::atomic<bool> pollEntered{false};
+    bool repetitionSnapshotAttempted = false;
+    bool repetitionSnapshotValid = false;
+    size_t repetitionSnapshotSize = 0U;
     std::atomic<bool> releasePoll{false};
     mutable std::atomic<bool> statsEntered{false};
     std::atomic<bool> releaseStats{true};
@@ -274,7 +362,8 @@ class GatedEngine final : public modules::IEngine {
         // This fixture freezes the clock inside a real synchronous search.
         // Bound its intervening human Hint, preserving the CPU policy under test.
         if (observed.continuousAnalysis) {
-            observed.maxNodes = gateCandidates ? 1800000U : 4096U;
+            observed.maxNodes = continuousHintNodeCap != 0U ? continuousHintNodeCap :
+                gateCandidates ? 1800000U : 4096U;
             if (gateCandidates) {
                 observed.maxDepth = 8U;
                 originalCandidateObserver = config.candidateObserver;
@@ -312,7 +401,8 @@ class GatedEngine final : public modules::IEngine {
                     candidate.rootKind == modules::ThinkRootKind::ClassicFull && candidate.completedDepth == 1U &&
                     !self.cpuDeadlineForced.exchange(true, std::memory_order_acq_rel)) {
                     self.cpuCompletedFullNodes.store(candidate.completedNodes, std::memory_order_release);
-                    s_nowMs.store(self.startedAtMs + 2000U, std::memory_order_release);
+                    s_nowMs.store(self.startedAtMs + self.lastConfig.maxThinkMs,
+                                  std::memory_order_release);
                     self.cpuDeadlineForced.store(true, std::memory_order_release);
                 }
             }, this};
@@ -355,7 +445,8 @@ class GatedEngine final : public modules::IEngine {
                 if (!self.lastConfig.continuousAnalysis &&
                     self.cpuExpiry == CpuExpiry::BeforeRoot &&
                     !self.cpuDeadlineForced.exchange(true, std::memory_order_acq_rel)) {
-                    s_nowMs.store(self.startedAtMs + 2000U, std::memory_order_release);
+                    s_nowMs.store(self.startedAtMs + self.lastConfig.maxThinkMs,
+                                  std::memory_order_release);
                 }
                 self.originalObserver.Publish(nodes);
             }, this};
@@ -451,27 +542,28 @@ void CheckEstimate(Results& results) {
 
     for (uint32_t turn = 0U; turn < 3U; ++turn) {
         const auto config = modules::MakeThinkConfigForVsCpuTurn(11U, turn, 1U);
+        const auto deadlineSeconds = (config.maxThinkMs + 999U) / 1000U;
         s_nowMs.store(UINT32_MAX - 200U);
         estimate.Start('w', config.maxNodes, config.maxThinkMs);
         s_nowMs.fetch_add(250U);
         estimate.Update(750U);
         s_nowMs.fetch_add(250U);
         estimate.Update(1500U);
-        results.Check(estimate.Snapshot().remainingSeconds == 62U,
+        results.Check(estimate.Snapshot().remainingSeconds == deadlineSeconds + 2U,
                       "selected deadline caps every opening-ramp estimate across millis wrap");
         s_nowMs.fetch_add(1000U);
         estimate.Update(4500U);
-        results.Check(estimate.Snapshot().remainingSeconds <= 61U,
+        results.Check(estimate.Snapshot().remainingSeconds <= deadlineSeconds + 1U,
                       "new progress cannot extend the selected search deadline");
         s_nowMs.fetch_add(500U);
         estimate.Update(4500U);
-        results.Check(estimate.Snapshot().remainingSeconds <= 60U,
+        results.Check(estimate.Snapshot().remainingSeconds <= deadlineSeconds,
                       "unchanged fresh progress still respects the shrinking deadline");
         s_nowMs.fetch_add(1500U);
         estimate.Update(4500U);
         results.Check(estimate.Snapshot().remainingSeconds == 0U,
                       "time limit cannot fabricate an estimate from stale progress");
-        s_nowMs.store(UINT32_MAX - 200U + 60000U);
+        s_nowMs.store(UINT32_MAX - 200U + config.maxThinkMs);
         estimate.Update(5000U);
         results.Check(estimate.Snapshot().remainingSeconds == 0U,
                       "deadline exhaustion reports unknown until the worker actually completes");
@@ -748,6 +840,68 @@ std::array<virtual_litch_color, 4U> CapturedCorners(const Session& session) {
     return colors;
 }
 
+std::array<virtual_litch_color, modules::EDGE_LED_COUNT> CapturedPerimeter(
+    const Session& session) {
+    std::array<virtual_litch_color, modules::EDGE_LED_COUNT> colors{};
+    constexpr auto topology = hardware::BoardLedTopologyFor(
+        hardware::BoardRevision::V3S3);
+    for (uint8_t i = 0U; i < colors.size(); ++i) {
+        colors[i] = session.PhysicalFrame().pixels[
+            topology.physicalBoardLedCount + i];
+    }
+    return colors;
+}
+
+bool SameCapturedPerimeter(
+    const std::array<virtual_litch_color, modules::EDGE_LED_COUNT>& a,
+    const std::array<virtual_litch_color, modules::EDGE_LED_COUNT>& b) {
+    for (uint8_t i = 0U; i < a.size(); ++i) {
+        if (!CueEqual(a[i], b[i])) return false;
+    }
+    return true;
+}
+
+bool PerimeterIsOnlyHomeEdge(
+    const std::array<virtual_litch_color, modules::EDGE_LED_COUNT>& colors,
+    const bool p2) {
+    const uint8_t homeStart = p2 ? 0U : 16U;
+    bool visible = false;
+    for (uint8_t i = 0U; i < colors.size(); ++i) {
+        const bool lit = colors[i].r != 0U || colors[i].g != 0U ||
+                         colors[i].b != 0U || colors[i].w != 0U;
+        if (!lit) continue;
+        visible = true;
+        if (i < homeStart || i >= homeStart + 8U) return false;
+    }
+    return visible;
+}
+
+bool PerimeterIsDark(
+    const std::array<virtual_litch_color, modules::EDGE_LED_COUNT>& colors) {
+    for (const auto color : colors) {
+        if (color.r != 0U || color.g != 0U || color.b != 0U || color.w != 0U)
+            return false;
+    }
+    return true;
+}
+
+bool PerimeterIsOnlyP1Corners(
+    const std::array<virtual_litch_color, modules::EDGE_LED_COUNT>& colors) {
+    std::array<bool, modules::EDGE_LED_COUNT> allowed{};
+    for (const uint8_t index : modules::PlayerCornerLedIndices(modules::UiOwner::P1))
+        allowed[index] = true;
+    bool visible = false;
+    for (uint8_t i = 0U; i < colors.size(); ++i) {
+        const auto color = colors[i];
+        const bool lit = color.r != 0U || color.g != 0U ||
+                         color.b != 0U || color.w != 0U;
+        if (!lit) continue;
+        visible = true;
+        if (!allowed[i]) return false;
+    }
+    return visible;
+}
+
 bool CapturedCornersWhite(const Session& session) {
     const auto physical = CapturedCorners(session);
     const auto indices = modules::PlayerCornerLedIndices(modules::UiOwner::P1);
@@ -937,7 +1091,9 @@ void CheckPendingBoundary(Results& results, Session& session, GatedEngine& engin
     StaticJsonDocument<1536> home;
     results.Check(ReadHome(session, home) && home["th"].is<JsonArray>() &&
                       std::strcmp(home["th"][0] | "", "b") == 0 &&
-                      home["th"][2] == 3U && session.UndoHistoryMoveCount() == 1U,
+                      (engine.lastConfig.maxThinkMs <= 500U ? home["th"][2].isNull()
+                                                           : home["th"][2] == 3U) &&
+                      session.UndoHistoryMoveCount() == 1U,
                   "pending-boundary precondition has measured Black search and one committed turn");
     modules::FenString committedFen;
     results.Check(committedFen.Assign(home["fen"] | ""), "committed boundary FEN fits cache");
@@ -1103,12 +1259,12 @@ void CheckSession(Results& results, bool duck, bool black, bool firstP2, bool ro
                       home["th"][1] == 0U, "worker publication waits 250 ms and Home waits 500 ms");
     results.Check(engine.PublishSample(start + 500U, finalNodes), "second bounded node sample runs on worker");
     (void)session.Advance(1U);
-    // Controlled throughput reproduces an excessive node-only projection.
-    // Selected level11/3 deadlines cap it at62/3 seconds including the existing
-    // two-second ETA cushion. This is not measured device latency.
-    const uint32_t expectedSeconds = level == 11U ? 62U : 3U;
+    // This held worker intentionally survives the fastest profiles' deadlines.
+    // Home then clears its ETA; longer profiles retain the two-second cushion.
+    const uint32_t budget = engine.lastConfig.maxThinkMs;
+    const uint32_t expectedSeconds = budget > 500U ? (budget - 500U + 999U) / 1000U + 2U : 0U;
     results.Check(ReadHome(session, home) && home["th"][1] == 1U &&
-                      home["th"][2] == expectedSeconds,
+                      (expectedSeconds ? home["th"][2] == expectedSeconds : home["th"][2].isNull()),
                   "actual Home estimate respects the selected CPU time bound after 500 ms");
     std::printf("[CPU_ETA_BOUND] level=%u elapsed_ms=500 nodes=%u remaining=%u expected=%u\n",
                 level, finalNodes, home["th"][2].as<unsigned>(), expectedSeconds);
@@ -1392,13 +1548,16 @@ void DeadlineCheckpoint(Results& results, const Session& session,
 void CheckCpuDeadlineJourney(Results& results, bool retainFullRoot) {
     constexpr const char* PATH = "build/test_cpu_deadline_journey.json";
     constexpr const char* FEN = "4r1k1/r3q2p/p5p1/1pp5/4p1bN/4Q1P1/1P1N1PB1/R3R1K1 b - - 5 31";
-    const char* run = retainFullRoot ? "Classic/V3/CPU4/deadline-retained-Full"
-                                    : "Classic/V3/CPU4/deadline-ranked-Seed-recovery";
+    // Quick novice levels intentionally complete only a static comparison.
+    // Use the real strongest profile to force a deadline inside a Full search.
+    const uint8_t level = modules::CLASSIC_QUICK_LEVELS ? 11U : 4U;
+    const char* run = retainFullRoot ? "Classic/V3/deadline-retained-Full"
+                                     : "Classic/V3/deadline-ranked-Seed-recovery";
     // Saved imported FEN is setup only; Hall observations, worker terminal
     // publication, GPC selection, rendering and physical ACK remain production.
     s_nowMs.store(1000U);
-    results.Check(SaveFixture(PATH, false, true, false, false, FEN, 0U, 4U),
-                  "deadline journey restores imported position with selected CPU4");
+    results.Check(SaveFixture(PATH, false, true, false, false, FEN, 0U, level),
+                  "deadline journey restores imported position with the selected search profile");
     modules::AsyncThinkWorker worker;
     GatedEngine engine(worker);
     engine.holdStart = UINT32_MAX;
@@ -1414,9 +1573,14 @@ void CheckCpuDeadlineJourney(Results& results, bool retainFullRoot) {
     results.Check(Observe(session, occupancy), "full physical scan reconciles the imported CPU position");
     for (uint8_t i = 0U; i < 30U && !worker.IsActive(); ++i) (void)session.Advance(100U);
     const bool admitted = WaitFor([&] { return engine.pollEntered.load(); });
-    results.Check(admitted && engine.starts == 1U && engine.lastConfig.difficulty == 4U &&
-                      engine.lastConfig.maxThinkMs == 1400U && session.CpuThinkingVisible(),
-                  "production selected CPU4 factory reaches the real async worker and thinking cues");
+    auto expectedConfig = modules::MakeThinkConfigForVsCpuLevel(level, 1U);
+    const bool boardCapExpected = modules::ApplyBoardClassicLevel11Cap(expectedConfig, level, true);
+    results.Check(admitted && engine.starts == 1U && engine.lastConfig.difficulty == level &&
+                      engine.lastConfig.maxThinkMs == expectedConfig.maxThinkMs &&
+                      engine.lastConfig.maxNodes == expectedConfig.maxNodes &&
+                      boardCapExpected == (level == 11U) &&
+                      session.CpuThinkingVisible(),
+                  "selected production profile reaches the real async worker and thinking cues");
     if (!admitted) { engine.releaseStats.store(true); (void)engine.Finish(session.NowMs()); return; }
     DeadlineCheckpoint(results, session, engine, run, "admitted", "wait-for-computer");
     s_nowMs.store(session.NowMs());
@@ -1430,7 +1594,7 @@ void CheckCpuDeadlineJourney(Results& results, bool retainFullRoot) {
                   "actual expiry finishes polling but holds terminal publication until worker cleanup");
     if (!cleanup) { engine.releaseStats.store(true); (void)engine.Finish(session.NowMs()); return; }
     results.Check(session.Advance(engine.lastConfig.maxThinkMs) == VIRTUAL_LITCH_OK,
-                  "session rendering reaches the configured CPU4 expiry while cleanup is held");
+                  "session rendering reaches the configured expiry while cleanup is held");
     StaticJsonDocument<1536> home;
     results.Check(ReadHome(session, home) && home["th"].is<JsonArray>() &&
                       std::strcmp(home["a"] | "", "cpu") != 0 && session.UndoHistoryMoveCount() == 0U,
@@ -1453,20 +1617,26 @@ void CheckCpuDeadlineJourney(Results& results, bool retainFullRoot) {
                       home["th"].isNull() && !session.CpuThinkingVisible(),
                   "coordinator consumes the terminal result and clears stale thinking presentation");
     if (retainFullRoot) {
-        results.Check(terminal == modules::ThinkState::Done && best.Equals("g6g5") &&
-                          engine.cpuCompletedFullNodes.load() != 0U &&
-                          nodes == engine.cpuCompletedFullNodes.load() && engine.cpuCandidates.load() == 3U && haveAnalysis &&
+        litch_max::ParsedUciMove move;
+        const bool analyzedMove = haveAnalysis && analyzed.candidateCount > 0U &&
+            litch_max::TryParseUciMove(best.CStr(), move) &&
+            move.fromSquare == analyzed.candidates[0].fromSquare && move.toSquare == analyzed.candidates[0].toSquare;
+        results.Check(terminal == modules::ThinkState::Done && analyzedMove && engine.cpuCompletedFullNodes.load() != 0U &&
+                          nodes == engine.cpuCompletedFullNodes.load() && engine.cpuCandidates.load() == 3U &&
                           analyzed.bestScoreValid && !analyzed.preliminaryOnly && engine.cpuLastDepth.load() == 1U,
                       "deadline retains the real completed Full root without fabricated selection");
         modules::UciMove queued;
-        litch_max::ParsedUciMove move;
         const bool ready = std::strcmp(home["a"] | "", "cpu") == 0 &&
             queued.Format("%s%s", home["c"][0] | "", home["c"][1] | "") &&
             queued.Equals(best.View()) && litch_max::TryParseUciMove(queued.CStr(), move);
-        results.Check(ready && CapturedSquareLit(session, 22U) && CapturedSquareLit(session, 30U),
+        results.Check(ready && CapturedSquareLit(session, move.fromSquare) && CapturedSquareLit(session, move.toSquare),
                       "retained analyzed queue names its legal source/target and lights every mapped V3 prompt LED");
-        DeadlineCheckpoint(results, session, engine, run, "ready", "move-g6-pawn-to-g5");
+        DeadlineCheckpoint(results, session, engine, run, "ready", "follow-the-analyzed-move");
         if (ready) {
+            if ((occupancy & (UINT64_C(1) << move.toSquare)) != 0U) {
+                occupancy &= ~(UINT64_C(1) << move.toSquare);
+                results.Check(Observe(session, occupancy), "remove the captured piece before placing the analyzed move");
+            }
             results.Check(Move(session, occupancy, move.fromSquare, move.toSquare) &&
                               session.UndoHistoryMoveCount() == 1U && !session.State().side_to_move_black,
                           "normal physical lift/place ACK commits exactly one CPU move and hands over to human");
@@ -1542,8 +1712,9 @@ void CheckCpuDeadlineJourney(Results& results, bool retainFullRoot) {
     results.Check(engine.Finish(session.NowMs()) && engine.unsafeReads.load() == 0U &&
                       !engine.wrongCallbackThread.load(),
                   "deadline lifecycle leaves no worker or forbidden engine read on the main lane");
-    std::printf("[CPU_DEADLINE_JOURNEY_SEAMS] run=%s imported_saved_FEN=1 forced_clock_ms=2000 "
-                "real_search_worker_coordinator_physical_ACK=1 mapped_V3=1 optical_S3_timing_claim=0\n", run);
+    std::printf("[CPU_DEADLINE_JOURNEY_SEAMS] run=%s imported_saved_FEN=1 forced_clock_ms=%u "
+                "real_search_worker_coordinator_physical_ACK=1 mapped_V3=1 optical_S3_timing_claim=0\n",
+                run, modules::MakeThinkConfigForVsCpuLevel(level, 1U).maxThinkMs);
 }
 
 void CheckRealSearchCallbacks(Results& results, bool duck) {
@@ -1671,8 +1842,8 @@ void CheckBookHintFirstRevealJourney(Results& results) {
     const uint32_t firstPublicationAt = diagnostic.firstPublicationAtMs;
     const uint32_t firstAcceptedAt = diagnostic.firstAcceptedHintAtMs;
     // In the immutable canonical opening only b1/g1 are White knights.
-    // Another file two columns from the target is outside their long-leg-first
-    // route and the same-file pawn route; all initial landing ranks are empty.
+    // Those knights can land only one file away. A square two files from
+    // the target is off every opening knight or pawn route on that empty rank.
     const bool knight = first.fromSquare == 57U || first.fromSquare == 62U;
     const uint8_t neighbor = static_cast<uint8_t>(first.toSquare / 8U * 8U +
         (first.toSquare % 8U + 2U) % 8U);
@@ -1717,15 +1888,24 @@ void CheckBookHintFirstRevealJourney(Results& results) {
 void CheckHintFirstRevealJourney(Results& results, bool refinementBeforeReveal,
                                 bool lateManualRequest = false) {
     constexpr const char* PATH = "build/test_hint_first_reveal.json";
+    // Each search policy needs a real Full5/6 a7a6 followed by Full7 a7a5.
+    // Under the Rust search the former NNUE position already selects a7a5
+    // at Full5. The two a3/h3 pawns preserve the held-piece refinement.
+#if defined(LITCH_CLASSIC_RUST_SEARCH) && LITCH_CLASSIC_RUST_SEARCH
+    constexpr const char* FEN = "7k/p4K2/6B1/8/8/P6P/8/8 b - - 0 1";
+#else
     constexpr const char* FEN =
-        "r2n1rk1/ppp2p2/5p1p/2bPp3/2P5/5PP1/PP2N2P/2KR1B1R b - - 2 14";
+        modules::CLASSIC_EVALUATOR == litch_max::classic_chess::EvaluationBackend::Nnue
+            ? "7k/p4K2/6BP/8/8/8/8/8 b - - 0 1"
+            : "r2n1rk1/ppp2p2/5p1p/2bPp3/2P5/5PP1/PP2N2P/2KR1B1R b - - 2 14";
+#endif
     const char* run = lateManualRequest ? "Classic/real-root/first-manual-Hint-after-pickup"
         : refinementBeforeReveal
         ? "Classic/real-root/refinement-before-first-reveal"
         : "Classic/real-root/refinement-after-first-reveal";
     s_nowMs.store(1000U);
     results.Check(SaveFixture(PATH, false, true, false, false, FEN, 0U, 0U),
-                  "first-reveal journey restores the actual retained human corpus position");
+                  "first-reveal journey restores the selected held-pawn position");
     modules::AsyncThinkWorker worker;
     GatedEngine engine(worker);
     engine.holdStart = 0U;
@@ -2364,12 +2544,16 @@ void CheckHintRefinementBoundaries(Results& results) {
 
 void CheckHiddenHintSourceChangeJourney(Results& results, uint8_t visibleRefinement = 0U) {
     constexpr const char* PATH = "build/test_hint_source_change.json";
+    // Actual Full5 a2a4 and Full6 g2g3 expose identical physical source
+    // and target changes while each evaluator chooses moves independently.
     constexpr const char* FEN =
-        "r2qk2r/pb2p2p/1ppb2p1/8/3P4/1B3P2/PBP3PP/R2Q1RK1 w kq - 1 16";
+        modules::CLASSIC_EVALUATOR == litch_max::classic_chess::EvaluationBackend::Nnue
+            ? "4k3/8/6b1/7p/8/8/P1P3P1/1K6 w - - 0 1"
+            : "r2qk2r/pb2p2p/1ppb2p1/8/3P4/1B3P2/PBP3PP/R2Q1RK1 w kq - 1 16";
     constexpr const char* RUN = "Classic/real-root/hidden-Hint-source-change";
     s_nowMs.store(1000U);
     results.Check(SaveFixture(PATH, false, true, false, false, FEN, 0U, 0U),
-                  "source-changing refinement restores a retained human corpus position");
+                  "source-changing refinement restores the selected two-source position");
     modules::AsyncThinkWorker worker;
     GatedEngine engine(worker);
     engine.holdStart = 0U;
@@ -2462,16 +2646,24 @@ void CheckHiddenHintSourceChangeJourney(Results& results, uint8_t visibleRefinem
 
 void CheckCapturedKnightToCpuJourney(Results& results) {
     constexpr const char* PATH = "build/test_captured_knight_cpu.json";
-    constexpr const char* BEFORE_CAPTURE =
+    char beforeCapture[] =
         "rn1qkb1r/pp1bpp2/3p1n1p/3p2p1/4P3/2NB1N1P/PPP2PP1/R1BQ1RK1 w kq - 0 1";
-    constexpr const char* AFTER_CAPTURE =
+    char afterCapture[] =
         "rn1qkb1r/pp1bpp2/3p1n1p/3N2p1/4P3/3B1N1P/PPP2PP1/R1BQ1RK1 b kq - 0 1";
+    char afterReply[] =
+        "rn1qkb1r/pp1b1p2/3ppn1p/3N2p1/4P3/3B1N1P/PPP2PP1/R1BQ1RK1 w kq - 0 2";
+    if (!modules::CLASSIC_QUICK_LEVELS &&
+        modules::CLASSIC_EVALUATOR == litch_max::classic_chess::EvaluationBackend::Nnue) {
+        // NNUE with the legacy CPU4 budget chooses e7e6 when b8 holds a
+        // rook. The Hall masks, both captures and the entire LED path match.
+        beforeCapture[1] = afterCapture[1] = afterReply[1] = 'r';
+    }
     constexpr const char* RUN = "Classic/captured-V3/Hint-c3xd5-CPU4-reply";
     constexpr uint64_t BEFORE = UINT64_C(0x6D67AC1048A83BBB);
     constexpr uint64_t LIFT = UINT64_C(0x6D67A81048A83BBB);
     constexpr uint64_t REMOVE_CAPTURE = UINT64_C(0x6D67A81040A83BBB);
     s_nowMs.store(1000U);
-    results.Check(SaveFixture(PATH, false, true, false, false, BEFORE_CAPTURE, 0U, 4U),
+    results.Check(SaveFixture(PATH, false, true, false, false, beforeCapture, 0U, 4U),
                   "captured V3 journey restores White move with BlackCPU4 seat2");
     modules::AsyncThinkWorker worker;
     GatedEngine engine(worker);
@@ -2483,8 +2675,17 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
     config.initial_time_ms = 1000U;
     Session session(config, runtime::virtual_litch_internal::SessionMode::EngineBackedJourney,
                     PATH, &engine, &worker);
-    results.Check(Set(session, 869U, "HINT_THINKING_STYLE", "\"foxie_sweep\""),
-                  "legacy captured corner-retirement journey explicitly selects Foxie before admission");
+    if (modules::CLASSIC_QUICK_LEVELS) {
+        // This geometry requires e7e6 after c3xd5. The quick opponent's
+        // seeded novice policy can play that legal move on the captured FEN.
+        session.RunControlIngress([](void*, modules::SettingsStore&, modules::ControlMutationService&,
+                                     modules::GamePersistenceCoordinator& game) {
+            game.SetRngSeed(130U);
+        }, nullptr);
+    }
+    results.Check(Set(session, 868U, "TURN_ANIM_STYLE", "\"active_end_pingpong_sides\"") &&
+                      Set(session, 869U, "HINT_THINKING_STYLE", "\"foxie_sweep\""),
+                  "captured V3 selects the moving turn marker and Foxie thinking before admission");
     virtual_litch_action_request coaching{};
     coaching.struct_size = sizeof(coaching);
     coaching.abi_version = VIRTUAL_LITCH_CONTROL_ABI_VERSION;
@@ -2562,7 +2763,7 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
     StaticJsonDocument<1536> home;
     results.Check(session.Advance(2600U) == VIRTUAL_LITCH_OK &&
                       engine.cancels.load() > cancelsBeforeCommit && worker.IsActive() &&
-                      ReadHome(session, home) && std::strcmp(home["fen"] | "", BEFORE_CAPTURE) == 0 &&
+                      ReadHome(session, home) && std::strcmp(home["fen"] | "", beforeCapture) == 0 &&
                       session.UndoHistoryMoveCount() == 0U && engine.starts == 1U &&
                       !session.CpuThinkingVisible() && engine.unsafeReads.load() == 0U,
                   "production capture commit requests cancellation and preserves unclaimed move while Hint cleanup drains");
@@ -2572,14 +2773,14 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
                   "capture draining awaits acknowledgement and suppresses retired c3d5 capture and traveling Hint feedback");
     Checkpoint(results, session, engine, RUN, "capture-cancel-draining", "wait-for-safe-capture-commit");
     results.Check(session.Advance(100U) == VIRTUAL_LITCH_OK && worker.IsActive() &&
-                      ReadHome(session, home) && std::strcmp(home["fen"] | "", BEFORE_CAPTURE) == 0 &&
+                      ReadHome(session, home) && std::strcmp(home["fen"] | "", beforeCapture) == 0 &&
                       session.UndoHistoryMoveCount() == 0U && engine.starts == 1U &&
                       engine.unsafeReads.load() == 0U,
                   "repeated capture-commit tick cannot mutate or admit CPU while old publication is held");
     engine.holdStart = UINT32_MAX;
     results.Check(engine.Finish(session.NowMs()) && session.Advance(1U) == VIRTUAL_LITCH_OK,
                   "production-canceled Hint releases its gate before the retryable capture is claimed");
-    results.Check(ReadHome(session, home) && std::strcmp(home["fen"] | "", AFTER_CAPTURE) == 0 &&
+    results.Check(ReadHome(session, home) && std::strcmp(home["fen"] | "", afterCapture) == 0 &&
                       session.UndoHistoryMoveCount() == 1U &&
                       !session.TryGetHintMoveSquares(hintFrom, hintTo),
                   "authoritative coordinator claims the captured move exactly once and clears stale Hint output");
@@ -2593,7 +2794,7 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
                       session.CpuThinkingVisible() && ReadHome(session, home) &&
                       std::strcmp(home["th"][0] | "", "b") == 0,
                   "same human gesture automatically admits CPU4 and publishes Black thinking");
-    Checkpoint(results, session, engine, RUN, "CPU-admitted", "wait-for-analyzed-reply");
+    Checkpoint(results, session, engine, RUN, "CPU-admitted", "wait-for-CPU-reply");
     results.Check(engine.Finish(session.NowMs()), "captured CPU4 real search and stats finish");
     (void)session.Advance(1U);
     for (uint8_t i = 0U; i < 30U; ++i) {
@@ -2603,7 +2804,7 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
     results.Check(ReadHome(session, home) && std::strcmp(home["a"] | "", "cpu") == 0 &&
                       home["c"].is<JsonArray>() && home["th"].isNull() &&
                       !session.CpuThinkingVisible() && engine.unsafeReads.load() == 0U,
-                  "analyzed actual reply replaces CPU thinking with the physical move prompt");
+                  "the selected CPU reply replaces thinking with the physical move prompt");
     results.Check(session.State().required_action == static_cast<uint8_t>(runtime::RequiredPhysicalAction::LiftPrimary) &&
                       CapturedSquareLit(session, 12U) && CapturedSquareLit(session, 20U) &&
                       CapturedSlotLit(session, 20U, hardware::SquareLedSlot::Piece),
@@ -2648,20 +2849,44 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
                       occupancy == UINT64_C(0x6D67A81048B82BBB),
                   "real Hall lift and placement acknowledge the CPU e7e6 move");
     results.Check(ReadHome(session, home) && std::strcmp(home["fen"] | "",
-                      "rn1qkb1r/pp1b1p2/3ppn1p/3N2p1/4P3/3B1N1P/PPP2PP1/R1BQ1RK1 w kq - 0 2") == 0,
+                      afterReply) == 0,
                   "Home shows White to play move two after Black's e7e6");
     results.Check(session.State().required_action == static_cast<uint8_t>(runtime::RequiredPhysicalAction::None) &&
                       CapturedSlotLit(session, 12U, hardware::SquareLedSlot::Piece, false) &&
                       CapturedSlotLit(session, 20U, hardware::SquareLedSlot::Piece) &&
                       !session.TryGetHintMoveSquares(hintFrom, hintTo) &&
-                      home["c"].isNull() && home["th"].isNull() && UniformCapturedCorners(session),
+                      !session.HintDisplayRequested() && home["c"].isNull() && home["th"].isNull(),
                   "physical e6 acknowledgement retires CPU prompt and stale Hint while retaining the placed Black marker");
-    Checkpoint(results, session, engine, RUN, "CPU-physically-acknowledged", "wait-for-settle-then-request-White-Hint");
+    const auto coachedTurnPerimeter = CapturedPerimeter(session);
+    const uint32_t handbackTime = session.NowMs();
+    results.Check(Set(session, 968U, "TURN_ANIM_STYLE", "\"none\"") &&
+                      PerimeterIsOnlyP1Corners(CapturedPerimeter(session)) &&
+                      CapturedCornersWhite(session),
+                  "Turn None retains only the independent neutral Coaching badge on P1 corners");
+    results.Check(Set(session, 969U, "TURN_ANIM_STYLE", "\"active_end_pingpong_sides\"") &&
+                      session.NowMs() == handbackTime &&
+                      SameCapturedPerimeter(coachedTurnPerimeter, CapturedPerimeter(session)),
+                  "restoring Turn reproduces the complete coached perimeter at the same timestamp");
     coaching.request_id = 871U;
     coaching.coaching_mutation = static_cast<uint8_t>(modules::CoachingMutation::Disable);
     results.Check(session.DispatchControlAction(coaching, coachingOutcome) == VIRTUAL_LITCH_OK &&
                       coachingOutcome.status == modules::ControlMutationStatus::Applied,
                   "typed Coaching disable preserves the actual next-position analysis context");
+    results.Check(session.Advance(100U) == VIRTUAL_LITCH_OK,
+                  "Turn-only perimeter check samples after the active animation's dark phase");
+    const uint32_t turnOnlyTime = session.NowMs();
+    const auto turnOnlyPerimeter = CapturedPerimeter(session);
+    results.Check(PerimeterIsOnlyHomeEdge(turnOnlyPerimeter, false),
+                  "the current White mover owns the complete P1 home edge with no other perimeter cues");
+    results.Check(Set(session, 968U, "TURN_ANIM_STYLE", "\"none\"") &&
+                      PerimeterIsDark(CapturedPerimeter(session)),
+                  "switching off Turn clears the complete perimeter when Coaching badge is isolated");
+    results.Check(Set(session, 969U, "TURN_ANIM_STYLE", "\"active_end_pingpong_sides\"") &&
+                      session.NowMs() == turnOnlyTime &&
+                      SameCapturedPerimeter(turnOnlyPerimeter, CapturedPerimeter(session)) &&
+                      PerimeterIsOnlyHomeEdge(CapturedPerimeter(session), false),
+                  "restoring Turn reproduces the full mapped P1 perimeter at the same timestamp");
+    Checkpoint(results, session, engine, RUN, "CPU-physically-acknowledged", "wait-for-settle-then-request-White-Hint");
     virtual_litch_action_request request{};
     request.struct_size = sizeof(request);
     request.abi_version = VIRTUAL_LITCH_CONTROL_ABI_VERSION;
@@ -2808,59 +3033,30 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
                       std::strcmp(session.HomeStateSnapshot().fen, modules::INITIAL_FEN) == 0 &&
                       engine.unsafeReads.load() == 0U,
                   "NewGame completes once after real cancellation without stale Hint or active-engine reads");
-    const uint32_t resetAt = session.NowMs();
     results.Check(session.PlacementModeActive() &&
                       session.State().expected_occupied_mask == UINT64_C(0xFFFF00000000FFFF) &&
                       (session.State().physical_occupied_mask &
                        ~session.State().expected_occupied_mask & (UINT64_C(1) << 20U)) != 0ULL &&
-                      CapturedSquareLit(session, 20U, false) &&
-                      CapturedSlotLit(session, 20U, hardware::SquareLedSlot::Piece, false) &&
-                      CapturedSquareLit(session, 27U, false) &&
-                      CapturedSquareLit(session, 21U, false) &&
-                      ReadHome(session, home) && std::strcmp(home["a"] | "", "corr") == 0 &&
-                      std::strcmp(home["as"] | "", "0x") == 0,
-                  "NewGame immediately owns correction and suppresses old Hint through the contractual quiet stage");
-    Checkpoint(results, session, engine, RUN, "new-game-exit-acknowledged", "remove-extra-pieces-then-arrange-starting-position");
-    // Ordinary extra-piece correction is deliberately graded: quiet <300ms,
-    // local amber through1499ms, then shared rainbow/red. Replacement and
-    // stale Hint suppression are immediate throughout these presentation stages.
-    results.Check(session.Advance(modules::CORRECTION_QUIET_MS - 1U) == VIRTUAL_LITCH_OK &&
-                      session.NowMs() - resetAt == 299U &&
-                      CapturedSquareLit(session, 20U, false) &&
-                      CapturedSlotLit(session, 20U, hardware::SquareLedSlot::Piece, false) &&
-                      !CapturedStatusRed(session) && !session.TryGetHintMoveSquares(from, to) &&
-                      !CapturedRemovalCue(session, 21U),
-                  "reset recovery remains quiet through299ms without reviving Hint removal or corner feedback");
-    Checkpoint(results, session, engine, RUN, "new-game-quiet-299ms", "remove-extra-pieces-then-arrange-starting-position");
-    results.Check(session.Advance(1U) == VIRTUAL_LITCH_OK &&
                       CapturedAmberSquare(session, 20U) &&
                       CapturedSlotLit(session, 20U, hardware::SquareLedSlot::Piece, false) &&
-                      !CapturedStatusRed(session) && !session.TryGetHintMoveSquares(from, to),
-                  "at300ms extra e6 receives the local amber bracket in semantic and mapped output");
-    Checkpoint(results, session, engine, RUN, "new-game-local-amber-300ms", "remove-extra-piece-e6-and-other-leftovers");
-    results.Check(session.Advance(modules::CORRECTION_STRONG_MS - modules::CORRECTION_QUIET_MS - 1U) == VIRTUAL_LITCH_OK &&
-                      CapturedAmberSquare(session, 20U) && !CapturedStatusRed(session),
-                  "local amber stays steady through1499ms without a premature global red fault");
-    Checkpoint(results, session, engine, RUN, "new-game-local-amber-1499ms", "remove-extra-piece-e6-and-other-leftovers");
-    results.Check(session.Advance(1U) == VIRTUAL_LITCH_OK &&
-                      CapturedSquareLit(session, 20U) && CapturedSquareSplit(session, 20U) &&
-                      CapturedSlotLit(session, 20U, hardware::SquareLedSlot::Piece) &&
-                      !CueEqual(session.SemanticFrame().board[20U][1U], session.SemanticFrame().board[20U][0U]) &&
-                      CapturedStatusRed(session) && CapturedSquareLit(session, 12U) &&
-                      CapturedSlotLit(session, 12U, hardware::SquareLedSlot::Piece, false) &&
-                      !CapturedSquareSplit(session, 12U) &&
-                      !session.TryGetHintMoveSquares(from, to) && session.UndoHistoryMoveCount() == 0U,
-                  "at1500ms e6extra keeps rainbow/red correction alongside e7 placement sides and its dark empty center");
-    const auto rainbowTargets = hardware::MapSemanticSquareLedTargets(
+                      ReadHome(session, home) && std::strcmp(home["a"] | "", "corr") == 0 &&
+                      std::strcmp(home["as"] | "", "0x") == 0,
+                  "New Game immediately brackets the leftover and clears the old Hint");
+    Checkpoint(results, session, engine, RUN, "new-game-exit-acknowledged", "remove-extra-pieces-then-arrange-starting-position");
+    const auto rail = hardware::MapSemanticSquareLedTargets(
         hardware::BoardRevision::V3S3, 20U, hardware::SquareLedSlot::Square0, session.HallRotate());
-    const auto rainbowLeft = session.PhysicalFrame().pixels[rainbowTargets.indices[0U]];
-    Checkpoint(results, session, engine, RUN, "new-game-rainbow-red-1500ms", "remove-extra-piece-e6-and-other-leftovers");
-    results.Check(session.Advance(100U) == VIRTUAL_LITCH_OK &&
-                      CapturedSquareSplit(session, 20U) &&
-                      !CueEqual(rainbowLeft, session.PhysicalFrame().pixels[rainbowTargets.indices[0U]]) &&
-                      !session.TryGetHintMoveSquares(from, to),
-                  "actual mapped extra-piece rainbow rotates without reviving the old d5f6 tuple");
-    Checkpoint(results, session, engine, RUN, "new-game-rainbow-cadence", "remove-extra-piece-e6-and-other-leftovers");
+    const auto original = session.PhysicalFrame().pixels[rail.indices[0U]];
+    for (uint32_t elapsed : {299U, 1U, 1199U, 1U, 100U}) {
+        results.Check(session.Advance(elapsed) == VIRTUAL_LITCH_OK &&
+                          CapturedAmberSquare(session, 20U) &&
+                          CueEqual(original, session.PhysicalFrame().pixels[rail.indices[0U]]) &&
+                          CapturedSlotLit(session, 20U, hardware::SquareLedSlot::Piece, false) &&
+                          !CapturedStatusRed(session) && CapturedSquareLit(session, 12U) &&
+                          CapturedSlotLit(session, 12U, hardware::SquareLedSlot::Piece, false) &&
+                          !CapturedSquareSplit(session, 12U) &&
+                          !session.TryGetHintMoveSquares(from, to) && session.UndoHistoryMoveCount() == 0U,
+                      "New Game keeps e6 amber, e7 guided and the old d5f6 Hint retired");
+    }
     occupancy &= UINT64_C(0xFFFF00000000FFFF);
     results.Check(Observe(session, occupancy) && session.Advance(100U) == VIRTUAL_LITCH_OK &&
                       session.PlacementModeActive() &&
@@ -2871,7 +3067,7 @@ void CheckCapturedKnightToCpuJourney(Results& results) {
                       CapturedSlotLit(session, 12U, hardware::SquareLedSlot::Piece, false) &&
                       !CapturedSquareSplit(session, 12U) && !CapturedStatusRed(session) &&
                       !session.TryGetHintMoveSquares(from, to),
-                  "removing actual extras retires rainbow; undetected e7 shows owner sides with its center dark");
+                  "removing actual extras clears their amber brackets; undetected e7 shows owner sides with its center dark");
     Checkpoint(results, session, engine, RUN, "new-game-extras-removed", "place-detectable-missing-starting-pieces");
     // The paired actual ARDUINO fixture proves the8180-byte allocation fault.
     // This journey proves production Hall/settling/turn/Hint/CPU/Home/render
@@ -3017,6 +3213,9 @@ void CheckDiagnosticFreshness(Results& results) {
     results.Check(admitted && worker.IsActive() && admission.saved.requestId != 0U &&
                       admission.saved.state == modules::ThinkState::Idle && !admission.saved.active,
                   "actual admission captures a valid Idle cache before worker dispatch");
+    results.Check(engine.repetitionSnapshotAttempted && engine.repetitionSnapshotValid &&
+                      engine.repetitionSnapshotSize == 0U,
+                  "real coordinator supplies an empty prior-history snapshot for an imported FEN");
     if (!admitted) { (void)engine.Finish(session.NowMs()); return; }
     engine.admissionObserver = nullptr;
     // Controlled retired-cache formatting only; the real CPU remains parked at Poll.
@@ -3113,8 +3312,37 @@ void CheckDiagnosticFreshness(Results& results) {
     results.Check(engine.unsafeReads.load() == 0U, "failed copies, Console and recovery never read an active engine");
 }
 
+void CheckRepetitionCoordinatorZeroingUndo(Results& results) {
+    constexpr const char* PATH = "build/test_repetition_coordinator_undo.json";
+    s_nowMs.store(1000U);
+    results.Check(SaveFixture(PATH, false, true, false, false, modules::INITIAL_FEN, 0U, 3U),
+                  "Classic repetition history fixture opens a quiet coordinator");
+    modules::AsyncThinkWorker worker;
+    GatedEngine engine(worker);
+    virtual_litch_config config{};
+    virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    Session session(config, runtime::virtual_litch_internal::SessionMode::EngineBackedJourney,
+                    PATH, &engine, &worker);
+    modules::DiagnosticSnapshotTestAccess::RepetitionFixtureResult result;
+    session.RunControlIngress([](void* context, modules::SettingsStore&,
+                                 modules::ControlMutationService&,
+                                 modules::GamePersistenceCoordinator& owner) {
+        *static_cast<modules::DiagnosticSnapshotTestAccess::RepetitionFixtureResult*>(context) =
+            modules::DiagnosticSnapshotTestAccess::BuildRepetitionFixture(owner);
+    }, &result);
+    results.Check(result.valid && result.lineSize == 5U,
+                  "production coordinator preserves ordered knight-cycle positions and excludes the current root");
+    results.Check(result.expectedLineSignature != 0U && result.afterPawnSize == 0U,
+                  "production coordinator cuts pre-pawn positions from the reversible history suffix");
+    results.Check(result.afterUndoSize == 5U &&
+                      result.afterUndoSignature == result.expectedLineSignature,
+                  "production FEN ring and Undo pop restore the exact prior repetition history");
+}
+
 void CheckCpuDiagnosticRates(Results& results) {
     constexpr const char* PATH = "build/test_cpu_diagnostic_rates.json";
+    constexpr uint32_t CONTROLLED_NPS_BY_POSITION[] = {4000U, 3000U};
     constexpr const char* POSITIONS[] = {
         "2r1kb1r/p2b1p2/1pnppq1p/6p1/P3P3/2PBBN1P/1P3PP1/R2Q1RK1 w k - 0 1",
         "4r1k1/r3q2p/p5p1/1pp5/4p1bN/4Q1P1/1P1N1PB1/R3R1K1 b - - 5 31"};
@@ -3123,7 +3351,11 @@ void CheckCpuDiagnosticRates(Results& results) {
         results.Check(SaveFixture(PATH, false, position == 1U, false, false, POSITIONS[position], 0U, level),
                       "controlled-rate diagnostics saves exact current26 or heavy real position");
         modules::AsyncThinkWorker worker; GatedEngine engine(worker);
-        engine.controlledNodesPerSecond = 3000U;
+        // Keep the current26 position fast enough to complete a scored root
+        // under the 300 ms quick profile. The heavier position remains at the
+        // original rate so its quick level-4 case deterministically expires
+        // on the Seed, exercising that separate terminal path.
+        engine.controlledNodesPerSecond = CONTROLLED_NPS_BY_POSITION[position];
         engine.releaseStats.store(false);
         virtual_litch_config config{}; virtual_litch_default_config(&config);
         config.hardware = VIRTUAL_LITCH_HARDWARE_V3; config.initial_time_ms = 1000U;
@@ -3136,30 +3368,72 @@ void CheckCpuDiagnosticRates(Results& results) {
         s_nowMs.store(engine.startedAtMs); engine.releasePoll.store(true);
         results.Check(WaitFor([&] { return engine.statsEntered.load(); }), "clock charged during real progress reaches actual deadline before terminal publication");
         modules::ThinkDiagnostics diagnostic;
+        const auto selected = modules::MakeThinkConfigForVsCpuLevel(level, 1U);
+        const uint32_t controlledNps = CONTROLLED_NPS_BY_POSITION[position];
+        // The heavy two-ply quick profile is intentionally checked before
+        // its first completed comparison; all other cases require scored work.
+        const bool seedOnly = position == 1U && selected.quickClassicProfile && selected.maxDepth == 2U;
         results.Check(ReadDiagnostics(session, modules::ThinkRequestKind::Cpu, diagnostic) &&
                           diagnostic.configuredCpuLevel == level &&
-                          diagnostic.requested.maxThinkMs == (level == 1U ? 900U : 1400U) &&
-                          diagnostic.effectiveValid && diagnostic.preliminaryDepth == (level == 1U ? 1U : 2U) &&
+                          diagnostic.requested.maxThinkMs == selected.maxThinkMs &&
+                          diagnostic.requested.maxNodes == selected.maxNodes &&
+                          diagnostic.requested.maxDepth == selected.maxDepth && diagnostic.effectiveValid &&
                           diagnostic.firstPublicationValid &&
                           diagnostic.firstPublication.source == modules::ThinkCandidateSource::Seed &&
                           diagnostic.firstPublication.rootKind == modules::ThinkRootKind::Seed &&
                           diagnostic.firstPublication.completedDepth == 0U &&
                           diagnostic.firstPublicationAtMs == diagnostic.startAtMs &&
-                          diagnostic.completedRootCount > 0U && diagnostic.latestPublication.scoreValid &&
-                          diagnostic.latestPublication.source == modules::ThinkCandidateSource::Search &&
                           !diagnostic.firstAcceptedHintValid && !diagnostic.finalValid,
-                      "CPU admission Seed stays distinct from completed novice or reply-aware scored work and human Hint timing");
-        if (position == 1U) results.Check(diagnostic.fullDepth == 0U && !diagnostic.firstFullRootValid &&
-                                             diagnostic.latestPublication.rootKind == modules::ThinkRootKind::ClassicPreliminary,
-                                         "heavy position keeps preliminary result without inventing unfinished Full work");
+                      "CPU admission records the legal depth-zero Seed and exact selected profile");
+        if (!seedOnly) {
+            const auto& latest = diagnostic.latestPublication;
+            const auto& lastRoot = diagnostic.lastCompletedRoot;
+            results.Check(diagnostic.completedRootCount > 0U && latest.scoreValid &&
+                              latest.source == modules::ThinkCandidateSource::Search &&
+                              lastRoot.source == modules::ThinkCandidateSource::Search &&
+                              (lastRoot.rootKind == modules::ThinkRootKind::ClassicPreliminary ||
+                               lastRoot.rootKind == modules::ThinkRootKind::ClassicFull) &&
+                              latest.rootKind == lastRoot.rootKind &&
+                              latest.fromSquare == lastRoot.fromSquare && latest.toSquare == lastRoot.toSquare &&
+                              latest.promotion == lastRoot.promotion && latest.score == lastRoot.score &&
+                              latest.completedNodes == lastRoot.completedNodes &&
+                              diagnostic.preliminaryDepth == std::min<uint32_t>(2U, selected.maxDepth),
+                          "completed preliminary comparisons retain their actual score and depth");
+        }
+        if (position == 1U) {
+            const bool fullSearchFinishes = !selected.quickClassicProfile && level == 4U &&
+                modules::CLASSIC_EVALUATOR == litch_max::classic_chess::EvaluationBackend::Nnue;
+            results.Check(diagnostic.firstFullRootValid == fullSearchFinishes &&
+                              (diagnostic.fullDepth > 0U) == fullSearchFinishes &&
+                              (diagnostic.latestPublication.rootKind == modules::ThinkRootKind::ClassicFull) ==
+                                  fullSearchFinishes,
+                          "heavy CPU4 retains a Full root only when the configured evaluator finishes it in time");
+        }
         engine.releaseStats.store(true); results.Check(WaitFor([&] { return !worker.IsActive(); }), "actual worker retires after held final statistics");
         results.Check(ReadDiagnostics(session, modules::ThinkRequestKind::Cpu, diagnostic) &&
                           diagnostic.finalValid && diagnostic.quiescentValid && diagnostic.finalNodesValid &&
                           diagnostic.state == modules::ThinkState::Done && !diagnostic.active,
                       "deadline terminal snapshot truthfully retains usable completed preliminary or Full result");
+        if (seedOnly) {
+            results.Check(diagnostic.completedRootCount == 0U && diagnostic.preliminaryDepth == 0U &&
+                              diagnostic.firstPublication.scoreValid &&
+                              diagnostic.firstPublication.source == modules::ThinkCandidateSource::Seed &&
+                              diagnostic.firstPublication.rootKind == modules::ThinkRootKind::Seed &&
+                              diagnostic.latestPublication.scoreValid &&
+                              diagnostic.latestPublication.source == modules::ThinkCandidateSource::Seed &&
+                              diagnostic.latestPublication.rootKind == modules::ThinkRootKind::Seed &&
+                              diagnostic.latestPublication.score == diagnostic.firstPublication.score &&
+                              diagnostic.finalNodes <= selected.maxNodes,
+                          "expired two-ply comparison preserves the ranked Seed and its own static score");
+        }
         const uint32_t observedTime = diagnostic.finalAtMs - diagnostic.startAtMs;
-        std::printf("[CPU_DIAGNOSTIC_CONTROLLED_RATE] position=%u level=%lu assumed_nps=3000 first_ms=%lu final_ms=%lu nodes=%lu full_depth=%u preliminary_depth=%u roots=%lu\n",
-            position, static_cast<unsigned long>(level), static_cast<unsigned long>(diagnostic.firstPublicationAtMs - diagnostic.startAtMs),
+        results.Check(diagnostic.finalNodesValid && diagnostic.finalNodes <= selected.maxNodes &&
+                          observedTime == static_cast<uint32_t>(static_cast<uint64_t>(diagnostic.finalNodes) * 1000U /
+                                                               controlledNps),
+                      "controlled-rate terminal nodes and elapsed time obey the selected bounded profile");
+        std::printf("[CPU_DIAGNOSTIC_CONTROLLED_RATE] position=%u level=%lu assumed_nps=%lu first_ms=%lu final_ms=%lu nodes=%lu full_depth=%u preliminary_depth=%u roots=%lu\n",
+            position, static_cast<unsigned long>(level), static_cast<unsigned long>(controlledNps),
+            static_cast<unsigned long>(diagnostic.firstPublicationAtMs - diagnostic.startAtMs),
             static_cast<unsigned long>(observedTime), static_cast<unsigned long>(diagnostic.finalNodes),
             diagnostic.fullDepth, diagnostic.preliminaryDepth, static_cast<unsigned long>(diagnostic.completedRootCount));
         const auto console = ReadDiagnosticConsole(session);
@@ -3167,8 +3441,10 @@ void CheckCpuDiagnosticRates(Results& results) {
         results.Check(engine.GetLastClassicThinkResult(actual) && actual.preliminaryOnly ==
                           (diagnostic.latestPublication.rootKind == modules::ThinkRootKind::ClassicPreliminary),
                       "real final engine result independently agrees with cached preliminary versus Full provenance");
+        const char* terminalSource = seedOnly ? "source=Seed" :
+            actual.preliminaryOnly ? "source=ClassicPreliminary" : "source=ClassicFull";
         results.Check(console.find("first_hint_ms=unavailable") != std::string::npos &&
-                          console.find(actual.preliminaryOnly ? "source=ClassicPreliminary" : "source=ClassicFull") != std::string::npos,
+                          console.find(terminalSource) != std::string::npos,
                       "existing Console preserves actual terminal provenance and explicit unavailable Hint timing");
         if (position == 1U && level == 4U) std::printf("[TERMINAL_CPU_DIAGNOSTIC_CONSOLE]\n%s", console.c_str());
         (void)session.Advance(observedTime + 1U);
@@ -3486,7 +3762,7 @@ void CheckCapturedWorkspaceAllocation(Results& results, const bool duck,
             session.Advance(20U) == VIRTUAL_LITCH_OK && session.HintDisplayRequested(),
             "physical O has an acknowledged Duck Hint request before search completion");
     }
-    (void)session.Advance(500U);
+    (void)session.Advance(std::min<uint32_t>(500U, engine.lastConfig.maxThinkMs / 2U));
     ControlCheckpoint(session, run, "request-admitted", "wait-for-calculated-move");
     // Apply the historically captured largest-block/total limits, or deny
     // all nonthrowing heap requests, only while the real worker calculates.
@@ -3902,8 +4178,9 @@ void CheckUrgentDuckNewClassic(Results& results, bool fragmented, bool afterDuck
     results.Check(diagnostic&&data.effectiveValid&&data.pollValid&&data.finalNodesValid,"urgent actual Poll and profile diagnostics available");
     results.Check(data.state==modules::ThinkState::Done&&data.finalNodes>0U&&data.completedRootCount>0U&&useful,
                   "fresh Classic produces a calculated physical CPU reply with fragmented or contiguous heap");
-    if (!afterDuck) results.Check(data.requested.difficulty==3U&&data.requested.maxThinkMs==10500U&&data.requested.maxNodes==180000U&&data.requested.maxDepth==4U,
-        "fresh retained Classic opening matches the exact physical CPU8 ramp profile");
+    const auto opening = modules::MakeThinkConfigForVsCpuTurn(8U, 0U, 1U);
+    if (!afterDuck) results.Check(data.requested.difficulty==opening.difficulty&&data.requested.maxThinkMs==opening.maxThinkMs&&data.requested.maxNodes==opening.maxNodes&&data.requested.maxDepth==opening.maxDepth,
+        "fresh retained Classic opening matches the active CPU8 first-turn profile");
     std::printf("[URGENT_RESULT] fragmented=%u after_Duck=%u actual_raw_d2d4_CPU8=1 controlled_holes=1 firmware_heap_claim=0 state=%u nodes=%u roots=%u publications=%u first_publication=%u poll=%u effective=%u allocations=%zu accepted_payload=%zu max_request=%zu requested_level=%u time=%u nodecap=%u depth=%u useful=%u unsafe_reads=%u\n",
         fragmented,afterDuck,static_cast<unsigned>(data.state),data.finalNodes,data.completedRootCount,data.publicationCount,data.firstPublicationValid,data.pollValid,data.effectiveValid,
         litchcraft_allocation_probe::calls,litchcraft_allocation_probe::acceptedBytes,litchcraft_allocation_probe::largestRequest,
@@ -4511,8 +4788,300 @@ void CheckCauldronCpuThinking(Results& results,const bool black,const bool rotat
     RemoveFiles(PATH);
 }
 
+namespace {
+struct DuckPlacementSnapshot {
+    bool pending = false, thinking = false, rendered = false, requested = false;
+    uint8_t required = 255U, from = 255U, to = 255U;
+    uint8_t phase = 0U;
+};
+
+DuckPlacementSnapshot DuckPlacementState(Session& session) {
+    DuckPlacementSnapshot out;
+    session.RunControlIngress([](void* context, modules::SettingsStore&, modules::ControlMutationService&,
+                                modules::GamePersistenceCoordinator& owner) {
+        auto& value = *static_cast<DuckPlacementSnapshot*>(context);
+        value.pending = modules::DiagnosticSnapshotTestAccess::PendingDuck(owner);
+        value.required = modules::DiagnosticSnapshotTestAccess::PendingDuckDestination(owner);
+        value.thinking = modules::DiagnosticSnapshotTestAccess::HintThinking(owner);
+    }, &out);
+    out.rendered = session.TryGetHintMoveSquares(out.from, out.to);
+    out.requested = session.HintDisplayRequested();
+    out.phase = session.State().interaction_phase;
+    return out;
+}
+
+bool DuckPlacementVisible(Session& session, const DuckPlacementSnapshot& state) {
+    const auto assistance = session.HomeStateSnapshot().assistance;
+    if (!state.pending || state.required >= 64U || !state.rendered || !state.requested ||
+        state.from != DUCK_FROM || state.to != state.required ||
+        assistance.presentation != modules::HomeAssistancePresentation::DuckRelocation ||
+        assistance.duckFromSquare != DUCK_FROM || assistance.duckToSquare != state.required) return false;
+    const auto yellow = [](virtual_litch_color color) {
+        return color.r > 0U && color.r == color.g && color.b == 0U && color.w == 0U;
+    };
+    if (!yellow(session.SemanticFrame().board[state.required][1U])) return false;
+    const auto targets = hardware::MapSemanticSquareLedTargets(hardware::BoardRevision::V3_3S3,
+        state.required, hardware::SquareLedSlot::Piece, false);
+    if (targets.count == 0U) return false;
+    for (uint8_t i = 0U; i < targets.count; ++i)
+        if (!yellow(session.PhysicalFrame().pixels[targets.indices[i]])) return false;
+    return true;
+}
+
+void DuckPlacementCheckpoint(Session& session, GatedEngine& engine, modules::AsyncThinkWorker& worker,
+                             unsigned schedule, unsigned visibility, const char* boundary) {
+    const auto state = DuckPlacementState(session);
+    std::printf("[DUCK_PLACEMENT_HANDOFF] schedule=%u visibility=%u boundary=%s active=%u "
+        "candidate_ready=%u candidate_forwarded=%u pending=%u required=%u phase=%u "
+        "thinking=%u rendered=%u from=%u to=%u requested=%u cancels=%u unsafe=%u home=%s\n",
+        schedule, visibility, boundary, worker.IsActive(), engine.readyCandidateDepth.load(),
+        engine.publishedCandidateDepth.load(), state.pending, state.required, state.phase,
+        state.thinking, state.rendered, state.from, state.to, state.requested,
+        engine.cancels.load(), engine.unsafeReads.load(), session.HomeStateLine().CStr());
+}
+
+// schedule0: a real publication callback is held until the human action asks
+// for cancellation. schedule1: the first completed root has reached the actual
+// mailbox, then a deeper root is held. schedule2: publications are complete,
+// but the real worker still owns its result/statistics cleanup.
+// visibility0: manual off; visibility1: prior manual Hint; visibility2: Coaching.
+void CheckDuckPlacementPublicationHandoff(Results& results, unsigned schedule, unsigned visibility) {
+    constexpr const char* PATH = "build/test_duck_placement_publication.json";
+    const auto beforeFailures = results.Failures();
+    s_nowMs.store(1000U);
+    if (!SaveFixture(PATH, true, false, false, false, nullptr, 0U, 0U)) {
+        results.Check(false, "Duck publication fixture saves synthetic position");
+        return;
+    }
+    if (visibility == 2U) {
+        modules::SettingsStoreConfig config; config.path = PATH;
+        modules::SettingsStore settings(config);
+        results.Check(settings.Load(), "Coaching precondition loads settings");
+        settings.Doc()["P1_AUTO_HINTS"] = true;
+        settings.MarkDirty();
+        results.Check(settings.SaveNow(), "Coaching precondition uses durable preference");
+    }
+    modules::AsyncThinkWorker worker;
+    GatedEngine engine(worker);
+    engine.holdStart = 0U;
+    engine.gateCandidates = true;
+    if (schedule == 2U) {
+        engine.continuousHintNodeCap = 4096U;
+        engine.releaseStats.store(false);
+    }
+    virtual_litch_config config{}; virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    config.initial_time_ms = 1000U;
+    Session session(config, runtime::virtual_litch_internal::SessionMode::EngineBackedJourney,
+                    PATH, &engine, &worker);
+    uint64_t occupancy = session.State().expected_occupied_mask;
+    results.Check(Observe(session, occupancy), "synthetic Duck board reaches production owners");
+    for (unsigned i = 0; i < 30U && engine.starts == 0U; ++i) (void)session.Advance(100U);
+    const bool rootReady = WaitFor([&] { return engine.readyCandidateDepth.load() >= 1U; });
+    results.Check(rootReady && worker.IsActive() && engine.lastConfig.minimumCalculationMs == 500U,
+                  "real scored Duck root waits at publication with production500ms minimum intact");
+    if (!rootReady) { engine.CancelThink(); (void)engine.Finish(session.NowMs()); return; }
+    const auto first = engine.completedCandidates[1U];
+    results.Check(first.isDuck && first.scoreValid && first.source == modules::ThinkCandidateSource::Search,
+                  "gated root is actual scored production work, not an injected legal tuple");
+    const auto hint = [&] {
+        virtual_litch_action_request request{};
+        request.struct_size = sizeof(request); request.abi_version = VIRTUAL_LITCH_CONTROL_ABI_VERSION;
+        request.request_id = 991U; request.action = VIRTUAL_LITCH_CONTROL_HINT;
+        request.owner = VIRTUAL_LITCH_OWNER_NONE;
+        modules::ControlMutationOutcome outcome;
+        return session.DispatchControlAction(request, outcome) == VIRTUAL_LITCH_OK &&
+            outcome.status == modules::ControlMutationStatus::Applied;
+    };
+    if (schedule != 0U || visibility != 0U) {
+        results.Check(engine.ReleaseCandidate(1U, engine.startedAtMs + 500U),
+                      "unchanged first scored compound root reaches the real mailbox");
+        (void)session.Advance(600U);
+        if (visibility == 1U) results.Check(hint(), "prior manual Hint is an accepted control action");
+        if (schedule != 2U) {
+            results.Check(WaitFor([&] { return engine.readyCandidateDepth.load() >= 2U; }),
+                          "deeper real root holds the worker through physical handoff");
+        }
+    }
+    if (schedule == 2U) {
+        engine.releaseAllCandidates.store(true);
+        results.Check(WaitFor([&] { return engine.statsEntered.load(); }) && worker.IsActive(),
+                      "completed real search retains worker ownership through held cleanup");
+    }
+    const uint8_t chessTo = first.fromSquare == 52U && first.toSquare == 44U ? 36U : 44U;
+    results.Check(Move(session, occupancy, 52U, chessTo),
+                  "actual human pawn move deviates from the earlier compound recommendation");
+    DuckPlacementCheckpoint(session, engine, worker, schedule, visibility, "human-action-worker-held");
+    // Do not forge a late publication after cancellation or change coordinator
+    // flags. Observe whether the real cancellation fence admits staging, then
+    // release the in-progress callback/cleanup exactly where the scheduler held it.
+    engine.releaseStats.store(true);
+    results.Check(engine.Finish(session.NowMs()), "real canceled worker becomes quiescent");
+    for (unsigned i = 0; i < 40U &&
+         session.State().interaction_phase != static_cast<uint8_t>(runtime::ChessInteractionPhase::DuckRelocation); ++i)
+        (void)session.Advance(100U);
+    DuckPlacementCheckpoint(session, engine, worker, schedule, visibility, "relocation-after-quiescence");
+    const auto staged = DuckPlacementState(session);
+    results.Check(staged.pending && staged.required < 64U && !worker.IsActive(),
+                  "production handoff installs a Duck destination after worker quiescence");
+    if (!staged.pending) { RemoveFiles(PATH); return; }
+    (void)session.Advance(100U);
+    if (!session.HintDisplayRequested()) results.Check(hint(), "manual Hint is requested in Duck relocation");
+    occupancy &= ~(UINT64_C(1) << DUCK_FROM);
+    results.Check(Observe(session, occupancy) && session.Advance(0U) == VIRTUAL_LITCH_OK,
+                  "raw Duck pickup reaches placement phase");
+    results.Check(DuckPlacementVisible(session, DuckPlacementState(session)),
+                  "Duck destination survives real publication/cancellation handoff in tuple Home and mapped LEDs");
+    DuckPlacementCheckpoint(session, engine, worker, schedule, visibility, "duck-held-visible");
+
+    if (visibility != 2U) {
+        results.Check(hint() && !session.HintDisplayRequested() && hint() && session.HintDisplayRequested(),
+                      "manual off/on uses ordinary accepted Hint controls during Duck placement");
+    } else {
+        results.Check(Set(session, 992U, "P1_AUTO_HINTS", "false") && session.Advance(1U) == VIRTUAL_LITCH_OK &&
+                      Set(session, 993U, "P1_AUTO_HINTS", "true") && session.Advance(1U) == VIRTUAL_LITCH_OK,
+                      "ordinary Coaching preferences change during Duck placement");
+    }
+    results.Check(DuckPlacementVisible(session, DuckPlacementState(session)),
+                  "request preference transition preserves the pending Duck recommendation");
+    // An unrelated Black pawn lift enters real correction; returning it must
+    // restore the still-owned human Duck placement rather than lose its Hint.
+    occupancy &= ~(UINT64_C(1) << 11U);
+    results.Check(Observe(session, occupancy), "held Duck plus unrelated pickup reaches correction");
+    occupancy |= UINT64_C(1) << 11U;
+    results.Check(Observe(session, occupancy) && session.Advance(100U) == VIRTUAL_LITCH_OK,
+                  "unrelated piece return exits correction");
+    results.Check(DuckPlacementVisible(session, DuckPlacementState(session)),
+                  "correction return restores the same Duck target");
+    occupancy |= UINT64_C(1) << DUCK_FROM;
+    results.Check(Observe(session, occupancy), "returning Duck to origin keeps staged chess half");
+    occupancy &= ~(UINT64_C(1) << DUCK_FROM);
+    results.Check(Observe(session, occupancy) && session.Advance(100U) == VIRTUAL_LITCH_OK,
+                  "lifting Duck again continues the original pending turn");
+    results.Check(DuckPlacementVisible(session, DuckPlacementState(session)) &&
+                      DuckPlacementState(session).required == staged.required,
+                  "Duck return and relift retain the original legal destination");
+    results.Check(engine.unsafeReads.load() == 0U, "handoff performs no mutable engine reads while its worker is active");
+    DuckPlacementCheckpoint(session, engine, worker, schedule, visibility, "controls-and-correction-complete");
+    std::printf("[DUCK_PLACEMENT_CASE] schedule=%u visibility=%u failures=%d actual_worker=1 "
+                "actual_scored_root=1 minimum_ms=500 controlled_clock=1 hardware_timing_claim=0\n",
+                schedule, visibility, results.Failures() - beforeFailures);
+    RemoveFiles(PATH);
+}
+
+void CheckDuckPlacementRestore(Results& results, bool coaching, bool duckHeld) {
+    constexpr const char* PATH = "build/test_duck_placement_restore.json";
+    const int beforeFailures = results.Failures();
+    s_nowMs.store(1000U);
+    results.Check(SaveFixture(PATH, true, false, false, false, nullptr, 0U, 0U),
+                  "pending restore uses a synthetic human Duck position");
+    if (coaching) {
+        modules::SettingsStoreConfig config; config.path = PATH;
+        modules::SettingsStore settings(config);
+        results.Check(settings.Load(), "restore Coaching preference loads");
+        settings.Doc()["P1_AUTO_HINTS"] = true;
+        settings.MarkDirty();
+        results.Check(settings.SaveNow(), "restore Coaching preference persists");
+    }
+    modules::AsyncThinkWorker worker;
+    GatedEngine engine(worker); engine.holdStart = 0U;
+    virtual_litch_config config{}; virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3; config.initial_time_ms = 1000U;
+    Session session(config, runtime::virtual_litch_internal::SessionMode::EngineBackedJourney,
+                    PATH, &engine, &worker);
+    uint64_t occupancy = session.State().expected_occupied_mask;
+    results.Check(Observe(session, occupancy), "restore source observes real Hall occupancy");
+    for (unsigned i = 0; i < 30U && engine.starts == 0U; ++i) (void)session.Advance(100U);
+    results.Check(engine.Finish(session.NowMs()) && session.Advance(100U) == VIRTUAL_LITCH_OK,
+                  "real background result completes before restore precondition");
+    const auto hint = [&] {
+        virtual_litch_action_request request{}; virtual_litch_default_action_request(&request);
+        request.request_id = 994U; request.action = VIRTUAL_LITCH_CONTROL_HINT;
+        modules::ControlMutationOutcome outcome;
+        return session.DispatchControlAction(request, outcome) == VIRTUAL_LITCH_OK &&
+            outcome.status == modules::ControlMutationStatus::Applied;
+    };
+    results.Check(Move(session, occupancy, 52U, 44U), "real e2e3 stages the human chess half");
+    auto staged = DuckPlacementState(session);
+    results.Check(staged.pending && staged.required < 64U && session.UndoHistoryMoveCount() == 0U,
+                  "human pending turn has a real recommendation before save");
+    if (!staged.pending || staged.required >= 64U) { RemoveFiles(PATH); return; }
+    if (!session.HintDisplayRequested()) results.Check(hint(), "pre-save manual Hint requests placement");
+    occupancy &= ~(UINT64_C(1) << DUCK_FROM);
+    results.Check(Observe(session, occupancy) && session.Advance(0U) == VIRTUAL_LITCH_OK &&
+                      DuckPlacementVisible(session, DuckPlacementState(session)),
+                  "tuple Home and mapped Duck target are visible before the real save/reset");
+    if (!duckHeld) {
+        occupancy |= UINT64_C(1) << DUCK_FROM;
+        results.Check(Observe(session, occupancy), "origin-present reboot keeps Duck on its source");
+    }
+    bool saved = false;
+    session.RunControlIngress([](void* context, modules::SettingsStore& settings,
+                                modules::ControlMutationService&, modules::GamePersistenceCoordinator&) {
+        *static_cast<bool*>(context) = settings.SaveNow();
+    }, &saved);
+    results.Check(saved && session.Reset() == VIRTUAL_LITCH_OK &&
+                      session.PersistenceDegradation() == modules::PersistenceDegradation::None &&
+                      Observe(session, occupancy) && session.Advance(100U) == VIRTUAL_LITCH_OK,
+                  "public save/reset and actual sensor occupancy restore the staged turn");
+    const auto restored = DuckPlacementState(session);
+    results.Check(restored.pending && session.UndoHistoryMoveCount() == 0U,
+                  "restore retains the uncommitted human turn without creating history");
+    if (!session.HintDisplayRequested()) results.Check(hint(), "post-reset Hint is accepted in human Duck relocation");
+    if (!duckHeld) {
+        occupancy &= ~(UINT64_C(1) << DUCK_FROM);
+        results.Check(Observe(session, occupancy), "post-reset real Duck pickup reaches placement");
+    }
+    (void)session.Advance(100U);
+    const bool visibleAfterRestore = DuckPlacementVisible(session, DuckPlacementState(session));
+    results.Check(visibleAfterRestore, "restored human Duck placement can display a legal Hint without Undo");
+    std::printf("[DUCK_PLACEMENT_RESTORE] coaching=%u held=%u before_required=%u restored_required=%u "
+                "restored_pending=%u requested=%u visible=%u phase=%u history=%u home=%s\n",
+        coaching, duckHeld, staged.required, restored.required, restored.pending,
+        session.HintDisplayRequested(), visibleAfterRestore, session.State().interaction_phase,
+        session.UndoHistoryMoveCount(), session.HomeStateLine().CStr());
+
+    // Test the user's reported recovery gesture through the ordinary control
+    // and inverse physical plan, without touching the missing cache directly.
+    occupancy |= UINT64_C(1) << DUCK_FROM;
+    results.Check(Observe(session, occupancy), "return Duck before staged Undo");
+    virtual_litch_action_request undo{}; virtual_litch_default_action_request(&undo);
+    undo.request_id = 995U; undo.action = VIRTUAL_LITCH_CONTROL_UNDO; undo.undo_move_count = 1U;
+    modules::ControlMutationOutcome outcome;
+    results.Check(CompleteAction(session, undo, outcome) && outcome.status == modules::ControlMutationStatus::Applied,
+                  "canonical Undo accepts the restored staged human move");
+    results.Check(Move(session, occupancy, 44U, 52U) && !session.IsUndoActionPending() &&
+                      session.UndoHistoryMoveCount() == 0U,
+                  "real inverse Hall move returns the same human decision");
+    results.Check(engine.Finish(session.NowMs()) && session.Advance(100U) == VIRTUAL_LITCH_OK,
+                  "post-Undo background work quiesces before exact replay");
+    results.Check(Move(session, occupancy, 52U, 44U), "same e2e3 is replayed through the real staged turn path");
+    if (!session.HintDisplayRequested()) results.Check(hint(), "replayed relocation requests Hint");
+    occupancy &= ~(UINT64_C(1) << DUCK_FROM);
+    results.Check(Observe(session, occupancy) && session.Advance(100U) == VIRTUAL_LITCH_OK,
+                  "replayed Duck is physically lifted");
+    const auto replayed = DuckPlacementState(session);
+    const bool recovered = DuckPlacementVisible(session, replayed);
+    results.Check(recovered, "Undo and the same move restore a visible legal Duck recommendation");
+    std::printf("[DUCK_PLACEMENT_RESTORE_RECOVERY] coaching=%u held=%u required=%u visible=%u failures=%d "
+                "public_save_reset=1 physical_undo_replay=1 private_state_mutation=0\n",
+        coaching, duckHeld, replayed.required, recovered, results.Failures() - beforeFailures);
+    RemoveFiles(PATH);
+}
+} // namespace
+
+void CheckDuckPlacementPublicationPanel(Results& results) {
+    fxe::ScopedMillisProviderOverride clock(&AtomicMillis);
+    for (unsigned schedule = 0; schedule < 3U; ++schedule)
+        for (unsigned visibility = 0; visibility < 3U; ++visibility)
+            CheckDuckPlacementPublicationHandoff(results, schedule, visibility);
+    for (const bool coaching : {false, true})
+        for (const bool held : {false, true}) CheckDuckPlacementRestore(results, coaching, held);
+}
+
 void CheckCpuThinkingJourneys(Results& results) {
     fxe::ScopedMillisProviderOverride clock(&AtomicMillis);
+    CheckDuckPlacementPublicationPanel(results);
     CheckCauldronBrewingJourney(results, false, false, CauldronContext::CoachingAndPairing);
     for(bool black:{false,true})for(bool rotate:{false,true}) {
         CheckCauldronBrewingJourney(results,black,rotate);
@@ -4551,6 +5120,7 @@ void CheckCpuThinkingJourneys(Results& results) {
     CheckFull3RootDiagnostics(results);
     CheckBenchmarkDiagnosticIsolation(results);
     CheckDiagnosticFreshness(results);
+    CheckRepetitionCoordinatorZeroingUndo(results);
     CheckCpuDiagnosticRates(results);
     CheckCpuDeadlineJourney(results, true);
     CheckCpuDeadlineJourney(results, false);

@@ -78,7 +78,7 @@ class FactoryStationTests(unittest.TestCase):
         self.header.parent.mkdir(parents=True)
         self.header.write_text('static constexpr const char* FIRMWARE_VERSION = "0.9.0";\n')
         self.locks = LockManager(self.workspace, state_root=root / "locks")
-        self.patch("platformio_build_directory", return_value=self.build_dir)
+        self.patch("firmware_build_directory", return_value=self.build_dir)
         self.patch("LockManager", return_value=self.locks)
         self.camera = self.patch("FactoryCamera").return_value
         self.camera.__enter__.return_value = self.camera
@@ -167,7 +167,7 @@ class FactoryStationTests(unittest.TestCase):
             self.poll_frames.append((self.frame, identity.serial))
             # Manual qualification may take arbitrarily long without holding the
             # shared build lane across the hardware interaction.
-            with self.locks.lane("platformio", timeout=0):
+            with self.locks.lane("firmware", timeout=0):
                 status, nonce, serial.ota_accepted = self.statuses[identity.serial]
                 serial.boot_nonce = nonce.zfill(16)
             return status
@@ -207,7 +207,7 @@ class FactoryStationTests(unittest.TestCase):
             )
             station.run_factory_station(
                 workspace=self.workspace, runner=mock.Mock(), lock_timeout=4, firmware=firmware,
-                platformio_core_dir=lambda: self.workspace.root, batch_name="SERIES.1",
+                batch_name="SERIES.1",
                 records_path=self.records_path, camera_choice=CameraChoice("native", "camera-123", "Test camera"),
                 resume=resume,
             )

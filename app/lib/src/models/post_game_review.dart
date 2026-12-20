@@ -262,6 +262,14 @@ class PostGameReviewTimeline {
     return index;
   }
 
+  int? indexForPosition(ArchivedPosition position) {
+    final index = indexForPly(position.ply);
+    if (index == null || !archive.positions[index].matches(position)) {
+      return null;
+    }
+    return index;
+  }
+
   HomeBoardSnapshot boardSnapshotAt(int index) {
     final PostGameReviewFrame frame = frameAt(index);
     final ArchivedTransition? move = frame.incomingTransition;
@@ -274,20 +282,23 @@ class PostGameReviewTimeline {
         ? null
         : HomeMoveSquares(fromSquare: move.from, toSquare: move.to);
 
-    return HomeBoardSnapshot(
-      position: HomeChessPosition.tryParse(frame.position.fen),
-      gameStatus: HomeGameStatus(
-        variant: archive.variant.name,
-        duckSquare: frame.position.duckSquare,
-        duckMovePending: false,
-        outcome: archive.outcome.name,
-        winner: archive.winner.name,
+    return withArchivedAppearance(
+      HomeBoardSnapshot(
+        position: HomeChessPosition.tryParse(frame.position.fen),
+        gameStatus: HomeGameStatus(
+          variant: archive.variant.name,
+          duckSquare: frame.position.duckSquare,
+          duckMovePending: false,
+          outcome: archive.outcome.name,
+          winner: archive.winner.name,
+        ),
+        lastMoves: HomeLastMoves(
+          white: moveSide == HomeSide.white ? moveSquares : null,
+          black: moveSide == HomeSide.black ? moveSquares : null,
+          mostRecent: moveSide,
+        ),
       ),
-      lastMoves: HomeLastMoves(
-        white: moveSide == HomeSide.white ? moveSquares : null,
-        black: moveSide == HomeSide.black ? moveSquares : null,
-        mostRecent: moveSide,
-      ),
+      archive.appearance,
     );
   }
 }

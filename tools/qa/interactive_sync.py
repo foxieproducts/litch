@@ -15,12 +15,13 @@ import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.dev.cli import COMMAND_TIMEOUT_SECONDS
-from tools.dev.runner import Runner
+from tools.dev.runner import CompletedCommand, Runner
 
 
 FAST_NATIVE_TESTS = (
@@ -75,10 +76,36 @@ REQUIRED_FLUTTER_CASES = {
         "Object observation distinguishes a genuine grant wait and retires exactly once",
     ),
 }
-FLUTTER_BACKENDS = {test: ("LITCH_VIRTUAL_BRIDGE",) for test in BRIDGE_FLUTTER_TESTS
-                    if test.startswith("test/virtual_litch_")}
+FLUTTER_BACKENDS = dict.fromkeys((
+    *(test for test in BRIDGE_FLUTTER_TESTS if test.startswith("test/virtual_litch_")),
+    "test/current_game_shared_session_test.dart",
+    "test/litchcraft_detached_playback_test.dart",
+    "test/litchcraft_edit_feedback_test.dart",
+    "test/litchcraft_empty_frame_entry_test.dart",
+    "test/litchcraft_media_flow_test.dart",
+    "test/litchcraft_screen_test.dart",
+    "test/virtual_litch_current_game_freshness_test.dart",
+    "test/virtual_litch_empty_store_reconciliation_test.dart",
+    "test/virtual_litch_hint_check_journey_test.dart",
+    "test/virtual_litch_promotion_correction_journey_test.dart",
+    "test/virtual_litch_sleep_wake_settings_journey_test.dart",
+), ("LITCH_VIRTUAL_BRIDGE",))
 FLUTTER_BACKENDS["test/litchcraft_native_interop_test.dart"] = ("LITCHCRAFT_NATIVE_RUNNER",)
 FLUTTER_BACKENDS["test/game_history_native_rebase_test.dart"] = ("LITCH_HISTORY_REBASE_WIRE",)
+FLUTTER_BACKENDS["test/virtual_litch_connected_engine_journey_test.dart"] = (
+    "LITCH_VIRTUAL_BRIDGE", "LITCH_VIRTUAL_NATIVE_ENGINE")
+FLUTTER_BACKENDS["test/native_connected_engine_test.dart"] = (
+    "LITCH_VIRTUAL_NATIVE_ENGINE", "LITCH_VIRTUAL_LEGACY_ENGINE")
+
+# In these mixed suites only some named cases need the listed inputs. Flutter's
+# body/skip checks still require the requested case to execute successfully.
+OPTIONAL_FOR_NAMED_CASES = {
+    "test/litchcraft_empty_frame_entry_test.dart": ("LITCH_VIRTUAL_BRIDGE",),
+    "test/litchcraft_media_flow_test.dart": ("LITCH_VIRTUAL_BRIDGE",),
+    "test/litchcraft_screen_test.dart": ("LITCH_VIRTUAL_BRIDGE",),
+    "test/virtual_litch_connected_engine_journey_test.dart": ("LITCH_VIRTUAL_NATIVE_ENGINE",),
+    "test/native_connected_engine_test.dart": FLUTTER_BACKENDS["test/native_connected_engine_test.dart"],
+}
 
 SOFTWARE_PROFILES = ("focused", "fast", "bridge", "all", "full")
 PHYSICAL_CHECKS = ("drawing", "frame_edit", "playback", "board_input")
@@ -92,8 +119,7 @@ FULL_FLUTTER_TIMEOUT_SECONDS = 15 * 60
 SHARD_FLUTTER_TIMEOUT_SECONDS = FULL_FLUTTER_TIMEOUT_SECONDS
 FLUTTER_TOTAL_SHARDS = 12
 SHARD_SCHEMA = 1
-SHARD_BACKEND_KEYS = ("LITCH_VIRTUAL_BRIDGE", "LITCHCRAFT_NATIVE_RUNNER",
-                      "LITCH_HISTORY_REBASE_WIRE")
+SHARD_BACKEND_KEYS = tuple(sorted({key for keys in FLUTTER_BACKENDS.values() for key in keys}))
 TOOLCHAIN_FIELDS = ("frameworkVersion", "frameworkRevision", "engineRevision", "dartSdkVersion")
 MAX_SHARD_RECEIPT_BYTES = 4 * 1024 * 1024
 
@@ -399,17 +425,18 @@ def _run(command: list[str], *, cwd: Path, env: dict[str, str], dry_run: bool) -
 
 
 def _native_command(tests: Iterable[str], *, build_only: bool = False) -> list[str]:
-    command = ["nice", "-n", "15", "pio", "test", "-e", "native"]
+    command = ["nice", "-n", "15", sys.executable, "tools/native/run.py"]
     for test in tests:
         command.extend(("-f", test))
     if build_only:
-        command.append("--without-testing")
+        command.append("--build-only")
     return command
 
 
 def _flutter_command(tests: Iterable[str], *, full: bool = False,
                      plain_names: Iterable[str] = (), shard_index: int | None = None,
-                     total_shards: int | None = None) -> list[str]:
+                     total_shards: int | None = None, concurrency: int | None = None,
+                     reporter: str = "json") -> list[str]:
     plain_names = tuple(plain_names)
     selection = []
     if len(plain_names) == 1:
@@ -425,13 +452,13 @@ def _flutter_command(tests: Iterable[str], *, full: bool = False,
         "flutter",
         "test",
         "--no-pub",
-        "--concurrency=4" if full else "--concurrency=1",
+        f"--concurrency={concurrency or (4 if full else 1)}",
         *(() if full else tests),
         *selection,
         *([] if shard_index is None else
           ["--total-shards", str(total_shards), "--shard-index", str(shard_index)]),
         "--reporter",
-        "json",
+        reporter,
     ]
 
 
@@ -670,8 +697,8 @@ def _backend(env: dict[str, str], key: str) -> Path:
     value = env.get(key)
     _require(bool(value), f"required backend environment missing: {key}. {recovery}")
     path = Path(value).resolve()
-    executable = key != "LITCH_HISTORY_REBASE_WIRE"
-    _require(path.is_file() and (not executable or os.access(path, os.X_OK)),
+    executable = key in ("LITCH_VIRTUAL_BRIDGE", "LITCHCRAFT_NATIVE_RUNNER")
+    _require(path.is_file() and os.access(path, os.X_OK if executable else os.R_OK),
              f"required backend is not a usable {'executable' if executable else 'file'}: "
              f"{key}={path}. {recovery}")
     return path
@@ -754,23 +781,50 @@ class _FlutterMachineStream:
         return details
 
 
+def _execute_flutter(command: list[str], app: Path, env: dict[str, str], deadline: int,
+                     stream: _FlutterMachineStream, reporter: str) -> CompletedCommand:
+    runner = Runner(announce_commands=False)
+    if reporter == "json":
+        return runner.run(command, cwd=app, timeout_seconds=deadline, check=False,
+                          extra_env=env, live_output=stream.feed)
+
+    # Leave the selected reporter on the terminal. Flutter's additional file
+    # reporter supplies the same events used by the normal coverage checks.
+    with tempfile.TemporaryDirectory(prefix="litch-flutter-events-") as temporary:
+        path = Path(temporary) / "events.jsonl"
+        try:
+            return runner.run([*command, "--file-reporter", f"json:{path}"], cwd=app,
+                              timeout_seconds=deadline, check=False, extra_env=env)
+        finally:
+            if path.is_file():
+                with path.open(encoding="utf-8") as events:
+                    while chunk := events.read(65536):
+                        stream.feed("stdout", chunk)
+
+
 def _run_flutter(tests: Iterable[str], root: Path, env: dict[str, str], dry_run: bool,
                  *, full: bool = False, focused: bool = False,
                  plain_names: Iterable[str] = (), shard_index: int | None = None,
-                 total_shards: int | None = None) -> dict | None:
+                 total_shards: int | None = None, concurrency: int | None = None,
+                 reporter: str = "json") -> dict | None:
     tests = tuple(tests)
     app = root / "app"
     plain_names = tuple(plain_names)
     shard_options = ({} if shard_index is None else
                      {"shard_index": shard_index, "total_shards": total_shards})
-    command = _flutter_command(tests, full=full, plain_names=plain_names, **shard_options)
+    command = _flutter_command(tests, full=full, plain_names=plain_names,
+                               concurrency=concurrency, reporter=reporter, **shard_options)
     _display(command, app)
     if dry_run:
         return
     for test in tests:
         _require((app / test).is_file(), f"selected Flutter suite missing: {test}")
-    backends = {key: str(_backend(env, key)) for key in
-                sorted({key for test in tests for key in FLUTTER_BACKENDS.get(test, ())})}
+    backend_keys = set()
+    for test in tests:
+        optional = OPTIONAL_FOR_NAMED_CASES.get(test, ()) if plain_names else ()
+        backend_keys.update(key for key in FLUTTER_BACKENDS.get(test, ())
+                            if key not in optional or env.get(key))
+    backends = {key: str(_backend(env, key)) for key in sorted(backend_keys)}
     results = FlutterResults(tests, app, focused=focused, plain_names=plain_names,
                              sharded=shard_index is not None)
     deadline = (SHARD_FLUTTER_TIMEOUT_SECONDS if shard_index is not None else
@@ -779,9 +833,7 @@ def _run_flutter(tests: Iterable[str], root: Path, env: dict[str, str], dry_run:
     stream = _FlutterMachineStream(results, started)
     print(json.dumps({"event": "flutter.start", "deadline_s": deadline}), flush=True)
     try:
-        completed = Runner(announce_commands=False).run(
-            command, cwd=app, timeout_seconds=deadline,
-            check=False, extra_env=env, live_output=stream.feed)
+        completed = _execute_flutter(command, app, {**env, **backends}, deadline, stream, reporter)
     except BaseException as error:
         stream.finish_records()
         print(json.dumps({"passed": False, "runner_error": str(error)[:600],
@@ -836,7 +888,7 @@ def _full_tests(root: Path) -> list[str]:
     tests = {path.relative_to(root / "app").as_posix()
              for path in (root / "app" / "test").rglob("*_test.dart")}
     # Keep named contract journeys mandatory even if a file disappears.
-    return sorted(tests | set(FAST_FLUTTER_TESTS) | set(BRIDGE_FLUTTER_TESTS))
+    return sorted(tests | set(FAST_FLUTTER_TESTS) | set(BRIDGE_FLUTTER_TESTS) | set(FLUTTER_BACKENDS))
 
 
 def _test_hashes(root: Path) -> dict[str, str]:
@@ -953,11 +1005,14 @@ def prepare_shards(root: Path, env: dict[str, str], manifest_path: Path,
 
 def run_full(root: Path, env: dict[str, str], dry_run: bool, *,
              shard_index: int | None = None, total_shards: int | None = None,
-             shard_manifest: Path | None = None, shard_receipt: Path | None = None) -> dict | None:
+             shard_manifest: Path | None = None, shard_receipt: Path | None = None,
+             concurrency: int | None = None, reporter: str = "json") -> dict | None:
     """Validate the unfiltered gate, or one source-bound native partition of it."""
     if all(value is None for value in
            (shard_index, total_shards, shard_manifest, shard_receipt)):
-        return _run_flutter(_full_tests(root), root, env, dry_run, full=True)
+        return _run_flutter(_full_tests(root), root, env, dry_run, full=True,
+                            concurrency=concurrency, reporter=reporter)
+    _require(concurrency is None and reporter == "json", "shards use the manifest command")
     _require(not dry_run and type(shard_index) is int and
              type(total_shards) is int and total_shards == FLUTTER_TOTAL_SHARDS and
              0 <= shard_index < total_shards and shard_manifest is not None and
@@ -1090,8 +1145,8 @@ def run_fast(root: Path, env: dict[str, str], dry_run: bool) -> None:
 
 
 def run_bridge(root: Path, env: dict[str, str], dry_run: bool, skip_build: bool) -> None:
-    build = root / ".pio" / "interactive-sync" / "build"
-    bridge_env = dict(env, PLATFORMIO_BUILD_DIR=str(build), PLATFORMIO_RUN_JOBS="1")
+    build = root / "build" / "interactive-sync"
+    bridge_env = dict(env, LITCH_NATIVE_BUILD_DIR=str(build), CMAKE_BUILD_PARALLEL_LEVEL="1")
     supplied = env.get("LITCH_VIRTUAL_BRIDGE")
     if not dry_run:
         for key in sorted({key for test in BRIDGE_FLUTTER_TESTS
@@ -1100,8 +1155,7 @@ def run_bridge(root: Path, env: dict[str, str], dry_run: bool, skip_build: bool)
     if not supplied and not skip_build:
         _run(_native_command(("test_virtual_litch_app_bridge_manual",), build_only=True),
              cwd=root, env=bridge_env, dry_run=dry_run)
-    program = Path(supplied) if supplied else build / "native" / (
-        "program.exe" if os.name == "nt" else "program")
+    program = Path(supplied) if supplied else build / "bin/test_virtual_litch_app_bridge_manual"
     bridge_env["LITCH_VIRTUAL_BRIDGE"] = str(program)
     _run_flutter(BRIDGE_FLUTTER_TESTS, root, bridge_env, dry_run)
 
@@ -1128,6 +1182,8 @@ def main() -> None:
     parser.add_argument("--skip-bridge-build", action="store_true")
     parser.add_argument("--app-trace", type=Path, nargs="+")
     parser.add_argument("--observations", type=Path)
+    parser.add_argument("flutter_options", nargs=argparse.REMAINDER,
+                        help="full only: Flutter reporter and concurrency options after --")
     args = parser.parse_args()
     if args.profile != "focused" and (args.test or args.plain_name):
         parser.error("--test/--plain-name require --profile focused; full stays unfiltered")
@@ -1137,6 +1193,18 @@ def main() -> None:
     shard_arguments = any(value is not None for value in
                           (args.shard_index, args.total_shards, args.shard_manifest,
                            args.shard_receipt, args.shard_receipts))
+    if args.flutter_options and (args.flutter_options[0] != "--" or
+                                 args.profile != "full" or shard_arguments):
+        parser.error("Flutter options after -- require an unsharded full run")
+    display = argparse.ArgumentParser(prog=f"{parser.prog} --profile full --",
+                                      allow_abbrev=False, add_help=False)
+    display.add_argument("-j", "--concurrency", type=int)
+    display.add_argument("-r", "--reporter", default="json",
+                         choices=("json", "compact", "expanded", "failures-only", "github", "silent"))
+    display.add_argument("--no-pub", action="store_true", help=argparse.SUPPRESS)
+    options = display.parse_args(args.flutter_options[1:])
+    if options.concurrency is not None and options.concurrency < 1:
+        parser.error("Flutter concurrency must be positive")
     if args.profile == "prepare-shards":
         if (args.shard_manifest is None or args.shard_index is not None or
                 args.shard_receipt is not None or args.shard_receipts is not None or args.dry_run):
@@ -1163,7 +1231,7 @@ def main() -> None:
         raise SystemExit(0 if passed else 1)
 
     root = Path(__file__).resolve().parents[2]
-    env = dict(os.environ, PLATFORMIO_RUN_JOBS="1")
+    env = dict(os.environ, CMAKE_BUILD_PARALLEL_LEVEL="1")
     if args.profile == "prepare-shards":
         prepare_shards(root, env, args.shard_manifest,
                        args.total_shards if args.total_shards is not None else FLUTTER_TOTAL_SHARDS)
@@ -1188,7 +1256,8 @@ def main() -> None:
     if args.profile == "full":
         run_full(root, env, args.dry_run, shard_index=args.shard_index,
                  total_shards=args.total_shards, shard_manifest=args.shard_manifest,
-                 shard_receipt=args.shard_receipt)
+                 shard_receipt=args.shard_receipt, concurrency=options.concurrency,
+                 reporter=options.reporter)
 
 
 if __name__ == "__main__":

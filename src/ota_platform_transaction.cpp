@@ -52,6 +52,70 @@ bool OtaPlatformTransaction::Begin(const uint32_t expectedSize) {
     return true;
 }
 
+bool OtaPlatformTransaction::Resume(const uint32_t expectedSize,
+                                    const OtaResumeOffer& offer,
+                                    uint32_t& crcState) {
+    return ResumeWithScratch(expectedSize, offer, crcState, nullptr, 0U);
+}
+
+bool OtaPlatformTransaction::ResumeWithScratch(
+    const uint32_t expectedSize,
+    const OtaResumeOffer& offer,
+    uint32_t& crcState,
+    uint8_t* const scratch,
+    const size_t scratchBytes) {
+    crcState = 0U;
+    if (m_active) {
+        Abort();
+        if (m_active) return false;
+    }
+    ResetOwnedState();
+    if (!offer.ValidFor(expectedSize) || !OpsComplete() ||
+        !m_ops.readTarget || !m_ops.resumeBegin ||
+        !m_identity.Begin(expectedSize, m_ops.expectedChipId) ||
+        !m_ops.runningImageCanBeReplaced(m_ops.context) ||
+        !m_ops.acquireFlash(m_ops.context)) {
+        ResetOwnedState();
+        return false;
+    }
+    OtaPostBootSlotIdentity target;
+    const bool captured = m_ops.captureTarget(m_ops.context, expectedSize, target) &&
+                          target.address != 0U;
+    m_ops.releaseFlash(m_ops.context);
+    if (!captured) {
+        ResetOwnedState();
+        return false;
+    }
+    m_target = target;
+    // Each read has its own bounded flash lease. The final resume callback
+    // rechecks the source and inactive target under its own lease.
+    const OtaResumeReader reader{this, [](void* context, uint32_t offset,
+                                          uint8_t* out, size_t len, bool raw) {
+        auto& self = *static_cast<OtaPlatformTransaction*>(context);
+        if (!self.m_ops.acquireFlash(self.m_ops.context)) return false;
+        const bool ok = self.m_ops.readTarget(self.m_ops.context, self.m_target,
+                                              offset, out, len, raw);
+        self.m_ops.releaseFlash(self.m_ops.context);
+        return ok;
+    }};
+    uint32_t crc = 0U;
+    if (!RebuildOtaResumePrefix(offer, expectedSize, reader, m_identity, crc,
+                                scratch, scratchBytes) ||
+        !m_ops.acquireFlash(m_ops.context)) {
+        ResetOwnedState();
+        return false;
+    }
+    const bool resumed = m_ops.resumeBegin(m_ops.context, m_target, offer);
+    m_ops.releaseFlash(m_ops.context);
+    if (!resumed) {
+        ResetOwnedState();
+        return false;
+    }
+    m_active = true;
+    crcState = crc;
+    return true;
+}
+
 bool OtaPlatformTransaction::Write(const uint8_t* const data,
                                    const size_t len) {
     if (!m_active || !m_identity.Append(data, len)) {

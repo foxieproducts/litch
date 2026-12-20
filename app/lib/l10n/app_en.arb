@@ -1,10 +1,14 @@
 {
+  "moveCalculatedOnDevice": "Calculated on this device",
+  "@moveCalculatedOnDevice": {
+    "description": "Screen reader description of the phone icon beside a move calculated by the companion app."
+  },
   "craftSurpriseTitle": "Play a surprise?",
   "craftSurpriseBody": "Your artwork stays safe. Return to it at any time.",
   "craftSurprisePlay": "Play",
   "craftReturnToArtwork": "Return to artwork",
   "craftSurpriseAnimation": "Surprise animation",
-  "craftBoardExitControls": "Press X and Circle together to exit. Completion returns the board to setup. If exit fails, the artwork stays active; press X and Circle together again.",
+  "craftBoardExitControls": "With the board empty, hold X and Circle together at one end for about 1.5 seconds, then release to return to Play.",
   "craftBoardExitHeading": "Exit or cancel",
   "craftBoardRecoveryHeading": "Lift and retry",
   "craftAllPainted": "Painted all squares",
@@ -269,12 +273,13 @@
     }
   },
   "brightnessHelp": "Level 0 keeps essential cues dim and ignores ambient light.",
-  "takebackHelp": "Physically return a just-finished move within this time to undo it automatically.",
+  "takebackHelp": "Physically return a just-finished move within this time to undo it automatically. Choose Off to use the Undo button for takebacks.",
   "setupGuidanceHelp": "Shows optional king-location guidance during setup. Required correction and safety feedback stay on.",
   "computerPlaysHelp": "Choose which player the computer controls.",
   "playerEndHelp": "Player 1 moves first. Swap players to exchange sides and colors.",
   "afterTwoSeconds": "After 2 seconds",
   "afterFiveSeconds": "After 5 seconds",
+  "noSettling": "No settling",
   "confirmWithCircle": "Confirm with Circle button",
   "settingSemantics": "{label} setting",
   "@settingSemantics": {
@@ -760,7 +765,7 @@
   "hintReady": "Hint ready. Follow the board lights.",
   "undoReady": "Undo ready. Follow the board lights.",
   "undoComplete": "Undo complete.",
-  "undoCancelled": "Undo cancelled.",
+  "undoCancelled": "Undo canceled.",
   "undoFinished": "Undo finished. Board is ready.",
   "hintSyncing": "Updating hint state from the board…",
   "hintStateUnavailable": "Hint state is unavailable. Follow the board lights.",
@@ -1380,6 +1385,10 @@
       }
     }
   },
+  "firmwareReconnectingToRetry": "Reconnecting…",
+  "firmwareUpdateAttempt": "Attempt {attempt} of {total}",
+  "firmwareUpdateAttemptsExhausted": "The update stopped after repeated attempts made no further progress.",
+  "@firmwareUpdateAttempt": {"placeholders": {"attempt": {"type": "int"}, "total": {"type": "int"}}},
   "updateFailedRecovery": "The update could not finish. Check the connection and try again.",
   "updatePersistFailed": "The board couldn’t save its current state. Keep it powered on and retry. If this repeats, send a support report.",
   "updatePersistTimeout": "The board was still saving when the update timed out. Keep it powered on for a moment, then retry.",
@@ -1512,7 +1521,7 @@
   "placementEffectRainbowOrbit": "Rainbow orbit",
   "placementEffectRipple": "Ripple",
   "placementEffectMinimalHelp": "With Minimal animations, placement feedback stays still.",
-  "manualAssistanceBody": "Tap Circle on your side of the board, or Hint on Play, for a suggested move. Litch prepares a Hint as your turn begins and can refine it while you wait. While you hold the suggested piece, its Hint destination stays stable; lifting another piece shows that piece’s normal legal moves.\n\nOn Play, use Coaching’s P1 or P2 control to turn help on or off for that player, or hold their Circle button for about one second. Coaching shows help automatically on their human turns.",
+  "manualAssistanceBody": "Tap Circle on your side of the board, or Hint on Play, for a suggested move. Litch prepares a Hint as your turn begins and can refine it while you wait. While you hold the suggested piece, its Hint destination stays stable; lifting another piece shows that piece’s normal legal moves.\n\nWith the 1.0.6 app open and connected to a board running firmware 1.0.6, your phone can prepare hints. A small phone icon on Play marks a hint or computer move the board accepted from your phone. When the phone is unavailable, the board calculates its own hints.\n\nOn Play, use Coaching’s P1 or P2 control to turn help on or off for that player, or hold their Circle button for about one second. Coaching shows help automatically on their human turns.",
   "@manualAssistanceBody": {
     "description": "Turn-start Hint can refine while waiting. Only the suggested held piece keeps its Hint target; another pickup shows normal legal moves. Circle tap requests Hint; Circle hold or Play P1/P2 controls toggle that player’s Coaching."
   },
@@ -1520,7 +1529,7 @@
   "@manualAssistanceTitle": {
     "description": "Manual topic: requested Hint and automatic Coaching using their current localized product labels."
   },
-  "manualComputerBody": "In Setup, choose the computer as your opponent, set its level, and choose which player it controls. The board chooses its moves; you move its pieces.\n\nWait for its source and destination lights, move the indicated chess piece, and remove any captured piece when prompted. Finish every lit step. In Duck, move the Duck to the computer’s indicated destination too.",
+  "manualComputerBody": "In Setup, choose the computer as your opponent, set its level, and choose which player it controls. In Classic, the board thinks for up to 11 seconds at Level 11. With the 1.0.6 app open and connected to a board running firmware 1.0.6, your phone can do the same search faster. The board can also play on its own. You move the pieces on the physical board.\n\nWait for its source and destination lights, move the indicated chess piece, and remove any captured piece when prompted. Finish every lit step. In Duck, move the Duck to the computer’s indicated destination too.",
   "@manualComputerBody": {
     "description": "The computer chooses moves and the human physically executes them, including the fixed Duck destination."
   },
@@ -1528,7 +1537,7 @@
   "@manualComputerTitle": {
     "description": "Manual topic: playing against the board computer."
   },
-  "manualControlsBody": "Each end has a four-direction D-pad, X, and Circle. In ordinary play, tap Circle for a Hint or X for Undo. Hold X for about one second to open Quick Setup. Left/Right chooses a setting, Up/Down changes it, and X closes the menu. On Bluetooth, move to another item before pressing X to close. Follow the lit controls when the board asks for a choice.\n\nIf the app says that Litch already has three saved Bluetooth devices, clear the board’s saved pairings to add another device.\n\nIf you control this board and it still will not connect, clear its saved phones. This removes all phones, tablets and other devices paired with this board. Your game and other settings stay intact. On that board in Play, hold X for about one second to open Quick Setup. Use Left or Right to select Bluetooth. At the same end, hold X and Circle together for two seconds. Release both buttons when the blue-and-orange animation starts, then wait for three success flashes. Return to Foxie Litch, choose your board and try connecting again in the app.\n\nIn Litchcraft, Left/Right opens the quick palette and Up/Down fine-adjusts the active color. Tap X for Undo or Circle for Redo. Hold Circle for about one second to switch between Paint and Erase. Use the app to select, add, and play frames.\n\nHold X and Circle together at the same end for about 1.5 seconds, then release to exit Litchcraft. Both individual actions are consumed. Lift the brush and close the palette, then shake the board for about one second to clear the frame. Painting, reconnect, and exit must be finished first. Only the selected frame clears; Undo restores it. You can also shake your device with Litchcraft open to clear the selected frame.",
+  "manualControlsBody": "Each end has a four-direction D-pad, X, and Circle. In ordinary play, tap Circle for a Hint or X for Undo. Hold X for about one second to open Quick Setup. Left/Right chooses a setting, Up/Down changes it, and X closes the menu. On Bluetooth, move to another item before pressing X to close. Follow the lit controls when the board asks for a choice.\n\nIf the app says that Litch already has three saved Bluetooth devices, clear the board’s saved pairings to add another device.\n\nIf you control this board and it still will not connect, clear its saved phones. This removes all phones, tablets and other devices paired with this board. Your game and other settings stay intact. On that board in Play, hold X for about one second to open Quick Setup. Use Left or Right to select Bluetooth. At the same end, hold X and Circle together for two seconds. Release both buttons when the blue-and-orange animation starts, then wait for three success flashes. Return to Foxie Litch, choose your board and try connecting again in the app.\n\nIn Litchcraft, Left/Right opens the quick palette and Up/Down fine-adjusts the active color. Tap X for Undo or Circle for Redo. Hold Circle for about one second to switch between Paint and Erase. Use the app to select, add, and play frames.\n\nLift the brush and any remaining pieces. Hold X and Circle together at the same end for about 1.5 seconds, then release to exit Litchcraft. Both individual actions are consumed. Lift the brush and close the palette, then shake the board for about one second to clear the frame. Painting, reconnect, and exit must be finished first. Only the selected frame clears; Undo restores it. You can also shake your device with Litchcraft open to clear the selected frame.",
   "@manualControlsBody": {
     "description": "Overview of the physical controls and a pointer to mode-specific controls in their owning manual topics."
   },
@@ -1577,7 +1586,7 @@
   "@manualSearchNoResults": {
     "description": "Empty result shown after an offline manual search."
   },
-  "manualMovesBody": "Lift a piece to see its legal destinations, then place it on a legal square. If Confirm moves is set to Confirm with Circle button, press Circle after placement. The move is accepted one second later. Timed confirmation happens automatically.\n\nRead a square by its file (a–h) and rank (1–8). Play and Game Review show these labels on all four edges. With White nearest you, a1 is at the lower left. When you swap player ends in Play or rotate the view in Game Review, h8 moves to the lower left. A move such as e2 to e4 still uses the same square names.\n\nFor a capture, remove the captured piece and place your piece on its destination. On supported boards, a bright amber pulse reminds you to remove the captured piece. With Minimal Animations, the reminder is steady orange. Castling also needs the rook move. Follow every lit step before the next turn. Promotion defaults to Queen, which is applied automatically after normal move confirmation. If Promotion is set to Choose, use Left/Right to choose a piece, then press Circle to confirm. If the board asks for correction, return the pieces to the indicated squares.",
+  "manualMovesBody": "Lift a piece to see its legal destinations, then place it on a legal square. If Confirm moves is set to Confirm with Circle button, press Circle after placement. The move is accepted one second later. Timed confirmation happens automatically. With No settling, the board accepts your move as soon as it detects the completed placement, including when you move a piece for the computer.\n\nRead a square by its file (a–h) and rank (1–8). Play and Game Review show these labels on all four edges. With White nearest you, a1 is at the lower left. When you swap player ends in Play or rotate the view in Game Review, h8 moves to the lower left. A move such as e2 to e4 still uses the same square names.\n\nFor a capture, remove the captured piece and place your piece on its destination. On supported boards, a bright amber pulse reminds you to remove the captured piece. With Minimal Animations, the reminder is steady orange. Castling also needs the rook move. Follow every lit step before the next turn. Promotion defaults to Queen, which is applied automatically after normal move confirmation. If Promotion is set to Choose, use Left/Right to choose a piece, then press Circle to confirm. If the board asks for correction, return the pieces to the indicated squares.",
   "@manualMovesBody": {
     "description": "Legal destinations, timed or Circle confirmation, capture, castling, automatic Queen promotion or explicit Choose with Left/Right and Circle, and correction."
   },
@@ -1585,7 +1594,7 @@
   "@manualMovesTitle": {
     "description": "Manual topic: physical chess moves and required follow-up steps."
   },
-  "manualLitchcraftBody": "Remove every piece from the board, then open Litchcraft beside Play—or hold X and Circle together for about 1.5 seconds at one end of an empty Setup board, then release. Litchcraft never interrupts a game in progress. You can create and save artwork in the app while the board is unavailable.\n\nChoose a color and paint in the app, or touch empty board squares with a magnetic chess piece. Effects applies an effect to individual squares. The active tool tells you what the next square tap will do, even when another panel is open.\n\nOn a tablet in portrait, the tools sit below the canvas. A wide tray shows Color and brushes together, LEDs and Effects in the middle, and Frames alongside them. In a narrower tray, select the section you want to use. In landscape, the tools sit beside the canvas. The arrow beside Rotate moves the tools and navigation to the other side. In a narrow landscape window, tap Show tools or Hide tools to open or close the panel.\n\nAnimation holds up to 256 frames. Tap a thumbnail to select it and pause playback. Add copies the selected frame. Hold a frame thumbnail, then confirm Delete, to remove it; at least one frame stays. Use Play/Pause for playback and the timing value for an exact duration.\n\nTap Fill to fill the selected frame with the active color. Hold that same action for about half a second to clear the frame instead. Hold a color swatch for half a second to fill the frame with that color. Undo restores the edit.\n\nUse Artwork to save, import, or share. An editable artwork file keeps colors, effects, frames, and timing; an image is rendered artwork. Import previews conversion before you replace the current artwork. To leave the live board session, return to Play or use the board’s X-and-Circle chord.\n\nOn the board, tap X for Undo and Circle for Redo. Hold X for one second to erase the current frame; Undo restores it. Hold Circle for one second to switch Paint/Erase. The X+Circle exit gesture takes priority.",
+  "manualLitchcraftBody": "Open Litchcraft during a game. If the clock is running, wait for the app to confirm it’s paused before removing any pieces. If the app can’t confirm the pause, try again or go back to Play. Choose Use app only to leave the pieces in place and return control to the board. The clock can resume. To paint on the board, remove the pieces when prompted. Choose Play and follow the lights to put each piece back. The same game resumes when the position settles. If your board asks for confirmation, check the pieces and confirm. To keep editing before setup finishes, open Litchcraft again and remove any pieces you have placed.\n\nWith the board empty, hold X and Circle together at either end for about 1.5 seconds, then release to switch between Play and Litchcraft. If you have a game in progress, the board keeps your position.\n\nChoose a color and paint in the app, or touch empty board squares with a magnetic chess piece. Effects applies an effect to individual squares. The active tool tells you what the next square tap will do, even when another panel is open.\n\nOn a tablet in portrait, the tools sit below the canvas. A wide tray shows Color and brushes together, LEDs and Effects in the middle, and Frames alongside them. In a narrower tray, select the section you want to use. In landscape, the tools sit beside the canvas. The arrow beside Rotate moves the tools and navigation to the other side. In a narrow landscape window, tap Show tools or Hide tools to open or close the panel.\n\nAnimation holds up to 256 frames. Tap a thumbnail to select it and pause playback. Add copies the selected frame. Hold a frame thumbnail, then confirm Delete, to remove it; at least one frame stays. Use Play/Pause for playback and the timing value for an exact duration.\n\nTap Fill to fill the selected frame with the active color. Hold that same action for about half a second to clear the frame instead. Hold a color swatch for half a second to fill the frame with that color. Undo restores the edit.\n\nUse Artwork to save, import, or share. An editable artwork file keeps colors, effects, frames, and timing; an image is rendered artwork. Import previews conversion before you replace the current artwork. To leave the live board session, return to Play or use the board’s X-and-Circle chord.\n\nOn the board, tap X for Undo and Circle for Redo. Hold X for one second to erase the current frame; Undo restores it. Hold Circle for one second to switch Paint/Erase. The X+Circle exit gesture takes priority.",
   "@manualLitchcraftBody": {
     "description": "Litchcraft admission, Effects and Animation, 256-frame limit, confirmed thumbnail deletion, tap-to-fill and fixed hold-to-clear, editable files, exit and active-game safety."
   },
@@ -1593,7 +1602,7 @@
   "@manualLitchcraftTitle": {
     "description": "Manual topic title for the Litchcraft light-painting feature."
   },
-  "manualStartBody": "Keep the powered board nearby, enable Bluetooth on your device, and select your board in the app. Allow the requested permissions and follow the connection prompts. The list uses the board’s advertised name.\n\nWhen the app asks you to confirm a new pairing, press X and Circle together at either end of the board within ten seconds. After the board accepts, the app allows up to 40 seconds for the phone’s Pair prompt and the board to save the pairing. Keep the board powered and nearby until Connected appears.\n\nOn supported boards, Identify shows the board’s list number for about three seconds. Identify all does this for the listed boards in turn. The normal display returns automatically; no manual reconnect is needed. This temporary number is different from a paired board’s four-character ID. Compatible boards with firmware 1.0.4 report the same Bluetooth address ending on Android and iOS. If it is unavailable, no ID is shown.\n\nTap New game on Play, or hold X and Circle together at one end of the board for about two seconds.\n\nChoose Time limit on Play before starting. Use Setup to choose the first-player end, board rotation, and opponent. On the board, hold X for about one second to open Quick Setup.\n\nArrange the normal chess starting position and follow any placement lights. Arranging the pieces does not use clock time. The clock starts when you lift the first legal piece after the board is ready.",
+  "manualStartBody": "Keep the powered board nearby, enable Bluetooth on your device, and select your board in the app. Allow the requested permissions and follow the connection prompts. The list uses the board’s advertised name.\n\nWhen the app asks you to confirm a new pairing, press X and Circle together at either end of the board within ten seconds. After the board accepts, the app allows up to 40 seconds for the phone’s Pair prompt and the board to save the pairing. Keep the board powered and nearby until Connected appears.\n\nOn supported boards, Identify shows the board’s list number for about three seconds. Identify all does this for the listed boards in turn. The normal display returns automatically; no manual reconnect is needed. This temporary number is different from a paired board’s four-character ID. Compatible boards with firmware 1.0.4 report the same Bluetooth address ending on Android and iOS. If it is unavailable, no ID is shown.\n\nTap New game in Play, or hold X and Circle together at the same end of the board for about two seconds.\n\nIf you put a piece back on a vacant starting square and the board no longer matches the game, X and Circle pulse green. Hold both together at the same end for one second to start a new game. Release either button before the green lights fill the edge to cancel. Pressing just one makes both pulse brighter and keeps its usual action.\n\nChoose Time limit on Play before starting. Use Setup to choose the first-player end, board rotation, and opponent. On the board, hold X for about one second to open Quick Setup.\n\nArrange the normal chess starting position and follow any placement lights. Arranging the pieces does not use clock time. The clock starts when you lift the first legal piece after the board is ready.\n\nOn a supported board, select a saved position in Game review and tap “Play from here on Litch”. For a Classic FEN, open “Load position” in Games. Follow the board guidance to place the pieces. Depending on the board firmware, play may start when the position is ready or the board may ask you to confirm each piece’s type and color. This starts a new game on the board. The original saved game stays in Games.",
   "@manualStartBody": {
     "description": "Offline instructions for New game, first-player end, rotation, clock choice on Play, and X-hold Quick Setup. Call the round button Circle, not the letter O; retain X."
   },
@@ -1613,7 +1622,7 @@
   "@manualTitle": {
     "description": "Title and About > Discover entry for the bundled Litch operating manual. Keep Litch as the product name."
   },
-  "manualUndoBody": "Tap X, or Undo on Play, then follow the return-square lights. Restore any captured piece when prompted. In Duck, a completed turn is undone by returning the Duck first, then the chess piece. On supported boards, unrelated squares dim while the piece to return and its return-square guidance stay bright.\n\nIf you undo a computer reply in Duck before lifting the Duck, first return the computer’s chess piece. Then follow the lights to return the Duck and your piece from the preceding turn.\n\nWhile Cancel Undo is available, select it to restore the forward move. If the Duck is in your hand, return it to its source before trying again. Finish all required returns before continuing play.",
+  "manualUndoBody": "Tap X, or Undo on Play, then follow the return-square lights. Restore any captured piece when prompted. In Duck, a completed turn is undone by returning the Duck first, then the chess piece. On supported boards, unrelated squares dim while the piece to return and its return-square guidance stay bright.\n\nOn firmware 1.0.6, you have one second by default to start taking back a just-finished move on the board. In Assistance, change “Takeback grace period” or set it to Off.\n\nIf you undo a computer reply in Duck before lifting the Duck, first return the computer’s chess piece. Then follow the lights to return the Duck and your piece from the preceding turn.\n\nWhile Cancel Undo is available, select it to restore the forward move. If the Duck is in your hand, return it to its source before trying again. Finish all required returns before continuing play.",
   "@manualUndoBody": {
     "description": "Committed Duck Undo returns Duck then chess. An unfinished CPU reply before Duck pickup returns the CPU chess piece, then the previous human Duck and chess move. Cancel Undo is conditional; a held Duck must return to its source before retry."
   },
@@ -1751,7 +1760,11 @@
     }
   },
   "craftGameEntryQuestion": "Use Litchcraft on your board?",
-  "craftGameEntryBody": "Your game is still on your Litch. Discard it and its undo history to use the board, or keep it and use Litchcraft in the app.",
+  "craftGameEntryBody": "Discarding removes the current game and its undo history from the board.",
+  "craftContinue": "Continue Litchcraft",
+  "craftHeldGameChoice": "Continue to keep your paused game, or discard it and its undo history.",
+  "craftHeldGameKeep": "Continue Litchcraft to keep this game. You can also finish the piece check in Play and start a new game there.",
+  "craftCheckGameStatus": "The board hasn’t confirmed the current game yet.",
   "craftDiscardGameUseBoard": "Discard game and use board",
   "craftKeepGameUseApp": "Keep game and use app",
   "craftGameEntryFailed": "Board entry wasn’t confirmed. Check your board, then try again.",
@@ -1815,7 +1828,7 @@
   "craftPhysicalColorPicking": "Hold the piece still to pick this square’s color.",
   "craftPhysicalColorPicked": "Color picked. Move the piece to paint somewhere else.",
   "craftPhysicalErasePicked": "Erase selected. Move the piece to erase somewhere else.",
-  "craftControlsHelp": "Board: use the D-pad to change color. X undoes; press and release X and Circle together at the same end to exit. Use the app to redo. In the app, tap Fill to fill the selected frame; hold the same action for about half a second to clear it.",
+  "craftControlsHelp": "Board: use the D-pad to change color. Tap X to undo. To exit, clear the board, hold X and Circle together at one end for about 1.5 seconds, then release. Use the app to redo. In the app, tap Fill to fill the selected frame; hold the same action for about half a second to clear it.",
   "craftFillSquares": "Fill squares",
   "craftSkip": "Got it",
   "craftUnsaved": "Unsaved changes",
@@ -1873,8 +1886,18 @@
   "craftBottomLight": "Bottom inward",
   "craftCenterLight": "Center light",
   "craftActionFailed": "That action could not finish. Your canvas is still here. Try again.",
+  "newGameSetupMismatch": "Let the pieces settle and try New game again. Older firmware requires an empty board.",
+  "craftOccupiedSetupTitle": "Use Litchcraft in the app?",
+  "craftOccupiedSetupBody": "Leave the pieces in place and paint in the app, or remove them all to paint on the board.",
+  "craftClockChecking": "Checking the game clock…",
+  "craftClockPausing": "Pausing the game clock…",
+  "craftClockPaused": "Game paused while you decide.",
+  "craftClockPausedByBoard": "The board has paused the clock while it checks the pieces.",
+  "craftClockPauseFailed": "The game clock could not be paused. Try again or return to Play.",
+  "craftHeldGamePending": "Waiting for the board to confirm your game. Try again in a moment.",
+  "craftUseAppOnly": "Use app only",
   "craftLiftBrush": "Lift the pieces already on the board, then touch a square to paint.",
-  "craftExitFailed": "The board has not confirmed exit. Press X and Circle together to try again.",
+  "craftExitFailed": "The board has not confirmed exit. Reconnect to try again.",
   "appChessPlayOnPhone": "Play on this device",
   "appChessPlayOnPhoneHelp": "Start a local Classic game. The physical board stays separate.",
   "appChessContinueGame": "Continue game on this device",
@@ -2094,6 +2117,7 @@
   "reviewPieceBishop": "bishop",
   "reviewPieceRook": "rook",
   "reviewPieceQueen": "queen",
+  "reviewPieceKing": "king",
   "reviewMateInOne": "Mate in one for {side}",
   "@reviewMateInOne": {
     "placeholders": {
@@ -2757,6 +2781,10 @@
   "ownerPairingTitle": "Confirm your Litch",
   "ownerPairingPhysical": "At either end of the board, press X and O together within ten seconds.",
   "ownerPairingSecuring": "Securing the connection…",
+  "ownerPairingWaitingForBoard": "Waiting for your board to confirm this connection. You can keep waiting or try again.",
+  "@ownerPairingWaitingForBoard": {
+    "description": "The app’s first owner check timed out on a live Bluetooth connection. The board can still confirm it. Try again starts a fresh connection."
+  },
   "ownerPairingConfirmed": "Confirmed. Connecting…",
   "@ownerPairingConfirmed": {
     "description": "Acknowledges accepted physical confirmation while Bluetooth security and durable ownership proof continue. The connection is not ready yet."
@@ -2811,6 +2839,10 @@
     }
   },
   "firmwareEstimatedRemaining": "Estimated time remaining, {remaining}",
+  "firmwareElapsedTime": "Elapsed {time}",
+  "@firmwareElapsedTime": {"placeholders": {"time": {"type": "String"}}},
+  "firmwareEta": "ETA {time}",
+  "@firmwareEta": {"placeholders": {"time": {"type": "String"}}},
   "@firmwareEstimatedRemaining": {
     "description": "Firmware byte-transfer presentation only; not download, handshake, finalization or reboot verification.",
     "placeholders": {
@@ -2833,8 +2865,6 @@
   "bootDisplayArtwork": "Stored artwork",
   "bootDisplayOff": "Off",
   "bootDisplayHelp": "On an empty board, show Foxie Fox or play saved artwork once, then return to Play or Litchcraft. Press either X to skip.",
-  "hintPlayable": "You can play this hint now.",
-  "hintStillAnalysing": "Still analysing. You can play this hint now.",
   "hintUpdated": "Hint updated. Previously: {previous}. Now: {current}.",
   "@hintUpdated": {
     "placeholders": {
@@ -2876,7 +2906,7 @@
       }
     }
   },
-  "hintAnalysing": "Still analysing.",
+  "hintAnalysing": "Still analyzing.",
   "connectionTestPreparing": "Starting connection test… Keep the app open.",
   "connectionTestMeasuring": "Measuring connection… {received} of {total} kB received. Keep the app open.",
   "connectionTestUploading": "Testing board update… Keep the app open and the board powered on.",
@@ -2903,5 +2933,40 @@
         "type": "String"
       }
     }
-  }
+  },
+  "resumePosition": "Play from here on Litch",
+  "resumeGamePaused": "Game paused",
+  "resumeCheckPieces": "Check the pieces",
+  "resumeSetupTitle": "Set up your board",
+  "resumeIntro": "Start a new board game from this position. Your original saved game stays in Games.",
+  "resumeConnect": "Connect to your board to continue.",
+  "resumeUnavailable": "Position setup is unavailable. Connect to an updated board and try again.",
+  "resumePrepare": "Prepare this position",
+  "resumeReplaceTitle": "Replace the board game?",
+  "resumeReplaceBody": "This starts a new game on your board. The saved source stays unchanged. Earlier moves are available in the original game, not as Undo in the new game.",
+  "resumeArrange": "Place each piece on its shown square. Check that each piece is the right type and on the shown square; the board detects occupied squares, not piece identity.",
+  "resumeArrangeAuto": "Place each piece on its shown square. Play starts when the pieces are in place.",
+  "resumeIdentityCheck": "I checked each piece’s type and square.",
+  "resumeStart": "Start this game",
+  "resumeCancelSetup": "Cancel setup",
+  "resumeReturnSetup": "Return to board setup",
+  "resumeChecking": "Checking your board…",
+  "resumeUncertain": "The result is not confirmed. Check the board connection and refresh before trying another action.",
+  "resumeSuspended": "Setup is retained while Litchcraft is open. Return to Play to continue.",
+  "resumeStarted": "Your new game is ready on the board.",
+  "resumeCancelled": "Setup canceled. Follow the board’s guidance to restore the previous position.",
+  "resumeRefresh": "Check board status",
+  "resumeOtherSetup": "A board setup is already in progress. Return to it or cancel it before choosing another position.",
+  "resumeOccupancyReady": "The occupied squares match. Check piece types before starting.",
+  "resumeOccupancyWaiting": "Arrange the pieces to match the position.",
+  "resumePasteFen": "Paste FEN",
+  "resumeNewHistory": "This continuation starts without a clock or earlier repetition history. Review earlier moves in the original saved game.",
+  "resumePreviousGame": "Continue the previous game",
+  "resumeActionRefused": "The board could not apply this action. Check its status before continuing.",
+  "resumeCraftPause": "Pause this game for Litchcraft",
+  "resumeCraftPauseBody": "Your game or setup will be kept. When you return, follow the board guidance to restore the position and continue.",
+  "resumeFenHistory": "The FEN supplies the move number and half-move count. This game starts without a player clock or earlier repetition history.",
+  "resumeFenReplaceBody": "This starts a new game on the board from your FEN. Undo begins with the first move you make from this position.",
+  "resumeFenIntro": "Start a new game on your Litch board from this FEN.",
+  "resumeReviewOriginal": "Review the original game"
 }

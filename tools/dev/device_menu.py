@@ -115,15 +115,15 @@ class UsbDeviceMenu:
             print(f"{candidate.identity} identifies itself as S3; no target choice is needed.")
             return "s3"
         print(f"{candidate.identity}: USB boot mode does not identify the board model.")
-        print("Enter s3 for an S3 board, or the exact target you explicitly requested; q cancels.")
+        print("Enter s3 for an S3 board; q cancels.")
         while True:
             raw = input("Target [q cancels]: ").strip().lower()
             if raw in {"", "q"}:
                 print("Target choice cancelled; selection unchanged.")
                 return None
-            if raw in hardware.TARGET_ENVIRONMENTS:
+            if raw in hardware.FIRMWARE_TARGETS:
                 return raw
-            print("Target not recognized. Enter s3 or your explicitly requested target; q cancels.")
+            print("Target not recognized. Enter s3 for an S3 board; q cancels.")
 
     def select(self, raw: str) -> None:
         if not self.discovery_ok:
@@ -166,7 +166,7 @@ class UsbDeviceMenu:
         self._save()
         self.show()
 
-    def flash(self, build_target: hardware.BuildTarget, core_directory: hardware.CoreDirectory) -> None:
+    def flash(self, build_target: hardware.BuildTarget) -> None:
         if not self.discovery_ok:
             raise DevError("Refresh the device list with l before flashing.", exit_code=2)
         rows = [candidate for candidate in self.candidates if candidate.identity in self.selected]
@@ -187,7 +187,7 @@ class UsbDeviceMenu:
                     workspace=self.workspace, requested_target=target,
                     usb_selector=candidate.identity, ble_selector=None,
                     runner=self.runner, lock_timeout=self.lock_timeout,
-                    build_target=build_target, platformio_core_dir=core_directory,
+                    build_target=build_target,
                     expected_usb_identity=candidate.usb_parent.identity,
                 )
                 completed += 1
@@ -212,7 +212,7 @@ class UsbDeviceMenu:
 
 def run_device_menu(
     workspace: Workspace, runner: Runner, *,
-    build_target: hardware.BuildTarget, core_directory: hardware.CoreDirectory,
+    build_target: hardware.BuildTarget,
     other_commands: Callable[[], None],
 ) -> int:
     menu = UsbDeviceMenu(workspace, runner)
@@ -228,7 +228,7 @@ def run_device_menu(
             if raw == "l":
                 menu.refresh()
             elif raw == "f":
-                menu.flash(build_target, core_directory)
+                menu.flash(build_target)
             elif raw == "m":
                 other_commands()
             elif raw.startswith("t "):

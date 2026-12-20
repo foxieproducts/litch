@@ -102,8 +102,16 @@ void Journey(const char* mode, const uint32_t duration, const bool confirm,
           "Duck pickup bridges the timed chess settle or follows confirmed chess half");
     Check(session.UndoHistoryMoveCount() == 0U && Fen(session) == initialFen &&
           session.State().side_to_move_black == 0U, mode, "chess half remains staged");
-    Check(observe(occupancy | (UINT64_C(1) << DUCK_TO)), mode, "valid Duck destination placed");
     const uint32_t placedAt = session.State().now_ms;
+    Check(observe(occupancy | (UINT64_C(1) << DUCK_TO)), mode, "valid Duck destination placed");
+    if (duration == 0U && !confirm) {
+        Check(session.UndoHistoryMoveCount() == 1U && Fen(session) != initialFen &&
+              session.State().side_to_move_black == 1U && session.State().now_ms == placedAt,
+              mode, "accepted Duck placement commits the compound turn without advancing time");
+        Check(session.Advance(2000U) == VIRTUAL_LITCH_OK && session.UndoHistoryMoveCount() == 1U,
+              mode, "later ticks do not commit the instant move twice");
+        return;
+    }
     auto pending = [&]() { return session.UndoHistoryMoveCount() == 0U &&
         Fen(session) == initialFen && session.State().side_to_move_black == 0U; };
     Check(pending(), mode, "Duck placement must not immediately commit compound turn");
@@ -287,6 +295,7 @@ void Journey(const char* mode, const uint32_t duration, const bool confirm,
 }
 }
 int main() {
+    Journey("no_settling", 0U, false);
     Journey("settle_2s", 2000U, false);
     Journey("settle_5s", 5000U, false);
     Journey("press_circle_to_confirm", 0U, true);

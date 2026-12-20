@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import configparser
 import hashlib
 import importlib.util
 import json
@@ -15,7 +14,7 @@ from urllib.parse import quote
 from xml.etree import ElementTree
 
 
-TOOL_VERSION = "1.9.0"
+TOOL_VERSION = "1.11.0"
 INVENTORY_SCHEMA = "litch-release-inventory-v1"
 SBOM_SCHEMA = "litch-release-sbom-v1"
 DEPENDENCY_EVIDENCE_SCHEMA = "litch-dependency-license-evidence-v1"
@@ -25,7 +24,10 @@ DEPENDENCY_EVIDENCE_RELATIVE = Path(
 LICENSE_EVIDENCE_ROOT_RELATIVE = Path("tools/release/license_evidence")
 ANDROID_RUNTIME_RELATIVE = Path("tools/release/android_runtime_inventory.json")
 APP_NATIVE_NOTICES_RELATIVE = Path("app/assets/licenses/native_runtime_notices.txt")
-FIRMWARE_LICENSE_MANIFEST_RELATIVE = Path("tools/release/firmware_license_manifest.json")
+COMPANION_ENGINE_NOTICE = Path("app/native/litch_hint/NOTICE")
+COMPANION_ENGINE_NOTICE_SHA256 = "4d639b3a81c16d55f1c83c9c7ddfb05b5a664017958cc28737c99c859866f832"
+FIRMWARE_LICENSE_MANIFEST_RELATIVE = Path("tools/release/firmware_native_notices.json")
+IDF6_PINS = Path("tools/idf6/dependencies.json")
 LITCH_MAX_RELATIVE = Path("lib/litch-max")
 ROOT_LICENSE_RELATIVE = Path("LICENSE")
 ROOT_LICENSE_EXPRESSION = "MPL-2.0"
@@ -99,6 +101,7 @@ class Inventory:
     project_license: EvidenceFile | None = None
     hardware_license: EvidenceFile | None = None
     documentation_license: EvidenceFile | None = None
+    companion_engine_notice: str | None = None
 
 
 def repo_relative(path: Path, repo_root: Path) -> str:
@@ -322,138 +325,6 @@ def parse_podfile_lock(path: Path, repo_root: Path) -> list[Component]:
             )
         )
     return components
-
-
-def parse_platformio(path: Path, repo_root: Path) -> list[Component]:
-    parser = configparser.ConfigParser(inline_comment_prefixes=(";",))
-    parser.read_string(path.read_text(encoding="utf-8"))
-    aggregated: dict[tuple[str, str], dict[str, object]] = {}
-
-    for section in parser.sections():
-        if not section.startswith("env:"):
-            continue
-        env_name = section.split(":", 1)[1]
-        relationship = f"platformio:{env_name}"
-        platform = parser.get(section, "platform", fallback="").strip()
-        if platform:
-            name, version = _split_platformio_pin(platform)
-            _merge_platformio_component(
-                aggregated,
-                key=("platformio-platform", name),
-                component=Component(
-                    ecosystem="platformio-platform",
-                    name=name,
-                    version=version,
-                    relationship=relationship,
-                    source_type="manifest-pin",
-                    source_reference=platform,
-                    evidence_paths=(repo_relative(path, repo_root),),
-                    license_expression="UNKNOWN",
-                    license_status="unresolved",
-                    notice_disposition="verify upstream platform/framework licenses before publication",
-                    provenance_notes=("Tracked platformio.ini pins the PlatformIO platform only.",),
-                    package_url=(
-                        f"pkg:generic/{name}@{version}"
-                        if version != "unresolved"
-                        else None
-                    ),
-                ),
-            )
-        framework = parser.get(section, "framework", fallback="").strip()
-        if framework:
-            framework_reference = framework
-            framework_version = "unresolved"
-            framework_source_type = "manifest-name"
-            framework_package_name: str | None = None
-            expected_framework_package = {
-                "arduino": "framework-arduinoespressif32",
-            }.get(framework)
-            for entry in _iter_platformio_list(
-                parser.get(section, "platform_packages", fallback="")
-            ):
-                package_name, package_version = _split_platformio_pin(entry)
-                if (
-                    expected_framework_package is not None
-                    and package_name.split("/")[-1] == expected_framework_package
-                ):
-                    framework_reference = entry
-                    framework_version = package_version
-                    framework_source_type = "manifest-pin"
-                    framework_package_name = package_name
-            _merge_platformio_component(
-                aggregated,
-                key=("framework", framework),
-                component=Component(
-                    ecosystem="platformio-framework",
-                    name=framework,
-                    version=framework_version,
-                    relationship=relationship,
-                    source_type=framework_source_type,
-                    source_reference=framework_reference,
-                    evidence_paths=(repo_relative(path, repo_root),),
-                    license_expression="UNKNOWN",
-                    license_status="unresolved",
-                    notice_disposition="carry the exact framework's complete mixed-license evidence before publication",
-                    provenance_notes=(
-                        (
-                            "Tracked platformio.ini pins the exact PlatformIO framework package."
-                            if framework_version != "unresolved"
-                            else "Tracked platformio.ini names the framework but does not pin its version."
-                        ),
-                    ),
-                    package_url=(
-                        f"pkg:generic/{framework_package_name}@{framework_version}"
-                        if framework_package_name is not None
-                        and framework_version != "unresolved"
-                        else None
-                    ),
-                ),
-            )
-        deps = parser.get(section, "lib_deps", fallback="")
-        for entry in _iter_platformio_list(deps):
-            lib_name, version = _split_platformio_pin(entry)
-            _merge_platformio_component(
-                aggregated,
-                key=("platformio-lib", lib_name),
-                component=Component(
-                    ecosystem="platformio-lib",
-                    name=lib_name,
-                    version=version,
-                    relationship=relationship,
-                    source_type="manifest-pin",
-                    source_reference=entry,
-                    evidence_paths=(repo_relative(path, repo_root),),
-                    license_expression="UNKNOWN",
-                    license_status="unresolved",
-                    notice_disposition="verify upstream library license from package metadata/source before publication",
-                    provenance_notes=("Tracked platformio.ini is the only evidence used here.",),
-                    package_url=(
-                        f"pkg:generic/{lib_name}@{version}"
-                        if version != "unresolved"
-                        else None
-                    ),
-                ),
-            )
-    return sorted(
-        [
-            Component(
-                ecosystem=value["ecosystem"],
-                name=value["name"],
-                version=value["version"],
-                relationship=",".join(sorted(value["relationships"])),
-                source_type=value["source_type"],
-                source_reference=value["source_reference"],
-                evidence_paths=tuple(sorted(value["evidence_paths"])),
-                license_expression=value["license_expression"],
-                license_status=value["license_status"],
-                notice_disposition=value["notice_disposition"],
-                provenance_notes=tuple(value["provenance_notes"]),
-                package_url=value["package_url"],
-            )
-            for value in aggregated.values()
-        ],
-        key=_component_sort_key,
-    )
 
 
 def apply_dependency_license_evidence(
@@ -744,6 +615,17 @@ def apply_dependency_license_evidence(
         for path in evidence_root.rglob("*")
         if path.is_file() and path.name != ".gitattributes"
     }
+    # Older published releases reference these immutable files. Keep their hash
+    # bindings, without adding their toolchains or libraries to the current SBOM.
+    for old in payload.get("historical_records", []):
+        if not old["ecosystem"].startswith("platformio-"):
+            raise ValueError("Unknown historical dependency ecosystem")
+        for file in old["evidence_files"]:
+            path = _contained_license_evidence_path(repo_root, file["path"])
+            if (path.relative_to(evidence_root).parts[0] != old["ecosystem"] or
+                    hashlib.sha256(path.read_bytes()).hexdigest() != file["sha256"]):
+                raise ValueError(f"Historical dependency evidence changed: {file['path']}")
+            referenced_evidence_paths.add(file["path"])
     orphan_paths = sorted(actual_evidence_paths - referenced_evidence_paths)
     if orphan_paths:
         raise ValueError(
@@ -903,14 +785,103 @@ def _read_mit_notice(
     return notice_text
 
 
-def collect_litch_max_component(repo_root: Path) -> Component | None:
+def collect_classic_nnue_components(repo_root: Path, files: dict) -> list[Component]:
+    vendor = "vendor/esp32-rust-chess"
+    net = f"{vendor}/h128-v4-i8.bin"
+    if not any(path.startswith(vendor + "/") or path.startswith("src/classic_chess_nnue") for path in files):
+        return []  # The shipped 1.0 series predates the network.
+    sha = "f345ebc5903e5d4c4af77b154021aa7480143df2b741117bea13b42951982813"
+    if files.get(net, {}).get("sha256") != sha:
+        raise ValueError("Litch-Max NNUE bytes differ from the licensed production network")
+    upstream = "https://github.com/j3corre/esp32-rust-chess"
+    pin = "86d351b5ce89d990fbda38f4ac86dda63473ddb5"
+    project = f"{upstream}/tree/{pin}"
+    origin = f"{upstream}/blob/{pin}"
+    provenance = (LITCH_MAX_RELATIVE / vendor / "README.md").as_posix()
+    rights = _read_approved_license(
+        repo_root, LITCH_MAX_RELATIVE / vendor / "LICENSE",
+        "2b47573a698d691264bb976f3b857de25460eacdcb009282c9a45bbf40626432",
+        "ESP32 Rust Chess", f"{origin}/LICENSE",
+    )
+    prior = _read_approved_license(
+        repo_root, LITCH_MAX_RELATIVE / vendor / "LICENSE-tinychess",
+        "6bab7fe6847923b9fbb5db403b8dc56cee6ad42d9c2643abd92b452826c3e00d",
+        "tinychess and Dog", f"{origin}/crates/nnue-core/tests/data/LICENSE-tinychess",
+    )
+    if rights is None or prior is None or f"{vendor}/README.md" not in files:
+        raise ValueError("Litch-Max NNUE attribution or original MIT texts are missing")
+    binary = (LITCH_MAX_RELATIVE / net).as_posix()
+    port_sources = ["src/classic_chess_nnue.cpp", "src/classic_chess_nnue_pie.cpp",
+                    "src/classic_chess_endgame_evaluation.hpp"]
+    port_notices = (rights,)
+    port_credit = "Credit ESP32 Rust Chess for the NNUE inference, PIE kernels and endgame scoring."
+    port_sources_note = f"The C++ adapters use Jan Blaha’s MIT-licensed project. [Pinned source]({project})"
+    if "src/classic_chess_rust_search.cpp" in files:
+        port_sources.extend(("src/classic_chess_rust_search.cpp", "src/classic_chess_rust_order.cpp",
+                             "src/classic_chess_rust_see.cpp", "src/classic_chess_tt.cpp",
+                             "src/classic_chess_rust_endgame.cpp"))
+        port_notices = (rights, prior)
+        port_credit = ("Credit Jan Blaha’s ESP32 Rust Chess and the search lineage through "
+                       "Timmy6942025’s tinychess and Folkert van Heusden’s Dog for the ported engine code.")
+        crate = f"{origin}/crates/chess-engine"
+        port_sources_note = (
+            f"The C++ port adapts [search and move ordering]({crate}/src/search.rs), the "
+            f"[reduction generator]({crate}/build.rs), [static exchanges]({crate}/src/see.rs), "
+            f"[transposition storage]({crate}/src/tt.rs), and [lone-king evaluation]({crate}/src/endgame.rs)."
+        )
+    components = [
+        Component(
+            ecosystem="engine-weights", name="ESP32 Rust Chess h128-v4-i8.bin", version=pin,
+            relationship="vendored-transitive", source_type="trained-network",
+            source_reference=f"{origin}/crates/chess-engine/nets/h128-v4-i8.bin",
+            evidence_paths=(binary, provenance, rights.path, "lib/litch-max/tools/nnue/embed_network.py"),
+            license_expression="MIT", license_status="resolved-pinned-source-license",
+            notice_disposition="Carry Jan Blaha’s MIT notice with the trained weights.",
+            provenance_notes=(f"The project identifies these 102,784 bytes as a network trained for ESP32 Rust "
+                              f"Chess in a separate project. [Network grant]({origin}/THIRD_PARTY.md#nnue-network)",),
+            lock_digest_algorithm="sha256", lock_digest=sha, license_evidence=(rights,),
+        ),
+        Component(
+            ecosystem="vendored-cpp", name="ESP32 Rust Chess engine code", version=pin,
+            relationship="vendored-transitive", source_type="ported-source", source_reference=project,
+            evidence_paths=(provenance, *(notice.path for notice in port_notices),
+                            *((LITCH_MAX_RELATIVE / path).as_posix() for path in port_sources)),
+            license_expression="MIT", license_status="resolved-pinned-source-license",
+            notice_disposition=port_credit,
+            provenance_notes=(
+                f"Jan Blaha’s project supplies the [NNUE adapter]({origin}/crates/chess-engine/src/nnue.rs) "
+                f"and [S3 kernels]({origin}/crates/nnue-core/src/pie.rs).",
+                port_sources_note,
+            ),
+            lock_digest_algorithm="git-sha1", lock_digest=pin, license_evidence=port_notices,
+        ),
+    ]
+    for name, owner, commit in [
+        ("tinychess", "Timmy6942025", "dfa7fc7f45f4741827cb5be51342f4140669ce63"),
+        ("Dog", "folkertvanheusden", "55aefddecea89cb9ec0d2aef582892848868e1ba"),
+    ]:
+        source = f"https://github.com/{owner}/{name}/tree/{commit}"
+        components.append(Component(
+            ecosystem="vendored-cpp", name=name, version=commit, relationship="upstream-engine-lineage",
+            source_type="upstream-attribution", source_reference=source,
+            evidence_paths=(provenance, prior.path), license_expression="MIT",
+            license_status="resolved-pinned-source-license",
+            notice_disposition="Credit the tinychess fork of Folkert van Heusden’s Dog in the engine lineage.",
+            provenance_notes=(f"ESP32 Rust Chess credits this work in its search and evaluation ancestry. "
+                              f"[{name} source]({source})",),
+            lock_digest_algorithm="git-sha1", lock_digest=commit, license_evidence=(prior,),
+        ))
+    return components
+
+
+def collect_litch_max_components(repo_root: Path) -> list[Component]:
     package_path = repo_root / LITCH_MAX_RELATIVE / "library.json"
     modules_path = repo_root / ".gitmodules"
     if (not package_path.exists() and not package_path.is_symlink()
             and not modules_path.exists() and not modules_path.is_symlink()
             and not (repo_root / LITCH_MAX_RELATIVE / "src").exists()):
-        return None
-    verifier_path = Path(__file__).resolve().parents[1] / "pio/verify_litch_max.py"
+        return []
+    verifier_path = Path(__file__).resolve().parents[1] / "idf6/verify_litch_max.py"
     spec = importlib.util.spec_from_file_location("litch_max_submodule", verifier_path)
     if spec is None or spec.loader is None:
         raise ValueError("Litch-Max submodule verifier is unavailable")
@@ -929,7 +900,7 @@ def collect_litch_max_component(repo_root: Path) -> Component | None:
     )
     if license_evidence is None:
         raise ValueError("The pinned Litch-Max license is missing")
-    return Component(
+    component = Component(
         ecosystem="first-party-library", name="Litch-Max", version=package["version"],
         relationship="submodule-internal", source_type="git-submodule",
         source_reference=source,
@@ -940,8 +911,8 @@ def collect_litch_max_component(repo_root: Path) -> Component | None:
         ),
         license_expression="MPL-2.0", license_status="resolved-pinned-source-license",
         notice_disposition=(
-            "Preserve the Litch-Max MPL grant and source access; nested mcu-max/micro-Max "
-            "and portable foxie_embedded inputs retain their separately recorded terms."
+            "Preserve the Litch-Max MPL grant and source access. Its nested dependencies retain "
+            "their separately recorded terms."
         ),
         provenance_notes=(
             f"Every submodule file and mode matches the parent gitlink commit {snapshot['commit']} "
@@ -953,6 +924,7 @@ def collect_litch_max_component(repo_root: Path) -> Component | None:
         lock_digest_algorithm="git-sha1", lock_digest=snapshot["commit"],
         license_evidence=(license_evidence,),
     )
+    return [component, *collect_classic_nnue_components(repo_root, snapshot["files"])]
 
 
 def collect_vendored_components(
@@ -1132,9 +1104,7 @@ def collect_vendored_components(
             license_evidence=(project_license,) if project_license else (),
         ),
     ]
-    litch_max = collect_litch_max_component(repo_root)
-    if litch_max is not None:
-        components.append(litch_max)
+    components.extend(collect_litch_max_components(repo_root))
     return sorted(components, key=_component_sort_key)
 
 
@@ -1167,6 +1137,7 @@ def parse_android_runtime_snapshot(repo_root: Path) -> list[Component]:
     inputs = payload.get("inputs")
     if not isinstance(inputs, dict) or inputs.keys() != set(ANDROID_RUNTIME_INPUTS):
         raise ValueError("Android release runtime snapshot has an invalid input set")
+    stale_inputs = []
     for relative in ANDROID_RUNTIME_INPUTS:
         source = repo_root / relative
         if not source.is_file():
@@ -1175,7 +1146,12 @@ def parse_android_runtime_snapshot(repo_root: Path) -> list[Component]:
         if relative == "app/pubspec.yaml":
             content = re.sub(r"(?m)^version:[^\n]*\n?", "", content, count=1)
         if hashlib.sha256(content.encode("utf-8")).hexdigest() != inputs[relative]:
-            raise ValueError(f"Stale Android release runtime snapshot for {relative}")
+            stale_inputs.append(relative)
+    if stale_inputs:
+        raise ValueError(
+            f"Stale Android release runtime snapshot for {', '.join(stale_inputs)}. "
+            "Follow docs/release/reproducibility_and_sbom.md to capture the release classpath."
+        )
 
     modules = payload.get("modules")
     if not isinstance(modules, list) or not modules:
@@ -1277,57 +1253,26 @@ def collect_flutter_assets(repo_root: Path) -> list[Component]:
     )]
 
 
-def collect_s3_runtime(repo_root: Path) -> list[Component]:
-    manifest = repo_root / "platformio.ini"
-    config = configparser.ConfigParser(interpolation=None)
-    config.read(manifest, encoding="utf-8")
-    section = "env:litch-esp32s3"
-    if not config.has_section(section):
+def collect_s3_dependencies(repo_root: Path) -> list[Component]:
+    path = repo_root / IDF6_PINS
+    if not path.exists():
+        if (repo_root / "tools/idf6/build.py").is_file():
+            raise ValueError("Missing native firmware dependency pins")
         return []
-    platform, version = _split_platformio_pin(config.get(section, "platform"))
-    if platform != "platformio/espressif32" or not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise ValueError("S3 firmware runtime requires an exact Espressif32 platform pin")
-    metadata_path = (
-        LICENSE_EVIDENCE_ROOT_RELATIVE / "platformio-platform"
-        / f"platformio__espressif32-{version}" / "platform.json"
-    )
-    platform_metadata = json.loads((repo_root / metadata_path).read_text(encoding="utf-8"))
-    toolchain = "toolchain-xtensa-esp32s3"
-    package = platform_metadata.get("packages", {}).get(toolchain, {})
-    runtime_version = package.get("version")
-    if (
-        platform_metadata.get("name") != "espressif32"
-        or platform_metadata.get("version") != version
-        or package.get("type") != "toolchain"
-        or package.get("owner") != "espressif"
-        or not isinstance(runtime_version, str)
-        or not re.fullmatch(r"\d+\.\d+\.\d+\+[A-Za-z0-9.-]+", runtime_version)
-    ):
-        raise ValueError("Selected Espressif32 platform has no exact S3 runtime provider")
-
-    name = f"espressif/{toolchain}"
-    source = f"{name}@{runtime_version}"
-    for override in _iter_platformio_list(config.get(section, "platform_packages", fallback="")):
-        package_name, _ = _split_platformio_pin(override)
-        if package_name.rsplit("/", 1)[-1] == toolchain and override != source:
-            raise ValueError("S3 runtime provider differs from the tracked platform selection")
-    return [Component(
-        ecosystem="platformio-runtime",
-        name=name,
-        version=runtime_version,
-        relationship="firmware runtime linked by platformio:litch-esp32s3",
-        source_type="platformio-runtime-selection",
-        source_reference=source,
-        evidence_paths=("platformio.ini", metadata_path.as_posix()),
-        license_expression="UNKNOWN",
-        license_status="unresolved",
-        notice_disposition="review the runtime archives linked into the selected S3 image",
-        provenance_notes=(
-            f"Tracked {platform} {version} metadata identifies the selected S3 toolchain package.",
-            "This component covers selected runtime objects linked into the firmware image.",
-        ),
-        package_url=f"pkg:generic/{name}@{quote(runtime_version, safe='')}",
-    )]
+    pins = json.loads(path.read_text(encoding="utf-8"))
+    toolchain = pins["toolchain"]
+    inputs = [(item, "idf6-component") for item in pins["archives"]]
+    for name, version in (("Xtensa GCC runtime", toolchain["version"]), ("Newlib", toolchain["newlib"])):
+        inputs.append(({**toolchain, "name": name, "version": version}, "idf6-runtime"))
+    return [
+        Component(ecosystem=ecosystem, name=item["name"], version=item["version"],
+                  relationship="native ESP32-S3 firmware", source_type="pinned-archive",
+                  source_reference=item["url"], evidence_paths=(IDF6_PINS.as_posix(),),
+                  license_expression="UNKNOWN", license_status="unresolved",
+                  notice_disposition="review the selected source and runtime terms",
+                  lock_digest_algorithm="sha256", lock_digest=item["sha256"])
+        for item, ecosystem in inputs
+    ]
 
 
 def _read_approved_license(
@@ -1372,6 +1317,18 @@ def read_documentation_license(repo_root: Path) -> EvidenceFile | None:
     )
 
 
+def read_companion_engine_notice(repo_root: Path) -> str | None:
+    if not (repo_root / COMPANION_ENGINE_NOTICE.with_name("CMakeLists.txt")).is_file():
+        return None
+    notice = _read_approved_license(
+        repo_root, COMPANION_ENGINE_NOTICE, COMPANION_ENGINE_NOTICE_SHA256,
+        "companion engine", "Reviewed attribution for the Litch-Max engine bundled with the app",
+    )
+    if notice is None:
+        raise ValueError(f"Missing companion engine notice {COMPANION_ENGINE_NOTICE}")
+    return notice.text
+
+
 def collect_board_notices(repo_root: Path, *, required: bool = False) -> tuple[tuple[str, str], ...]:
     manifest = repo_root / FIRMWARE_LICENSE_MANIFEST_RELATIVE
     if not manifest.is_file():
@@ -1379,7 +1336,7 @@ def collect_board_notices(repo_root: Path, *, required: bool = False) -> tuple[t
             raise ValueError("Missing license manifest for the selected S3 firmware")
         return ()
     legal = json.loads(manifest.read_text(encoding="utf-8"))
-    if legal.get("schema_version") != 1 or legal.get("target") != "litch-esp32s3":
+    if legal.get("schema_version") != 1 or legal.get("target") != "litch-esp32s3-idf6":
         raise ValueError("Board notices require the selected S3 license manifest")
 
     vendor_sections = {
@@ -1421,14 +1378,13 @@ def collect_board_notices(repo_root: Path, *, required: bool = False) -> tuple[t
 
 
 def build_inventory(repo_root: Path) -> Inventory:
-    s3_runtime = collect_s3_runtime(repo_root)
+    s3_inputs = collect_s3_dependencies(repo_root)
     dependency_components = (
         parse_pubspec_lock(repo_root / "app" / "pubspec.lock", repo_root)
         + parse_podfile_lock(repo_root / "app" / "ios" / "Podfile.lock", repo_root)
         + parse_android_runtime_snapshot(repo_root)
-        + parse_platformio(repo_root / "platformio.ini", repo_root)
         + collect_flutter_assets(repo_root)
-        + s3_runtime
+        + s3_inputs
     )
     dependency_components = apply_dependency_license_evidence(
         dependency_components, repo_root
@@ -1455,10 +1411,15 @@ def build_inventory(repo_root: Path) -> Inventory:
         sbom_schema=SBOM_SCHEMA,
         components=tuple(sorted(components, key=_component_sort_key)),
         unresolved_questions=unresolved_questions,
-        board_notices=collect_board_notices(repo_root, required=bool(s3_runtime)),
+        board_notices=collect_board_notices(repo_root, required=bool(s3_inputs)) + tuple(
+            (f"Board firmware — {component.name} {component.version}", evidence.text)
+            for component in dependency_components if component.ecosystem.startswith("idf6-")
+            for evidence in component.license_evidence if evidence.text is not None
+        ),
         project_license=project_license,
         hardware_license=read_hardware_license(repo_root),
         documentation_license=read_documentation_license(repo_root),
+        companion_engine_notice=read_companion_engine_notice(repo_root),
     )
 
 
@@ -1477,10 +1438,8 @@ def _dependency_unresolved_questions(
             "cocoapods",
             "flutter-asset",
             "maven",
-            "platformio-framework",
-            "platformio-lib",
-            "platformio-platform",
-            "platformio-runtime",
+            "idf6-component",
+            "idf6-runtime",
         }
     }
     questions: list[str] = []
@@ -1532,26 +1491,8 @@ def _dependency_unresolved_questions(
     if unresolved["flutter-asset"]:
         questions.append("Flutter MaterialIcons license and attribution evidence remains unresolved.")
 
-    platformio_names = set().union(
-        unresolved["platformio-framework"],
-        unresolved["platformio-lib"],
-        unresolved["platformio-platform"],
-    )
-    if "arduino" in unresolved["platformio-framework"]:
-        questions.append(
-            "The exact Arduino framework contains mixed-license source and precompiled SDK content. "
-            "The selected firmware still needs a reviewed license bundle and corresponding source and relink delivery evidence."
-        )
-        platformio_names.discard("arduino")
-    if unresolved["platformio-runtime"]:
-        questions.append("The linked S3 GCC and Newlib runtime needs exact license and archive selection evidence.")
-    if platformio_names:
-        entry_label = "entry" if len(platformio_names) == 1 else "entries"
-        questions.append(
-            f"{len(platformio_names)} PlatformIO {entry_label} remains unresolved because no "
-            "matching exact tracked evidence record was applied or no exact version is pinned; "
-            "see component records."
-        )
+    for name in sorted(unresolved["idf6-component"] | unresolved["idf6-runtime"]):
+        questions.append(f"Native ESP32-S3 firmware license evidence remains unresolved for {name}.")
     return tuple(questions)
 
 
@@ -1734,11 +1675,19 @@ def notices_to_markdown(inventory: Inventory) -> str:
             sections.extend([
                 "Litch-Max's original software is covered by its separate "
                 f"[MPL 2.0 license and scope]({source}/LICENSE). "
-                "Its nested upstream inputs retain their "
+                "Its mcu-max and micro-Max inputs retain their "
                 f"[license]({source}/vendor/mcu-max/LICENSE) and "
                 f"[reviewed attribution]({source}/docs/mcu_max_provenance.md#license-and-attribution).",
                 "",
             ])
+            if any(component.ecosystem == "engine-weights" for component in inventory.components):
+                sections.extend([
+                    "Classic uses the trained ESP32 Rust Chess network and C++ ports from Jan Blaha’s "
+                    "engine. Its search and evaluation lineage includes Timmy6942025’s tinychess, "
+                    "derived from Folkert van Heusden’s Dog. "
+                    f"[Network, code and original MIT notices]({source}/vendor/esp32-rust-chess/README.md)",
+                    "",
+                ])
     if inventory.hardware_license:
         sections.extend([
             "## Original Litch hardware designs",
@@ -1906,7 +1855,7 @@ def app_native_notices_to_text(inventory: Inventory) -> str:
         texts.setdefault(text, set()).add(label)
 
     for component in inventory.components:
-        if component.ecosystem not in {"cocoapods", "flutter-asset", "maven", "platformio-platform"}:
+        if component.ecosystem not in {"cocoapods", "flutter-asset", "maven"}:
             continue
         if component.ecosystem == "maven" and not component.runtime_artifacts:
             continue
@@ -1918,8 +1867,6 @@ def app_native_notices_to_text(inventory: Inventory) -> str:
         elif component.ecosystem == "maven" and component.name.startswith("io.flutter:"):
             already_carried = dart_digests.get("sky_engine", set())
         label = f"{component.name} {component.version}"
-        if component.ecosystem == "platformio-platform":
-            label = f"Build tools — {label}"
         for evidence in component.license_evidence:
             if evidence.text is not None and evidence.sha256 not in already_carried:
                 add(label, evidence.text, evidence.path)
@@ -1947,15 +1894,14 @@ def app_native_notices_to_text(inventory: Inventory) -> str:
             "The SDK notices cover multiple platforms. SwiftProtobuf’s runtime exception and "
             "Material Icons’ CC BY 4.0 terms appear under their own entries.\n\n"
             "Board firmware\n"
-            "Board firmware entries carry the notices for the selected ESP32-S3 image, including Arduino’s "
-            "LGPL 2.1 or later, NeoPixelBus’s LGPL 3.0 or later and accompanying GPL text, "
-            "Newlib and GCC runtime terms, and the retained micro-Max and SparkFun terms.\n\n"
-            "Build tools\n"
-            "Build tools entries identify the PlatformIO platforms used to build and test Litch. "
-            "Each entry gives the applicable text and attribution for its scope.",
+            "The ESP32-S3 firmware uses ESP-IDF 6.1.1, Arduino-ESP32 4.0.0 and Xtensa GCC 15.2.0. "
+            "The board entries carry the selected components’ notices, including Arduino’s LGPL 2.1 "
+            "or later grant, the GCC Runtime Library Exception and Newlib notices. The firmware image’s "
+            "matching firmware_compliance_<sha256>.tar.gz contains buildable source, relink instructions "
+            "and the upstream notice files listed in native_relink.json.",
             "Litch licensing overview",
         )
-    blocks = ["\n".join(sorted(labels)) + "\n\n" + text for text, labels in texts.items()]
+    blocks = [(sorted(labels), text) for text, labels in texts.items()]
     for label, evidence in (
         ("Litch", inventory.project_license),
         ("Litch hardware designs", inventory.hardware_license),
@@ -1965,8 +1911,20 @@ def app_native_notices_to_text(inventory: Inventory) -> str:
             continue
         if evidence.text is None or separator in evidence.text:
             raise ValueError(f"Invalid Flutter notice block in {evidence.path}")
-        blocks.append(label + "\n\n" + evidence.text)
-    return separator.join(sorted(blocks)) + ("\n" if blocks else "")
+        blocks.append(([label], evidence.text))
+
+    rendered = []
+    shared_labels = {}
+    if inventory.companion_engine_notice:
+        rendered.append("Companion app — Litch-Max native chess engine\n\n"
+                        + inventory.companion_engine_notice.rstrip("\n"))
+        attribution = "Classic trained network and search code attribution"
+        shared_labels[f"Board firmware — {attribution}"] = f"Board firmware and companion app — {attribution}"
+    # Keep the shared network notice in its reviewed position among the board entries.
+    for labels, text in sorted(blocks):
+        heading = "\n".join(shared_labels.get(label, label) for label in labels)
+        rendered.append(heading + "\n\n" + text)
+    return separator.join(rendered) + ("\n" if rendered else "")
 
 
 def inventory_to_markdown(inventory: Inventory) -> str:
@@ -2045,71 +2003,12 @@ def write_outputs(
     return sorted(outputs, key=lambda path: path.as_posix())
 
 
-def _iter_platformio_list(raw_value: str) -> list[str]:
-    return [line.strip() for line in raw_value.splitlines() if line.strip()]
-
-
-def _split_platformio_pin(entry: str) -> tuple[str, str]:
-    if "@" in entry:
-        name, version = entry.split("@", 1)
-        return name.strip(), version.strip()
-    return entry.strip(), "unresolved"
-
-
-def _merge_platformio_component(
-    aggregated: dict[tuple[str, str], dict[str, object]],
-    *,
-    key: tuple[str, str],
-    component: Component,
-) -> None:
-    existing = aggregated.get(key)
-    if existing is None:
-        aggregated[key] = {
-            "ecosystem": component.ecosystem,
-            "name": component.name,
-            "version": component.version,
-            "relationships": {component.relationship},
-            "source_type": component.source_type,
-            "source_reference": component.source_reference,
-            "evidence_paths": set(component.evidence_paths),
-            "license_expression": component.license_expression,
-            "license_status": component.license_status,
-            "notice_disposition": component.notice_disposition,
-            "provenance_notes": list(component.provenance_notes),
-            "package_url": component.package_url,
-        }
-        return
-    immutable_fields = (
-        "ecosystem",
-        "name",
-        "version",
-        "source_type",
-        "source_reference",
-        "license_expression",
-        "license_status",
-        "notice_disposition",
-        "package_url",
-    )
-    conflicts = [
-        field_name
-        for field_name in immutable_fields
-        if existing[field_name] != getattr(component, field_name)
-    ]
-    if conflicts:
-        raise ValueError(
-            f"Conflicting PlatformIO declarations for {component.name}: "
-            + ", ".join(conflicts)
-        )
-    existing["relationships"].add(component.relationship)
-    existing["evidence_paths"].update(component.evidence_paths)
-
-
 def _sbom_type(component: Component) -> str:
     if component.ecosystem.startswith("first-party"):
         return "library"
     if component.ecosystem in {"dart-pub", "cocoapods", "maven"}:
         return "library"
-    if component.ecosystem == "flutter-asset":
+    if component.ecosystem in {"flutter-asset", "engine-weights"}:
         return "file"
     return "firmware"
 

@@ -4,18 +4,24 @@ from pathlib import Path
 import gzip
 import io
 import json
+import os
 import struct
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import firmware_compliance as compliance
 import relink_firmware
+import native_firmware
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "idf6"))
+from verify_litch_max import verify_native_source_manifest
+import build as native_build
 from test_firmware_artifact import make_esp32s3_image
 
 FIXTURE_LICENSE = b"Synthetic admission fixture; not a license grant.\n"
@@ -88,83 +94,229 @@ def make_bundle_fixture(directory: Path, firmware_sha256: str, source_sha: str,
     return compliance.write_bundle(files, source_sha, firmware_sha256, "e" * 64, directory)
 
 
+def native_bundle_files(source_sha: str, firmware_sha: str) -> dict[str, bytes]:
+    source_records = {
+        "src/main.cpp": {"mode": "100644", "sha256": compliance.digest(b"main\n")},
+        "lib/litch-max/CMakeLists.txt": {"mode": "100644", "sha256": compliance.digest(b"project(fixture)\n")},
+        "lib/litch-max/LICENSE": {"mode": "100644", "sha256": compliance.digest(b"engine license\n")},
+    }
+    arduino_dependency = next(item for item in native_build.DEPENDENCIES
+                              if item[0] == "arduino-component-4.0.0.zip")
+    component_records = {"src/esp32-hal-misc.c": {
+        "mode": "100644", "sha256": compliance.digest(b"void setup() {}\n")}}
+    dependencies = [{"name": name, "url": url, "sha256": archive_sha}
+                    for name, url, archive_sha, _ in native_build.DEPENDENCIES]
+    dependency_licenses = []
+    upstream_license = b"upstream license\n"
+    for name, url, archive_sha, _ in native_build.DEPENDENCIES:
+        is_arduino = name == "arduino-component-4.0.0.zip"
+        dependency_licenses.append({"archive": name, "archive_sha256": archive_sha,
+            "upstream_url": url,
+            "license_status": "captured" if is_arduino else
+                "No standalone LICENSE/COPYING/NOTICE file was present in the pinned archive.",
+            "licenses": ([{"path": "notices/upstream/arduino-component-4.0.0.zip/LICENSE.txt",
+                "sha256": compliance.digest(upstream_license),
+                "size_bytes": len(upstream_license)}] if is_arduino else [])})
+    files = {
+        "native_source.json": compliance.canonical_json({
+            "schema_version": 1, "source_sha": source_sha, "engine_commit": "c" * 40,
+            "source_date_epoch": 1, "files": source_records}),
+        "native_relink.json": compliance.canonical_json({
+            "build_system": "idf6", "source_sha": source_sha,
+            "engine_sha": "c" * 40, "firmware_sha256": firmware_sha,
+            "idf_version": "6.1.1",
+            "toolchain": "xtensa-esp-elf-gcc 15.2.0 esp-15.2.0_20251204",
+            "build_environment": "docker",
+            "builder_image": compliance.NATIVE_BUILDER_IMAGE,
+            "reproduction_image": compliance.NATIVE_BUILDER_IMAGE,
+            "dependency_licenses": dependency_licenses,
+            "dependencies": dependencies,
+            "component_source_sha256": compliance.digest(compliance.canonical_json({
+                "schema_version": 1, "component": "ARDUINO_COMPONENT",
+                "archive": "arduino-component-4.0.0.zip", "archive_sha256": arduino_dependency[2],
+                "files": component_records}))}),
+        "component_source.json": compliance.canonical_json({
+            "schema_version": 1, "component": "ARDUINO_COMPONENT",
+            "archive": "arduino-component-4.0.0.zip", "archive_sha256": arduino_dependency[2],
+            "files": component_records}),
+        "source/project/src/main.cpp": b"main\n",
+        "source/project/lib/litch-max/CMakeLists.txt": b"project(fixture)\n",
+        "source/project/lib/litch-max/LICENSE": b"engine license\n",
+        "source/components/arduino/src/esp32-hal-misc.c": b"void setup() {}\n",
+        "README.md": b"fixture\n", "INSTALL.md": b"fixture\n",
+        "relink_firmware.py": b"fixture\n", "native_firmware.py": b"fixture\n",
+        "firmware_artifact.py": b"fixture\n",
+        "notices/NOTICE.md": b"fixture\n",
+        "notices/sparkfun_veml6030.md": b"fixture attribution\n",
+        "notices/LITCH-LICENSE.txt": b"first-party\n",
+        "notices/LITCH-MAX-LICENSE.txt": b"engine\n",
+    }
+    files["notices/upstream/arduino-component-4.0.0.zip/LICENSE.txt"] = upstream_license
+    supplemental = {}
+    evidence = Path(__file__).resolve().parents[1] / "license_evidence/idf6"
+    for relative, checksum in native_firmware.source_policy()["supplemental_notices"].items():
+        member = "notices/native/" + relative
+        files[member] = (evidence / relative).read_bytes()
+        supplemental[member] = checksum
+    recipe = json.loads(files["native_relink.json"])
+    recipe["supplemental_notices"] = supplemental
+    files["native_relink.json"] = compliance.canonical_json(recipe)
+    return files
+
+
 class FirmwareComplianceTests(unittest.TestCase):
-    def test_original_source_delivery_binds_capture_and_git_bytes(self):
+    def test_native_source_policy_includes_partition_csv_used_by_cmake(self):
+        policy = json.loads((Path(__file__).resolve().parents[1] /
+                             "firmware_native_sources.json").read_text())
+        self.assertIn("tools/partitions/partitions-8MB-ota-spiffs.csv", policy["project_files"])
+
+    def test_native_portable_source_manifest_binds_file_set_bytes_modes_and_engine(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            source_names = ["src/neopixel_led_renderer.cpp", "lib/litch-max/src/classic_game.cpp"]
-            files = source_names + ["include/protocol.hpp"]
-            for name in files:
+            root = Path(temporary)
+            files = {
+                "src/main.cpp": ("100644", b"int main() { return 0; }\n"),
+                "lib/litch-max/CMakeLists.txt": ("100644", b"project(fixture)\n"),
+                "lib/litch-max/LICENSE": ("100644", b"fixture engine terms\n"),
+            }
+            for name, (mode, content) in files.items():
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(f"// source fixture {name}\n")
-            historical = root / "lib/litch-max/historical/baseline/src/search.cpp"
-            historical.parent.mkdir(parents=True)
-            historical.write_bytes(b"// pinned historical source\n")
-            manifest = root / "lib/litch-max/historical/baseline.json"
-            manifest.write_text(json.dumps({"head": "a" * 40,
-                "files": {"src/search.cpp": compliance.digest(historical.read_bytes())}}))
-            def git(*args):
-                return subprocess.check_output(["git", "-c", "user.name=Fixture",
-                    "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
-                    "-c", "core.hooksPath=/dev/null", *args], cwd=root)
-            git("init", "--quiet")
-            engine = root / "lib/litch-max"
-            git("-C", str(engine), "init", "--quiet")
-            git("-C", str(engine), "add", ".")
-            git("-C", str(engine), "commit", "--quiet", "-m", "engine fixture")
-            git("add", files[0], files[2], "lib/litch-max")
-            git("commit", "--quiet", "-m", "source fixture")
-            source_sha = git("rev-parse", "HEAD").decode().strip()
-            policy = root / "policy.json"
-            policy.write_text(json.dumps({"schema_version": 1, "target": "litch-esp32s3",
-                "translation_units": source_names[:1], "source_translation_units": source_names,
-                "first_party_files": files, "vendor_files": [], "generated_sources": {},
-                "opening_book_baseline": {"source_sha": "a" * 40, "files": ["src/search.cpp"],
-                    "local_root": "lib/litch-max/historical/baseline",
-                    "manifest": "lib/litch-max/historical/baseline.json",
-                    "manifest_sha256": compliance.digest(compliance.canonical_json(json.loads(manifest.read_text())))}}))
-            inputs = compliance.BundleInputs.__new__(compliance.BundleInputs)
-            inputs.root, inputs.libdeps = root, root / ".pio/libdeps/litch-esp32s3"
-            inputs.records = {str(root / name): {"size": (root / name).stat().st_size,
-                "sha256": compliance.digest((root / name).read_bytes())} for name in files}
-            delivery = [{"source": str(root / name), "dependencies": [str(root / name)]}
-                        for name in source_names]
-            delivery[1]["dependencies"].append(str(root / "include/protocol.hpp"))
-            inputs.metadata = {"application_rebuild": delivery[:1], "project_sources": delivery}
-            with mock.patch.object(compliance, "SOURCE_POLICY_PATH", policy):
-                inputs.validate_project_sources(source_sha)
-                self.assertEqual(inputs.project_sources, set(files))
-                added = ["src/factory_reset.cpp", "include/factory_reset.hpp"]
-                delivery.append({"source": str(root / added[0]),
-                                 "dependencies": [str(root / name) for name in added]})
-                with self.assertRaisesRegex(ValueError, "source closure") as failure:
-                    inputs.validate_project_sources(source_sha)
-                for name in added:
-                    self.assertIn(name, str(failure.exception))
-                delivery.pop()
-                delivered_history = compliance.opening_book_inputs(root, source_sha)
-                self.assertEqual(delivered_history["source/opening_book_baseline/src/search.cpp"],
-                                 historical.read_bytes())
-                historical.write_bytes(b"// changed historical source\n")
-                with self.assertRaisesRegex(ValueError, "Git source"):
-                    compliance.opening_book_inputs(root, source_sha)
-                inputs.metadata["project_sources"] = delivery[:1]
-                with self.assertRaisesRegex(ValueError, "source closure"):
-                    inputs.validate_project_sources(source_sha)
-                inputs.metadata["project_sources"] = delivery
-                changed = root / source_names[1]
-                changed.write_text("// changed after capture\n")
-                with self.assertRaisesRegex(ValueError, "captured build input changed"):
-                    inputs.validate_project_sources(source_sha)
-                inputs.records[str(changed)] = {"size": changed.stat().st_size,
-                                               "sha256": compliance.digest(changed.read_bytes())}
-                with self.assertRaisesRegex(ValueError, "Git source"):
-                    inputs.validate_project_sources(source_sha)
-                git("-C", str(engine), "add", ".")
-                git("-C", str(engine), "commit", "--quiet", "-m", "unselected engine change")
-                with self.assertRaisesRegex(ValueError, "Git source"):
-                    inputs.validate_project_sources(source_sha)
+                path.write_bytes(content)
+                path.chmod(0o755 if mode == "100755" else 0o644)
+            manifest = {"schema_version": 1, "source_sha": "a" * 40,
+                        "engine_commit": "b" * 40, "source_date_epoch": 1,
+                        "files": {name: {"mode": mode, "sha256": compliance.digest(content)}
+                                  for name, (mode, content) in files.items()}}
+            manifest_path = root.parent / (root.name + ".native-source.json")
+            manifest_path.write_bytes(compliance.canonical_json(manifest))
+            try:
+                verified = verify_native_source_manifest(root, manifest_path, "a" * 40)
+                self.assertEqual(verified["commit"], "b" * 40)
+                (root / "src/main.cpp").write_bytes(b"tampered\n")
+                with self.assertRaisesRegex(ValueError, "bytes differ"):
+                    verify_native_source_manifest(root, manifest_path, "a" * 40)
+            finally:
+                manifest_path.unlink(missing_ok=True)
+
+    def test_native_modified_source_accepts_only_content_edits_under_lib(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "project"
+            (root / "lib/example").mkdir(parents=True)
+            (root / "src").mkdir()
+            (root / "lib/example/library.cpp").write_text("original\n")
+            (root / "src/main.cpp").write_text("main\n")
+            base = {"source_sha": "a" * 40, "engine_commit": "b" * 40,
+                    "source_date_epoch": 1, "files": {
+                        "lib/example/library.cpp": {"mode": "100644", "sha256": compliance.digest(b"original\n")},
+                        "src/main.cpp": {"mode": "100644", "sha256": compliance.digest(b"main\n")},
+                    }}
+            (root / "lib/example/library.cpp").write_text("modified library\n")
+            modified = native_firmware.manifest_from_tree(root, base)
+            self.assertNotEqual(modified["files"]["lib/example/library.cpp"]["sha256"],
+                                base["files"]["lib/example/library.cpp"]["sha256"])
+            (root / "src/main.cpp").write_text("modified app\n")
+            with self.assertRaisesRegex(ValueError, "library sources"):
+                native_firmware.manifest_from_tree(root, base)
+
+    def test_pinned_arduino_overlay_changes_only_existing_component_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            prepared = root / "prepared"
+            overlay = root / "overlay"
+            prepared.mkdir()
+            overlay.mkdir()
+            original = b"void setup() {}\n"
+            changed = b"void setup() { asm volatile(\"\"); }\n"
+            (prepared / "src").mkdir()
+            (overlay / "src").mkdir()
+            (prepared / "src/esp32-hal-misc.c").write_bytes(original)
+            (overlay / "src/esp32-hal-misc.c").write_bytes(changed)
+            manifest = {"schema_version": 1, "component": "ARDUINO_COMPONENT",
+                        "archive": "arduino-component-4.0.0.zip", "archive_sha256": "a" * 64,
+                        "files": native_build.source_tree_records(prepared)}
+            manifest_path = root / "component_source.json"
+            manifest_path.write_bytes(compliance.canonical_json(manifest))
+            receipt = native_build.apply_component_overlay(prepared, overlay, manifest_path)
+            self.assertEqual(receipt["changed_files"][0]["path"], "src/esp32-hal-misc.c")
+            self.assertEqual((prepared / "src/esp32-hal-misc.c").read_bytes(), changed)
+            (prepared / "src/esp32-hal-misc.c").write_bytes(original)
+            (overlay / "extra.c").write_text("new source\n")
+            with self.assertRaisesRegex(ValueError, "file set"):
+                native_build.apply_component_overlay(prepared, overlay, manifest_path)
+
+    def test_exact_public_arduino_host_path_exceptions_are_hash_bound(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = b"Example build path was /home/build\n"
+            name = "source/components/arduino/example/README.md"
+            with mock.patch.dict(compliance.NATIVE_PUBLIC_HOST_PATH_FIXTURES,
+                                 {name: compliance.digest(fixture)}):
+                compliance.reject_private_material(name, fixture)
+                with self.assertRaisesRegex(ValueError, "host-path"):
+                    compliance.reject_private_material(name, fixture + b"changed")
+                with self.assertRaisesRegex(ValueError, "host-path"):
+                    compliance.reject_private_material("source/components/arduino/other.md", fixture)
+                with self.assertRaisesRegex(ValueError, "private key"):
+                    # Construct the synthetic header without embedding a PEM marker in source.
+                    label = b"PRIVATE KEY"
+                    compliance.reject_private_material(name, b"-----BEGIN " + label + b"-----\nsecret")
+
+    def test_native_compliance_descriptor_is_separate_and_policy_bound(self):
+        source_sha = "a" * 40
+        firmware_sha = "b" * 64
+        policy_sha = compliance.digest(compliance.Path(__file__).resolve().parents[1].joinpath(
+            "firmware_native_sources.json").read_bytes())
+        files = native_bundle_files(source_sha, firmware_sha)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = compliance.write_bundle(files, source_sha, firmware_sha, "d" * 64,
+                Path(temporary), build_system="idf6", native_source_policy_sha256=policy_sha)
+            result = compliance.inspect_bundle(path, firmware_sha, source_sha,
+                expected_native_source_policy_sha256=policy_sha)
+            self.assertEqual(result["build_system"], "idf6")
+            # The production workflow invokes official_candidate.py by filename,
+            # so Python starts with tools/release on sys.path, not the checkout
+            # root. Exercise the native dependency-pin import in that environment
+            # without relying on PYTHONPATH inherited from a developer shell.
+            child = textwrap.dedent("""
+                import sys
+                from pathlib import Path
+                sys.path.insert(0, sys.argv[1])
+                import firmware_compliance as compliance
+                descriptor = compliance.inspect_bundle(
+                    Path(sys.argv[2]), sys.argv[3], sys.argv[4],
+                    expected_native_source_policy_sha256=sys.argv[5])
+                assert descriptor["build_system"] == "idf6"
+            """)
+            child_env = os.environ.copy()
+            child_env.pop("PYTHONPATH", None)
+            child_result = subprocess.run(
+                [sys.executable, "-c", child, str(Path(__file__).resolve().parents[1]), str(path),
+                 firmware_sha, source_sha, policy_sha],
+                cwd=temporary, env=child_env, capture_output=True, text=True)
+            self.assertEqual(child_result.returncode, 0, child_result.stderr)
+            relink = json.loads(files["native_relink.json"])
+            relink.update({"build_environment": "activated", "builder_image": None})
+            files["native_relink.json"] = compliance.canonical_json(relink)
+            local_path = compliance.write_bundle(files, source_sha, firmware_sha, "d" * 64,
+                Path(temporary), build_system="idf6", native_source_policy_sha256=policy_sha)
+            local = compliance.inspect_bundle(local_path, firmware_sha, source_sha,
+                expected_native_source_policy_sha256=policy_sha)
+            self.assertEqual(local["build_system"], "idf6")
+            relink["builder_image"] = compliance.NATIVE_BUILDER_IMAGE
+            files["native_relink.json"] = compliance.canonical_json(relink)
+            with self.assertRaisesRegex(ValueError, "relink recipe"):
+                compliance.write_bundle(files, source_sha, firmware_sha, "d" * 64,
+                    Path(temporary), build_system="idf6", native_source_policy_sha256=policy_sha)
+            with self.assertRaisesRegex(ValueError, "source policy"):
+                compliance.inspect_bundle(path, firmware_sha, source_sha,
+                    expected_native_source_policy_sha256="e" * 64)
+
+    def test_historical_source_policy_requires_the_authenticated_pre_nnue_snapshot(self):
+        for digest in compliance.PRE_NNUE_RELINK_POLICIES:
+            for other_snapshot in (None, "a" * 64):
+                with self.assertRaisesRegex(ValueError, "relink policy"):
+                    compliance.inspection_policy(digest, other_snapshot)
+        with self.assertRaisesRegex(ValueError, "relink policy"):
+            compliance.inspection_policy("a" * 64, compliance.PRE_NNUE_SNAPSHOT_SHA256)
 
     def test_bundle_supplies_original_sources_outside_lgpl_rebuild(self):
         # These actual linked sources were previously delivered only as objects.
@@ -214,7 +366,7 @@ class FirmwareComplianceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "complete declared inventory"):
                 compliance.write_bundle(files, "b" * 40, "a" * 64, "e" * 64, root / "wrong-baseline")
 
-    def test_prepare_requires_bound_root_license_before_build_inputs(self):
+    def test_licenses_are_bound_to_selected_sources(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             def git(*args):
@@ -225,37 +377,32 @@ class FirmwareComplianceTests(unittest.TestCase):
             # Commits exist only in this disposable fixture repository.
             git("commit", "--quiet", "--allow-empty", "-m", "license fixture")
             source = git("rev-parse", "HEAD").decode().strip()
-            with mock.patch.object(compliance.BundleInputs, "complete_dependencies") as dependencies:
-                with self.assertRaisesRegex(ValueError, "root LICENSE"):
-                    compliance.prepare(root, root / "missing-build", source, root / "output")
-                (root / "LICENSE").write_text("Synthetic license fixture; not a grant.\n")
-                with self.assertRaisesRegex(ValueError, "root LICENSE"):
-                    compliance.prepare(root, root / "missing-build", source, root / "output")
-                git("add", "LICENSE")
-                git("commit", "--quiet", "-m", "bind fixture license")
-                source = git("rev-parse", "HEAD").decode().strip()
-                expected = (root / "LICENSE").read_bytes()
-                self.assertEqual(compliance.source_license(root, source), expected)
-                with self.assertRaisesRegex(ValueError, "Litch-Max LICENSE"):
-                    compliance.prepare(root, root / "missing-build", source, root / "output")
-                make_engine_fixture(root)
-                git("add", "lib/litch-max", ".gitmodules", "lib/foxie_embedded")
-                git("commit", "--quiet", "-m", "bind library fixture license")
-                source = git("rev-parse", "HEAD").decode().strip()
-                with self.assertRaisesRegex(ValueError, "relink-info"):
-                    compliance.prepare(root, root / "missing-build", source, root / "output")
-                library_license = root / "lib/litch-max/LICENSE"
-                self.assertEqual(compliance.source_license(root, source, "lib/litch-max/LICENSE"),
-                                 FIXTURE_LICENSE)
-                library_license.write_bytes(FIXTURE_LICENSE + b"Uncommitted grant\n")
-                with self.assertRaisesRegex(ValueError, "Litch-Max LICENSE"):
-                    compliance.source_license(root, source, "lib/litch-max/LICENSE")
-                library_license.write_bytes(FIXTURE_LICENSE)
-                (root / "LICENSE").write_bytes(expected + b"Uncommitted change\n")
-                with self.assertRaisesRegex(ValueError, "root LICENSE"):
-                    compliance.prepare(root, root / "missing-build", source, root / "output")
-                dependencies.assert_not_called()
-                self.assertFalse((root / "output").exists())
+            with self.assertRaisesRegex(ValueError, "root LICENSE"):
+                compliance.source_license(root, source)
+            (root / "LICENSE").write_text("Synthetic license fixture; not a grant.\n")
+            with self.assertRaisesRegex(ValueError, "root LICENSE"):
+                compliance.source_license(root, source)
+            git("add", "LICENSE")
+            git("commit", "--quiet", "-m", "bind fixture license")
+            source = git("rev-parse", "HEAD").decode().strip()
+            expected = (root / "LICENSE").read_bytes()
+            self.assertEqual(compliance.source_license(root, source), expected)
+            with self.assertRaisesRegex(ValueError, "Litch-Max LICENSE"):
+                compliance.source_license(root, source, "lib/litch-max/LICENSE")
+            make_engine_fixture(root)
+            git("add", "lib/litch-max", ".gitmodules", "lib/foxie_embedded")
+            git("commit", "--quiet", "-m", "bind library fixture license")
+            source = git("rev-parse", "HEAD").decode().strip()
+            library_license = root / "lib/litch-max/LICENSE"
+            self.assertEqual(compliance.source_license(root, source, "lib/litch-max/LICENSE"),
+                             FIXTURE_LICENSE)
+            library_license.write_bytes(FIXTURE_LICENSE + b"Uncommitted grant\n")
+            with self.assertRaisesRegex(ValueError, "Litch-Max LICENSE"):
+                compliance.source_license(root, source, "lib/litch-max/LICENSE")
+            library_license.write_bytes(FIXTURE_LICENSE)
+            (root / "LICENSE").write_bytes(expected + b"Uncommitted change\n")
+            with self.assertRaisesRegex(ValueError, "root LICENSE"):
+                compliance.source_license(root, source)
 
     def test_archive_requires_bounded_utf8_firstparty_license(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -347,19 +494,6 @@ class FirmwareComplianceTests(unittest.TestCase):
             relink_firmware.verify_original_image(
                 modified, "b" * 64, "a" * 64, compliance.digest(original))
 
-    def test_failed_relink_never_exposes_unverified_output(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            output = Path(temporary) / "result"
-            def failed_run(_bundle, stage, *_args):
-                stage.mkdir()
-                (stage / "firmware.bin").write_bytes(b"unverified")
-                raise ValueError("image differs")
-            with mock.patch.object(relink_firmware, "_run", side_effect=failed_run):
-                with self.assertRaises(ValueError):
-                    relink_firmware.run(Path(temporary), output, Path(temporary), Path(temporary))
-            self.assertFalse(output.exists())
-            self.assertEqual(list(Path(temporary).iterdir()), [])
-
     def test_unknown_private_key_is_rejected_even_in_vendor_archive(self):
         for label in (b"RSA PRIVATE KEY", b"ENCRYPTED PRIVATE KEY"):
             data = b"-----BEGIN " + label + b"-----\n" + b"A" * 100 + b"\n-----END " + label + b"-----"
@@ -367,33 +501,6 @@ class FirmwareComplianceTests(unittest.TestCase):
                 compliance.reject_private_material("objects/sdk/lib/libmbedx509.a", data)
             with self.assertRaises(ValueError):
                 compliance.reject_private_material("objects/application.o", data)
-
-    def test_runtime_archive_admission_binds_each_reviewed_host(self):
-        root = Path(__file__).resolve().parents[3]
-        legal, contents = compliance.legal_inputs(root,
-            root / "tools/release/firmware_license_manifest.json", root)
-        with tempfile.TemporaryDirectory() as directory:
-            for relative in compliance.LITCH_MAX_LEGAL_PATHS:
-                changed = {**legal, "legal_files": [row for row in legal["legal_files"]
-                                                   if row["path"] != relative]}
-                manifest = Path(directory) / "legal.json"
-                manifest.write_text(json.dumps(changed))
-                with self.assertRaisesRegex(ValueError, "required Litch-Max terms"):
-                    compliance.legal_inputs(root, manifest, root)
-        selection = json.loads(contents[legal["runtime_selection"]])
-        hosts = {}
-        for system in ("darwin_arm64", "linux_x86_64"):
-            package = json.loads(contents[selection["variants"][system]["package_metadata"]])
-            hosts[system] = compliance.runtime_archives(selection, package, contents)
-            self.assertEqual(len(hosts[system]), 4)
-        self.assertNotEqual([item["sha256"] for item in hosts["darwin_arm64"]],
-                            [item["sha256"] for item in hosts["linux_x86_64"]])
-        package["system"] = "unreviewed_host"
-        with self.assertRaisesRegex(ValueError, "host variant"):
-            compliance.runtime_archives(selection, package, contents)
-        package["version"] = "changed"
-        with self.assertRaisesRegex(ValueError, "identity"):
-            compliance.runtime_archives(selection, package, contents)
 
 
 if __name__ == "__main__":

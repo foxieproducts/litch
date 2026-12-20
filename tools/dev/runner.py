@@ -378,9 +378,6 @@ class Runner:
     @staticmethod
     def environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:
         env = dict(os.environ)
-        # PlatformIO otherwise persists telemetry at interpreter shutdown, which
-        # is noise in CI and can make read-only diagnostics appear to fail.
-        env.setdefault("PLATFORMIO_SETTING_ENABLE_TELEMETRY", "no")
         env.setdefault("PYTHONUNBUFFERED", "1")
         if extra:
             env.update({str(key): str(value) for key, value in extra.items()})

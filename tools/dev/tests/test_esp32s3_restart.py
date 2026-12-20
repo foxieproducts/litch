@@ -42,7 +42,8 @@ class Esp32S3RestartTest(unittest.TestCase):
                 header.write_text('#include "fixture_sdk.hpp"\n')
             binary = directory / "restart_order"
             argv = ["c++", "-std=c++17", "-DARDUINO", "-DLITCH_ESP32S3",
-                    "-I", str(directory), str(ROOT / "src/esp32s3_restart.cpp"),
+                    "-I", str(directory), "-I", str(ROOT / "test/include"),
+                    str(ROOT / "src/esp32s3_restart.cpp"),
                     str(FIXTURE / "main.cpp"), "-o", str(binary)]
             if prior_ordering:
                 argv.append("-DLITCH_WITHOUT_RESTART_ORDERING_GUARD")

@@ -41,7 +41,7 @@ class _PositionChooser extends StatelessWidget {
                 trailing: index == selectedIndex
                     ? const Icon(Icons.check_rounded)
                     : null,
-                onTap: () => Navigator.of(context).pop(index),
+                onTap: () => Navigator.of(context).pop(frame.position),
               );
             },
           ),

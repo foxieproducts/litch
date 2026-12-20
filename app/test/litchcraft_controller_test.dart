@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:litch_mobile/l10n/generated/app_localizations.dart';
 import 'package:litch_mobile/src/controllers/litchcraft_controller.dart';
 import 'package:litch_mobile/src/controllers/litchcraft_library.dart';
+import 'package:litch_mobile/src/controllers/game_resume_controller.dart';
 import 'package:litch_mobile/src/models/litch_device_capabilities.dart';
 import 'package:litch_mobile/src/models/litch_piece_color.dart';
 import 'package:litch_mobile/src/models/litchcraft_state.dart';
@@ -26,6 +27,7 @@ import 'package:litch_mobile/src/models/litchcraft_bouncing_balls_preset.dart';
 import 'package:litch_mobile/src/models/litchcraft_surprise_presets.dart';
 import 'package:litch_mobile/src/models/litchcraft_wire_codec.dart';
 import 'package:litch_mobile/src/models/home_state_notification.dart';
+import 'package:litch_mobile/src/models/board_physical_input_state.dart';
 import 'package:litch_mobile/src/models/litch_control_action.dart';
 import 'package:litch_mobile/src/services/litch_ble_service.dart';
 import 'package:litch_mobile/src/services/app_trace_recorder.dart';
@@ -38,8 +40,11 @@ import 'package:litch_mobile/src/services/litchcraft_frame_store_protocol.dart';
 import 'package:litch_mobile/src/services/litchcraft_protocol.dart';
 import 'package:litch_mobile/src/services/litchcraft_phone_shake.dart';
 import 'package:litch_mobile/src/screens/litchcraft_screen.dart';
+import 'package:litch_mobile/src/widgets/game_resume_scope.dart';
 import 'package:litch_mobile/src/widgets/litchcraft_canvas.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'game_resume_test_transport.dart';
 
 class _EntryProbeTrace implements AppTraceSink {
   final failures = <Map<String, Object?>>[];
@@ -96,8 +101,12 @@ class _Ble extends LitchBleService {
   );
   final packets = StreamController<List<int>>.broadcast(sync: true);
   final homes = StreamController<HomeStateNotification>.broadcast(sync: true);
+  final physicalInputs = StreamController<BoardPhysicalInputState>.broadcast(
+    sync: true,
+  );
   final settings = StreamController<String>.broadcast(sync: true);
   HomeStateNotification? home;
+  BoardPhysicalInputState? physicalInput;
   Future<bool> Function()? onHomeRefresh;
   Future<LitchControlEvent> Function(LitchControlAction)? onControlAction;
   @override
@@ -125,6 +134,22 @@ class _Ble extends LitchBleService {
   Stream<String> get settingsChangedStream => settings.stream;
   @override
   HomeStateNotification? get latestHomeState => home;
+  @override
+  BoardPhysicalInputState? get latestBoardPhysicalInputState => physicalInput;
+  @override
+  Stream<BoardPhysicalInputState> get boardPhysicalInputStateStream =>
+      physicalInputs.stream;
+
+  void publishPhysicalInput(int occupancyMask, int revision) {
+    final state = BoardPhysicalInputState(
+      occupancyMask: occupancyMask,
+      switchMask: 0,
+      revision: revision,
+    );
+    physicalInput = state;
+    physicalInputs.add(state);
+  }
+
   final requests = <_Request>[];
   final bulkFrames = <List<int>>[];
   final settingReads = <String>[];
@@ -133,6 +158,7 @@ class _Ble extends LitchBleService {
   Future<Object?> Function()? onReadFirstPlayer;
   Future<Object?> Function()? onReadBoardRotate;
   bool connected = true, supported = true, active = true, waiting = false;
+  bool productReadyForResumeTest = false;
   LitchHardwareRevision hardwareRevision = LitchHardwareRevision.v3;
   int connectionToken = 0;
   @override
@@ -161,6 +187,8 @@ class _Ble extends LitchBleService {
   Stream<ConnectionStateUpdate> get connectionStream => connections.stream;
   @override
   bool get isConnected => connected;
+  @override
+  bool get productReady => productReadyForResumeTest;
   @override
   String? get connectedId => connected ? deviceId : null;
   // This base peer scripts domain responses. Shared-session lifecycle cases
@@ -409,6 +437,7 @@ class _Ble extends LitchBleService {
   Future<void> shutdown() async {
     await homes.close();
     await settings.close();
+    await physicalInputs.close();
     await connections.close();
     await packets.close();
     await super.dispose();
@@ -1567,6 +1596,8 @@ class _AdvancedBle extends _Ble {
     required int frameElapsedMilliseconds,
     required bool playing,
     bool transferSuspended = false,
+    bool checkingHall = false,
+    bool clearing = false,
   }) {
     if (sequence > _connectionLitchcraftStateSequence) {
       _connectionLitchcraftStateSequence = sequence;
@@ -1578,7 +1609,8 @@ class _AdvancedBle extends _Ble {
       body,
     ).setUint16(2, frameElapsedMilliseconds, Endian.little);
     body[4] =
-        (active ? 1 : 0) | (playing ? 2 : 0) | (transferSuspended ? 16 : 0);
+        (active ? 1 : 0) | (playing ? 2 : 0) | (transferSuspended ? 16 : 0) |
+        (clearing ? 32 : 0) | (checkingHall ? 64 : 0);
     body[5] = brushMask;
     body[6] = brushColor >> 16;
     body[7] = brushColor >> 8 & 0xff;
@@ -2411,6 +2443,192 @@ Future<void> _untilBackgroundRepair(bool Function() reached) async {
 Future<void> _pumpTransport(WidgetTester tester) async {
   for (var i = 0; i < 20; ++i) {
     await tester.pump(const Duration(milliseconds: 1));
+  }
+}
+
+HomeStateNotification _heldEntryHome(
+  int sequence, {
+  bool setup = false,
+  bool occupied = false,
+}) => HomeStateNotification.tryParse(
+  jsonEncode({
+    'event': 'home_state',
+    'v': 1,
+    'seq': sequence,
+    'a': 'corr',
+    'fen': setup
+        ? 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+        : 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1',
+    'occ': occupied ? '0000000000000001' : '0000000000000000',
+    'g': 'c',
+    'duck': '--',
+    'out': 'n',
+    'win': 'n',
+    'rot': 0,
+    'white': 1,
+    'pm': setup ? 1 : 0,
+    'fs': setup ? 1 : 0,
+    'cl': [0, 0, 0, 'w', 0, 0, 0, setup ? 'y' : 'n'],
+  }),
+)!;
+
+HomeStateNotification _playedE4Home(int sequence, {bool clock = true, bool importedDuck = false}) => HomeStateNotification.tryParse(
+  jsonEncode({
+    'event': 'home_state',
+    'v': 1,
+    'seq': sequence,
+    'a': 'idle',
+    'fen': 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1',
+    'occ': 'FFFF00000000FFFF',
+    'g': importedDuck ? 'd' : 'c',
+    'duck': importedDuck ? 'a4' : '--',
+    'out': 'n',
+    'win': 'n',
+    'rot': 0,
+    'white': 1,
+    'pm': 0,
+    'fs': importedDuck ? 1 : 0,
+    if (clock) 'cl': [0, 0, 0, 'b', 0, 0, 0, 'n'],
+  }),
+)!;
+
+class _HeldGameEntryHarness {
+  _HeldGameEntryHarness._({
+    required this.ble,
+    required this.owner,
+    required this.library,
+    required this.resume,
+    required this.transport,
+    required this.actions,
+  });
+
+  factory _HeldGameEntryHarness({
+    required GameResumeBoardState initial,
+    bool rejectHeldDiscardCheck = false,
+    int boardEpoch = 70,
+    bool craftStateStream = false,
+    HomeStateNotification? initialHome,
+  }) {
+    final ble = (craftStateStream
+        ? (_AdvancedBle()
+            ..connectionSessionSupported = true
+            ..animationSupported = false
+            ..inspectSupported = true)
+        : _Ble())
+      ..active = false
+      ..enterStatus = 1
+      ..connectionToken = boardEpoch
+      ..productReadyForResumeTest = true
+      ..home = initialHome ?? _heldEntryHome(10);
+    final transport = FakeGameResumeTransport()
+      ..current = initial
+      ..rejectHeldDiscardCheck = rejectHeldDiscardCheck;
+    final actions = <LitchControlAction>[];
+    ble.onControlAction = (action) async {
+      actions.add(action);
+      return LitchControlEvent(
+        action: action,
+        phase: LitchControlPhase.applied,
+      );
+    };
+    ble.onHomeRefresh = () async {
+      if (transport.calls.contains('discard:77:1')) {
+        ble.home = _heldEntryHome(11, setup: true);
+        ble.enterStatus = 0;
+      }
+      return true;
+    };
+    final owner = LitchcraftController(
+      ble,
+      physicalColorPickedDuration: const Duration(milliseconds: 20),
+      physicalShakeEraseDuration: const Duration(milliseconds: 20),
+    );
+    return _HeldGameEntryHarness._(
+      ble: ble,
+      owner: owner,
+      library: LitchcraftLibrary(owner),
+      resume: GameResumeController(transport),
+      transport: transport,
+      actions: actions,
+    );
+  }
+
+  final _Ble ble;
+  final LitchcraftController owner;
+  final LitchcraftLibrary library;
+  final GameResumeController resume;
+  final FakeGameResumeTransport transport;
+  final List<LitchControlAction> actions;
+
+  Future<void> mount(
+    WidgetTester tester, {
+    double textScale = 1,
+    bool expectEntryChoice = true,
+    bool automatic = false,
+    bool foregroundPage = false,
+    ValueNotifier<bool>? active,
+    Size size = const Size(390, 844),
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    await library.ready;
+    Widget screen(bool isActive) => LitchcraftScreen(
+      controller: owner,
+      library: library,
+      active: isActive,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(textScale),
+          ),
+          child: child!,
+        ),
+        home: GameResumeScope(
+          controller: resume,
+          bleService: ble,
+          child: Scaffold(
+            body: active == null
+                ? screen(true)
+                : ValueListenableBuilder<bool>(
+                    valueListenable: active,
+                    builder: (_, isActive, _) => screen(isActive),
+                  ),
+          ),
+        ),
+      ),
+    );
+    var entrySettled = false;
+    final entering = owner
+        .enter(
+          game: automatic ? resume : null,
+          pageCurrent: foregroundPage ? () => true : null,
+        )
+        .whenComplete(() => entrySettled = true);
+    await _pumpTransport(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    for (var step = 0; !entrySettled && step < 120; step++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(entrySettled, isTrue,
+        reason: '${owner.status}: ${owner.errorMessage}; resume=${transport.calls}');
+    await entering;
+    if (expectEntryChoice) {
+      expect(
+        find.byKey(const ValueKey('craft-game-entry-choice')),
+        findsOneWidget,
+      );
+    }
+  }
+
+  Future<void> close([WidgetTester? tester]) async {
+    if (tester != null) await tester.pumpWidget(const SizedBox.shrink());
+    await library.flush();
+    library.dispose();
+    owner.dispose();
+    resume.dispose();
+    await ble.shutdown();
   }
 }
 
@@ -4032,21 +4250,19 @@ void main() {
         await tester.pump(const Duration(milliseconds: 499));
         expect(find.byKey(const ValueKey('craft-status-card')), findsNothing);
         await tester.pump(const Duration(milliseconds: 1));
-        expect(find.byKey(const ValueKey('craft-status-card')), findsOneWidget);
-        expect(find.text('Preparing artwork…'), findsOneWidget);
         expect(
-          find.byKey(const ValueKey('craft-sync-activity')),
-          findsOneWidget,
+          find.byKey(const ValueKey('craft-status-card')),
+          findsNothing,
+          reason: 'Waiting to reconnect keeps the editor unobstructed.',
         );
+        expect(find.byKey(const ValueKey('craft-sync-activity')), findsNothing);
+        expect(find.text('Connecting your canvas…'), findsNothing);
         expect(
-          tester
-              .widget<Semantics>(
-                find.byKey(const ValueKey('craft-status-card')),
-              )
-              .properties
-              .liveRegion,
-          isTrue,
+          find.text('Preparing artwork…'),
+          findsNothing,
+          reason: 'Reconnect keeps the real editor status quiet while waiting.',
         );
+        expect(find.byType(LitchcraftCanvasView), findsOneWidget);
 
         orientation.complete(false);
         await tester.runAsync(
@@ -13668,7 +13884,7 @@ void main() {
           'win': 'n',
           'rot': 0,
           'white': 1,
-          'pm': setup ? 1 : 0,
+          'pm': 0,
           'fs': setup ? 1 : 0,
           'cl': [0, 0, 0, 'w', 0, 0, 0, setup ? 'y' : 'n'],
         }),
@@ -13719,7 +13935,9 @@ void main() {
       };
       final first = controller.discardGameAndEnter(choice!);
       final second = controller.discardGameAndEnter(choice);
-      await _drive(Future.wait([first, second]));
+      // A late or occupied Home snapshot uses the real confirmation interval.
+      final results = await Future.wait([first, second]);
+      expect(results, everyElement(fault == 'duplicate'));
       final expectedResets = fault.endsWith('before reset') ? 0 : 1;
       expect(resets, expectedResets);
       expect(
@@ -13761,10 +13979,15 @@ void main() {
       expect(controller.gameEntryChoice, isNotNull);
       final empty = ble.home!;
       controller.keepGameForLocalArtwork(controller.gameEntryChoice!);
+      await _drive(controller.enter());
+      expect(controller.appOnlyForCurrentVisit, isTrue);
+      expect(controller.gameEntryChoice, isNull);
+      expect(refreshes, 1, reason: 'The same visit keeps the app-only choice');
       expect(
         ble.requests.where((r) => r.opcode == LitchcraftProtocol.enter),
         hasLength(1),
       );
+      await _drive(controller.leave());
       ble.home = HomeStateNotification(
         sequence: 9,
         action: empty.action,
@@ -13781,13 +14004,15 @@ void main() {
       expect(
         refreshes,
         2,
-        reason: 'Typed refusal refreshes a stale occupied cache too',
+        reason: 'An occupied cache must be refreshed before offering a choice',
       );
       expect(controller.gameEntryChoice, isNotNull);
+      expect(controller.gameEntryBoardEmpty, isTrue);
       controller.keepGameForLocalArtwork(controller.gameEntryChoice!);
       expect(
         ble.requests.where((r) => r.opcode == LitchcraftProtocol.enter),
-        hasLength(2),
+        hasLength(1),
+        reason: 'Fresh active-game proof resolves entry without a second Enter',
       );
     },
   );
@@ -13795,13 +14020,17 @@ void main() {
   testWidgets(
     'unconfirmed game reset exposes persistent Retry and recovers through fresh Setup',
     (tester) async {
+      tester.view.physicalSize = const Size(393, 852);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       SharedPreferences.setMockInitialValues({});
       ble.active = false;
       ble.home = HomeStateNotification.tryParse(
         '{"event":"home_state","v":1,"seq":10,"a":"corr","fen":"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1","occ":"0000000000000000","g":"c","duck":"--","out":"n","win":"n","rot":0,"white":1,"pm":0,"fs":0,"cl":[0,0,0,"b",0,0,0,"n"]}',
       )!;
       var refreshes = 0, resets = 0;
-      ble.onHomeRefresh = () async => ![3, 4].contains(++refreshes);
+      ble.onHomeRefresh = () async => ![3, 4, 5, 6, 7, 8].contains(++refreshes);
       ble.onControlAction = (action) async {
         resets++;
         ble.home = HomeStateNotification.tryParse(
@@ -13816,6 +14045,12 @@ void main() {
       await library.ready;
       await tester.pumpWidget(
         MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2)),
+            child: child!,
+          ),
           home: Scaffold(
             body: LitchcraftScreen(controller: controller, library: library),
           ),
@@ -13831,7 +14066,21 @@ void main() {
       expect(resets, 1);
       final retry = find.byKey(const ValueKey('craft-game-entry-retry'));
       expect(retry, findsOneWidget);
+      expect(
+        tester.getRect(retry).width,
+        greaterThanOrEqualTo(72),
+        reason: 'Phone-scale recovery text must keep a usable tap target',
+      );
+      final retryRect = tester.getRect(retry);
+      final statusRect = tester.getRect(
+        find.byKey(const ValueKey('craft-status-card')),
+      );
+      expect(retryRect.left, greaterThanOrEqualTo(statusRect.left));
+      expect(retryRect.right, lessThanOrEqualTo(statusRect.right));
+      expect(retryRect.bottom, lessThanOrEqualTo(statusRect.bottom));
       await tester.tap(retry);
+      await _pumpTransport(tester);
+      await tester.pump(const Duration(milliseconds: 500));
       await _pumpTransport(tester);
       expect(
         retry,
@@ -13845,6 +14094,8 @@ void main() {
         isEmpty,
       );
       await tester.tap(retry);
+      await _pumpTransport(tester);
+      await tester.pump(const Duration(milliseconds: 500));
       await _pumpTransport(tester);
       expect(controller.boardActive, isTrue);
       expect(
@@ -13860,6 +14111,142 @@ void main() {
       );
       await tester.pumpWidget(const SizedBox.shrink());
       library.dispose();
+    },
+  );
+
+  test(
+    'discard waits for delayed Setup proof and never repeats NewGame',
+    () async {
+      HomeStateNotification home(
+        int sequence, {
+        required bool setup,
+      }) => HomeStateNotification.tryParse(
+        jsonEncode({
+          'event': 'home_state',
+          'v': 1,
+          'seq': sequence,
+          'a': 'corr',
+          'fen': setup
+              ? 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+              : 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1',
+          'occ': '0000000000000000',
+          'g': 'c',
+          'duck': '--',
+          'out': 'n',
+          'win': 'n',
+          'rot': 0,
+          'white': 1,
+          'pm': 0,
+          'fs': setup ? 1 : 0,
+          'cl': [0, 0, 0, setup ? 'w' : 'b', 0, 0, 0, setup ? 'y' : 'n'],
+        }),
+      )!;
+      ble.active = false;
+      ble.enterStatus = 1;
+      ble.home = home(10, setup: false);
+      var refreshes = 0;
+      var resets = 0;
+      ble.onHomeRefresh = () async {
+        refreshes++;
+        ble.home = refreshes >= 6
+            ? home(11, setup: true)
+            : home(10, setup: false);
+        return true;
+      };
+      ble.onControlAction = (action) async {
+        expect(action, LitchControlAction.newGame);
+        resets++;
+        ble.enterStatus = 0;
+        ble.home = home(11, setup: true);
+        return const LitchControlEvent(
+          action: LitchControlAction.newGame,
+          phase: LitchControlPhase.applied,
+        );
+      };
+
+      await _drive(controller.enter());
+      final choice = controller.gameEntryChoice;
+      expect(choice, isNotNull);
+      expect(await controller.discardGameAndEnter(choice!), isFalse);
+      expect(controller.gameEntryRecoveryRequired, isTrue);
+      expect(resets, 1);
+      expect(
+        ble.requests.where(
+          (request) => request.opcode == LitchcraftProtocol.enter,
+        ),
+        isEmpty,
+      );
+
+      await _drive(controller.retryGameEntry());
+      expect(resets, 1, reason: 'Retry only confirms the acknowledged reset');
+      expect(controller.boardActive, isTrue);
+      expect(controller.gameEntryChoice, isNull);
+      expect(
+        ble.requests.where(
+          (request) => request.opcode == LitchcraftProtocol.enter,
+        ),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'held discard callback reuses the fresh Setup and ordinary Enter path',
+    () async {
+      HomeStateNotification home(
+        int sequence, {
+        required bool setup,
+      }) => HomeStateNotification.tryParse(
+        jsonEncode({
+          'event': 'home_state',
+          'v': 1,
+          'seq': sequence,
+          'a': 'corr',
+          'fen': setup
+              ? 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+              : 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1',
+          'occ': '0000000000000000',
+          'g': 'c',
+          'duck': '--',
+          'out': 'n',
+          'win': 'n',
+          'rot': 0,
+          'white': 1,
+          'pm': 0,
+          'fs': setup ? 1 : 0,
+          'cl': [0, 0, 0, setup ? 'w' : 'b', 0, 0, 0, setup ? 'y' : 'n'],
+        }),
+      )!;
+      ble.active = false;
+      ble.enterStatus = 1;
+      ble.home = home(10, setup: false);
+      ble.onHomeRefresh = () async => true;
+      ble.onControlAction = (action) async =>
+          throw StateError('Held discard must not send NewGame');
+
+      await _drive(controller.enter());
+      final choice = controller.gameEntryChoice;
+      expect(choice, isNotNull);
+      var heldDiscardCalls = 0;
+      final result = controller.discardGameAndEnter(
+        choice!,
+        discardHeld: () async {
+          heldDiscardCalls++;
+          ble.enterStatus = 0;
+          ble.home = home(11, setup: true);
+          return true;
+        },
+      );
+      expect(await result, isTrue);
+      expect(heldDiscardCalls, 1);
+      expect(controller.boardActive, isTrue);
+      expect(
+        ble.requests.where(
+          (request) => request.opcode == LitchcraftProtocol.enter,
+        ),
+        hasLength(1),
+        reason: 'The callback path admits once after fresh Setup proof',
+      );
     },
   );
 
@@ -13923,6 +14310,1385 @@ void main() {
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       library.dispose();
+    }
+  });
+
+  test('an untimed game pauses when the Craft tab opens', () async {
+    SharedPreferences.setMockInitialValues({});
+    final harness = _HeldGameEntryHarness(
+      craftStateStream: true,
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.idle,
+        connectionEpoch: 70,
+        automaticPlacement: true,
+      ),
+      initialHome: _playedE4Home(10, clock: false),
+    );
+    harness.resume.addListener(() {
+      if (harness.resume.state.phase == GameResumePhase.craft) {
+        harness.ble.active = true;
+      }
+    });
+    try {
+      await harness.library.ready;
+      await _drive(harness.owner.enter(game: harness.resume));
+      expect(harness.ble.home!.clockStatus, isNull);
+      expect(harness.owner.gameEntryChoice, isNull);
+      expect(harness.transport.calls.where((call) => call.startsWith('suspend:')), hasLength(1));
+      expect(
+        harness.owner.boardActive, isTrue,
+        reason: '${harness.owner.status}: ${harness.owner.errorMessage}; '
+            'art opcodes=${harness.ble.requests.map((r) => r.opcode).toList()}, '
+            'resume=${harness.transport.calls}',
+      );
+      expect(harness.actions, isEmpty);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a committed untimed Duck position pauses even with fresh setup reported', () async {
+    SharedPreferences.setMockInitialValues({});
+    final harness = _HeldGameEntryHarness(
+      craftStateStream: true,
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.committed,
+        requestId: 54,
+        connectionEpoch: 70,
+        automaticPlacement: true,
+      ),
+      initialHome: _playedE4Home(10, clock: false, importedDuck: true),
+    );
+    harness.resume.addListener(() {
+      if (harness.resume.state.phase == GameResumePhase.craft) {
+        harness.ble.active = true;
+      }
+    });
+    try {
+      await harness.library.ready;
+      await _drive(harness.owner.enter(game: harness.resume));
+      expect(harness.ble.home!.freshSetup, isTrue);
+      expect(harness.ble.home!.gameStatus.duckSquare, isNotNull);
+      expect(harness.owner.gameEntryChoice, isNull);
+      expect(harness.transport.calls.where((call) => call.startsWith('suspend:')), hasLength(1));
+      expect(
+        harness.owner.boardActive, isTrue,
+        reason: '${harness.owner.status}: ${harness.owner.errorMessage}; '
+            'art opcodes=${harness.ble.requests.map((r) => r.opcode).toList()}, '
+            'resume=${harness.transport.calls}',
+      );
+      expect(harness.actions, isEmpty);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('current held Craft entry ignores the timer and adopts the same game', () async {
+    SharedPreferences.setMockInitialValues({});
+    final harness = _HeldGameEntryHarness(
+      craftStateStream: true,
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.reconcile,
+        requestId: 77,
+        connectionEpoch: 70,
+        automaticPlacement: true,
+      ),
+      initialHome: _heldEntryHome(10, setup: true),
+    );
+    harness.resume.addListener(() {
+      if (harness.resume.state.phase == GameResumePhase.craft) {
+        harness.ble.active = true;
+      }
+    });
+    try {
+      await harness.library.ready;
+      await _drive(harness.owner.enter(game: harness.resume));
+      expect(harness.owner.gameEntryChoice, isNull);
+      expect(harness.transport.calls.where((call) => call == 'suspend:77'), hasLength(1));
+      expect(
+        harness.owner.boardActive, isTrue,
+        reason: '${harness.owner.status}: ${harness.owner.errorMessage}; '
+            'art opcodes=${harness.ble.requests.map((r) => r.opcode).toList()}, '
+            'resume=${harness.transport.calls}',
+      );
+      expect(harness.ble.requests.where((r) => r.opcode == LitchcraftProtocol.enter), isEmpty);
+      expect(harness.actions, isEmpty);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('cold Craft keeps the editor mounted while waiting for Hall status', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final harness = _HeldGameEntryHarness(
+      craftStateStream: true,
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.craft, requestId: 77, connectionEpoch: 70,
+      ),
+    );
+    final peer = harness.ble as _AdvancedBle;
+    var sequence = 0;
+    var checkingHall = true;
+    var occupied = false;
+    void publish() {
+      peer.connectionLitchcraftState(
+        sequence: ++sequence,
+        selectedFrame: 0,
+        frameElapsedMilliseconds: 0,
+        playing: false,
+        checkingHall: checkingHall,
+        clearing: occupied,
+      );
+    }
+
+    Future<void> pumpUntil(bool Function() ready) async {
+      for (var tick = 0; tick < 20 && !ready(); tick++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1)),
+        );
+      }
+      await tester.pump();
+    }
+
+    peer.active = true;
+    peer.onConnectionLitchcraftStateQuery = publish;
+    try {
+      await harness.library.ready;
+      await tester.pumpWidget(MaterialApp(home: Scaffold(
+        body: LitchcraftScreen(controller: harness.owner, library: harness.library),
+      )));
+      var adoptionDone = false;
+      final adopting = harness.owner
+          .adoptActiveBoard(game: harness.resume)
+          .whenComplete(() => adoptionDone = true);
+      await _pumpTransport(tester);
+      expect(sequence, greaterThan(0));
+      expect(find.byType(LitchcraftCanvasView), findsOneWidget,
+          reason: 'Hall checking must not unmount the existing editor.');
+      expect(find.byKey(const ValueKey('craft-clear-board')), findsNothing);
+      expect(find.byKey(const ValueKey('craft-use-app-only')), findsNothing,
+          reason: 'No choice appears while the board is checking Hall.');
+      checkingHall = false;
+      occupied = true;
+      publish();
+      await pumpUntil(
+        () =>
+            !harness.owner.preparingGameForCraft &&
+            harness.owner.clearingBoardForCraft,
+      );
+      expect(find.byKey(const ValueKey('craft-clear-board')), findsOneWidget);
+      expect(find.byKey(const ValueKey('craft-use-app-only')), findsOneWidget,
+          reason: 'The initial guided 0x21 status confirms occupied entry.');
+      expect(find.byType(LitchcraftCanvasView), findsOneWidget,
+          reason: 'The occupied choice overlays the stable canvas.');
+      occupied = false;
+      publish();
+      await pumpUntil(() => adoptionDone);
+      expect(adoptionDone, isTrue, reason: 'Clear Hall status settles adoption');
+      expect(await adopting, isTrue);
+      expect(find.byKey(const ValueKey('craft-clear-board')), findsNothing);
+      expect(find.byKey(const ValueKey('craft-use-app-only')), findsNothing,
+          reason: 'A later empty status follows the board path.');
+      expect(find.byType(LitchcraftCanvasView), findsOneWidget);
+      occupied = true;
+      publish();
+      await _pumpTransport(tester);
+      expect(find.byKey(const ValueKey('craft-use-app-only')), findsNothing,
+          reason: 'Later magnetic changes do not create an entry prompt.');
+      expect(harness.owner.clearingBoardForCraft, isFalse);
+      expect(find.byType(LitchcraftCanvasView), findsOneWidget);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(
+        () => harness.close().timeout(const Duration(seconds: 5)),
+      );
+    }
+  });
+
+  testWidgets('guided occupied setup can return its hold to Play for app-only art', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final harness = _HeldGameEntryHarness(
+      craftStateStream: true,
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.craft,
+        requestId: 77,
+        connectionEpoch: 70,
+      ),
+    );
+    final peer = harness.ble as _AdvancedBle;
+    var sequence = 0;
+    var checkingHall = true;
+    var clearing = false;
+    void publish() => peer.connectionLitchcraftState(
+      sequence: ++sequence,
+      selectedFrame: 0,
+      frameElapsedMilliseconds: 0,
+      playing: false,
+      checkingHall: checkingHall,
+      clearing: clearing,
+    );
+    peer.active = true;
+    peer.home = null;
+    peer.onHomeRefresh = () async => false;
+    peer.onConnectionLitchcraftStateQuery = publish;
+    try {
+      await harness.library.ready;
+      await tester.pumpWidget(MaterialApp(home: Scaffold(
+        body: GameResumeScope(
+          controller: harness.resume,
+          bleService: harness.ble,
+          child: LitchcraftScreen(
+            controller: harness.owner,
+            library: harness.library,
+          ),
+        ),
+      )));
+      unawaited(harness.owner.adoptActiveBoard(game: harness.resume));
+      await _pumpTransport(tester);
+      expect(find.byKey(const ValueKey('craft-use-app-only')), findsNothing);
+      checkingHall = false;
+      clearing = true;
+      publish();
+      for (var tick = 0;
+          tick < 40 && find.byKey(const ValueKey('craft-use-app-only')).evaluate().isEmpty;
+          tick++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1)),
+        );
+      }
+      final choice = find.byKey(const ValueKey('craft-use-app-only'));
+      expect(choice, findsOneWidget,
+          reason: 'Initial 0x21 status is enough when Home is unavailable.');
+      final oldEpoch = harness.ble.connectionSessionToken;
+      await tester.runAsync(
+        () => peer
+            .retireSharedConnection()
+            .timeout(const Duration(seconds: 5)),
+      );
+      await tester.pump();
+      harness.ble.connection(true);
+      harness.transport.current = GameResumeBoardState(
+        phase: GameResumePhase.craft,
+        requestId: 77,
+        connectionEpoch: harness.ble.connectionSessionToken,
+      );
+      unawaited(harness.owner.enter(game: harness.resume));
+      await _pumpTransport(tester);
+      for (var tick = 0;
+          tick < 40 && peer._connectionPackets == null;
+          tick++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1)),
+        );
+      }
+      expect(peer._connectionPackets, isNotNull,
+          reason: 'Reconnection must bind a fresh status session.');
+      for (var tick = 0;
+          tick < 40 && find.byKey(const ValueKey('craft-use-app-only')).evaluate().isEmpty;
+          tick++) {
+        publish();
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1)),
+        );
+      }
+      expect(harness.ble.connectionSessionToken, isNot(oldEpoch));
+      expect(find.byKey(const ValueKey('craft-use-app-only')), findsOneWidget,
+          reason: 'the still-pending initial guided clear survives reconnect: '
+              'status=${harness.owner.status}, '
+              'clearing=${harness.owner.clearingBoardForCraft}, '
+              'canUse=${harness.owner.canUseAppOnlyForOccupiedSetup}, '
+              'error=${harness.owner.errorMessage}, '
+              'connected=${harness.ble.isConnected}, '
+              'token=${harness.ble.connectionSessionToken}, '
+              'resume=${harness.resume.state.phase}/${harness.resume.state.requestId}.');
+      await tester.tap(choice);
+      for (var tick = 0; tick < 60 && harness.owner.boardActive; tick++) {
+        await _pumpTransport(tester);
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1)),
+        );
+      }
+      await tester.pump();
+      expect(harness.owner.boardActive, isFalse);
+      expect(harness.owner.appOnlyForCurrentVisit, isTrue);
+      expect(harness.resume.state.phase, GameResumePhase.setup);
+      expect(harness.resume.state.requestId, 77);
+      expect(
+        harness.resume.state.connectionEpoch,
+        harness.ble.connectionSessionToken,
+      );
+      expect(harness.transport.calls.where((call) => call == 'return:77'), hasLength(1));
+      expect(harness.transport.calls.where((call) => call.startsWith('discard:')), isEmpty);
+      expect(harness.ble.requests.where((request) => request.opcode == LitchcraftProtocol.exit), isEmpty,
+          reason: 'The confirmed guided return leaves Craft; no second Exit is sent.');
+      expect(find.byType(LitchcraftCanvasView), findsOneWidget);
+      expect(find.byKey(const ValueKey('craft-use-app-only')), findsNothing);
+      expect(find.text('Clear the board to continue in Litchcraft.'), findsNothing);
+      await harness.owner.enter(game: harness.resume);
+      expect(harness.owner.appOnlyForCurrentVisit, isTrue,
+          reason: 'Passive shell entry cannot reacquire Craft during this visit.');
+      expect(harness.owner.boardActive, isFalse);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      harness.library.dispose();
+      harness.owner.dispose();
+      harness.resume.dispose();
+    }
+  });
+
+  testWidgets('confirmed guided clear offers app-only before hold metadata arrives', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final harness = _HeldGameEntryHarness(
+      craftStateStream: true,
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.unknown,
+        connectionEpoch: 70,
+      ),
+    );
+    final peer = harness.ble as _AdvancedBle;
+    final heldRead = Completer<GameResumeBoardState>();
+    harness.transport.refreshResult = heldRead;
+    var sequence = 0;
+    void publish() => peer.connectionLitchcraftState(
+      sequence: ++sequence,
+      selectedFrame: 0,
+      frameElapsedMilliseconds: 0,
+      playing: false,
+      checkingHall: false,
+      clearing: true,
+    );
+    peer.active = true;
+    peer.home = null;
+    peer.onHomeRefresh = () async => false;
+    peer.onConnectionLitchcraftStateQuery = publish;
+    try {
+      await harness.library.ready;
+      await tester.pumpWidget(MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(2),
+          ),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: GameResumeScope(
+            controller: harness.resume,
+            bleService: harness.ble,
+            child: LitchcraftScreen(
+              controller: harness.owner,
+              library: harness.library,
+            ),
+          ),
+        ),
+      ));
+      unawaited(harness.owner.adoptActiveBoard(game: harness.resume));
+      await _pumpTransport(tester);
+      publish();
+      for (var tick = 0;
+          tick < 40 && !harness.owner.clearingBoardForCraft;
+          tick++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1)),
+        );
+      }
+      expect(harness.owner.clearingBoardForCraft, isTrue);
+      heldRead.complete(const GameResumeBoardState(
+        phase: GameResumePhase.unknown,
+        connectionEpoch: 70,
+      ));
+      for (var tick = 0;
+          tick < 40 && harness.owner.preparingGameForCraft;
+          tick++) {
+        publish();
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1)),
+        );
+      }
+      expect(harness.owner.preparingGameForCraft, isFalse);
+      expect(find.byKey(const ValueKey('craft-use-app-only')), findsOneWidget,
+          reason: '0x21 confirms occupied clear even while the game read is pending: '
+              'status=${harness.owner.status}, '
+              'clearing=${harness.owner.clearingBoardForCraft}, '
+              'preparing=${harness.owner.preparingGameForCraft}, '
+              'error=${harness.owner.errorMessage}.');
+
+      final choice = find.byKey(const ValueKey('craft-use-app-only'));
+      final dialog = find.byKey(
+        const ValueKey('craft-occupied-board-dialog'),
+      );
+      expect(dialog, findsOneWidget);
+      expect(choice.hitTestable(), findsOneWidget,
+          reason: 'Large text must leave the occupied action reachable.');
+      final promptContent = tester
+          .getRect(find.byKey(const ValueKey('craft-clear-board')))
+          .expandToInclude(tester.getRect(choice));
+      final viewport = tester.getSize(find.byType(Scaffold));
+      expect(promptContent.height, lessThan(viewport.height * .9),
+          reason: 'The large-text prompt remains a bounded message box, not a full-screen takeover.');
+      expect(viewport.contains(tester.getRect(choice).center), isTrue,
+          reason: 'The large-text action stays within the usable screen.');
+      await tester.tap(choice);
+      for (var tick = 0;
+          tick < 40 && !harness.owner.appOnlyChoiceNeedsRetry;
+          tick++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1)),
+        );
+      }
+      await tester.pump();
+      expect(harness.owner.appOnlyChoiceNeedsRetry, isTrue);
+      expect(find.text('Try again'), findsOneWidget);
+      expect(harness.owner.boardActive, isTrue);
+      expect(harness.transport.calls.where((call) => call.startsWith('return:')), isEmpty);
+      expect(harness.transport.calls.where((call) => call.startsWith('discard:')), isEmpty);
+
+      harness.transport.emit(const GameResumeBoardState(
+        phase: GameResumePhase.craft,
+        requestId: 77,
+        connectionEpoch: 70,
+      ));
+      publish();
+      for (var tick = 0;
+          tick < 40 && harness.resume.state.phase != GameResumePhase.craft;
+          tick++) {
+        publish();
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1)),
+        );
+      }
+      expect(harness.resume.state.phase, GameResumePhase.craft);
+      await tester.tap(choice);
+      for (var tick = 0; tick < 60 && harness.owner.boardActive; tick++) {
+        await _pumpTransport(tester);
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1)),
+        );
+      }
+      await tester.pump();
+      expect(harness.owner.boardActive, isFalse);
+      expect(harness.owner.appOnlyForCurrentVisit, isTrue);
+      expect(harness.transport.calls.where((call) => call == 'return:77'), hasLength(1));
+      expect(harness.transport.calls.where((call) => call.startsWith('discard:')), isEmpty);
+      expect(find.byType(LitchcraftCanvasView), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      harness.library.dispose();
+      harness.owner.dispose();
+      harness.resume.dispose();
+    }
+  });
+
+  testWidgets('empty or unconfirmed entry never offers app-only choice', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final empty = _HeldGameEntryHarness(
+      initial: const GameResumeBoardState(phase: GameResumePhase.idle, connectionEpoch: 70),
+      initialHome: _heldEntryHome(10, setup: true),
+    );
+    try {
+      empty.ble.enterStatus = 0;
+      await empty.mount(tester, automatic: true, expectEntryChoice: false);
+      expect(find.byType(LitchcraftCanvasView), findsOneWidget);
+      expect(find.byKey(const ValueKey('craft-use-app-only')), findsNothing);
+    } finally {
+      await empty.close(tester);
+    }
+
+    SharedPreferences.setMockInitialValues({});
+    final stale = _HeldGameEntryHarness(
+      initial: const GameResumeBoardState(phase: GameResumePhase.idle, connectionEpoch: 70),
+      initialHome: _heldEntryHome(10, setup: true, occupied: true),
+    );
+    try {
+      stale.ble.onHomeRefresh = () async => false;
+      await stale.mount(tester, automatic: true, expectEntryChoice: false);
+      expect(find.byKey(const ValueKey('craft-use-app-only')), findsNothing,
+          reason: 'A cached occupied snapshot is not entry confirmation.');
+    } finally {
+      await stale.close(tester);
+    }
+  });
+
+  testWidgets(
+    'current occupied physical input offers app-only before admission',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final harness = _HeldGameEntryHarness(
+        initial: const GameResumeBoardState(
+          phase: GameResumePhase.idle,
+          connectionEpoch: 70,
+        ),
+        craftStateStream: true,
+        initialHome: _heldEntryHome(10, setup: true),
+      );
+      harness.ble.publishPhysicalInput(1, 1);
+      try {
+        await harness.mount(
+          tester,
+          automatic: true,
+          foregroundPage: true,
+          expectEntryChoice: false,
+        );
+        final choice = find.byKey(const ValueKey('craft-use-app-only'));
+        expect(choice, findsOneWidget);
+        expect(harness.owner.boardActive, isFalse);
+        expect(
+          harness.ble.requests,
+          isEmpty,
+          reason:
+              'An occupied-entry choice must precede Craft admission traffic.',
+        );
+        expect(
+          harness.transport.calls,
+          isEmpty,
+          reason: 'Showing the choice must not read, pause, or alter the game.',
+        );
+
+        await harness.owner.revalidateSelectedBoard();
+        await harness.owner.enter(
+          game: harness.resume,
+          pageCurrent: () => true,
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('craft-use-app-only')),
+          findsOneWidget,
+        );
+        expect(harness.ble.requests, isEmpty);
+        expect(
+          harness.transport.calls,
+          isEmpty,
+          reason:
+              'Duplicate and passive entry cannot bypass the pending choice.',
+        );
+
+        await tester.tap(choice);
+        await tester.pump();
+        expect(harness.owner.appOnlyForCurrentVisit, isTrue);
+        expect(harness.owner.boardActive, isFalse);
+        expect(find.byType(LitchcraftCanvasView), findsOneWidget);
+        expect(harness.ble.requests, isEmpty);
+        expect(harness.transport.calls, isEmpty);
+
+        harness.ble.publishPhysicalInput(3, 2);
+        await tester.pump();
+        harness.ble.publishPhysicalInput(0, 3);
+        await tester.pump();
+        expect(harness.owner.appOnlyForCurrentVisit, isTrue);
+        expect(harness.owner.boardActive, isFalse);
+        expect(
+          harness.ble.requests,
+          isEmpty,
+          reason: 'Clearing after choosing app-only cannot acquire board mode.',
+        );
+        expect(harness.transport.calls, isEmpty);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await harness.close(tester);
+      }
+    },
+  );
+
+  testWidgets(
+    'partial physical lifts keep entry gated until the board is clear',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final harness = _HeldGameEntryHarness(
+        initial: const GameResumeBoardState(
+          phase: GameResumePhase.idle,
+          connectionEpoch: 70,
+        ),
+        initialHome: _heldEntryHome(10, setup: true),
+      );
+      harness.ble.publishPhysicalInput(0x8000000000000001, 1);
+      harness.ble.enterStatus = 0;
+      try {
+        await harness.mount(
+          tester,
+          automatic: true,
+          foregroundPage: true,
+          expectEntryChoice: false,
+        );
+        expect(
+          find.byKey(const ValueKey('craft-use-app-only')),
+          findsOneWidget,
+        );
+        expect(harness.ble.requests, isEmpty);
+        expect(harness.transport.calls, isEmpty);
+
+        harness.ble.publishPhysicalInput(0x8000000000000000, 2);
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('craft-use-app-only')),
+          findsOneWidget,
+        );
+        expect(
+          harness.ble.requests,
+          isEmpty,
+          reason: 'A partial lift is not a completed clear scan.',
+        );
+        expect(harness.transport.calls, isEmpty);
+
+        harness.ble.publishPhysicalInput(0, 3);
+        for (var tick = 0; tick < 120 && !harness.owner.boardActive; tick++) {
+          await _pumpTransport(tester);
+          await tester.pump(const Duration(milliseconds: 20));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 1)),
+          );
+        }
+        expect(
+          harness.owner.boardActive,
+          isTrue,
+          reason: 'A complete clear resumes normal Craft admission.',
+        );
+        expect(harness.ble.requests, isNotEmpty);
+        expect(
+          harness.ble.requests.any(
+            (request) => request.opcode == LitchcraftProtocol.enter,
+          ),
+          isTrue,
+        );
+        expect(harness.owner.appOnlyForCurrentVisit, isFalse);
+        expect(tester.takeException(), isNull);
+      } finally {
+        final closing = harness.close(tester);
+        await tester.runAsync(
+          () => closing.timeout(const Duration(seconds: 5)),
+        );
+      }
+    },
+  );
+
+  testWidgets('occupied setup can stay app-only without later board admission', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final harness = _HeldGameEntryHarness(
+      initial: const GameResumeBoardState(phase: GameResumePhase.idle, connectionEpoch: 70),
+      initialHome: _heldEntryHome(10, setup: true, occupied: true),
+    );
+    harness.ble.enterStatus = 8;
+    try {
+      await harness.mount(
+        tester,
+        automatic: true,
+        expectEntryChoice: false,
+        textScale: 2,
+        size: const Size(640, 360),
+      );
+      final choice = find.byKey(const ValueKey('craft-use-app-only'));
+      expect(choice, findsOneWidget);
+      expect(find.text('Use Litchcraft in the app?'), findsOneWidget);
+      expect(find.text('Leave the pieces in place and paint in the app, or remove them all to paint on the board.'), findsOneWidget);
+      final initialEnters = harness.ble.requests.where((request) => request.opcode == LitchcraftProtocol.enter).length;
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pump();
+      expect(harness.owner.appOnlyForCurrentVisit, isTrue);
+      expect(harness.owner.boardActive, isFalse);
+      expect(harness.owner.status, LitchcraftStatus.offline);
+      expect(harness.transport.calls.where((call) => call.startsWith('suspend:')), isEmpty);
+      expect(find.byType(LitchcraftCanvasView), findsOneWidget);
+      expect(find.byKey(const ValueKey('craft-use-app-only')), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      final empty = _heldEntryHome(11, setup: true);
+      harness.ble
+        ..enterStatus = 0
+        ..home = empty
+        ..homes.add(empty);
+      await tester.pump(const Duration(milliseconds: 200));
+      await _pumpTransport(tester);
+      expect(harness.owner.boardActive, isFalse);
+      expect(harness.ble.requests.where((request) => request.opcode == LitchcraftProtocol.enter).length, initialEnters);
+      final laterBrush = _heldEntryHome(12, setup: true, occupied: true);
+      harness.ble
+        ..home = laterBrush
+        ..homes.add(laterBrush);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.byType(LitchcraftCanvasView), findsOneWidget);
+      expect(find.byKey(const ValueKey('craft-use-app-only')), findsNothing,
+          reason: 'later magnetic edits cannot reopen the entry choice.');
+
+      harness.ble.connection(false);
+      await tester.pump();
+      harness.ble.connection(true);
+      await _pumpTransport(tester);
+      await harness.owner.revalidateSelectedBoard();
+      await harness.owner.enter(game: harness.resume);
+      expect(harness.owner.appOnlyForCurrentVisit, isTrue);
+      expect(harness.owner.boardActive, isFalse);
+      expect(harness.ble.requests.where((request) => request.opcode == LitchcraftProtocol.enter).length, initialEnters);
+
+      await harness.owner.leave();
+      harness.ble.enterStatus = 0;
+      harness.transport.current = GameResumeBoardState(
+        phase: GameResumePhase.idle,
+        connectionEpoch: harness.ble.connectionSessionToken,
+      );
+      await harness.resume.refresh();
+      var reentered = false;
+      final reentering = harness.owner
+          .enter(game: harness.resume)
+          .whenComplete(() => reentered = true);
+      for (var step = 0; !reentered && step < 120; step++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(reentered, isTrue, reason: 'a fresh visit can re-enter Craft');
+      await reentering;
+      expect(
+        harness.owner.appOnlyForCurrentVisit,
+        isFalse,
+        reason: 'fresh visit should clear app-only: ${harness.owner.status} '
+            '${harness.owner.errorMessage}; boardActive=${harness.owner.boardActive}',
+      );
+    } finally {
+      await harness.close(tester);
+    }
+  });
+
+  testWidgets('an untouched occupied setup clears into ordinary Craft without a hold', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final harness = _HeldGameEntryHarness(
+      initial: const GameResumeBoardState(phase: GameResumePhase.idle, connectionEpoch: 70),
+      initialHome: _heldEntryHome(10, setup: true, occupied: true),
+    );
+    harness.ble.enterStatus = 8;
+    try {
+      await harness.mount(tester, automatic: true, expectEntryChoice: false);
+      expect(find.byKey(const ValueKey('craft-clear-board')), findsOneWidget);
+      expect(find.byKey(const ValueKey('craft-use-app-only')), findsOneWidget);
+      expect(find.byKey(const ValueKey('craft-game-entry-choice')), findsNothing);
+      final empty = _heldEntryHome(11, setup: true);
+      harness.ble
+        ..enterStatus = 0
+        ..home = empty
+        ..homes.add(empty);
+      await tester.pump(const Duration(milliseconds: 160));
+      await _pumpTransport(tester);
+      expect(find.byKey(const ValueKey('craft-clear-board')), findsNothing);
+      expect(harness.owner.boardActive, isTrue);
+      expect(harness.transport.calls.where((call) => call.startsWith('suspend:')), isEmpty);
+    } finally {
+      await harness.close(tester);
+    }
+  });
+
+  testWidgets('automatic placement without guided clear keeps explicit entry', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final harness = _HeldGameEntryHarness(
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.idle,
+        connectionEpoch: 70,
+        automaticPlacement: true,
+      ),
+      initialHome: _playedE4Home(10),
+    );
+    harness.transport.guidedCraftClearSupported = false;
+    try {
+      await harness.mount(tester, automatic: true);
+      expect(find.byKey(const ValueKey('craft-game-entry-pause')), findsOneWidget);
+      expect(find.byKey(const ValueKey('craft-clear-board')), findsNothing);
+      expect(harness.transport.calls.where((call) => call.startsWith('suspend:')), isEmpty);
+      expect(harness.owner.boardActive, isFalse);
+      expect(harness.actions, isEmpty);
+    } finally {
+      await harness.close(tester);
+    }
+  });
+
+  test('cold Craft entry can borrow an existing Setup without taking Commit', () async {
+    SharedPreferences.setMockInitialValues({});
+    const staged = GameResumeBoardState(
+      phase: GameResumePhase.setup,
+      requestId: 92,
+      connectionEpoch: 70,
+      occupancyMatches: true,
+    );
+    final harness = _HeldGameEntryHarness(initial: staged, craftStateStream: true);
+    harness.resume.addListener(() {
+      if (harness.resume.state.phase == GameResumePhase.craft) {
+        harness.ble.active = true;
+      }
+    });
+    try {
+      await harness.library.ready;
+      await _drive(harness.owner.enter(game: harness.resume));
+      expect(harness.transport.calls.where((call) => call == 'suspend:92'), hasLength(1));
+      expect(
+        harness.owner.boardActive, isTrue,
+        reason: '${harness.owner.status}: ${harness.owner.errorMessage}; '
+            'art opcodes=${harness.ble.requests.map((r) => r.opcode).toList()}, '
+            'resume=${harness.transport.calls}',
+      );
+      expect(harness.resume.requestId, isNull);
+      harness.transport.emit(staged);
+      expect(harness.resume.canCommit, isFalse);
+      expect(harness.actions, isEmpty);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  testWidgets('leaving Craft during its game check retires the pause request', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final harness = _HeldGameEntryHarness(
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.reconcile,
+        requestId: 77,
+        connectionEpoch: 70,
+        automaticPlacement: true,
+      ),
+    );
+    try {
+      await harness.library.ready;
+      final read = Completer<GameResumeBoardState>();
+      harness.transport.refreshResult = read;
+      var selected = true;
+      final entering = harness.owner.enter(
+        game: harness.resume,
+        pageCurrent: () => selected,
+      );
+      await _pumpTransport(tester);
+      expect(harness.transport.calls, ['refresh']);
+      selected = false;
+      read.complete(harness.transport.current);
+      await _pumpTransport(tester);
+      await entering;
+      expect(harness.transport.calls, ['refresh']);
+      expect(
+        harness.ble.requests.where((r) => r.opcode == LitchcraftProtocol.enter),
+        isEmpty,
+      );
+      expect(harness.actions, isEmpty);
+    } finally {
+      await harness.close(tester);
+    }
+  });
+
+  testWidgets('an old connection cannot pause the game on the current board', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final harness = _HeldGameEntryHarness(
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.reconcile,
+        requestId: 77,
+        connectionEpoch: 69,
+        automaticPlacement: true,
+      ),
+    );
+    try {
+      await harness.mount(tester, expectEntryChoice: false, automatic: true);
+      expect(harness.owner.gameEntryRecoveryRequired, isTrue);
+      expect(harness.transport.calls, isNot(contains('suspend:77')));
+      expect(harness.ble.requests.where((r) => r.opcode == LitchcraftProtocol.enter), isEmpty);
+      expect(harness.actions, isEmpty);
+    } finally {
+      await harness.close(tester);
+    }
+  });
+
+  testWidgets(
+    'active e4 keeps the pause choice across Home and adopts confirmed Craft',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final harness = _HeldGameEntryHarness(
+        craftStateStream: true,
+        initial: const GameResumeBoardState(
+          phase: GameResumePhase.idle,
+          connectionEpoch: 70,
+        ),
+        initialHome: _playedE4Home(10),
+      );
+      final peer = harness.ble as _AdvancedBle;
+      var sequence = 0;
+      void publishOccupiedClear() => peer.connectionLitchcraftState(
+        sequence: ++sequence,
+        selectedFrame: 0,
+        frameElapsedMilliseconds: 0,
+        playing: false,
+        checkingHall: false,
+        clearing: true,
+      );
+      peer.onConnectionLitchcraftStateQuery = publishOccupiedClear;
+      try {
+        await harness.mount(tester, expectEntryChoice: false);
+        final choice = find.byKey(const ValueKey('craft-game-entry-choice'));
+        expect(choice, findsOneWidget);
+        expect(
+          harness.ble.latestHomeState!.physicalStatus.occupiedSquares,
+          BigInt.parse('FFFF00000000FFFF', radix: 16),
+        );
+        expect(
+          find.byKey(const ValueKey('craft-game-entry-pause')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('craft-game-entry-discard')),
+          findsNothing,
+          reason: 'A populated game cannot be discarded from the entry prompt',
+        );
+
+        final repeated = _playedE4Home(11);
+        harness.ble
+          ..home = repeated
+          ..homes.add(repeated);
+        await tester.pump();
+        expect(choice, findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('craft-game-entry-pause')),
+          findsOneWidget,
+          reason: 'A repeated matching Home must not retire the pause choice',
+        );
+
+        // Model the board applying the suspend before Craft is adopted.
+        harness.ble
+          ..active = true
+          ..enterStatus = 0;
+        await tester.tap(find.byKey(const ValueKey('craft-game-entry-pause')));
+        await _pumpTransport(tester);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          harness.transport.calls.where((call) => call.startsWith('suspend:')),
+          hasLength(1),
+        );
+        expect(harness.transport.current.phase, GameResumePhase.craft);
+        expect(harness.owner.boardActive, isTrue);
+        final heldRequestId = harness.transport.current.requestId;
+        expect(heldRequestId, isNonZero);
+        expect(
+          harness.ble.requests.where(
+            (request) => request.opcode == LitchcraftProtocol.enter,
+          ),
+          isEmpty,
+          reason:
+              'Adopting confirmed Craft must not send a second mode admission',
+        );
+
+        final appOnly = find.byKey(const ValueKey('craft-use-app-only'));
+        for (var tick = 0;
+            tick < 40 && appOnly.evaluate().isEmpty;
+            tick++) {
+          publishOccupiedClear();
+          await tester.pump(const Duration(milliseconds: 20));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 1)),
+          );
+        }
+        expect(appOnly, findsOneWidget,
+            reason: 'A played e4 held game reaches the initial occupied clear.');
+        await tester.tap(appOnly);
+        for (var tick = 0; tick < 60 && harness.owner.boardActive; tick++) {
+          await tester.pump(const Duration(milliseconds: 20));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 1)),
+          );
+        }
+        await tester.pump();
+        expect(harness.owner.appOnlyForCurrentVisit, isTrue);
+        expect(harness.owner.boardActive, isFalse);
+        expect(harness.transport.current.requestId, heldRequestId);
+        expect(harness.transport.current.phase, GameResumePhase.setup);
+        expect(
+          harness.transport.calls.where(
+            (call) => call == 'return:$heldRequestId',
+          ),
+          hasLength(1),
+        );
+        expect(harness.transport.calls.where((call) => call.startsWith('discard:')), isEmpty);
+        expect(
+          harness.ble.home!.position.fen,
+          _playedE4Home(10).position.fen,
+        );
+        expect(
+          harness.ble.requests.where(
+            (request) => request.opcode == LitchcraftProtocol.exit,
+          ),
+          isEmpty,
+        );
+        expect(find.byType(LitchcraftCanvasView), findsOneWidget);
+
+        // Leaving the local canvas for Play is a local navigation action after
+        // the held-game return; it must not resume, discard, or rewrite the
+        // saved game position.
+        await harness.owner.leave();
+        expect(harness.owner.selected, isFalse);
+        expect(harness.transport.current.phase, GameResumePhase.setup);
+        expect(harness.transport.current.requestId, heldRequestId);
+        expect(harness.ble.home!.position.fen, _playedE4Home(10).position.fen);
+        expect(
+          harness.transport.calls.where((call) => call.startsWith('discard:')),
+          isEmpty,
+        );
+        expect(
+          harness.ble.requests.where(
+            (request) => request.opcode == LitchcraftProtocol.exit,
+          ),
+          isEmpty,
+          reason: 'Play navigation after app-only mode does not alter the board.',
+        );
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(
+          () => harness.close().timeout(const Duration(seconds: 5)),
+        );
+      }
+    },
+  );
+
+  testWidgets(
+    'app-only choice leaves a hittable pause action with all pieces present',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final harness = _HeldGameEntryHarness(
+        initial: const GameResumeBoardState(
+          phase: GameResumePhase.idle,
+          connectionEpoch: 70,
+        ),
+        initialHome: _playedE4Home(10),
+      );
+      try {
+        await harness.mount(tester, expectEntryChoice: false);
+        expect(
+          find.byKey(const ValueKey('craft-game-entry-choice')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const ValueKey('craft-game-entry-keep')));
+        await _pumpTransport(tester);
+        await tester.pump(const Duration(milliseconds: 300));
+
+        final pause = find.byKey(const ValueKey('craft-pause-game'));
+        expect(pause, findsOneWidget);
+        expect(tester.getRect(pause).isEmpty, isFalse);
+        expect(
+          tester.widget<IconButton>(pause).onPressed,
+          isNotNull,
+          reason: 'The status overlay must not swallow the full-board action',
+        );
+        harness.ble
+          ..active = true
+          ..enterStatus = 0;
+        await tester.tap(pause);
+        await tester.pump();
+        expect(find.byType(AlertDialog), findsOneWidget);
+        await tester.tap(find.byType(FilledButton));
+        await _pumpTransport(tester);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          harness.transport.calls.where((call) => call.startsWith('suspend:')),
+          hasLength(1),
+        );
+        expect(harness.owner.boardActive, isTrue);
+      } finally {
+        await harness.close(tester);
+      }
+    },
+  );
+
+  testWidgets('held Craft choice fits iPhone at 200% and continues once', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final harness = _HeldGameEntryHarness(
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.reconcile,
+        requestId: 77,
+        occupancyMatches: true,
+        connectionEpoch: 70,
+      ),
+    );
+    try {
+      await harness.mount(tester, textScale: 2);
+      final dialog = find.byKey(const ValueKey('craft-game-entry-choice'));
+      final rect = tester.getRect(dialog);
+      expect(rect.top, greaterThanOrEqualTo(0));
+      expect(rect.bottom, lessThanOrEqualTo(844));
+      expect(find.byKey(const ValueKey('craft-game-entry-pause')), findsOneWidget);
+      expect(find.byKey(const ValueKey('craft-game-entry-discard')), findsOneWidget);
+      expect(
+        tester.getRect(find.byKey(const ValueKey('craft-game-entry-pause'))).bottom,
+        lessThanOrEqualTo(844),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('craft-game-entry-pause')));
+      await _pumpTransport(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(harness.transport.calls, contains('suspend:77'));
+      expect(harness.transport.calls, isNot(contains('discard:77:1')));
+      expect(harness.actions, isNot(contains(LitchControlAction.newGame)));
+    } finally {
+      await harness.close(tester);
+    }
+  });
+
+  testWidgets('held Continue expires when leaving and returning to Craft', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    const held = GameResumeBoardState(
+      phase: GameResumePhase.reconcile,
+      requestId: 77,
+      occupancyMatches: true,
+      connectionEpoch: 70,
+    );
+    final harness = _HeldGameEntryHarness(initial: held);
+    final active = ValueNotifier(true);
+    final refresh = Completer<GameResumeBoardState>();
+    try {
+      await harness.mount(tester, active: active);
+      harness.transport.refreshResult = refresh;
+      await tester.tap(find.byKey(const ValueKey('craft-game-entry-pause')));
+      await tester.pump();
+      expect(harness.resume.busy, isTrue);
+      active.value = false;
+      await tester.pump();
+      active.value = true;
+      await tester.pump();
+      refresh.complete(held);
+      await _pumpTransport(tester);
+      expect(harness.transport.calls, isNot(contains('suspend:77')));
+      expect(harness.resume.state.phase, GameResumePhase.reconcile);
+    } finally {
+      if (!refresh.isCompleted) refresh.complete(held);
+      await harness.close(tester);
+      active.dispose();
+    }
+  });
+
+  testWidgets('held game discard sends one confirmed op7, not NewGame', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final harness = _HeldGameEntryHarness(
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.reconcile,
+        requestId: 77,
+        occupancyMatches: true,
+        connectionEpoch: 70,
+      ),
+    );
+    try {
+      await harness.mount(tester);
+      expect(find.byKey(const ValueKey('craft-game-entry-pause')), findsOneWidget);
+      expect(find.byKey(const ValueKey('craft-game-entry-discard')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('craft-game-entry-discard')));
+      await _pumpTransport(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        harness.transport.calls.where((call) => call == 'discard:77:1'),
+        hasLength(1),
+      );
+      expect(
+        harness.transport.calls.where((call) => call == 'discard:77:0'),
+        hasLength(3),
+      );
+      expect(harness.actions, isNot(contains(LitchControlAction.newGame)));
+      expect(
+        harness.ble.requests.where(
+          (request) => request.opcode == LitchcraftProtocol.enter,
+        ),
+        hasLength(1),
+      );
+    } finally {
+      await harness.close(tester);
+    }
+  });
+
+  testWidgets('held discard Retry reads one receipt before fresh Setup', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final harness = _HeldGameEntryHarness(
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.reconcile,
+        requestId: 77,
+        occupancyMatches: true,
+        connectionEpoch: 70,
+      ),
+    );
+    try {
+      await harness.mount(tester);
+      harness.transport.loseHeldDiscardReply = true;
+      await tester.tap(find.byKey(const ValueKey('craft-game-entry-discard')));
+      await _pumpTransport(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(harness.resume.hasPendingHeldDiscard, isTrue);
+      expect(
+        harness.transport.calls.where((call) => call == 'discard:77:1'),
+        hasLength(1),
+      );
+      expect(
+        harness.transport.calls.where((call) => call == 'discard:77:0'),
+        hasLength(2),
+      );
+      expect(
+        harness.ble.requests.where(
+          (request) => request.opcode == LitchcraftProtocol.enter,
+        ),
+        isEmpty,
+      );
+      expect(harness.actions, isNot(contains(LitchControlAction.newGame)));
+      final retry = find.byKey(const ValueKey('craft-game-entry-retry'));
+      expect(retry, findsOneWidget);
+
+      harness.transport.current = const GameResumeBoardState(
+        phase: GameResumePhase.idle,
+        requestId: 77,
+        connectionEpoch: 70,
+      );
+      await tester.tap(retry);
+      await _pumpTransport(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(harness.resume.hasPendingHeldDiscard, isFalse);
+      expect(
+        harness.transport.calls.where((call) => call == 'discard:77:1'),
+        hasLength(1),
+      );
+      expect(
+        harness.transport.calls.where((call) => call == 'discard:77:0'),
+        hasLength(3),
+        reason: 'Retry uses one read-only op7 receipt after the lost reply',
+      );
+      expect(harness.ble.requests.where((r) => r.opcode == LitchcraftProtocol.enter),
+          hasLength(1));
+      expect(harness.actions, isNot(contains(LitchControlAction.newGame)));
+    } finally {
+      await harness.close(tester);
+    }
+  });
+
+  testWidgets('held discard with no pending request reopens choice without reset', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final harness = _HeldGameEntryHarness(
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.reconcile,
+        requestId: 77,
+        occupancyMatches: true,
+        connectionEpoch: 70,
+      ),
+    );
+    try {
+      await harness.mount(tester);
+      harness.transport.rejectHeldDiscardCheck = true;
+      await tester.tap(find.byKey(const ValueKey('craft-game-entry-discard')));
+      await _pumpTransport(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(harness.resume.hasPendingHeldDiscard, isFalse);
+      expect(harness.transport.calls.where((call) => call == 'discard:77:1'), isEmpty);
+      expect(harness.ble.requests.where((r) => r.opcode == LitchcraftProtocol.enter),
+          isEmpty);
+      expect(harness.actions, isNot(contains(LitchControlAction.newGame)));
+
+      final retry = find.byKey(const ValueKey('craft-game-entry-retry'));
+      expect(retry, findsOneWidget);
+      await tester.tap(retry);
+      await _pumpTransport(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byKey(const ValueKey('craft-game-entry-choice')), findsOneWidget);
+      expect(harness.owner.gameEntryChoice, isNotNull);
+      expect(harness.transport.calls.where((call) => call == 'discard:77:1'), isEmpty);
+      expect(harness.ble.requests.where((r) => r.opcode == LitchcraftProtocol.enter),
+          isEmpty);
+      expect(harness.actions, isNot(contains(LitchControlAction.newGame)));
+    } finally {
+      await harness.close(tester);
+    }
+  });
+
+  testWidgets('legacy and uncertain held games never show destructive choice', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final legacy = _HeldGameEntryHarness(
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.reconcile,
+        requestId: 77,
+        occupancyMatches: true,
+        connectionEpoch: 70,
+      ),
+      rejectHeldDiscardCheck: true,
+    );
+    try {
+      await legacy.mount(tester);
+      expect(find.byKey(const ValueKey('craft-game-entry-pause')), findsOneWidget);
+      expect(find.byKey(const ValueKey('craft-game-entry-discard')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('craft-game-entry-pause')));
+      await _pumpTransport(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(legacy.transport.calls, contains('suspend:77'));
+      expect(legacy.transport.calls, isNot(contains('discard:77:1')));
+      expect(legacy.actions, isNot(contains(LitchControlAction.newGame)));
+    } finally {
+      await legacy.close(tester);
+    }
+
+    SharedPreferences.setMockInitialValues({});
+    final occupied = _HeldGameEntryHarness(
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.reconcile,
+        requestId: 77,
+        occupancyMatches: false,
+        connectionEpoch: 70,
+      ),
+      rejectHeldDiscardCheck: true,
+    );
+    try {
+      await occupied.mount(tester);
+      expect(find.byKey(const ValueKey('craft-game-entry-discard')), findsNothing);
+      expect(
+        occupied.transport.calls.where((call) => call == 'discard:77:1'),
+        isEmpty,
+      );
+    } finally {
+      await occupied.close(tester);
+    }
+
+    SharedPreferences.setMockInitialValues({});
+    final replaced = _HeldGameEntryHarness(
+      initial: const GameResumeBoardState(
+        phase: GameResumePhase.reconcile,
+        requestId: 77,
+        occupancyMatches: true,
+        connectionEpoch: 69,
+      ),
+    );
+    try {
+      await replaced.mount(tester);
+      expect(find.byKey(const ValueKey('craft-game-entry-discard')), findsNothing);
+      expect(
+        replaced.transport.calls.where((call) => call == 'discard:77:1'),
+        isEmpty,
+      );
+    } finally {
+      await replaced.close(tester);
     }
   });
 

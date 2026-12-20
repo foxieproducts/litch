@@ -1,5 +1,5 @@
 #pragma once
-#define CFG_TUSB_MCU OPT_MCU_NONE
+#define CFG_TUSB_MCU OPT_MCU_ESP32S3
 #define CFG_TUSB_OS OPT_OS_FREERTOS
 #define CFG_TUSB_OS_INC_PATH freertos/
 #define CFG_TUD_ENABLED 1

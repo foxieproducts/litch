@@ -24,9 +24,11 @@ final class OwnerIdentityNotDurable implements Exception {
 final class OwnerPairingSession {
   OwnerPairingSession(
     this.session, {
+    String? expectedOwnerIdentity,
     Duration readinessTimeout = defaultReadinessTimeout,
     Duration nativeSecurityTimeout = defaultNativeSecurityTimeout,
-  }) : _readinessTimeout = readinessTimeout,
+  }) : _expectedOwnerIdentity = expectedOwnerIdentity,
+       _readinessTimeout = readinessTimeout,
        _nativeSecurityTimeout = nativeSecurityTimeout {
     _subscription = session.states.listen(
       _accept,
@@ -37,6 +39,10 @@ final class OwnerPairingSession {
   }
 
   final ConnectionSession session;
+  String? _expectedOwnerIdentity;
+  bool get verifyingSavedOwner => _expectedOwnerIdentity != null;
+  bool _observedPairingAction = false;
+  bool _verificationRefused = false;
   static const defaultReadinessTimeout = Duration(seconds: 20);
   // The pinned board SMP procedure allows 30 seconds. Leave a bounded margin
   // for the durable owner receipt after native security completes.
@@ -61,6 +67,11 @@ final class OwnerPairingSession {
   bool _phoneBondTaken = false;
 
   bool get phoneBondRequested => _phoneBondAttempt != null;
+  bool get quietSavedOwner =>
+      _claimAttempt == null &&
+      !_observedPairingAction &&
+      !_verificationRefused &&
+      _status?.quietSavedOwner == true;
   int? get activePhoneBondAttempt {
     final current = _status;
     if (!_phoneBondTaken ||
@@ -117,7 +128,17 @@ final class OwnerPairingSession {
   bool get ready =>
       session.isActivated &&
       _status?.connectionOwnerReady == true &&
-      durableIdentity != null;
+      durableIdentity != null &&
+      !_verificationRefused &&
+      (_expectedOwnerIdentity == null ||
+          durableIdentity == _expectedOwnerIdentity);
+
+  // The verified link can now use the ordinary settings and pairing controls.
+  void finishSavedOwnerVerification() {
+    if (ready) {
+      _expectedOwnerIdentity = null;
+    }
+  }
 
   void _accept(ConnectionSessionPacket packet) {
     if (_disposed || _status?.foreignOwnerRefused == true) return;
@@ -126,6 +147,22 @@ final class OwnerPairingSession {
       if (parsed == null || packet.sequence <= _statusRevision) return;
       _statusRevision = packet.sequence;
       _status = parsed;
+      if (parsed.canBegin ||
+          parsed.claimPending ||
+          parsed.reason != OwnerPairingSessionReason.none ||
+          parsed.state == OwnerPairingSessionState.clearPrompt ||
+          parsed.state == OwnerPairingSessionState.clearing ||
+          parsed.state == OwnerPairingSessionState.failed) {
+        _observedPairingAction = true;
+      }
+      if (_expectedOwnerIdentity != null &&
+          !(parsed.quietSavedOwner ||
+              (parsed.state == OwnerPairingSessionState.ownerReady &&
+                  parsed.connectionOwnerReady &&
+                  parsed.attempt == 0 &&
+                  parsed.reason == OwnerPairingSessionReason.none))) {
+        _verificationRefused = true;
+      }
     } else if (packet.code == 41 || packet.code == 42) {
       if (packet.body.length != 8 || packet.sequence < _statusRevision) return;
       final prior = _identityHalves[packet.code];
@@ -143,6 +180,10 @@ final class OwnerPairingSession {
     // newer status revisions. Status flags still revoke product access at once.
     final identity = _coherentIdentity;
     if (identity != null) {
+      if (_expectedOwnerIdentity != null &&
+          identity != _expectedOwnerIdentity) {
+        _verificationRefused = true;
+      }
       if (_provenIdentity != null && identity != _provenIdentity) {
         _identityConflict = true;
       } else {
@@ -222,6 +263,9 @@ final class OwnerPairingSession {
 
   /// Begin only admits the board's physical prompt. Final State is authority.
   Future<ConnectionSessionOutcome> begin({bool phoneInitiated = false}) {
+    if (_expectedOwnerIdentity != null) {
+      throw StateError('This reconnect only verifies the saved owner.');
+    }
     _claimStatusFloor = _statusRevision;
     final attempt = _nextAttempt++;
     if (_nextAttempt > 0xffff) _nextAttempt = 1;
@@ -268,6 +312,9 @@ final class OwnerPairingSession {
   }
 
   Future<void> waitUntilReady() async {
+    if (_verificationRefused) {
+      throw StateError('Saved owner could not be verified.');
+    }
     if (_status?.foreignOwnerRefused == true) {
       throw StateError('Board belongs to another device.');
     }
@@ -285,6 +332,9 @@ final class OwnerPairingSession {
           accept: (packet) {
             _accept(packet);
             if (ready) return true;
+            if (_verificationRefused) {
+              throw StateError('Saved owner could not be verified.');
+            }
             final current = _status;
             if (current != null &&
                 _statusRevision > _claimStatusFloor &&

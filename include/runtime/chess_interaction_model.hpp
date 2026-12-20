@@ -178,6 +178,13 @@ struct TaggedInteractionState {
     PhysicalTransitionPlan plan{};
 };
 
+inline bool AwaitingDirectedPickup(const TaggedInteractionState& phase, uint64_t occupiedMask) {
+    const auto& plan = phase.plan;
+    return phase.tag == ChessInteractionPhase::ExecutingPlan && IsDirectedTransition(plan) &&
+           occupiedMask == plan.beforeOccupiedMask && plan.progress.relocationsLiftedMask == 0U &&
+           !plan.progress.removalComplete;
+}
+
 struct ChessInteractionModel {
     ChessPositionState acknowledged{};
     // Exact capture rows belong to this acknowledged position only.

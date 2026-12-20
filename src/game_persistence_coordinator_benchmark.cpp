@@ -1,21 +1,64 @@
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/vs_cpu_difficulty.hpp"
+#if defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
+#include "modules/vs_cpu_turn.hpp"
+#endif
 namespace modules {
 bool GamePersistenceCoordinator::IsEngineLaneActive() const {
     return m_benchmarkActive || m_ponderThinking || (UsesAsyncThinkWorker() && ThinkWorker().IsActive());
 }
+#if defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
+bool GamePersistenceCoordinator::IsCalibrationPositionStable() const {
+    if (!m_pendingCpuMoveUciValid) {
+        return IsSearchStableIdle() &&
+            (IsGameOverVariantAware() || !IsVsCpuTurn(m_engineDerived.sideToMove, ReadVsCpuLevelSetting(),
+                m_settings.ReadValue("GAME_FIRST_PLAYER", uint32_t{1}) == 2U,
+                m_settings.ReadValue("VS_CPU_PLAYER", uint32_t{2}) == 2U));
+    }
+    // The real CPU has finished. Its published physical cue and occupied squares
+    // stay in place while the worker searches a separate benchmark root.
+    const auto& model = m_stateMachine.GetChessInteractionModel();
+    const auto& plan = model.phase.plan;
+    const auto& progress = plan.progress;
+    return m_stateMachine.HasQueuedCpuMove() && model.board.valid &&
+        model.phase.tag == runtime::ChessInteractionPhase::ExecutingPlan &&
+        runtime::IsCpuDirectedTransition(plan) && model.board.occupiedMask == plan.beforeOccupiedMask &&
+        m_stateMachine.IsExpectedOccupancyMatched() && progress.relocationsLiftedMask == 0U &&
+        progress.relocationsPlacedMask == 0U && !progress.removalComplete &&
+        !progress.restorationComplete && !progress.actionAcknowledged &&
+        !m_stateMachine.IsMoveSettlingActive() && !m_stateMachine.IsPlacementModeActive() &&
+        !m_stateMachine.IsTextOverlayActive() && !m_stateMachine.IsKingQueenSwapPromptActive() &&
+        !m_stateMachine.IsUndoPromptActive() && !m_stateMachine.IsPromotionActive() &&
+        !m_stateMachine.HasHumanIllegal() && !m_stateMachine.HasCpuIllegal();
+}
+#endif
 bool GamePersistenceCoordinator::IsBenchmarkAdmissionStable() const {
     return m_benchmarkControlsIdle != nullptr &&
         m_benchmarkControlsIdle(m_benchmarkControlsContext) &&
-        m_gameVariant == GameVariant::Classic && IsGameOverVariantAware() &&
-        !m_gameClock.IsRunning() && IsSearchStableIdle() && !m_boardSettingsActive &&
+        m_gameVariant == GameVariant::Classic &&
+#if defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
+        IsCalibrationPositionStable() && !m_gameClock.IsRunning() &&
+#else
+        IsGameOverVariantAware() && !m_gameClock.IsRunning() && IsSearchStableIdle() &&
+#endif
+        !m_boardSettingsActive &&
         !m_litchcraft.IsActive() && !m_litchcraft.IsEntryHoldActive() &&
         !m_stateMachine.HasCommittedMovePending() && !HasPendingUndoCommand() &&
         !m_snapshotRetryPending && !m_promotionPending && !m_initialVariantValidationPending &&
-        !m_pendingCpuMoveUciValid && !m_hintPendingStart && !m_vsCpuThinking && !m_ponderThinking &&
+#if !defined(LITCH_S3_CALIBRATION) || !LITCH_S3_CALIBRATION
+        !m_pendingCpuMoveUciValid &&
+#endif
+        !m_hintPendingStart && !m_vsCpuThinking && !m_ponderThinking &&
         !m_hintThinking && !m_cancelCpuWorkRequested && !m_cancelHintWorkRequested && !m_cancelAllThinkingRequested;
 }
 bool GamePersistenceCoordinator::StartBenchmark(const uint8_t caseId, const uint8_t level) {
+#if defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
+    return StartBenchmark(caseId, level, false);
+}
+bool GamePersistenceCoordinator::StartBenchmark(const uint8_t caseId, const uint8_t level,
+                                               const bool fixedLevel11Work) {
+    if (fixedLevel11Work && level != 11U) return false;
+#endif
     if (GetEngineBenchmarkCase(caseId) == nullptr || level < 1U || level > 11U ||
         m_benchmarkActive || ThinkWorker().IsActive() || !IsBenchmarkAdmissionStable()) return false;
     // Reap only an already quiescent mailbox; never join an active worker here.
@@ -23,6 +66,9 @@ bool GamePersistenceCoordinator::StartBenchmark(const uint8_t caseId, const uint
     if (!ThinkWorker().CancelAndJoin(m_engine)) return false;
     CancelPonder(true);
     auto config = MakeThinkConfigForVsCpuLevel(level, 5U);
+#if defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
+    if (fixedLevel11Work) config.maxNodes = 65536U;
+#endif
     config.reversibleHalfmoves = GetEngineBenchmarkCase(caseId)->reversibleHalfmoves;
     m_diagnosticRequestId = m_diagnosticRequestId == UINT32_MAX ? 1U : m_diagnosticRequestId + 1U;
     m_benchmarkStatus = {};

@@ -27,6 +27,15 @@ SPEC.loader.exec_module(interactive_sync)
 
 
 class InteractiveSyncManifestTest(unittest.TestCase):
+    def test_direct_virtual_board_users_have_a_prepared_bridge(self) -> None:
+        app = ROOT / "app"
+        for suite in (app / "test").rglob("*_test.dart"):
+            if "VirtualLitchProcess.start(" in suite.read_text():
+                relative = suite.relative_to(app).as_posix()
+                with self.subTest(suite=relative):
+                    self.assertIn("LITCH_VIRTUAL_BRIDGE",
+                                  interactive_sync.FLUTTER_BACKENDS.get(relative, ()))
+
     def test_physical_work_is_excluded_from_all_software_profiles(self) -> None:
         self.assertNotIn("physical32", interactive_sync.SOFTWARE_PROFILES)
 
@@ -53,7 +62,7 @@ class InteractiveSyncManifestTest(unittest.TestCase):
             build_only=True,
         )
         self.assertIn("test_virtual_litch_app_bridge_manual", command)
-        self.assertIn("--without-testing", command)
+        self.assertIn("--build-only", command)
 
 
 class FlutterExecutionEvidenceTest(unittest.TestCase):
@@ -63,7 +72,7 @@ class FlutterExecutionEvidenceTest(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name).resolve()
-        self.bridge = self.root / ".pio/interactive-sync/build/native/program"
+        self.bridge = self.root / "build/interactive-sync/bin/test_virtual_litch_app_bridge_manual"
         self.bridge.parent.mkdir(parents=True)
         self.bridge.write_text("controlled backend; never executed")
         self.bridge.chmod(0o755)
@@ -516,7 +525,7 @@ class FocusedFlutterExecutionEvidenceTest(unittest.TestCase):
         self.env = {"LITCH_VIRTUAL_BRIDGE": str(self.bridge)}
 
     def run_selected(self, names, *, requested=("first operation", "second operation"),
-                     skipped=False):
+                     skipped=False, child_check=""):
         events = [{"type": "suite", "suite": {"id": 1,
                    "path": str(self.root / "app" / self.tests[0])}}]
         for identity, name in enumerate(names):
@@ -527,7 +536,7 @@ class FocusedFlutterExecutionEvidenceTest(unittest.TestCase):
                  "result": "success", "hidden": False, "skipped": skipped},
             ])
         events.append({"type": "done", "success": True})
-        script = "import sys; sys.stdout.write(" + repr(
+        script = child_check + "import sys; sys.stdout.write(" + repr(
             "\n".join(json.dumps(event) for event in events) + "\n") + ")"
         output = io.StringIO()
         with mock.patch.object(interactive_sync, "_flutter_command",
@@ -553,6 +562,27 @@ class FocusedFlutterExecutionEvidenceTest(unittest.TestCase):
         single = interactive_sync._flutter_command(self.tests, plain_names=names[:1])
         self.assertEqual(single[single.index("--plain-name"):],
                          ["--plain-name", names[0], "--reporter", "json"])
+
+    def test_focused_mixed_suites_require_only_backends_used_by_the_selected_body(self):
+        examples = (
+            ("test/native_connected_engine_test.dart", "a native library with only v1",
+             "LITCH_VIRTUAL_LEGACY_ENGINE"),
+            ("test/virtual_litch_connected_engine_journey_test.dart", "unadvertised peer",
+             "LITCH_VIRTUAL_BRIDGE"),
+            ("test/litchcraft_empty_frame_entry_test.dart", "black off frame is empty", None),
+        )
+        for test, name, key in examples:
+            with self.subTest(test=test):
+                self.tests = (test,)
+                (self.root / "app" / test).write_text("controlled mixed suite")
+                self.env = {}
+                check = ""
+                if key:
+                    self.env[key] = os.path.relpath(self.bridge)
+                    check = (f"import os; from pathlib import Path; "
+                             f"assert Path(os.environ[{key!r}]) == Path({str(self.bridge)!r}); ")
+                summary = self.run_selected([name], requested=[name], child_check=check)
+                self.assertEqual(summary["backends"], {key: str(self.bridge)} if key else {})
 
     def test_missing_requested_name_unrelated_body_and_skip_cannot_pass(self):
         for names, skipped, error in ((["first operation"], False, "requested name"),
@@ -602,7 +632,12 @@ class FullFlutterExecutionEvidenceTest(unittest.TestCase):
     def setUp(self) -> None:
         FlutterExecutionEvidenceTest.setUp(self)
         self.extra = "test/nested/new_feature_test.dart"
-        self.tests = (*interactive_sync.FAST_FLUTTER_TESTS, *self.tests, self.extra)
+        self.tests = tuple(dict.fromkeys((*interactive_sync.FAST_FLUTTER_TESTS, *self.tests,
+                                         *interactive_sync.FLUTTER_BACKENDS, self.extra)))
+        for key in ("LITCH_VIRTUAL_NATIVE_ENGINE", "LITCH_VIRTUAL_LEGACY_ENGINE"):
+            library = self.root / key
+            library.write_bytes(b"controlled shared library")
+            self.env[key] = str(library)
         for name in self.tests:
             path = self.root / "app" / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -618,7 +653,11 @@ class FullFlutterExecutionEvidenceTest(unittest.TestCase):
             " calls.write(json.dumps(sys.argv[1:]) + '\\n')\n"
             "if sys.argv[1:] == ['--version', '--machine']:\n"
             " print(os.environ['CHILD_TOOLCHAIN']); sys.exit(0)\n"
-            "sys.stdout.write(Path(os.environ['CHILD_EVENTS']).read_text())\n"
+            "events = Path(os.environ['CHILD_EVENTS']).read_text()\n"
+            "if '--file-reporter' in sys.argv:\n"
+            " output = sys.argv[sys.argv.index('--file-reporter') + 1].split(':', 1)[1]\n"
+            " Path(output).write_text(events)\n"
+            "else: sys.stdout.write(events)\n"
             "for key in ('CHILD_MUTATE_BACKEND_AFTER', 'CHILD_MUTATE_SOURCE_AFTER'):\n"
             " if os.environ.get(key): Path(os.environ[key]).write_text('changed during child')\n"
             "sys.exit(int(os.environ.get('CHILD_EXIT', '0')))\n")
@@ -700,12 +739,23 @@ class FullFlutterExecutionEvidenceTest(unittest.TestCase):
                                                  self.manifest_path, self.receipts_dir,
                                                  self.summary_path)
 
-    def run_child(self, events: list[dict]) -> dict:
+    def run_child(self, events: list[dict], **options) -> dict:
         self.output.write_text("\n".join(json.dumps(event) for event in events) + "\n")
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            interactive_sync.run_full(self.root, self.env, False)
+            interactive_sync.run_full(self.root, self.env, False, **options)
         return json.loads(output.getvalue().splitlines()[-1])
+
+    def test_human_reporter_and_concurrency_still_require_every_body(self) -> None:
+        events = self.events()
+        summary = self.run_child(events, reporter="expanded", concurrency=1)
+        self.assertTrue(summary["passed"])
+        command = json.loads(self.calls.read_text().splitlines()[-1])
+        self.assertIn("--concurrency=1", command)
+        self.assertEqual(command[command.index("--reporter") + 1], "expanded")
+        next(e for e in events if e["type"] == "testDone")["skipped"] = True
+        with self.assertRaisesRegex(ValueError, "required body skipped"):
+            self.run_child(events, reporter="expanded", concurrency=1)
 
     def test_one_unfiltered_child_covers_new_suites(self) -> None:
         result = self.run_child(self.events())
@@ -714,8 +764,9 @@ class FullFlutterExecutionEvidenceTest(unittest.TestCase):
         self.assertEqual(calls, [["test", "--no-pub", "--concurrency=4", "--reporter", "json"]])
         self.assertEqual(result["bodies"][self.extra], 1)
         self.assertEqual(result["declared_optional_skips"], 0)
-        self.assertEqual(set(result["backends"]), set(self.env) & {
-            "LITCH_VIRTUAL_BRIDGE", "LITCHCRAFT_NATIVE_RUNNER", "LITCH_HISTORY_REBASE_WIRE"})
+        self.assertEqual(set(result["backends"]), {
+            "LITCH_VIRTUAL_BRIDGE", "LITCHCRAFT_NATIVE_RUNNER", "LITCH_HISTORY_REBASE_WIRE",
+            "LITCH_VIRTUAL_NATIVE_ENGINE", "LITCH_VIRTUAL_LEGACY_ENGINE"})
         manifest = self.prepare_shards()
         receipts = self.run_shards()
         summary = self.merge_shards(env={key: self.env[key] for key in
@@ -907,6 +958,15 @@ class FullFlutterExecutionEvidenceTest(unittest.TestCase):
                 with self.assertRaises((ValueError, subprocess.CalledProcessError)):
                     self.run_shard(0, events, receipt)
                 self.assertFalse(receipt.exists())
+
+    def test_missing_engine_library_rejects_before_child(self) -> None:
+        for key in ("LITCH_VIRTUAL_NATIVE_ENGINE", "LITCH_VIRTUAL_LEGACY_ENGINE"):
+            with self.subTest(key=key):
+                library = self.env.pop(key)
+                with self.assertRaisesRegex(ValueError, key):
+                    self.run_child(self.events())
+                self.assertFalse(self.calls.exists())
+                self.env[key] = library
 
     def test_missing_backend_or_required_file_rejects_before_child(self) -> None:
         self.env.pop("LITCH_HISTORY_REBASE_WIRE")

@@ -23,3 +23,12 @@ const esp_partition_t* esp_ota_get_next_update_partition(
 esp_err_t esp_ota_get_state_partition(const esp_partition_t* partition,
                                         esp_ota_img_states_t* ota_state);
 }
+using esp_ota_handle_t = uint32_t;
+inline constexpr size_t OTA_WITH_SEQUENTIAL_WRITES = 0xFFFFFFFEU;
+extern "C" {
+esp_err_t esp_ota_resume(const esp_partition_t*, size_t, size_t, esp_ota_handle_t*);
+esp_err_t esp_ota_write(esp_ota_handle_t, const void*, size_t);
+esp_err_t esp_ota_end(esp_ota_handle_t);
+esp_err_t esp_ota_abort(esp_ota_handle_t);
+esp_err_t esp_ota_set_boot_partition(const esp_partition_t*);
+}

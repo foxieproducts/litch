@@ -49,6 +49,17 @@ void LitchMaxEngine::ClearContinuousAnalysis() {
     m_continuousCandidatePending = false;
     m_continuousCandidateReplayed = false;
     m_continuousResultReleased = false;
+    m_continuousRepetitionSignature = 0U;
+}
+
+void LitchMaxEngine::SnapshotRepetitionHistory(const ThinkConfig& config,
+                                              const size_t maxKeys) {
+    m_repetitionHistory.Clear();
+    if (config.buildRepetitionHistory != nullptr &&
+        !config.buildRepetitionHistory(config.repetitionHistoryContext,
+                                       m_repetitionHistory, maxKeys)) {
+        m_repetitionHistory.Clear();
+    }
 }
 
 bool LitchMaxEngine::HintCalculationMinimumReached() const {
@@ -84,10 +95,12 @@ void LitchMaxEngine::Reset() {
     m_cancelRequested.store(false, std::memory_order_relaxed);
     m_thinkElapsed = fxe::ElapsedTime();
     m_lastThinkNodeCount = 0;
+    m_lastStackLimitedNodes = 0U;
     ClearContinuousAnalysis();
     m_lastClassicThinkResult = ClassicThinkResult{};
     m_lastClassicThinkResultValid = false;
     m_lastThinkCfg = ThinkConfig{};
+    m_repetitionHistory.Clear();
     m_duckThinkFen.Clear();
     m_duckThinkSquare = 255U;
     m_lastDuckThinkResult = DuckThinkResult{};
@@ -96,6 +109,7 @@ void LitchMaxEngine::Reset() {
 
 bool LitchMaxEngine::SetFen(const char* fen) {
     if (!m_game.SetFen(fen, m_hashSeed)) return false;
+    m_repetitionHistory.Clear();
     m_lastClassicThinkResult = ClassicThinkResult{};
     m_lastClassicThinkResultValid = false;
     ClearContinuousAnalysis();
@@ -127,6 +141,11 @@ bool LitchMaxEngine::StartThink(const ThinkConfig& cfg) {
         return false;
     }
 
+    SnapshotRepetitionHistory(cfg, litch_max::classic_chess::RepetitionHistory::CAPACITY);
+    ThinkConfig retainedConfig = cfg;
+    retainedConfig.buildRepetitionHistory = nullptr;
+    retainedConfig.repetitionHistoryContext = nullptr;
+
     if (m_continuousAnalysisDuckSquare < 64U) {
         ClearContinuousAnalysis();
     }
@@ -135,12 +154,14 @@ bool LitchMaxEngine::StartThink(const ThinkConfig& cfg) {
         if (!GetFen(fen, sizeof(fen))) {
             return false;
         }
-        if (!m_continuousAnalysisFen.Equals(fen)) {
+        if (!m_continuousAnalysisFen.Equals(fen) ||
+            m_continuousRepetitionSignature != m_repetitionHistory.Signature()) {
             ClearContinuousAnalysis();
             if (!m_continuousAnalysisFen.Assign(fen)) {
                 return false;
             }
         }
+        m_continuousRepetitionSignature = m_repetitionHistory.Signature();
     }
 
     const uint32_t desiredSeed = NormalizeHashSeed(cfg.rngSeed);
@@ -158,8 +179,16 @@ bool LitchMaxEngine::StartThink(const ThinkConfig& cfg) {
     }
     m_game.PrepareSearch();
 
-    (void)GetImmediateThinkCandidate(m_initialCandidate);
-    if (!cfg.continuousAnalysis && cfg.completedRootFloor.IsAvailable() &&
+    (void)FindImmediateCandidateWithSnapshot(m_initialCandidate, cfg.reversibleHalfmoves);
+    bool repeatedRoot = false;
+    if (m_repetitionHistory.Size() >= 2U) {
+        char rootFen[litch_max::FEN_BUFFER_CAPACITY]{};
+        uint64_t rootKey = 0U;
+        repeatedRoot = GetFen(rootFen, sizeof(rootFen)) &&
+            litch_max::classic_chess::TryRepetitionKey(rootFen, rootKey) &&
+            m_repetitionHistory.HasTwo(rootKey);
+    }
+    if (!repeatedRoot && !cfg.continuousAnalysis && cfg.completedRootFloor.IsAvailable() &&
         cfg.completedRootFloor.source == ThinkCandidateSource::Search &&
         cfg.completedRootFloor.scoreValid) m_initialCandidate = cfg.completedRootFloor;
     if (cfg.continuousAnalysis && !m_continuousCandidate.IsAvailable()) {
@@ -170,12 +199,13 @@ bool LitchMaxEngine::StartThink(const ThinkConfig& cfg) {
     m_cancelRequested.store(false, std::memory_order_relaxed);
     m_timeUp.store(false, std::memory_order_relaxed);
     m_lastThinkNodeCount = 0;
+    m_lastStackLimitedNodes = 0U;
     m_lastStopReason = ThinkStopReason::Unavailable;
     m_lastClassicThinkResult = ClassicThinkResult{};
     m_lastClassicThinkResultValid = false;
 
-    m_thinkElapsed.Reset();
-    m_lastThinkCfg = cfg;
+    m_thinkElapsed = cfg.cpuRequestAtValid ? fxe::ElapsedTime(cfg.cpuRequestAtMs) : fxe::ElapsedTime::StartNow();
+    m_lastThinkCfg = retainedConfig;
     m_lastDuckThinkResultValid = false;
     m_hintCalculationElapsed = fxe::ElapsedTime{};
     m_lastCalculationMs = 0U;
@@ -253,6 +283,7 @@ ThinkState LitchMaxEngine::PollThinkProgress(uint8_t& outProgressPercent,
 
 bool LitchMaxEngine::GetLastThinkStats(ThinkStats& outStats) const {
     outStats.nodeCount = m_lastThinkNodeCount;
+    outStats.stackLimitedNodes = m_lastStackLimitedNodes;
     outStats.calculationMs = m_lastCalculationMs;
     outStats.calculationMsValid = m_lastThinkCfg.continuousAnalysis;
     outStats.stopReason = m_lastStopReason;

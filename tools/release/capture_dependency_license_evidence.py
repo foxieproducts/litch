@@ -16,6 +16,7 @@ import json
 import re
 import subprocess
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -35,91 +36,6 @@ COCOAPODS_PATH_PODS = (
     ("share_plus", "0.0.1", "share_plus", "11.1.0", "ios/share_plus.podspec"),
     ("shared_preferences_foundation", "0.0.1", "shared_preferences_foundation", "2.5.6", "darwin/shared_preferences_foundation.podspec"),
 )
-
-PLATFORMIO_PACKAGES = (
-    {
-        "ecosystem": "platformio-platform",
-        "name": "platformio/espressif32",
-        "version": "6.12.0",
-        "owner": "platformio",
-        "directory": "espressif32",
-        "repository_url": "https://github.com/platformio/platform-espressif32.git",
-        "license_expression": "Apache-2.0",
-        "files": (
-            (".piopm", "piopm.json", "provenance-metadata"),
-            ("platform.json", "platform.json", "provenance-metadata"),
-            ("LICENSE", "LICENSE", "license-text"),
-        ),
-    },
-    {
-        "ecosystem": "platformio-platform",
-        "name": "platformio/native",
-        "version": "1.2.1",
-        "owner": "platformio",
-        "directory": "native",
-        "repository_url": "https://github.com/platformio/platform-native.git",
-        "license_expression": "Apache-2.0",
-        "files": (
-            (".piopm", "piopm.json", "provenance-metadata"),
-            ("platform.json", "platform.json", "provenance-metadata"),
-            ("LICENSE", "LICENSE", "license-text"),
-        ),
-    },
-    {
-        "ecosystem": "platformio-lib",
-        "name": "bblanchon/ArduinoJson",
-        "version": "6.21.5",
-        "owner": "bblanchon",
-        "directory": "ArduinoJson",
-        "repository_url": "https://github.com/bblanchon/ArduinoJson.git",
-        "license_expression": "MIT",
-        "files": (
-            (".piopm", "piopm.json", "provenance-metadata"),
-            ("library.json", "library.json", "provenance-metadata"),
-            ("library.properties", "library.properties", "provenance-metadata"),
-            ("LICENSE.txt", "LICENSE.txt", "license-text"),
-        ),
-    },
-    {
-        "ecosystem": "platformio-lib",
-        "name": "makuna/NeoPixelBus",
-        "version": "2.8.4",
-        "owner": "makuna",
-        "directory": "NeoPixelBus",
-        "repository_url": "https://github.com/Makuna/NeoPixelBus",
-        "license_expression": "NOASSERTION",
-        "files": (
-            (".piopm", "piopm.json", "provenance-metadata"),
-            ("library.json", "library.json", "provenance-metadata"),
-            ("library.properties", "library.properties", "provenance-metadata"),
-            ("src/NeoPixelBus.h", "src/NeoPixelBus.h", "provenance-metadata"),
-            ("COPYING", "COPYING", "license-text"),
-        ),
-    },
-    {
-        "ecosystem": "platformio-lib",
-        "name": "h2zero/NimBLE-Arduino",
-        "version": "2.3.7",
-        "owner": "h2zero",
-        "directory": "NimBLE-Arduino",
-        "repository_url": "https://github.com/h2zero/NimBLE-Arduino",
-        "license_expression": "NOASSERTION",
-        "files": (
-            (".piopm", "piopm.json", "provenance-metadata"),
-            ("library.properties", "library.properties", "provenance-metadata"),
-            ("LICENSE", "LICENSE", "license-text"),
-            ("NOTICE", "NOTICE", "notice-text"),
-            ("src/nimble/LICENSE", "src/nimble/LICENSE", "license-text"),
-            ("src/nimble/NOTICE", "src/nimble/NOTICE", "notice-text"),
-            (
-                "src/nimble/ext/tinycrypt/LICENSE",
-                "src/nimble/ext/tinycrypt/LICENSE",
-                "license-text",
-            ),
-        ),
-    },
-)
-
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -990,169 +906,122 @@ def _capture_cocoapods(
     return records
 
 
-def _capture_platformio(
-    repo_root: Path,
-    platformio_home: Path,
-    platformio_libdeps_root: Path,
-    evidence_root: Path,
-) -> list[dict[str, object]]:
-    components = {
-        (component.ecosystem, component.name, component.version): component
-        for component in release_inventory.parse_platformio(
-            repo_root / "platformio.ini", repo_root
-        )
-    }
-    records: list[dict[str, object]] = []
-    for package in PLATFORMIO_PACKAGES:
-        key = (package["ecosystem"], package["name"], package["version"])
-        component = components[key]
-        package_root = (
-            platformio_home / "platforms" / package["directory"]
-            if package["ecosystem"] == "platformio-platform"
-            else platformio_libdeps_root / package["directory"]
-        )
-        piopm = json.loads((package_root / ".piopm").read_text(encoding="utf-8"))
-        if (
-            piopm.get("type")
-            != ("platform" if package["ecosystem"] == "platformio-platform" else "library")
-            or piopm.get("name") != package["directory"]
-            or piopm.get("version") != package["version"]
-            or piopm.get("spec", {}).get("owner") != package["owner"]
-        ):
-            raise ValueError(
-                f"PlatformIO package identity mismatch for {package['name']}"
-            )
-        if package["ecosystem"] == "platformio-platform":
-            platform_metadata = json.loads(
-                (package_root / "platform.json").read_text(encoding="utf-8")
-            )
-            if (
-                platform_metadata.get("name") != package["directory"]
-                or platform_metadata.get("version") != package["version"]
-                or platform_metadata.get("license") != package["license_expression"]
-                or platform_metadata.get("repository", {}).get("url")
-                != package["repository_url"]
-            ):
-                raise ValueError(f"{package['name']} metadata no longer matches evidence")
-        elif package["name"] == "bblanchon/ArduinoJson":
-            properties = {
-                key: value
-                for key, value in (
-                    line.split("=", 1)
-                    for line in (package_root / "library.properties")
-                    .read_text(encoding="utf-8")
-                    .splitlines()
-                    if "=" in line
-                )
-            }
-            library_metadata = json.loads(
-                (package_root / "library.json").read_text(encoding="utf-8")
-            )
-            if (
-                properties.get("version") != package["version"]
-                or properties.get("license") != package["license_expression"]
-                or library_metadata.get("name") != "ArduinoJson"
-                or library_metadata.get("version") != package["version"]
-                or library_metadata.get("repository", {}).get("url")
-                != package["repository_url"]
-            ):
-                raise ValueError("ArduinoJson package metadata no longer matches evidence")
-        elif package["name"] == "makuna/NeoPixelBus":
-            library_metadata = json.loads(
-                (package_root / "library.json").read_text(encoding="utf-8")
-            )
-            if (
-                library_metadata.get("name") != "NeoPixelBus"
-                or library_metadata.get("version") != package["version"]
-                or library_metadata.get("repository")
-                != {
-                    "type": "git",
-                    "url": package["repository_url"],
-                }
-            ):
-                raise ValueError("NeoPixelBus package metadata no longer matches evidence")
-        elif package["name"] == "h2zero/NimBLE-Arduino":
-            properties = {
-                key: value
-                for key, value in (
-                    line.split("=", 1)
-                    for line in (package_root / "library.properties")
-                    .read_text(encoding="utf-8")
-                    .splitlines()
-                    if "=" in line
-                )
-            }
-            if (
-                properties.get("name") != "NimBLE-Arduino"
-                or properties.get("version") != package["version"]
-                or properties.get("url") != package["repository_url"]
-            ):
-                raise ValueError("NimBLE package metadata no longer matches evidence")
-        package_relative = (
-            Path(package["ecosystem"])
-            / f"{_safe_name(package['name'])}-{_safe_name(package['version'])}"
-        )
-        origin = (
-            f"Exact local PlatformIO package {package['name']} {package['version']} "
-            "selected by tracked platformio.ini; .piopm owner/name/version checked"
-        )
-        evidence_files = [
-            _capture_file(
-                package_root / source_relative,
-                package_relative / destination_relative,
-                role=role,
-                origin=f"{origin}; extracted {source_relative}",
-                evidence_root=evidence_root,
-            )
-            for source_relative, destination_relative, role in package["files"]
-        ]
-        record = {
-            "ecosystem": component.ecosystem,
-            "name": component.name,
-            "version": component.version,
-            "expected_source_type": component.source_type,
-            "source_reference": component.source_reference,
-            "package_url": component.package_url,
-            "lock_digest": None,
-            "license_expression": package["license_expression"],
-            "license_status": (
-                "resolved-declared-spdx-and-carried-text"
-                if package["license_expression"] != "NOASSERTION"
-                else "resolved-exact-license-text"
-            ),
-            "notice_disposition": (
-                "include every carried license and notice text listed for this "
-                "exact PlatformIO package"
-            ),
-            "provenance_notes": [
-                "Only exact platform/library pins are resolved. PlatformIO cache "
-                "observations for unpinned framework-provided components are excluded.",
-                "The carried metadata, license, and notice files are separately hashed "
-                "local PlatformIO cache observations. No package archive or tree digest "
-                "is carried to prove their upstream package contents.",
-            ],
-            "evidence_files": evidence_files,
-        }
-        if package["license_expression"] != "NOASSERTION":
-            declaration_filename = (
-                "platform.json"
-                if package["ecosystem"] == "platformio-platform"
-                else "library.properties"
-            )
-            record["license_declaration"] = {
-                "path": next(
-                    evidence["path"]
-                    for evidence in evidence_files
-                    if Path(evidence["path"]).name == declaration_filename
-                ),
-                "format": (
-                    "json"
-                    if declaration_filename.endswith(".json")
-                    else "properties"
-                ),
-                "field": "license",
-            }
-        records.append(record)
+# Archive paths name the actual production inputs. Source headers are retained
+# where the upstream distribution embeds the grant in the compiled source.
+IDF6_TERMS = {
+    "esp-idf": (
+        "LICENSE", "docs/en/COPYRIGHT.rst", "components/esp_libc/COPYING.NEWLIB",
+        "components/esp_wifi/lib/LICENSE", "components/esp_phy/lib/LICENSE", "components/esp_coex/lib/LICENSE",
+        "components/bt/controller/lib_esp32c3_family/LICENSE", "components/freertos/FreeRTOS-Kernel/LICENSE.md",
+        "components/lwip/lwip/COPYING", "components/wpa_supplicant/COPYING",
+        "components/mbedtls/mbedtls/LICENSE", "components/mbedtls/mbedtls/tf-psa-crypto/LICENSE",
+        "components/esp_system/ubsan.c", "components/xtensa/include/xtensa_context.h",
+        "components/wpa_supplicant/esp_supplicant/src/crypto/fastpbkdf2.c", "components/heap/tlsf/include/tlsf.h",
+    ),
+    "arduino-esp32": ("cores/esp32/Arduino.h", "cores/esp32/esp32-hal-misc.c"),
+    "esp32-arduino-lib-builder": ("components/arduino_tinyusb/include/tusb_config.h",),
+    "tinyusb": ("LICENSE",),
+    "esp_littlefs": ("LICENSE", "src/littlefs/LICENSE.md"),
+    "NimBLE-Arduino": ("LICENSE", "NOTICE", "src/nimble/LICENSE", "src/nimble/NOTICE", "src/nimble/ext/tinycrypt/LICENSE"),
+    "ArduinoJson": ("LICENSE.txt",),
+}
+GCC_TERMS = ("gcc/COPYING3", "gcc/COPYING.RUNTIME", "newlib/COPYING.NEWLIB", "gcc/COPYING.LIB")
+
+
+def _read_archive_files(path: Path, digest: str, names: set[str]) -> dict[str, bytes]:
+    with path.open("rb") as archive:
+        checksum = hashlib.sha256()
+        for block in iter(lambda: archive.read(1024 * 1024), b""):
+            checksum.update(block)
+        if checksum.hexdigest() != digest:
+            raise ValueError(f"Native dependency archive digest differs: {path.name}")
+        archive.seek(0)
+        if path.suffix == ".zip":
+            with zipfile.ZipFile(archive) as package:
+                files = {member.filename: package.read(member) for member in package.infolist()
+                         if member.filename in names and not member.is_dir()}
+        else:
+            with tarfile.open(fileobj=archive, mode="r|*") as package:
+                files = {member.name: package.extractfile(member).read() for member in package
+                         if member.name in names and member.isfile()}
+    if files.keys() != names:
+        raise ValueError(f"Missing native dependency evidence in {path.name}: {sorted(names - files.keys())}")
+    return files
+
+
+def _source_header(data: bytes) -> bytes:
+    header = re.match(rb"(?:[ \t\r\n]*(?:/\*.*?\*/|//[^\r\n]*))+", data, re.DOTALL)
+    if not header:
+        raise ValueError("Missing license header in pinned native source")
+    return header[0].strip() + b"\n"
+
+
+def capture_idf6(repo_root: Path, cache: Path, compiler_archive: Path, evidence_root: Path) -> list[dict]:
+    pins = json.loads((repo_root / release_inventory.IDF6_PINS).read_text())
+    compiler = pins["toolchain"]
+    components = {c.name: c for c in release_inventory.collect_s3_dependencies(repo_root)}
+    evidence = {name: [] for name in components}
+
+    def carry(name: str, destination: Path, data: bytes, role: str, origin: str) -> None:
+        evidence[name].append(_capture_bytes(data, Path("idf6") / destination, role, origin, evidence_root))
+
+    for row in pins["archives"]:
+        name = row["name"]
+        directory = row["directory"] + "/"
+        relative_files = set(IDF6_TERMS[name])
+        if name == "esp-idf":
+            relative_files.update(("tools/tools.json", "components/esp_libc/sbom_newlibc.yml"))
+        files = _read_archive_files(cache / row["archive"], row["sha256"], {directory + item for item in relative_files})
+        for relative in sorted(IDF6_TERMS[name]):
+            data = files[directory + relative]
+            destination = relative
+            origin = f"{row['url']} (SHA-256 {row['sha256']}), {relative}"
+            if relative.endswith((".h", ".c")):
+                data = _source_header(data)
+                origin += ", leading source notice"
+                destination = ("USB_CONFIGURATION_NOTICE.txt" if name == "esp32-arduino-lib-builder"
+                               else relative + ".notice.txt")
+            role = "notice-text" if "NOTICE" in relative or relative.endswith(("COPYRIGHT.rst", ".h", ".c")) else "license-text"
+            if name == "esp32-arduino-lib-builder":
+                role = "license-text"  # tusb_config.h carries its complete MIT grant
+            carry(name, Path(name) / destination, data, role, origin)
+        if name == "esp-idf":
+            tools_index = json.loads(files[directory + "tools/tools.json"])
+            versions = next(item["versions"] for item in tools_index["tools"] if item["name"] == compiler["name"])
+            selection = next(item for item in versions if item["name"] == compiler["version"])
+            linux = selection["linux-amd64"]
+            if (linux["sha256"], linux["url"]) != (compiler["sha256"], compiler["url"]):
+                raise ValueError("GCC pin differs from the native SDK's Linux build tool selection")
+            if compiler_archive.name != linux["url"].rsplit("/", 1)[1]:
+                raise ValueError("Expected the selected Linux GCC toolchain archive")
+            root = compiler["name"] + "/share/licenses/"
+            runtime = _read_archive_files(compiler_archive, linux["sha256"], {root + item for item in GCC_TERMS})
+            for relative in GCC_TERMS:
+                data = runtime[root + relative]
+                origin = f"{linux['url']} (SHA-256 {linux['sha256']}), {root}{relative}"
+                if relative == "gcc/COPYING.LIB":
+                    if b"Version 2.1, February 1999" not in data:
+                        raise ValueError("Missing full LGPL 2.1 text identified by the Arduino core header")
+                    carry("arduino-esp32", Path("arduino-esp32/LGPL-2.1.txt"), data, "license-text", origin)
+                else:
+                    owner = "Newlib" if relative.startswith("newlib/") else "Xtensa GCC runtime"
+                    carry(owner, Path(compiler["name"]) / relative, data, "license-text", origin)
+            newlib = files[directory + "components/esp_libc/sbom_newlibc.yml"]
+            if f"version: '{compiler['newlib']}'".encode() not in newlib:
+                raise ValueError("Newlib version differs from SDK component metadata")
+            carry("Newlib", Path("xtensa-esp-elf/newlib/sbom_newlibc.yml"), newlib, "provenance-metadata",
+                  f"{row['archive']} components/esp_libc/sbom_newlibc.yml (CONFIG_LIBC_NEWLIB)")
+    records = []
+    for name, component in components.items():
+        records.append({
+            "ecosystem": component.ecosystem, "name": name, "version": component.version,
+            "expected_source_type": component.source_type, "source_reference": component.source_reference,
+            "lock_digest": {"algorithm": "sha256", "value": component.lock_digest},
+            "license_expression": "NOASSERTION", "license_status": "resolved-exact-license-text",
+            "notice_disposition": "Carry the component's source and runtime notices with the native ESP32-S3 release. "
+                                  "See the matching firmware compliance bundle for source and relinking instructions.",
+            "evidence_files": evidence[name],
+        })
     return records
 
 
@@ -1410,14 +1279,16 @@ def capture(args: argparse.Namespace) -> None:
             flutter_version,
         )
     )
-    records.extend(
-        _capture_platformio(
-            repo_root,
-            Path(args.platformio_home).resolve(),
-            Path(args.platformio_libdeps_root).resolve(),
-            evidence_root,
-        )
-    )
+    records.extend(capture_idf6(repo_root, Path(args.idf_cache), Path(args.xtensa_archive), evidence_root))
+    tracked = json.loads((repo_root / release_inventory.DEPENDENCY_EVIDENCE_RELATIVE).read_text())
+    historical = tracked.get("historical_records", [])
+    for record in historical:
+        for file in record["evidence_files"]:
+            path = release_inventory._contained_license_evidence_path(repo_root, file["path"])
+            raw = path.read_bytes()
+            if _sha256(raw) != file["sha256"]:
+                raise ValueError(f"Historical dependency evidence changed: {file['path']}")
+            _write_exact(evidence_root / path.relative_to(repo_root / release_inventory.LICENSE_EVIDENCE_ROOT_RELATIVE), raw)
     records.extend(_capture_maven(
         release_inventory.parse_android_runtime_snapshot(repo_root), Path(args.gradle_cache).resolve(),
         Path(args.flutter_sdk).resolve(), evidence_root,
@@ -1436,6 +1307,7 @@ def capture(args: argparse.Namespace) -> None:
             {
                 "schema": release_inventory.DEPENDENCY_EVIDENCE_SCHEMA,
                 "records": records,
+                "historical_records": historical,
             },
             indent=2,
             sort_keys=True,
@@ -1453,8 +1325,8 @@ def main() -> int:
     parser.add_argument("--cocoapods-trunk", required=True)
     parser.add_argument("--cocoapods-cache", required=True)
     parser.add_argument("--pod", default="pod")
-    parser.add_argument("--platformio-home", required=True)
-    parser.add_argument("--platformio-libdeps-root", required=True)
+    parser.add_argument("--idf-cache", required=True, help="Directory with the SHA-256-pinned component archives")
+    parser.add_argument("--xtensa-archive", required=True, help="Pinned Linux AMD64 GCC distribution archive")
     parser.add_argument("--gradle-cache", required=True, help="Gradle modules-2/files-2.1 cache directory")
     parser.add_argument(
         "--output-dir",

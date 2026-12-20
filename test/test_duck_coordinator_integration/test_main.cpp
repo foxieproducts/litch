@@ -727,41 +727,51 @@ void TestRebootDuringDuckRelocation() {
           "restored relocation commits the original combined turn once");
 }
 
-void TestFowlingOutcome() {
+void PlayFowlingCase(const char* fen, uint8_t from, uint8_t to,
+                     uint8_t duckFrom, uint8_t duckTo, modules::GameWinner expectedWinner) {
     SetTime();
     Harness harness("build/test_duck_coord_fowling.json");
-    static constexpr char FEN[] =
-        "8/8/8/8/8/8/4P3/p7 w - - 0 1";
-    constexpr uint8_t DUCK_FROM = 24U;
-    constexpr uint8_t DUCK_TO = 25U;
     Check(duck_coordinator_test::SeedPersistedDuckPosition(
-              harness, FEN, DUCK_FROM),
+              harness, fen, duckFrom),
           "fowling Duck position persists");
     Check(harness.coordinator.LoadOrInitialize(),
           "fowling Duck position loads");
-    uint64_t physical = duck_coordinator_test::FenOccupancy(FEN) |
-                        MaskFor(DUCK_FROM);
+    uint64_t physical = duck_coordinator_test::FenOccupancy(fen) | MaskFor(duckFrom);
     harness.stateMachine.ApplyPhysicalOccupancySnapshot(physical);
-    physical &= ~MaskFor(52U);
-    duck_coordinator_test::Observe(harness.stateMachine, MaskFor(52U), physical);
+    physical &= ~MaskFor(from);
+    duck_coordinator_test::Observe(harness.stateMachine, MaskFor(from), physical);
     harness.coordinator.UpdateLegalDestinationsMask();
-    physical |= MaskFor(44U);
-    duck_coordinator_test::Observe(harness.stateMachine, MaskFor(44U), physical);
+    physical |= MaskFor(to);
+    duck_coordinator_test::Observe(harness.stateMachine, MaskFor(to), physical);
     fxe::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
-    physical &= ~MaskFor(DUCK_FROM);
+    physical &= ~MaskFor(duckFrom);
     duck_coordinator_test::Observe(
-        harness.stateMachine, MaskFor(DUCK_FROM), physical);
-    physical |= MaskFor(DUCK_TO);
+        harness.stateMachine, MaskFor(duckFrom), physical);
+    physical |= MaskFor(duckTo);
     duck_coordinator_test::Observe(
-        harness.stateMachine, MaskFor(DUCK_TO), physical);
+        harness.stateMachine, MaskFor(duckTo), physical);
     harness.coordinator.Update();
     const modules::VariantOutcome outcome =
         harness.coordinator.GetVariantOutcome();
-    Check(outcome.reason == modules::VariantOutcomeReason::Fowled &&
-              outcome.winner == modules::GameWinner::Black,
-          "side beginning turn without a pseudo-legal move wins by fowling");
+    const auto expectedReason = expectedWinner == modules::GameWinner::None
+        ? modules::VariantOutcomeReason::None : modules::VariantOutcomeReason::Fowled;
+    Check(outcome.reason == expectedReason && outcome.winner == expectedWinner,
+          "fowling awards the side without a move after the complete compound turn");
+}
+
+void TestFowlingOutcome() {
+    PlayFowlingCase("8/8/8/8/8/8/4P3/p7 w - - 0 1", 52U, 44U, 24U, 25U, modules::GameWinner::Black);
+    // Two pawns enclose their own surviving king. Blocking its last open
+    // square also blocks the adjacent pawn's promotion. One file away both
+    // moves remain legal; fowling must be decided after placing the Duck.
+    constexpr char blackCorner[] = "7K/8/8/8/8/4P3/pp6/k7 w - - 0 1";
+    constexpr char whiteCorner[] = "K7/PP6/4p3/8/8/8/8/7k b - - 0 1";
+    PlayFowlingCase(blackCorner, 44U, 36U, 59U, 57U, modules::GameWinner::Black);
+    PlayFowlingCase(blackCorner, 44U, 36U, 59U, 58U, modules::GameWinner::None);
+    PlayFowlingCase(whiteCorner, 20U, 28U, 3U, 1U, modules::GameWinner::White);
+    PlayFowlingCase(whiteCorner, 20U, 28U, 3U, 2U, modules::GameWinner::None);
 }
 
 } // namespace

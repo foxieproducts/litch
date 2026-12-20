@@ -15,6 +15,7 @@
 #include "modules/white_squares_setting.hpp"
 #include "modules/assistance_preferences.hpp"
 #include "modules/turn_anim_style_setting.hpp"
+#include "modules/new_game_guidance.hpp"
 
 namespace modules::led_frame_composer {
 
@@ -138,7 +139,8 @@ bool BuildComposeContext(const ComposeInputs& in, ComposeContext& outCtx) {
     outCtx.renderIntent = BuildRenderIntent({.snapshot = &snapshot,
                                              .menuRequested = in.menuActive,
                                              .menuVisualActive = in.menuVisualAlpha255 != 0U,
-                                             .hintMoveValid = snapshot.render.hintMoveValid});
+                                             .hintMoveValid = snapshot.render.hintMoveValid,
+                                             .systemMenu = in.higherPriorityStatusOverlayActive});
 
     outCtx.minimumBrightness =
         settings.minimumBrightness;
@@ -234,6 +236,16 @@ bool BuildComposeContext(const ComposeInputs& in, ComposeContext& outCtx) {
     const runtime::TaggedInteractionState& interactionState =
         snapshot.interaction.taggedState;
     const runtime::PhysicalTransitionPlan& plan = interactionState.plan;
+    runtime::DirectedPhysicalPrompt capturePlacement;
+    if (interactionState.tag == runtime::ChessInteractionPhase::ExecutingPlan &&
+        plan.source == runtime::PhysicalTransitionSource::Human && plan.removalRequired &&
+        runtime::TryGetDirectedPhysicalPrompt(interactionState, capturePlacement) &&
+        capturePlacement.action == runtime::RequiredPhysicalAction::PlacePrimary) {
+        // Removing a victim binds this physical capture to its landing. The
+        // engine's full pickup mask remains valid for a fresh selection, but
+        // advertising those other moves now contradicts the owned capture.
+        outCtx.validDestMask &= UINT64_C(1) << capturePlacement.toSquare;
+    }
     outCtx.moveFromSquare = interactionState.tag == runtime::ChessInteractionPhase::PieceLifted
                                 ? interactionState.selectedSquare
                                 : plan.moveFrom;
@@ -526,8 +538,14 @@ bool BuildComposeContext(const ComposeInputs& in, ComposeContext& outCtx) {
                                       ? plan.removalSquare
                                       : 255U;
     outCtx.cpuTargetOccValid = IsCpuMovePromptActive(snapshot.interaction);
+    outCtx.cpuLandingAcknowledged = IsAcknowledgedCpuLanding(snapshot);
+    if (outCtx.cpuTargetOccValid && !outCtx.minimumBrightness && snapshot.render.turnPresentationValid &&
+        !snapshot.interaction.cpuPromotionValid && plan.kind != runtime::PhysicalTransitionKind::Castling) {
+        outCtx.cpuPromptAlpha255 = runtime::CpuPromptAlpha(snapshot.interaction.cpuMovePromptElapsedMs);
+    }
     outCtx.physicalOcc64 = snapshot.board.physicalOccupiedMask;
     outCtx.expectedOcc64 = snapshot.board.expectedOccupiedMask;
+    outCtx.newGameGuidance = modules::EvaluateNewGameGuidance(snapshot);
 
     outCtx.expectedMoverOcc64 = snapshot.board.moverOccupiedMask;
     outCtx.expectedOpponentOcc64 = snapshot.board.opponentOccupiedMask;
@@ -554,8 +572,8 @@ bool BuildComposeContext(const ComposeInputs& in, ComposeContext& outCtx) {
          expectedUntouchedDuck);
     const uint64_t rawMismatch =
         outCtx.physicalOcc64 ^ outCtx.expectedOcc64;
-    outCtx.freshSetupActive =
-        freshLifecycleOwnsBoard && rawMismatch != 0ULL;
+    outCtx.freshSetupActive = snapshot.interaction.guidedSetupActive ||
+        (freshLifecycleOwnsBoard && rawMismatch != 0ULL);
 
     const bool activeCastlingPlan =
         runtime::HasActivePhysicalPlan(snapshot.interaction) &&
@@ -590,6 +608,20 @@ bool BuildComposeContext(const ComposeInputs& in, ComposeContext& outCtx) {
     outCtx.allPiecesFlashActive = snapshot.render.allPiecesFlashActive;
     outCtx.allPiecesFlashOn = snapshot.render.allPiecesFlashOn;
 
+    const bool initialPlacement = outCtx.freshSetupActive ||
+        (snapshot.game.setupLifecycle == runtime::SetupLifecycle::FreshSetup &&
+         snapshot.interaction.placementModeActive);
+    // Placement can already have a provisional Duck when a second loose piece
+    // arrives. Before the opening settles these extra squares are setup work,
+    // even if the normal board observation also marked them as illegal.
+    const bool onlySetupExtras = snapshot.game.openingPlacementPending &&
+        (outCtx.humanIllegalMask & outCtx.expectedOcc64) == 0ULL;
+    outCtx.setupPlacementOwnsBoard = snapshot.interaction.guidedSetupActive ||
+        (initialPlacement && (outCtx.humanIllegalMask == 0ULL || onlySetupExtras) &&
+         outCtx.cpuIllegalMask == 0ULL &&
+         !outCtx.allPiecesFlashActive && !snapshot.interaction.kingQueenSwapPromptActive &&
+         (phase == runtime::ChessInteractionPhase::Idle || phase == runtime::ChessInteractionPhase::Correction));
+
     outCtx.invalidBoard = ComputeInvalidBoardState(outCtx);
     const bool interactionAnchoredMismatch =
         outCtx.invalidBoard.IsActive() &&
@@ -603,6 +635,7 @@ bool BuildComposeContext(const ComposeInputs& in, ComposeContext& outCtx) {
     ConfigureCorrectionFeedback(outCtx);
 
     outCtx.freshSetupIllegalPickup =
+        !snapshot.interaction.guidedSetupActive &&
         ((outCtx.humanIllegalMask | outCtx.cpuIllegalMask) &
          outCtx.invalidBoard.missingMask) != 0ULL;
     outCtx.initialKingPlacementPromptActive =

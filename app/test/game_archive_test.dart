@@ -11,6 +11,82 @@ void main() {
       'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
   const String afterE4 =
       'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1';
+  final DateTime openingTime = DateTime.utc(2026, 9, 1, 12);
+  final ArchivedGameAppearance openingAppearance = ArchivedGameAppearance(
+    boardIdentity: 'board-appearance-1',
+    gameId: 'duck-opening-board',
+    lineRevision: 1,
+    settingsRevision: 7,
+    observedAt: openingTime,
+    firstPlayer: 1,
+    p1EndPieceWheel: 2,
+    p2EndPieceWheel: 5,
+  );
+
+  GameArchive duckArchive({
+    required List<ArchivedPosition> positions,
+    required List<ArchivedTransition> transitions,
+  }) => GameArchive(
+    libraryId: 'duck-opening-local',
+    boardGameId: 'duck-opening-board',
+    gameId: 'duck-opening-board',
+    createdAt: openingTime.subtract(const Duration(hours: 1)),
+    updatedAt: openingTime,
+    status: GameArchiveStatus.active,
+    captureQuality: GameCaptureQuality.complete,
+    variant: GameVariant.duck,
+    outcome: GameOutcome.ongoing,
+    winner: GameWinner.none,
+    lineRevision: 1,
+    positions: positions,
+    transitions: transitions,
+    displayName: 'Opening Duck game',
+    whitePlayer: ArchivedPlayerAttribution.profile(whitePlayerId),
+    blackPlayer: const ArchivedPlayerAttribution.guest(),
+    appearance: openingAppearance,
+  );
+
+  GameArchive duckOpeningArchive() => duckArchive(
+    positions: const [
+      ArchivedPosition(ply: 0, fen: initialFen, duckSquare: 29),
+    ],
+    transitions: const [],
+  );
+
+  AuthoritativeLineSegment snapshot({
+    required List<ArchivedPosition> positions,
+    required List<ArchivedTransition> transitions,
+    GameArchiveStatus status = GameArchiveStatus.active,
+    GameOutcome outcome = GameOutcome.ongoing,
+    GameWinner winner = GameWinner.none,
+    bool verified = false,
+  }) => AuthoritativeLineSegment(
+    boardGameId: 'duck-opening-board',
+    lineRevision: 1,
+    status: status,
+    variant: GameVariant.duck,
+    outcome: outcome,
+    winner: winner,
+    positions: positions,
+    transitions: transitions,
+    isCurrentBoardSnapshot: verified,
+  );
+
+  AuthoritativeLineSegment openingSnapshot({
+    int duckSquare = 39,
+    String fen = initialFen,
+    GameArchiveStatus status = GameArchiveStatus.active,
+    GameOutcome outcome = GameOutcome.ongoing,
+    GameWinner winner = GameWinner.none,
+    bool verified = false,
+  }) => snapshot(
+    positions: [ArchivedPosition(ply: 0, fen: fen, duckSquare: duckSquare)],
+    transitions: const [],
+    status: status,
+    outcome: outcome,
+    winner: winner,
+    verified: verified,
+  );
 
   test('round trips portable records without private GAME fields', () {
     final GameArchive game = GameArchive(
@@ -146,6 +222,14 @@ void main() {
     expect(decoded.clock?.turnStartCheckpoints, hasLength(2));
     expect(decoded.toJson(), encoded);
     expect(source.rename('Clock game').clock, same(source.clock));
+  });
+
+  test('schema 5 retains exact clocks while appearance remains unknown', () {
+    final source = _appClockArchive();
+    final prior = source.toJson()..['schemaVersion'] = 5;
+    final decoded = GameArchive.fromJson(prior);
+    expect(decoded.clock?.toJson(), source.clock?.toJson());
+    expect(decoded.appearance, isNull);
   });
 
   test('migrates schemas 1 through 4 without adopting a clock field', () {
@@ -684,6 +768,227 @@ void main() {
 
     expect(game.transitions.single.duckFrom, 28);
     expect(game.positions.last.duckSquare, 27);
+  });
+
+  test('a board may reclassify only its verified canonical unplayed setup', () {
+    final original = duckOpeningArchive();
+    AuthoritativeLineSegment offer({
+      bool verified = true,
+      bool sameBoard = true,
+      String id = 'duck-opening-board',
+      int revision = 1,
+      GameVariant variant = GameVariant.classic,
+      GameArchiveStatus status = GameArchiveStatus.active,
+      ArchivedPosition? first,
+    }) => AuthoritativeLineSegment(
+      boardGameId: id,
+      lineRevision: revision,
+      status: status,
+      variant: variant,
+      outcome: status == GameArchiveStatus.completed
+          ? GameOutcome.resignation
+          : GameOutcome.ongoing,
+      winner: status == GameArchiveStatus.completed
+          ? GameWinner.white
+          : GameWinner.none,
+      positions: [
+        first ??
+            ArchivedPosition(
+              ply: 0,
+              fen: initialFen,
+              duckSquare: variant == GameVariant.duck ? 39 : null,
+            ),
+      ],
+      transitions: const [],
+      isCurrentBoardSnapshot: verified,
+      previouslyCapturedOnBoard: sameBoard,
+    );
+    GameArchive merge(
+      GameArchive previous,
+      AuthoritativeLineSegment incoming,
+    ) => previous.mergeAuthoritativeSegment(incoming, observedAt: openingTime);
+    final classic = merge(original, offer());
+    expect(classic.variant, GameVariant.classic);
+    final duck = merge(classic, offer(variant: GameVariant.duck));
+    expect(duck.positions.single.duckSquare, 39);
+    expect(duck.appearance, same(openingAppearance));
+    expect(duck.whitePlayer.playerId, whitePlayerId);
+    expect(duck.blackPlayer.kind, ArchivedPlayerKind.guest);
+    expect(duck.libraryId, original.libraryId);
+    final resigned = merge(
+      original,
+      offer(status: GameArchiveStatus.completed),
+    );
+    expect(resigned.outcome, GameOutcome.resignation);
+    expect(resigned.status, GameArchiveStatus.completed);
+    expect(resigned.currentPly, 0);
+    expect(resigned.appearance, same(openingAppearance));
+
+    for (final incoming in [
+      offer(verified: false),
+      offer(sameBoard: false),
+      offer(id: 'another-board-game'),
+      offer(revision: 0),
+      offer(status: GameArchiveStatus.unfinished),
+      offer(first: const ArchivedPosition(ply: 1, fen: afterE4)),
+      offer(first: const ArchivedPosition(ply: 0, fen: afterE4)),
+    ]) {
+      expect(() => merge(original, incoming), throwsFormatException);
+    }
+
+    GameArchive edited(Map<String, Object?> fields) =>
+        GameArchive.fromJson({...original.toJson(), ...fields});
+    final played = duckArchive(
+      positions: const [
+        ArchivedPosition(ply: 0, fen: initialFen, duckSquare: 29),
+        ArchivedPosition(ply: 1, fen: afterE4, duckSquare: 38),
+      ],
+      transitions: const [
+        ArchivedTransition(
+          side: GameSide.white,
+          from: 52,
+          to: 36,
+          duckFrom: 29,
+          duckTo: 38,
+        ),
+      ],
+    );
+    for (final previous in [
+      played,
+      edited({'captureQuality': 'partial'}),
+      edited({'lineRevision': 2}),
+      edited({'status': 'unfinished'}),
+      edited({
+        'status': 'completed',
+        'outcome': 'resignation',
+        'winner': 'white',
+      }),
+      edited({'origin': 'app', 'boardGameId': null}),
+      edited({
+        'origin': 'provider',
+        'variant': 'classic',
+        'positions': [const ArchivedPosition(ply: 0, fen: initialFen).toJson()],
+        'provider': const ProviderGameProvenance(
+          provider: 'lichess',
+          gameId: 'x0000001',
+          accountId: 'tester',
+          localSide: 'white',
+          rawStatus: 'started',
+        ).toJson(),
+      }),
+    ]) {
+      final nextVariant = previous.variant == GameVariant.classic
+          ? GameVariant.duck
+          : GameVariant.classic;
+      expect(
+        () => merge(previous, offer(revision: 8, variant: nextVariant)),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test('verified unplayed Duck relocation preserves metadata and can seal', () {
+    final original = duckOpeningArchive();
+    final moved = original.mergeAuthoritativeSegment(
+      openingSnapshot(verified: true),
+      observedAt: openingTime.add(const Duration(minutes: 1)),
+    );
+
+    expect(moved.positions.single.duckSquare, 39); // f5 → h4 (a8=0)
+    expect(moved.positions.single.fen, initialFen);
+    expect(moved.currentPly, 0);
+    expect(moved.transitions, isEmpty);
+    expect(moved.lineRevision, 1);
+    expect(moved.gameId, original.gameId);
+    expect(moved.displayName, original.displayName);
+    expect(moved.whitePlayer.playerId, whitePlayerId);
+    expect(moved.blackPlayer.kind, ArchivedPlayerKind.guest);
+    expect(moved.appearance, same(openingAppearance));
+
+    final sealed = original.mergeAuthoritativeSegment(
+      openingSnapshot(
+        status: GameArchiveStatus.completed,
+        outcome: GameOutcome.resignation,
+        winner: GameWinner.black,
+        verified: true,
+      ),
+      observedAt: openingTime.add(const Duration(minutes: 2)),
+    );
+    expect(sealed.positions.single.duckSquare, 39);
+    expect(sealed.status, GameArchiveStatus.completed);
+    expect(sealed.outcome, GameOutcome.resignation);
+    expect(sealed.winner, GameWinner.black);
+    expect(
+      () => sealed.mergeAuthoritativeSegment(
+        openingSnapshot(duckSquare: 38, verified: true),
+        observedAt: openingTime.add(const Duration(minutes: 3)),
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test(
+    'unverified journal and FEN discrepancy cannot relocate the opening',
+    () {
+      final opening = duckOpeningArchive();
+      expect(
+        () => opening.mergeAuthoritativeSegment(
+          openingSnapshot(),
+          observedAt: openingTime.add(const Duration(minutes: 1)),
+        ),
+        throwsFormatException,
+      );
+      expect(
+        () => opening.mergeAuthoritativeSegment(
+          openingSnapshot(
+            fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 1 1',
+            verified: true,
+          ),
+          observedAt: openingTime.add(const Duration(minutes: 1)),
+        ),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test('verified snapshot cannot change a played equal-revision line', () {
+    final played = duckArchive(
+      positions: const [
+        ArchivedPosition(ply: 0, fen: initialFen, duckSquare: 29),
+        ArchivedPosition(ply: 1, fen: afterE4, duckSquare: 39),
+      ],
+      transitions: const [
+        ArchivedTransition(
+          side: GameSide.white,
+          from: 52,
+          to: 36,
+          duckFrom: 29,
+          duckTo: 39,
+        ),
+      ],
+    );
+    expect(
+      () => played.mergeAuthoritativeSegment(
+        snapshot(
+          positions: const [
+            ArchivedPosition(ply: 0, fen: initialFen, duckSquare: 29),
+            ArchivedPosition(ply: 1, fen: afterE4, duckSquare: 38),
+          ],
+          transitions: const [
+            ArchivedTransition(
+              side: GameSide.white,
+              from: 52,
+              to: 36,
+              duckFrom: 29,
+              duckTo: 38,
+            ),
+          ],
+          verified: true,
+        ),
+        observedAt: openingTime.add(const Duration(minutes: 1)),
+      ),
+      throwsFormatException,
+    );
   });
 
   test(

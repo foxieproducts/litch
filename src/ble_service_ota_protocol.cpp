@@ -210,15 +210,10 @@ void BleService::NotifyOtaBeginAccepted() {
     }
 
     char payload[208] = {};
-    std::snprintf(payload,
-                  sizeof(payload),
-                  "{\"st\":\"begin\",\"proto\":2,\"sim\":%u,\"rx\":%lu,\"total\":%lu,\"chunk\":%u,\"burst\":%u,\"window\":%lu}",
-                  m_otaSimulationMode ? 1U : 0U,
-                  static_cast<unsigned long>(m_otaBytesReceived),
-                  static_cast<unsigned long>(m_otaExpectedSize),
-                  static_cast<unsigned>(m_otaNegotiatedChunkBytes),
-                  static_cast<unsigned>(m_otaNegotiatedBurstCount),
-                  static_cast<unsigned long>(m_otaNegotiatedWindowBytes));
+    if (!FormatOtaBeginStatus(payload, sizeof(payload), m_otaSimulationMode,
+                              m_otaBytesReceived, m_otaExpectedSize,
+                              m_otaNegotiatedChunkBytes, m_otaNegotiatedBurstCount,
+                              m_otaNegotiatedWindowBytes, m_otaTransaction.ResumeAccepted())) return;
     NotifyOtaJson(payload);
 }
 
@@ -247,6 +242,9 @@ void BleService::ResetOtaTransferState(const bool stopIdentify) {
     m_otaInProgress = false;
     m_otaSimulationMode = false;
     m_otaPendingReboot = false;
+    m_otaLedReconnect.Reset();
+    m_otaLedFeedback.Reset();
+    m_otaFinalizedAtMs = 0U;
     m_otaRebootArmedAtMs = 0U;
     m_otaRebootGraceArmed = false;
     m_otaRebootDisconnectAtMs = 0U;
@@ -303,12 +301,30 @@ uint8_t BleService::GetOtaProgressPercent() const {
 
 OtaLedPresentation BleService::GetOtaLedPresentation() const {
 #if defined(LITCH_BLE_OTA)
-    return ProjectOtaLedPresentation(m_otaTransaction.IsActive(),
-                                     m_otaSimulationMode,
-                                     m_otaPendingReboot,
-                                     m_otaProgressPercent);
+    const uint32_t nowMs = fxe::Millis();
+    auto presentation = ProjectOtaLedPresentation(m_otaTransaction.IsActive(),
+        m_otaSimulationMode, m_otaPendingReboot, m_otaProgressPercent);
+    if (m_otaPendingReboot) {
+        return ProjectOtaSuccessPresentation(
+            presentation, m_otaLedFeedback, m_otaLedGeneration, nowMs);
+    }
+    return ProjectOtaReconnectContinuityPresentation(
+        presentation, m_otaLedReconnect, nowMs);
 #else
     return {};
+#endif
+}
+
+void BleService::ObserveOtaLedReceipt(const OtaLedPhase phase, const uint32_t generation,
+                                      const uint32_t completedAtMs) {
+#if defined(LITCH_BLE_OTA)
+    if (m_otaPendingReboot && generation == m_otaLedGeneration) {
+        m_otaLedFeedback.NoteFrame(phase, completedAtMs);
+    }
+#else
+    (void)phase;
+    (void)generation;
+    (void)completedAtMs;
 #endif
 }
 

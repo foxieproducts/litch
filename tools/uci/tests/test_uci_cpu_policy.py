@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import random
 import subprocess
 import unittest
 
@@ -139,6 +140,42 @@ class CpuPolicyTest(unittest.TestCase):
         self.assertEqual(late['info']['profile_level'], 11)
         self.assertNotEqual(late['info']['seed'], initial['info']['seed'])
 
+    def test_replayed_threefold_root_has_no_stale_or_fabricated_seed(self):
+        # Two complete knight cycles make the start position a third occurrence.
+        cycles = 'g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1 f6g8'
+        drawn, fresh = self.run_uci(self.options(level=11) + [
+            f'position startpos moves {cycles}', 'go depth 1',
+            'position fen ' + chess.STARTING_FEN, 'go depth 1'])
+        self.assertEqual(drawn['bestmove'], '0000')
+        self.assertEqual(fresh['bestmove'], fresh['info']['searched_move'])
+        self.assert_legal(fresh, chess.Board())
+        invalid = subprocess.run(
+            [str(self.binary.resolve())], input='\n'.join([
+                'uci', *self.options(level=11), f'position startpos moves {cycles}',
+                'go depth 1', f'position startpos moves {cycles} not-a-move',
+                'go depth 1', 'quit']) + '\n', text=True, capture_output=True,
+            timeout=30, check=True)
+        self.assertEqual(invalid.stdout.splitlines()[-1], 'bestmove 0000', invalid.stdout)
+
+    def test_replayed_third_occurrence_rejects_win_and_saves_losing_side(self):
+        winning_fen = '8/6k1/8/8/1Q6/8/8/1K6 w - - 0 1'
+        winning_line = 'b4f4 g7h8 f4b8 h8g7 b8f4 g7g8 f4b4 g8g7'
+        winning, = self.run_uci(self.options(level=11) + [
+            f'position fen {winning_fen} moves {winning_line}', 'go depth 1'])
+        self.assert_legal(winning, chess.Board(
+            '8/6k1/8/8/1Q6/8/8/1K6 w - - 8 5'))
+        self.assertNotEqual(winning['bestmove'], 'b4f4')
+        self.assertGreater(winning['info']['best_score'], 0)
+
+        losing_fen = '4k3/8/8/8/8/8/8/3QK3 b - - 0 1'
+        losing_line = 'e8f8 e1f2 f8g8 f2e1 g8f8 e1e2 f8e8 e2e1'
+        losing, = self.run_uci(self.options(level=11) + [
+            f'position fen {losing_fen} moves {losing_line}', 'go depth 1'])
+        self.assert_legal(losing, chess.Board(
+            '4k3/8/8/8/8/8/8/3QK3 b - - 8 5'))
+        self.assertEqual(losing['bestmove'], 'e8f8')
+        self.assertEqual(losing['info']['best_score'], 0)
+
     def test_seed_option_order_and_repeated_position_are_equivalent(self):
         for prefix in (OPENING[:3], OPENING[:6]):
             position = 'position startpos moves ' + ' '.join(prefix)
@@ -230,6 +267,137 @@ class CpuPolicyTest(unittest.TestCase):
         self.assertEqual(sample['info']['searched_move'], '')
         self.assertFalse(sample['info']['novice_substitution'])
         self.assertFalse(sample['info']['policy_rejected'])
+
+
+@unittest.skipUnless(os.environ.get('LITCH_UCI_QUICK_PATH'), 'requires a quick Classic policy build')
+class QuickCpuPolicyTest(unittest.TestCase):
+    run_uci = CpuPolicyTest.run_uci
+    options = staticmethod(CpuPolicyTest.options)
+    assert_legal = CpuPolicyTest.assert_legal
+
+    @classmethod
+    def setUpClass(cls):
+        cls.binary = Path(os.environ['LITCH_UCI_QUICK_PATH'])
+
+    def test_profiles_apply_on_the_first_move_and_imported_positions(self):
+        for level in range(1, 12):
+            samples = self.run_uci(self.options(level) + [
+                'position startpos', 'go nodes 512',
+                'position fen ' + MATE_FENS[0], 'go nodes 512'])
+            for sample, board in zip(samples, (chess.Board(), chess.Board(MATE_FENS[0]))):
+                self.assert_legal(sample, board)
+                info = sample['info']
+                self.assertIn(info['cpu_policy_id'], ('classic-quick-v2-60s', 'classic-quick-v2-30s'))
+                level11_ms = 59750 if info['cpu_policy_id'].endswith('60s') else 29750
+                self.assertEqual(info['profile_level'], level)
+                self.assertEqual(info['max_think_ms'], 100 if level <= 2 else 300 if level <= 10 else level11_ms)
+                self.assertEqual(info['static_leaf_only'], level <= 10)
+                self.assertEqual(info['max_depth'], 1 if level <= 2 else 2 if level <= 10 else 16)
+                self.assertLessEqual(info['nodes'], min(info['max_nodes'], 512))
+                if level == 11:
+                    self.assertEqual(sample['bestmove'], info['searched_move'])
+
+    def test_stack_limit_stat_counts_only_real_guarded_search_leaves(self):
+        fen = 'r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1'
+        early, later, fresh = self.run_uci(self.options(11) + [
+            'position fen ' + fen, 'go nodes 1', 'go nodes 65536',
+            'setoption name Difficulty value 1', 'position startpos', 'go'])
+        if not later['info']['search_policy'].startswith('esp32-rust-search'):
+            self.skipTest('requires a Rust search with its production stack guard')
+        for sample in (early, later, fresh):
+            self.assertGreaterEqual(sample['info']['stack_limited_nodes'], 0)
+            self.assertLessEqual(sample['info']['stack_limited_nodes'], sample['info']['nodes'])
+        self.assertEqual(early['info']['stack_limited_nodes'], 0)
+        self.assertGreater(later['info']['stack_limited_nodes'], 0)
+        self.assertEqual(fresh['info']['stack_limited_nodes'], 0)
+
+    def test_seeded_novice_choices_keep_the_search_evidence(self):
+        board = chess.Board('7k/P7/8/8/8/8/8/7K w - - 0 1')
+        commands = ['setoption name Seed value ' + str(seed) for seed in range(1, 161)]
+        commands = [item for seed in commands for item in (seed, 'go')]
+        samples = self.run_uci(self.options(1) + ['position fen ' + board.fen()] + commands)
+        played = set()
+        for sample in samples:
+            self.assert_legal(sample, board)
+            info = sample['info']
+            self.assertIn(chess.Move.from_uci(info['searched_move']), board.legal_moves)
+            self.assertEqual(info['completed_root_depth'], 1)
+            played.add(sample['bestmove'])
+            if info['novice_substitution']:
+                self.assertEqual(info['played_source'], 'novice')
+                self.assertFalse(info['best_score_valid'])
+                self.assertNotEqual(sample['bestmove'], info['searched_move'])
+        self.assertTrue({'a7a8n', 'a7a8r', 'a7a8b'} <= played)
+        repeated = self.run_uci(self.options(1) + ['position fen ' + board.fen()] + commands)
+        self.assertEqual(samples, repeated)
+
+    def test_starting_book_preserves_the_difficulty_distribution(self):
+        # A sampled choice can coincide with the searched move (one in twenty
+        # legal moves at the opening). Check the actual moves the user gets.
+        seeds = range(1, 257)
+        for level in range(1, 11):
+            commands = self.options(level) + ['position startpos']
+            for seed in seeds:
+                commands += [f'setoption name Seed value {seed}', 'go']
+            samples = self.run_uci(commands)
+            percent = samples[0]['info']['novice_random_percent']
+            target = percent / 100 * 19 / 20
+            actual = sum(s['info']['novice_substitution'] for s in samples) / len(samples)
+            self.assertAlmostEqual(actual, target, delta=0.08)
+            self.assertTrue(all(s['info']['profile_level'] == level and s['info']['opening_history']
+                                for s in samples))
+
+    def test_major_piece_seed_distinguishes_unknown_and_replayed_clocks(self):
+        # Each position in this legal history is unique. The initial pawn
+        # capture establishes the clock; no later ply resets it.
+        start = '8/8/8/4k3/8/8/p7/R3K3 w - - 0 1'
+        board = chess.Board(start)
+        board.push_uci('a1a2')
+        seen = {board.board_fen() + str(board.turn)}
+        rng = random.Random(65)
+        for _ in range(99):
+            moves = list(board.legal_moves)
+            rng.shuffle(moves)
+            for move in moves:
+                if board.is_capture(move):
+                    continue
+                board.push(move)
+                key = board.board_fen() + str(board.turn)
+                if key not in seen and not board.is_game_over():
+                    seen.add(key)
+                    break
+                board.pop()
+            else:
+                self.fail('fixture ran out of reversible moves')
+        self.assertFalse(any(board.san(m).endswith('#') for m in board.legal_moves))
+        replay = ' '.join(m.uci() for m in board.move_stack)
+        unknown, known = self.run_uci(self.options(11) + [
+            'position fen ' + board.fen(), 'go nodes 1',
+            'position fen ' + start + ' moves ' + replay, 'go nodes 1'])
+        self.assertEqual((unknown['info']['reversible_halfmoves'], known['info']['reversible_halfmoves']),
+                         (65535, 99))
+        for sample in (unknown, known):
+            self.assert_legal(sample, board)
+            self.assertEqual(sample['info']['played_source'], 'seed')
+        policy = known['info']['search_policy']
+        conversion = known['info'].get('major_piece_conversion', policy in ('classic-major-piece-v1', 'classic-major-piece-rfp-v1'))
+        if conversion:
+            self.assertGreater(unknown['info']['best_score'], 2400)
+            self.assertEqual(known['info']['best_score'], 0)
+        else:
+            self.assertIn(policy, ('classic-original', 'classic-rfp-v1', 'esp32-rust-search-v1',
+                                   'esp32-rust-search-mate-threat-v1'))
+            self.assertEqual(unknown['info']['best_score'], known['info']['best_score'])
+
+    def test_unfinished_roots_and_analysis_do_not_substitute(self):
+        samples = self.run_uci(self.options(1) + ['position startpos', 'go nodes 1',
+            'setoption name LitchCpuPolicy value false', 'go'])
+        self.assertEqual(samples[0]['info']['played_source'], 'seed')
+        self.assertEqual(samples[0]['info']['completed_root_depth'], 0)
+        for sample in samples:
+            self.assert_legal(sample, chess.Board())
+            self.assertFalse(sample['info']['novice_substitution'])
+            self.assertEqual(sample['bestmove'], sample['info']['searched_move'])
 
 
 if __name__ == '__main__':

@@ -9,6 +9,46 @@
 #include "modules/litchcraft_session.hpp"
 
 namespace modules {
+namespace {
+
+constexpr uint16_t FOX_SPARKLE_PERIOD_MS = 500U;
+constexpr uint16_t FOX_SPARKLE_SLOT_MS = FOX_SPARKLE_PERIOD_MS / 4U;
+
+litchcraft_animation::ComposedSquare FoxSquare(const uint8_t square, const bool minimal,
+                                              const uint32_t elapsed) {
+    const uint16_t first = square * 4U;
+    litchcraft_animation::ComposedSquare colors{};
+    std::copy_n(boot_fox_asset::PIXELS.begin() + first, colors.size(), colors.begin());
+    if (minimal) return colors;
+
+    litchcraft_animation::Square sparkles{};
+    bool hasSparkle = false;
+    for (uint8_t slot = 0U; slot < colors.size(); ++slot) {
+        if (boot_fox_asset::IsYellow(first + slot)) {
+            sparkles[slot] = {colors[slot], litchcraft_animation::Effect::Sparkle, FOX_SPARKLE_PERIOD_MS};
+            hasSparkle = true;
+        }
+    }
+    if (!hasSparkle) return colors;
+
+    // Stagger neighboring squares so a repeated keyframe cannot freeze the whole fox.
+    const uint32_t phase = (square % 4U) * FOX_SPARKLE_SLOT_MS / 4U;
+    const uint32_t sparkleTime = elapsed + phase;
+    const uint32_t slotAge = sparkleTime % FOX_SPARKLE_SLOT_MS;
+    const uint32_t slotStartMs = sparkleTime - slotAge;
+    const auto blend = static_cast<uint8_t>(slotAge * 255U / FOX_SPARKLE_SLOT_MS);
+    const auto from = litchcraft_animation::ComposeSquare(sparkles, slotStartMs, 1U, 0U, first);
+    const auto to = litchcraft_animation::ComposeSquare(sparkles, slotStartMs + FOX_SPARKLE_SLOT_MS,
+                                                       1U, 0U, first);
+    for (uint8_t slot = 0U; slot < colors.size(); ++slot) {
+        if (sparkles[slot].effect == litchcraft_animation::Effect::Sparkle)
+            colors[slot] = AlphaBlendRgb(from[slot], to[slot], blend);
+    }
+    return colors;
+}
+
+} // namespace
+
 bool BootArtworkUnavailableAfterRecovery(const litchcraft_frame_store::Status status) {
     // Recovery Ok precedes worker-owned stream publication. Only an actual
     // absent/failed recovery proves that the cosmetic episode must be skipped.
@@ -159,17 +199,7 @@ uint16_t BootDisplay::Apply(hardware::PhysicalLedFrame& liveFrame,
         std::min<uint32_t>(256U, elapsed * 256U / FADE_IN_MS));
     const uint16_t liveMix = elapsed <= FOX_MS ? 0U : static_cast<uint16_t>((elapsed - FOX_MS) * 256U / FOX_CROSSFADE_MS);
     for (uint8_t square = 0U; square < 64U; ++square) {
-        litchcraft_animation::Square source{};
-        for (uint8_t slot = 0U; slot < 4U; ++slot) {
-            const uint16_t index = square * 4U + slot;
-            const bool sparkle = !minimalAnimations && boot_fox_asset::IsYellow(index);
-            source[slot] = {boot_fox_asset::PIXELS[index],
-                            sparkle ? litchcraft_animation::Effect::Sparkle
-                                    : litchcraft_animation::Effect::Off,
-                            sparkle ? uint16_t{500U} : uint16_t{0U}};
-        }
-        const auto colors = litchcraft_animation::ComposeSquare(
-            source, std::min<uint32_t>(elapsed, FOX_MS - 1U), 1U, 0U, square * 4U);
+        const auto colors = FoxSquare(square, minimalAnimations, elapsed);
         const uint8_t mappedSquare = runtime::MapSquareIndex(square, boardRotate);
         for (uint8_t slot = 0U; slot < 4U; ++slot) {
             const uint16_t index = mappedSquare * 4U +

@@ -1118,9 +1118,7 @@ int main() {
     RUN_TEST(TestPendingPromotionPromptKeepsPhysicalAuthorityBounded);
     RUN_TEST(TestDuckPlanSequencesOwnershipAndRetiresCoordinates);
 #if defined(LITCH_ALL_NATIVE_AGGREGATE)
-    // Unity's final summary makes PlatformIO conclude the enclosing aggregate
-    // finished and terminate it before the remaining suites run. Preserve the
-    // standalone summary, but let the aggregate own its single final result.
+    // The aggregate records each Unity case and reports its own final result.
     return Unity.TestFailures == 0U ? 0 : 1;
 #else
     return UNITY_END();

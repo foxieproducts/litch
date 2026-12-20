@@ -7946,6 +7946,18 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      final canvas = find.byKey(const ValueKey('litchcraft-canvas'));
+      final toolbar = find.byKey(const ValueKey('craft-toolbar'));
+      final canvasElement = tester.element(canvas);
+      final toolbarElement = tester.element(toolbar);
+      void expectStableFrameStoreEditor() {
+        expect(identical(tester.element(canvas), canvasElement), isTrue,
+            reason: 'Reconnect status must keep the frame-store canvas mounted.');
+        expect(identical(tester.element(toolbar), toolbarElement), isTrue,
+            reason: 'Reconnect status must keep the frame-store tools mounted.');
+        expect(find.text('Connecting your canvas…'), findsNothing,
+            reason: 'The actual localized status must not leak into the shell.');
+      }
       Future<void> show() async {
         controller.showReadback(true);
         await tester.pump();
@@ -7961,8 +7973,12 @@ void main() {
       await tester.pump();
       expect(find.text('Syncing…'), findsNothing);
       expect(find.text('Connecting your canvas…'), findsNothing);
+      expectStableFrameStoreEditor();
+      await tester.pump(const Duration(milliseconds: 32));
+      expectStableFrameStoreEditor();
       controller.setStatus(LitchcraftStatus.live);
       await tester.pump();
+      expectStableFrameStoreEditor();
       await show();
       ble.epoch++;
       ble.board = 'second-board';

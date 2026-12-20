@@ -110,12 +110,19 @@ void ConnectionSession::Update(const uint32_t generation) {
                 output.sendAttempts == 0U) {
                 continue;
             }
+            // Probing the oldest outstanding bulk packet elicits the peer's
+            // cumulative receipt. Later packets can still be in the controller
+            // queue. Progress reports with explicit holes repair them directly.
+            if (output.bulk &&
+                output.sequence != m_reverseObjectConfirmedThrough + 1U) {
+                continue;
+            }
             const uint8_t shift = static_cast<uint8_t>(std::min<uint8_t>(
                 static_cast<uint8_t>(output.sendAttempts - 1U), 3U));
             const uint16_t retryMs = static_cast<uint16_t>(std::min<uint32_t>(
                 static_cast<uint32_t>(REVERSE_OBJECT_RECOVERY_MS) << shift,
                 REVERSE_OBJECT_MAX_RECOVERY_MS));
-            if (static_cast<uint32_t>(nowMs - output.lastSentAtMs) >= retryMs) {
+            if (static_cast<uint32_t>(nowMs - output.recoveryStartedAtMs) >= retryMs) {
                 output.pending = true;
             }
         }
@@ -444,7 +451,7 @@ void ConnectionSession::AcceptOutput(const uint32_t generation) {
             if (output.sendAttempts != 0U && m_successfulReverseObjectReplays != UINT32_MAX)
                 ++m_successfulReverseObjectReplays;
             output.pending = false;
-            output.lastSentAtMs = fxe::Millis();
+            output.recoveryStartedAtMs = fxe::Millis();
             if (output.sendAttempts != UINT8_MAX) ++output.sendAttempts;
         }
         m_selectedReverseObjectOutput = REVERSE_OBJECT_CAPACITY;
@@ -861,6 +868,7 @@ ConnectionSession::Result ConnectionSession::HandleReverseObjectProgress(
         packet.header.sequence >= m_reverseObjectNextSequence) {
         return Result::Conflict;
     }
+    const bool advanced = confirmed > m_reverseObjectConfirmedThrough;
     m_reverseObjectConfirmedThrough = confirmed;
     m_reverseObjectTerminalThrough = packet.header.sequence;
     m_reverseObjectGrantThrough = grant;
@@ -879,6 +887,12 @@ ConnectionSession::Result ConnectionSession::HandleReverseObjectProgress(
         if (output.sequence <= confirmed) {
             output = {};
             continue;
+        }
+        if (advanced && output.bulk && output.sequence == confirmed + 1U &&
+            output.sendAttempts != 0U) {
+            // Positive progress starts a fresh feedback interval for the
+            // newly exposed head. A repeated receipt cannot postpone repair.
+            output.recoveryStartedAtMs = fxe::Millis();
         }
         bool received = output.sequence <= packet.header.sequence;
         if (!received && output.sequence > packet.header.sequence) {

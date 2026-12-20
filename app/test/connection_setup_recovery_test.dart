@@ -16,6 +16,7 @@ import 'package:litch_mobile/src/services/litch_ble_service.dart';
 import 'package:litch_mobile/src/services/litch_gatt_session.dart';
 import 'package:litch_mobile/src/services/ota/litch_ota_control_channel.dart';
 
+import 'support/app_upgrade_notice_fixture.dart';
 import 'support/memory_ota_target_store.dart';
 import 'support/owner_pairing_board.dart';
 import 'support/reboot_reply_ble.dart';
@@ -170,6 +171,16 @@ class _SetupBoard extends OwnerPairingBoard {
 
   @override
   Stream<List<int>> subscribeToCharacteristic(QualifiedCharacteristic c) {
+    if (capabilityFailure == 'silent first session subscription' &&
+        c.characteristicId ==
+            BleProtocol.connectionSessionEgressCharacteristic) {
+      final packets = super.subscribeToCharacteristic(c);
+      if (!failNotificationSetup) return packets;
+      // Native setup returned successfully, but the first notification
+      // subscription delivers no replies. A new subscription can receive them.
+      failNotificationSetup = false;
+      return packets.where((_) => false);
+    }
     if (failNotificationSetup &&
         capabilityFailure != 'activation' &&
         connections.length == 1 &&
@@ -310,8 +321,10 @@ class _SdkCharacteristic implements Characteristic {
     deviceId: service.deviceId,
   );
   @override
-  Stream<List<int>> subscribe() =>
-      service.board.subscribeToCharacteristic(address);
+  Stream<List<int>> subscribe({void Function()? onReady}) => _notifySdkReady(
+    service.board.subscribeToCharacteristic(address),
+    onReady,
+  );
   @override
   Future<List<int>> read() => service.board.readCharacteristic(address);
   @override
@@ -330,6 +343,22 @@ class _SdkCharacteristic implements Characteristic {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+Stream<T> _notifySdkReady<T>(Stream<T> source, void Function()? onReady) {
+  if (onReady == null) return source;
+  return Stream<T>.multi((controller) {
+    final subscription = source.listen(
+      controller.add,
+      onError: controller.addError,
+      onDone: controller.close,
+    );
+    controller
+      ..onPause = subscription.pause
+      ..onResume = subscription.resume
+      ..onCancel = subscription.cancel;
+    onReady();
+  });
+}
+
 Future<void> _turns(
   WidgetTester tester,
   bool Function() done, {
@@ -341,6 +370,13 @@ Future<void> _turns(
   }
   expect(done(), isTrue);
 }
+
+Widget _recoveryApp(LitchBleService service) => MaterialApp(
+  home: ConnectionGateScreen(
+    bleService: service,
+    appUpgradeNoticeService: firstInstallNoticeService(),
+  ),
+);
 
 void main() {
   for (final (beforeReady, manualCancel, landscape) in [
@@ -390,6 +426,7 @@ void main() {
               ),
               home: ConnectionGateScreen(
                 bleService: service,
+                appUpgradeNoticeService: firstInstallNoticeService(),
                 firmwarePageBuilder: (_, _, _, _, _) => const SizedBox(),
               ),
             ),
@@ -600,9 +637,7 @@ void main() {
       final updates = <ConnectionStateUpdate>[];
       final observation = service.connectionStream.listen(updates.add);
       try {
-        await tester.pumpWidget(
-          MaterialApp(home: ConnectionGateScreen(bleService: service)),
-        );
+        await tester.pumpWidget(_recoveryApp(service));
         await _turns(tester, () => board.scan.hasListener);
         board.advertise();
         await _turns(tester, () => board.connections.isNotEmpty);
@@ -689,6 +724,39 @@ void main() {
     timeout: const Timeout(Duration(seconds: 15)),
   );
 
+  test('a silent Hello reply recovers on the original physical link', () async {
+    SharedPreferences.setMockInitialValues({});
+    final board = _SetupBoard(BleProtocol.connectionSessionEgressCharacteristic)
+      ..capabilityFailure = 'silent first session subscription'
+      ..state = 5
+      ..flags = 7;
+    board.cleanupFinished.complete();
+    final service = LitchBleService(
+      ble: board,
+      gattSessionFactory: _GattFactory(board),
+      permissionGateway: _Permissions(),
+      pendingOtaStore: MemoryOtaTargetStore(),
+    );
+    addTearDown(() => disposeBoard(service, board));
+    await connectBoard(service, board);
+    expect(
+      await service
+          .ensureProductReady('board-1')
+          .timeout(const Duration(seconds: 3)),
+      isTrue,
+    );
+    expect(board.connections, hasLength(1));
+    expect(board.pairingCommands, isEmpty);
+    expect(
+      board.subscriptions.where(
+        (c) =>
+            c.characteristicId ==
+            BleProtocol.connectionSessionEgressCharacteristic,
+      ),
+      hasLength(2),
+    );
+  });
+
   for (final (label, endpoint, failure) in [
     (
       'shared-session activation',
@@ -725,9 +793,7 @@ void main() {
           appTrace: trace,
         );
         try {
-          await tester.pumpWidget(
-            MaterialApp(home: ConnectionGateScreen(bleService: service)),
-          );
+          await tester.pumpWidget(_recoveryApp(service));
           await _turns(tester, () => board.scan.hasListener);
           board.advertise();
           await _turns(tester, () => board.connections.isNotEmpty);
@@ -754,7 +820,9 @@ void main() {
                   event.$2['stage'] ==
                       (failure == 'activation'
                           ? 'session_activation'
-                          : '${isCapability ? 'capability' : 'session'}_notification'),
+                          : '${isCapability ? 'capability' : 'session'}_notification') &&
+                  (failure != 'activation' ||
+                      event.$2['awaiting_reply'] == 'welcome_and_identity'),
             ),
             isTrue,
           );
@@ -880,9 +948,7 @@ void main() {
           ),
         );
         try {
-          await tester.pumpWidget(
-            MaterialApp(home: ConnectionGateScreen(bleService: service)),
-          );
+          await tester.pumpWidget(_recoveryApp(service));
           await _turns(tester, () => board.scan.hasListener);
           board.advertise();
           await _turns(tester, () => board.connections.isNotEmpty);
@@ -967,9 +1033,7 @@ void main() {
         pendingOtaStore: MemoryOtaTargetStore(),
       );
       try {
-        await tester.pumpWidget(
-          MaterialApp(home: ConnectionGateScreen(bleService: service)),
-        );
+        await tester.pumpWidget(_recoveryApp(service));
         await _turns(tester, () => board.scan.hasListener);
         board.advertise();
         await _turns(tester, () => board.connections.isNotEmpty);
@@ -1054,9 +1118,7 @@ void main() {
         pendingOtaStore: MemoryOtaTargetStore(),
       );
       try {
-        await tester.pumpWidget(
-          MaterialApp(home: ConnectionGateScreen(bleService: service)),
-        );
+        await tester.pumpWidget(_recoveryApp(service));
         await _turns(tester, () => board.scan.hasListener);
         board.advertise();
         await _turns(tester, () => board.connections.isNotEmpty);

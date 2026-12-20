@@ -19,8 +19,9 @@
 namespace {
 constexpr const char* BEFORE_FEN =
     "rnbqkb1r/p1ppp2p/5n2/5p2/4PP1p/2P5/P1PP2P1/1RBQKBNR w Kkq - 0 1";
+// Qh5 is a reversible quiet move; the later Nxh5 capture resets this counter.
 constexpr const char* CHECKED_FEN =
-    "rnbqkb1r/p1ppp2p/5n2/5p1Q/4PP1p/2P5/P1PP2P1/1RB1KBNR b Kkq - 0 1";
+    "rnbqkb1r/p1ppp2p/5n2/5p1Q/4PP1p/2P5/P1PP2P1/1RB1KBNR b Kkq - 1 1";
 // Black's acknowledged Nxh5 completes move one.
 constexpr const char* AFTER_FEN =
     "rnbqkb1r/p1ppp2p/8/5p1n/4PP1p/2P5/P1PP2P1/1RB1KBNR w Kkq - 0 2";

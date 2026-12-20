@@ -742,20 +742,21 @@ void main() {
     skip: Platform.environment['LITCH_VIRTUAL_BRIDGE'] == null,
   );
 
-  test('empty-center guard admits only visible knight Piece legs', () {
+  test('empty-center guard admits only visible knight and pawn travel', () {
     HomeStateNotification home(
       String move, {
       String presentation = '3h',
       bool undo = false,
       bool cpu = false,
       bool held = false,
+      String fen = 'k7/8/8/8/3N4/8/8/7K w - - 0 1',
     }) => HomeStateNotification.tryParse(
       jsonEncode({
         'event': 'home_state',
         'v': 1,
         'seq': 1,
         'a': cpu ? 'cpu' : 'idle',
-        'fen': 'k7/8/8/8/3N4/8/8/7K w - - 0 1',
+        'fen': fen,
         'occ': held ? '8000000000000001' : '8000000800000001',
         'g': 'c',
         'duck': '--',
@@ -766,7 +767,7 @@ void main() {
         'pm': 0,
         'up': undo ? 1 : 0,
         'as': presentation == '5x' ? presentation : '$presentation$move',
-        if (cpu) 'c': ['d4', move.substring(2), '--'],
+        if (cpu) 'c': [move.substring(0, 2), move.substring(2), '--'],
       }),
     )!;
     Map<String, dynamic> frame(List<int> lit, {bool held = false}) => {
@@ -835,6 +836,27 @@ void main() {
       frame([29, 37]),
       'explicit-CPU-plan',
       cpuDirected: true,
+    );
+    final heldPawn = home(
+      'e2e4',
+      held: true,
+      cpu: true,
+      fen: 'k7/8/8/8/8/8/4P3/7K w - - 0 1',
+    );
+    expectOrdinaryEmptyCentersForHome(
+      heldPawn,
+      frame([52, 44, 36], held: true),
+      'e2-e3-handoff-to-e4',
+      cpuDirected: true,
+    );
+    expect(
+      () => expectOrdinaryEmptyCentersForHome(
+        heldPawn,
+        frame([45, 36], held: true),
+        'off-file-fault',
+        cpuDirected: true,
+      ),
+      throwsA(isA<TestFailure>()),
     );
   });
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {

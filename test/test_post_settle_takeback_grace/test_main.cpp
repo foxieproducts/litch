@@ -5,6 +5,7 @@
 #include "foxie_embedded/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
+#include "modules/move_confirm_setting.hpp"
 #include "modules/settings_store.hpp"
 #include "runtime/game_state_machine.hpp"
 #include "runtime/interaction_dispatcher.hpp"
@@ -34,6 +35,12 @@ runtime::GameStateMachineConfig MakeConfig() {
     return config;
 }
 
+void ApplyInstantMoveConfirmation(modules::SettingsStore& settings,
+                                  runtime::GameStateMachine& stateMachine) {
+    settings.Doc()["MOVE_CONFIRM"] = "no_settling";
+    modules::move_confirm_setting::Apply(stateMachine, settings);
+}
+
 void DispatchObservation(runtime::InteractionDispatcher& dispatcher,
                          uint32_t& sequence,
                          const uint64_t before,
@@ -59,7 +66,7 @@ void CommitQuietMove(runtime::GameStateMachine& stateMachine,
     coordinator.Update();
 }
 
-void TestImmediatePhysicalInverseBeginsSemanticUndo() {
+void TestDefaultGraceAcceptsInverseBeforeOneSecond() {
     constexpr const char* path =
         "build/test_post_settle_takeback_grace.json";
     (void)std::remove(path);
@@ -71,7 +78,7 @@ void TestImmediatePhysicalInverseBeginsSemanticUndo() {
     modules::SettingsStore settings(settingsConfig);
     test_support::BoundedHintEngine engine;
     Check(settings.Load(), "grace: settings load");
-    settings.Doc()["TAKEBACK_GRACE_SECONDS"] = 3U;
+    ApplyInstantMoveConfirmation(settings, stateMachine);
     modules::GamePersistenceCoordinator coordinator(
         settings, engine, stateMachine);
     Check(coordinator.LoadOrInitialize(), "grace: coordinator load");
@@ -86,6 +93,7 @@ void TestImmediatePhysicalInverseBeginsSemanticUndo() {
     Check(stateMachine.GetPhysicalOccupancyMask() == forward,
           "grace: physical board matches committed move");
 
+    fxe::ManualMillis::AdvanceMs(999U);
     const uint64_t lifted = forward & ~(1ULL << 44U);
     DispatchObservation(dispatcher, sequence, forward, lifted);
 
@@ -127,7 +135,7 @@ void TestExactDeadlineBelongsToOrdinaryMoveHandling() {
     modules::SettingsStore settings(settingsConfig);
     test_support::BoundedHintEngine engine;
     Check(settings.Load(), "deadline: settings load");
-    settings.Doc()["TAKEBACK_GRACE_SECONDS"] = 3U;
+    ApplyInstantMoveConfirmation(settings, stateMachine);
     modules::GamePersistenceCoordinator coordinator(
         settings, engine, stateMachine);
     Check(coordinator.LoadOrInitialize(), "deadline: coordinator load");
@@ -137,7 +145,7 @@ void TestExactDeadlineBelongsToOrdinaryMoveHandling() {
     CommitQuietMove(
         stateMachine, coordinator, dispatcher, sequence, 52U, 44U);
     const uint64_t forward = stateMachine.GetExpectedOccupancyMask();
-    fxe::ManualMillis::AdvanceMs(3000U);
+    fxe::ManualMillis::AdvanceMs(1000U);
     DispatchObservation(
         dispatcher, sequence, forward,
         forward & ~(1ULL << 44U));
@@ -147,6 +155,41 @@ void TestExactDeadlineBelongsToOrdinaryMoveHandling() {
           "deadline: exact grace boundary does not auto-undo");
     Check(coordinator.GetUndoHistoryMoveCount() == 1U,
           "deadline: ordinary input leaves history untouched");
+}
+
+void TestInverseAfterGraceWindowIsOrdinaryInput() {
+    constexpr const char* path =
+        "build/test_post_settle_takeback_after_deadline.json";
+    (void)std::remove(path);
+    fxe::ManualMillis::SetNowMs(15000U);
+
+    modules::SettingsStoreConfig settingsConfig;
+    settingsConfig.path = path;
+    settingsConfig.deferredSaveDelayMs = 999999U;
+    runtime::GameStateMachine stateMachine(MakeConfig());
+    modules::SettingsStore settings(settingsConfig);
+    test_support::BoundedHintEngine engine;
+    Check(settings.Load(), "after deadline: settings load");
+    ApplyInstantMoveConfirmation(settings, stateMachine);
+    modules::GamePersistenceCoordinator coordinator(
+        settings, engine, stateMachine);
+    Check(coordinator.LoadOrInitialize(), "after deadline: coordinator load");
+    runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
+    uint32_t sequence = 1U;
+
+    CommitQuietMove(
+        stateMachine, coordinator, dispatcher, sequence, 52U, 44U);
+    const uint64_t forward = stateMachine.GetExpectedOccupancyMask();
+    fxe::ManualMillis::AdvanceMs(1001U);
+    DispatchObservation(
+        dispatcher, sequence, forward,
+        forward & ~(1ULL << 44U));
+
+    Check(!stateMachine.IsUndoPromptActive() &&
+              !coordinator.HasPendingUndoCommand(),
+          "after deadline: instant move inverse is ordinary input");
+    Check(coordinator.GetUndoHistoryMoveCount() == 1U,
+          "after deadline: history remains committed");
 }
 
 void TestZeroSecondsDisablesAutomaticTakeback() {
@@ -162,6 +205,7 @@ void TestZeroSecondsDisablesAutomaticTakeback() {
     modules::SettingsStore settings(settingsConfig);
     test_support::BoundedHintEngine engine;
     Check(settings.Load(), "disabled: settings load");
+    ApplyInstantMoveConfirmation(settings, stateMachine);
     settings.Doc()["TAKEBACK_GRACE_SECONDS"] = 0U;
     modules::GamePersistenceCoordinator coordinator(
         settings, engine, stateMachine);
@@ -430,8 +474,9 @@ int main() {
         &fxe::ManualMillisProvider);
     fxe::ManualMillis::SetNowMs(1000U);
 
-    TestImmediatePhysicalInverseBeginsSemanticUndo();
+    TestDefaultGraceAcceptsInverseBeforeOneSecond();
     TestExactDeadlineBelongsToOrdinaryMoveHandling();
+    TestInverseAfterGraceWindowIsOrdinaryInput();
     TestZeroSecondsDisablesAutomaticTakeback();
     TestTargetFirstCaptureWaitsForInverseEvidence();
     TestTargetFirstCaptureWinsWhenMoverIsLifted();

@@ -80,6 +80,8 @@ final class SettingsStateWireCodec {
       code == styleStateCode ||
       (code >= firstStateCode && code <= lastStateCode);
   static const int mutationOpcode = 24;
+  static const String noSettling = 'no_settling';
+  static Uint8List get requestNoSettlingReadback => Uint8List.fromList([3, 6]);
   static const Set<int> retiredVisibleIndices = <int>{26, 27, 32, 33};
 
   static const List<String> _prefixKeys = <String>[
@@ -152,7 +154,12 @@ final class SettingsStateWireCodec {
       'winner-sweep',
       'winner-constellation',
     ],
-    6: <String>['settle_2s', 'settle_5s', 'press_circle_to_confirm'],
+    6: <String>[
+      'settle_2s',
+      'settle_5s',
+      'press_circle_to_confirm',
+      noSettling,
+    ],
     13: <String>['5m', '30m', '60m', 'disabled'],
     21: <String>['motion', 'tap', 'motion_and_tap'],
     30: <String>[

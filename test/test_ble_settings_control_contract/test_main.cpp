@@ -9,6 +9,8 @@
 #include <vector>
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
+#include "bounded_hint_engine.hpp"
+#include "runtime/interaction_dispatcher.hpp"
 
 #include "ble_service_test_config.hpp"
 
@@ -38,6 +40,8 @@
 #include "modules/ble_settings_enumerate.hpp"
 #include "modules/control_mutation_service.hpp"
 #include "modules/connection_session_codec.hpp"
+#include "modules/current_game_sync_protocol.hpp"
+#include "modules/connected_hint_protocol.hpp"
 #include "modules/settings_registry.hpp"
 #include "modules/user_text.hpp"
 #include "modules/settings_state_wire_codec.hpp"
@@ -87,10 +91,54 @@ struct BleServiceConnectionEpochTestPeer {
         return service.OwnerConnection();
     }
     static bool ProductAccess(const BleService& service) { return service.OwnerProductAccess(); }
+    static bool ConnectedHintProvider(const BleService& service) {
+        return service.ConnectedHintProviderCurrent();
+    }
+    static void PumpConnectedHintOutput(BleService& service) { service.UpdateConnectedHintOutput(); }
+    static bool DrainConnectedHintOutput(BleService& service, std::vector<uint8_t>* object = nullptr) {
+        namespace wire = connection_session_codec;
+        std::array<uint8_t, ConnectionSession::REVERSE_OBJECT_PACKET_BYTES> bytes{};
+        bool found = false;
+        for (unsigned count = 0U; count < 128U; ++count) {
+            size_t size = 0U;
+            wire::PacketView packet;
+            const auto epoch = service.m_bleSettings.CurrentConnectionEpoch();
+            if (!service.m_connectionSession.PeekOutput(epoch, bytes.data(), bytes.size(), size)) return found;
+            if (wire::Codec::Decode({bytes.data(), size}, packet) != wire::Error::None) return false;
+            if (packet.header.kind == wire::Kind::Object &&
+                packet.header.code == connected_hint_wire::REVERSE_OBJECT_CODE) {
+                found = true;
+                if (object) object->assign(packet.body.Data(), packet.body.Data() + packet.body.Size());
+            }
+            service.m_connectionSession.AcceptOutput(epoch);
+        }
+        return found;
+    }
+    static bool TakeConnectedHintCapability(BleService& service) {
+        namespace wire = connection_session_codec;
+        std::array<uint8_t, ConnectionSession::REVERSE_OBJECT_PACKET_BYTES> bytes{};
+        for (unsigned count = 0U; count < ConnectionSession::STATE_CAPACITY + 8U; ++count) {
+            size_t size = 0U;
+            wire::PacketView packet;
+            const auto epoch = service.m_bleSettings.CurrentConnectionEpoch();
+            if (!service.m_connectionSession.PeekOutput(epoch, bytes.data(), bytes.size(), size) ||
+                wire::Codec::Decode({bytes.data(), size}, packet) != wire::Error::None) return false;
+            service.m_connectionSession.AcceptOutput(epoch);
+            if (packet.header.kind == wire::Kind::State &&
+                packet.header.code == connected_hint_wire::CAPABILITY_STATE_CODE)
+                return packet.header.sequence == 1U && packet.body.Size() == 1U &&
+                    packet.body[0U] == connected_hint_wire::VERSION;
+        }
+        return false;
+    }
     static void RequireOwnerProof(BleService& service, bool required) {
         service.m_ownerPreviewEnabled = required;
     }
     static uint8_t OwnerWireFlags(const BleService& service) { return service.m_ownerStateBytes[3U]; }
+    static bool OwnerWireStatus(const BleService& service, owner_pairing_session_wire::Status& status) {
+        return service.m_ownerStateValid && owner_pairing_session_wire::DecodeStatus(
+            service.m_ownerStateBytes.data(), service.m_ownerStateBytes.size(), status);
+    }
     static bool OwnerWireReady(const BleService& service) {
         return service.m_ownerStateValid && (service.m_ownerStateBytes[3U] &
             owner_pairing_session_wire::ConnectionOwnerReady) != 0U;
@@ -161,6 +209,9 @@ struct BleServiceConnectionEpochTestPeer {
     }
     static bool RebootGraceArmed(const BleService& service) {
         return service.m_otaRebootGraceArmed;
+    }
+    static bool OtaDarkRendered(const BleService& service) {
+        return service.m_otaLedFeedback.darkRendered;
     }
     static uint32_t LastPublishedReverseSequence(const BleService& service) {
         return service.m_connectionSession.LastPublishedReverseObjectSequence();
@@ -717,6 +768,10 @@ struct BleServiceConnectionEpochTestPeer {
             object, connectionEpoch) == BleService::ObjectAdmission::Accepted;
     }
 
+    static void PublishGameHistoryFragment(BleService& service) {
+        service.UpdateConnectionGameHistoryOutput();
+    }
+
 #if defined(LITCH_BLE_OTA)
     static void SetBenchmarkPhysicalHandle(BleService& service, uint16_t handle) {
         service.m_connectionHandle = handle;
@@ -747,7 +802,8 @@ struct BleServiceConnectionEpochTestPeer {
     static bool ActivateMinimumConnectionObjectSession(
         BleService& service, const uint32_t generation = 7U,
         const uint16_t packetMaximum = 20U, const uint8_t objectCapacity = 16U,
-        const uint16_t reverseBody = 10U, uint16_t* actualForwardBody = nullptr) {
+        const uint16_t reverseBody = 10U, uint16_t* actualForwardBody = nullptr,
+        const uint8_t reverseCapacity = ConnectionSession::REVERSE_OBJECT_CAPACITY) {
         namespace wire = connection_session_codec;
         if (!service.m_connectionSession.Begin(
                 generation, UINT64_C(0x8899aabbccddeeff), packetMaximum,
@@ -851,7 +907,7 @@ struct BleServiceConnectionEpochTestPeer {
         openedBody = {};
         fxe::WriteU32LE(reverseObjectToken, openedBody.data());
         fxe::WriteU16LE(reverseBody, openedBody.data() + 4U);
-        openedBody[6U] = ConnectionSession::REVERSE_OBJECT_CAPACITY;
+        openedBody[6U] = reverseCapacity;
         openedBody[7U] = 1U;
         if (!encode({{wire::Kind::Control, uint8_t(wire::Control::Opened),
                       welcome.header.token, 2U},
@@ -893,7 +949,7 @@ struct BleServiceConnectionEpochTestPeer {
         std::array<uint8_t, 10U> body{};
         fxe::WriteU32LE(sequence, body.data());
         fxe::WriteU32LE(
-            sequence + ConnectionSession::REVERSE_OBJECT_CAPACITY,
+            sequence + service.m_connectionSession.ReverseObjectCapacity(),
             body.data() + 4U);
         std::array<uint8_t, 20U> bytes{};
         size_t size = 0U;
@@ -1117,7 +1173,7 @@ struct BleServiceConnectionEpochTestPeer {
             if (!service.m_connectionSession.PeekOutput(
                     7U, bytes.data(), bytes.size(), size) ||
                 wire::Codec::Decode(
-                    {bytes.data(), size}, packet, 20U) != wire::Error::None) {
+                    {bytes.data(), size}, packet, service.m_connectionSession.PacketMaximum()) != wire::Error::None) {
                 return false;
             }
             if (packet.header.kind == wire::Kind::Object &&
@@ -1477,6 +1533,7 @@ void TestBoardSetupAssistanceUsesGenericBleContract() {
     bool enumerationDone = false;
     bool sawRetiredWakeTiming = false;
     bool sawBoardSetupAssistance = false;
+    bool sawMoveConfirmation = false;
     for (size_t readCount = 0U;
          readCount < 64U && !enumerationDone;
          ++readCount) {
@@ -1495,6 +1552,13 @@ void TestBoardSetupAssistanceUsesGenericBleContract() {
         Check(!items.isNull(), "settings enumerate chunk contains items");
         for (const JsonObjectConst item : items) {
             const char* const key = item["k"] | "";
+            if (std::strcmp(key, "MOVE_CONFIRM") == 0) {
+                const auto options = item["opts"].as<JsonArrayConst>();
+                sawMoveConfirmation = options.size() == 3U &&
+                    std::strcmp(options[0] | "", "settle_2s") == 0 &&
+                    std::strcmp(options[2] | "", "press_circle_to_confirm") == 0 &&
+                    std::strcmp(item["extra"] | "", "no_settling") == 0;
+            }
             if (std::strcmp(key, "P1_X_WAKE_HOLD_MS") == 0) {
                 sawRetiredWakeTiming = true;
                 continue;
@@ -1522,6 +1586,7 @@ void TestBoardSetupAssistanceUsesGenericBleContract() {
     }
     Check(enumerationDone,
           "settings enumeration reaches its bounded terminal chunk");
+    Check(sawMoveConfirmation, "legacy apps see their three confirmation choices and capable apps discover instant");
     Check(!sawRetiredWakeTiming && sawBoardSetupAssistance,
           "settings enumeration omits retired wake timing and preserves appended setting index");
 
@@ -3323,7 +3388,7 @@ void TestGenericDrainRetriesFinalHistoryObjectWithoutNewIngress() {
     Check(Peer::Configure(service, harness.settings, harness.controlMutation), "generic drain fixture initializes existing queues");
     Peer::PrepareProducerGeneration(service);
     Check(Peer::ActivateMinimumConnectionObjectSession(service, 7U, 244U, modules::ConnectionSession::OBJECT_CAPACITY), "generic drain fixture opens real history Object session");
-    service.SetConnectionGameHistoryIngressCallback([](void* context, const uint8_t*, size_t, uint32_t, bool) {
+    service.SetConnectionGameHistoryIngressCallback([](void* context, const uint8_t*, size_t, uint32_t, bool, uint8_t) {
         auto& value = *static_cast<Probe*>(context); ++value.calls;
         if (!value.ready) return false;
         ++value.admitted; return true;
@@ -3666,10 +3731,10 @@ void TestUnknownOrderedRetainsUnsupportedReceipt() {
               {bytes.data(), bytes.size()}, size) == wire::Error::None,
           "unknown Ordered fixture opens the normal Ordered stream");
     service.OnConnectionSessionWrite(bytes.data(), size); service.DrainEventQueue();
-    // Identify28 is now registered. Opcode29 exercises the same normal fallback
+    // Identify28 and GuidedResume29 are registered. Opcode250 exercises the fallback
     // that unregistered Identify28 reaches on a peer without that implementation.
     const std::array<uint8_t, 8U> probe{{1U, 0U, 0U, 0U, 0U, 0U, 0U, 0U}};
-    Check(wire::Codec::Encode({{wire::Kind::Ordered, 29U, Peer::OrderedToken(service), 1U},
+    Check(wire::Codec::Encode({{wire::Kind::Ordered, 250U, Peer::OrderedToken(service), 1U},
               {probe.data(), probe.size()}}, {bytes.data(), bytes.size()}, size) == wire::Error::None,
           "unknown opcode enters actual production Ordered dispatch");
     service.OnConnectionSessionWrite(bytes.data(), size); service.DrainEventQueue();
@@ -3687,7 +3752,7 @@ void TestUnknownOrderedRetainsUnsupportedReceipt() {
     Check(Peer::TakeOrderedRejection(service, 1U, &reason) && reason == 4U &&
               Peer::PortableSessionActive(service),
           "replayed unknown request and Query retain Unsupported without retiring the session");
-    std::printf("[UNSUPPORTED_ORDERED] opcode=29 identify28_fallback=equivalent outcome=rejected reason=%u checkpoint=1 exceptions=1 mtu=20 active=1\n", reason);
+    std::printf("[UNSUPPORTED_ORDERED] opcode=250 identify28_fallback=equivalent outcome=rejected reason=%u checkpoint=1 exceptions=1 mtu=20 active=1\n", reason);
 }
 
 void TestSleepWakeEnumSettingsSharedSessionMutation() {
@@ -3759,6 +3824,47 @@ void TestSleepWakeEnumSettingsSharedSessionMutation() {
         std::printf("[SLEEP_WAKE_SETTING] key=%s normalized=%u disposition=applied revision=%lu snapshot=complete\n",
                     mutation.key, mutation.value, static_cast<unsigned long>(revision));
     }
+}
+
+void TestInstantConfirmationSession() {
+    using Peer = modules::BleServiceConnectionEpochTestPeer;
+    namespace wire = modules::connection_session_codec;
+    namespace settings = modules::settings_state_wire;
+    Harness harness;
+    modules::BleService service;
+    Check(Peer::Configure(service, harness.settings, harness.controlMutation) &&
+          Peer::ActivateMinimumConnectionObjectSession(service, Peer::ProducerEpoch(service)),
+          "instant setting fixture activates at the minimum MTU");
+    std::array<uint8_t, 20U> bytes{};
+    auto submit = [&](const wire::PacketView& packet) {
+        size_t size = 0U;
+        Check(wire::Codec::Encode(packet, {bytes.data(), bytes.size()}, size) == wire::Error::None,
+              "instant setting fits the minimum MTU");
+        service.OnConnectionSessionWrite(bytes.data(), size);
+        service.DrainEventQueue();
+    };
+    const uint8_t open[]{1U, 0U, 0U, modules::ConnectionSession::ORDERED_CAPACITY, 10U, 0U, 0U, 0U};
+    submit({{wire::Kind::Control, uint8_t(wire::Control::Open), Peer::ConnectionToken(service), 2U}, {open, sizeof(open)}});
+    const uint32_t token = Peer::OrderedToken(service);
+    const uint8_t option[]{2U, 6U, 3U, 0U};
+    const uint8_t optIn[]{3U, 6U};
+    const auto initial = harness.settings.GetRevision();
+    submit({{wire::Kind::Ordered, settings::MUTATION_OPCODE, token, 1U}, {option, sizeof(option)}});
+    Check(!service.SupportsNoSettlingReadback() && harness.settings.GetRevision() == initial,
+          "unsupported option cannot be written by an unnegotiated client");
+    submit({{wire::Kind::Ordered, settings::MUTATION_OPCODE, token, 2U}, {optIn, sizeof(optIn)}});
+    Check(service.SupportsNoSettlingReadback() && harness.settings.GetRevision() == initial,
+          "readback negotiation changes no persisted setting");
+    submit({{wire::Kind::Ordered, settings::MUTATION_OPCODE, token, 3U}, {option, sizeof(option)}});
+    settings::Payload payload{};
+    Check(std::strcmp(harness.settings.ReadValue("MOVE_CONFIRM", ""), "no_settling") == 0 &&
+          settings::Encode(harness.settings, payload, service.SupportsNoSettlingReadback()) && payload[16] == 3U,
+          "negotiated write round-trips through production settings");
+    service.OnDisconnected(19U);
+    service.DrainEventQueue();
+    Check(!service.SupportsNoSettlingReadback() &&
+          settings::Encode(harness.settings, payload, false) && payload[16] == 0U,
+          "disconnect retires opt-in while the persisted physical policy survives");
 }
 
 void TestBoardStylePreviewSharedSessionMutation() {
@@ -4548,6 +4654,78 @@ struct NotifyTestProbe {
         }
     }
 };
+
+// Every legacy ordinal can carry a full-width String. Hidden descriptors
+// consume no ordinal; a retired descriptor keeps its hole without a value.
+constexpr bool SnapshotLayoutRetainsAllLegacySlots() {
+    namespace schema = modules::settings_registry::schema;
+    fxe::SettingDescriptor descriptors[66]{};
+    for (auto& descriptor : descriptors) {
+        descriptor.type = fxe::SettingType::String;
+        descriptor.flags = fxe::VISIBLE_TO_APP;
+    }
+    const auto allText = schema::MeasureSnapshot(descriptors);
+    descriptors[0].flags |= fxe::INTERNAL;
+    descriptors[1].flags |= fxe::RETIRED;
+    descriptors[64].type = fxe::SettingType::UInt32; // visible ordinal 63
+    const auto mixed = schema::MeasureSnapshot(descriptors);
+    return allText.strings == 64U && allText.numbers == 0U &&
+        mixed.strings == 62U && mixed.numbers == 1U;
+}
+static_assert(SnapshotLayoutRetainsAllLegacySlots());
+
+void TestLegacySnapshotComparesWholeValues() {
+    Harness harness;
+    auto& settings = harness.settings;
+    auto& ble = harness.bleSettings;
+    auto& characteristic = harness.ReadWriteCharacteristic();
+    const std::string prefix(30U, 'x');
+    const std::string first = prefix + "a";
+    const std::string second = prefix + "b";
+    ble.OnReadWriteSubscribe(0U);
+    settings.Doc()["TURN_ANIM_STYLE"] = first;
+    settings.NotifyDocChanged();
+    Check(ble.UpdateChangeNotifications(settings, true), "captures an opaque 31-byte enum token");
+    settings.Doc()["TURN_ANIM_STYLE"] = second;
+    settings.NotifyDocChanged();
+    Check(ble.UpdateChangeNotifications(settings, true), "distinguishes the last byte of an opaque token");
+    settings.NotifyDocChanged();
+    Check(!ble.UpdateChangeNotifications(settings, true), "equal text stays quiet across revisions");
+    ble.OnReadWriteSubscribe(1U);
+    characteristic.ClearTx();
+    settings.Doc()["TURN_ANIM_STYLE"] = second + "x";
+    settings.NotifyDocChanged();
+    Check(!ble.UpdateChangeNotifications(settings, true) && characteristic.NotifyCount() == 0U,
+          "an oversized token defers a pending notification without truncation");
+    settings.Doc()["TURN_ANIM_STYLE"] = second;
+    settings.NotifyDocChanged();
+    characteristic.SetNotifyResult(false);
+    Check(!ble.UpdateChangeNotifications(settings, true) && characteristic.NotifyCount() == 0U,
+          "refused delivery of the recovered token retains its pending ordinal");
+    characteristic.SetNotifyResult(true);
+    Check(!ble.UpdateChangeNotifications(settings, true) && characteristic.NotifyCount() == 1U,
+          "retry delivers the recovered token with no further mutation");
+    Check(!ble.UpdateChangeNotifications(settings, true) && characteristic.NotifyCount() == 1U,
+          "an accepted retry is delivered exactly once");
+
+    // Raw store input still preserves all UInt32 bits even for an older
+    // descriptor whose normally validated range is smaller.
+    settings.Doc()["USB_CC_THRESH_500"] = 65535U;
+    settings.NotifyDocChanged();
+    Check(ble.UpdateChangeNotifications(settings, true), "captures the original full numeric value");
+    settings.Doc()["USB_CC_THRESH_500"] = UINT32_MAX;
+    settings.NotifyDocChanged();
+    Check(ble.UpdateChangeNotifications(settings, true), "distinguishes values with identical low 16 bits");
+    settings.NotifyDocChanged();
+    Check(!ble.UpdateChangeNotifications(settings, true), "repeated UINT32_MAX stays quiet");
+
+    settings.Doc()["TURN_ANIM_STYLE"] = second + "x";
+    ble.Configure(&settings, &harness.eventQueue, &harness.droppedEvents);
+    settings.Doc()["TURN_ANIM_STYLE"] = "";
+    settings.NotifyDocChanged();
+    Check(!ble.UpdateChangeNotifications(settings, true),
+          "an initially unreadable text baseline retains its original empty-cell semantics");
+}
 
 void TestBulkInvalidationDoesNotDependOnSettingsSubscription() {
     Harness harness;
@@ -5526,6 +5704,8 @@ void TestOtaEndWaitsForDurableArtwork() {
             durable.outcome = Persistence::SaveOutcome::Saved; service.DrainEventQueue();
             const unsigned priorShutdowns = ota_runtime_test::shutdowns;
             const unsigned priorRestarts = ota_runtime_test::restarts;
+            const auto green = service.GetOtaLedPresentation();
+            service.ObserveOtaLedReceipt(green.phase, green.generation, fxe::Millis());
             service.Update(settings);
             const auto priorGeneration = art.CanvasGeneration();
             paint[6] = 3U; paint[11] = 2U;
@@ -5548,7 +5728,10 @@ void TestOtaEndWaitsForDurableArtwork() {
                   "OTA reboot grace rejects fresh Store bulk ingress");
             fxe::ManualMillis::AdvanceMs(499U); service.Update(settings);
             Check(ota_runtime_test::restarts == priorRestarts, "finalized OTA retains its full 500ms reboot grace");
-            fxe::ManualMillis::AdvanceMs(1U);
+            fxe::ManualMillis::AdvanceMs(301U);
+            const auto dark = service.GetOtaLedPresentation();
+            Check(dark.phase == modules::OtaLedPhase::Dark, "completed OTA reaches dark after 800ms");
+            service.ObserveOtaLedReceipt(dark.phase, dark.generation, fxe::Millis());
             bool restarted = false;
             try { service.Update(settings); } catch (const ota_runtime_test::RestartRequested&) { restarted = true; }
             Check(restarted && ota_runtime_test::restarts == priorRestarts + 1U,
@@ -5745,7 +5928,11 @@ void TestOtaRuntimeProgressJourney(const hardware::BoardRevision revision,
             std::array<modules::Rgb, modules::EDGE_LED_COUNT>{});
         modules::ApplyOtaPhysicalStatusPresentation(
             presentation, revision, frame);
+        const uint32_t priorShows = leds.shows;
         pipeline.RenderFrame(frame.data(), leds.GetLedCount());
+        if (leds.shows != priorShows) {
+            service.ObserveOtaLedReceipt(presentation.phase, presentation.generation, fxe::Millis());
+        }
         Check(pipeline.GetLastStats().appliedLedCurrentMa <= power.GetAllowedLedCurrentMa(),
               "OTA frame stays within conservative current allowance");
         return true;
@@ -5849,6 +6036,8 @@ void TestOtaRuntimeProgressJourney(const hardware::BoardRevision revision,
     service.DrainEventQueue();
     Check(render(true),
           "all bytes received fills the final perimeter segment");
+    Check(service.GetOtaLedPresentation().phase == modules::OtaLedPhase::Progress,
+          "100 percent received remains progress until successful finalization");
     checkPerimeter("all-bytes", 32U);
     send(R"({"cmd":"ota_abort"})");
     Check(!service.GetOtaLedPresentation().active && render(false),
@@ -5873,6 +6062,14 @@ void TestOtaRuntimeProgressJourney(const hardware::BoardRevision revision,
     Check(service.IsOtaInProgress() && !service.GetOtaLedPresentation().active,
           "benchmark transfer does not own visible update progress");
     send(R"({"cmd":"ota_abort"})");
+    send(R"({"cmd":"ota_sim_begin","size":200,"chunk":100})");
+    service.OnOtaDataCharacteristicWrite(bytes, sizeof(bytes));
+    service.OnOtaDataCharacteristicWrite(bytes, sizeof(bytes));
+    service.DrainEventQueue();
+    send(R"({"cmd":"ota_end","size":200,"crc32":"c971a876"})");
+    Check(!service.IsOtaInProgress() && !service.GetOtaLedPresentation().active &&
+              !modules::BleServiceConnectionEpochTestPeer::PendingReboot(service),
+          "successful simulated transfer cannot show success or schedule reboot");
     send(R"({"cmd":"ota_probe","mode":"flash","size":200})");
     send(R"({"cmd":"ota_begin","size":200,"chunk":100})");
     service.OnOtaDataCharacteristicWrite(bytes, sizeof(bytes));
@@ -5884,13 +6081,55 @@ void TestOtaRuntimeProgressJourney(const hardware::BoardRevision revision,
           "strict size/CRC completion emits the done acknowledgement");
     Check(!service.IsOtaInProgress() && service.GetOtaLedPresentation().active &&
               service.GetOtaLedPresentation().percent == 100U,
-          "completed upload retains progress throughout reboot grace");
+          "completed upload owns the success presentation");
     service.OnDisconnected();
     service.DrainEventQueue();
     Check(service.GetOtaLedPresentation().active && render(true) && visible(),
           "post-completion disconnect leaves received progress visible");
-    checkPerimeter("done-ack-disconnect-grace", 32U);
-    std::puts("[OTA_JOURNEY] abort=ordinary simulation=no cue complete=activity/full-edge disconnect=retained");
+    const auto success = service.GetOtaLedPresentation();
+    service.ObserveOtaLedReceipt(modules::OtaLedPhase::Dark, success.generation + 1U, fxe::Millis());
+    Check(!modules::BleServiceConnectionEpochTestPeer::OtaDarkRendered(service),
+          "stale or unrelated dark receipts cannot authorize reboot");
+    auto greenPerimeter = [&]() {
+        const uint8_t level = perimeterPixel(0U).g;
+        for (uint8_t position = 0U; position < 32U; ++position) {
+            const auto pixel = perimeterPixel(position);
+            Check(pixel.r == 0U && pixel.b == 0U && pixel.g == level && level != 0U,
+                  "success covers the full perimeter with the same green level");
+        }
+        return level;
+    };
+    const uint8_t fullGreen = greenPerimeter();
+    const uint32_t greenAt = fxe::Millis();
+    fxe::ManualMillis::AdvanceMs(499U);
+    Check(service.GetOtaLedPresentation().phase == modules::OtaLedPhase::Green && render(true),
+          "green holds through 499ms after its first completed frame");
+    Check(greenPerimeter() == fullGreen, "green level stays constant during hold");
+    fxe::ManualMillis::AdvanceMs(1U);
+    Check(service.GetOtaLedPresentation().phase == modules::OtaLedPhase::Fade && render(true),
+          "fade starts at 500ms");
+    fxe::ManualMillis::AdvanceMs(150U);
+    Check(render(true), "mid-fade renders");
+    Check(greenPerimeter() < fullGreen, "mid-fade dims the perimeter");
+    fxe::ManualMillis::AdvanceMs(149U);
+    Check(service.GetOtaLedPresentation().phase == modules::OtaLedPhase::Fade,
+          "fade remains active at 799ms");
+    fxe::ManualMillis::AdvanceMs(1U);
+    const auto dark = service.GetOtaLedPresentation();
+    Check(dark.phase == modules::OtaLedPhase::Dark &&
+              !modules::BleServiceConnectionEpochTestPeer::OtaDarkRendered(service),
+          "dark is pending until output completes");
+    Check(leds.arbiter.TryBeginFlash(leds.arbiter.CompletedRenderGeneration()),
+          "dark-frame flash exclusion acquired");
+    Check(render(true) && !modules::BleServiceConnectionEpochTestPeer::OtaDarkRendered(service),
+          "denied dark output cannot acknowledge completion");
+    leds.arbiter.EndFlash();
+    Check(render(true) && !visible() &&
+              modules::BleServiceConnectionEpochTestPeer::OtaDarkRendered(service),
+          "successful dark output acknowledges reboot readiness");
+    Check(static_cast<uint32_t>(fxe::Millis() - greenAt) == 800U,
+          "success hold and fade use the completed green frame as their origin");
+    std::puts("[OTA_JOURNEY] abort=ordinary simulation=no-cue success=green/fade/dark");
 }
 
 class OtaRefillingStorage final : public modules::OtaPlatformAdapter {
@@ -6628,6 +6867,86 @@ void TestFrameStoreResidentResponseFitsMinimumObjectPackets() {
 #endif
 }
 
+void TestSnapshotResponseUsesNegotiatedReverseFragments() {
+#if defined(LITCH_BLE_OTA)
+    using Peer = modules::BleServiceConnectionEpochTestPeer;
+    namespace store = modules::litchcraft_frame_store;
+    struct Link {
+        uint16_t hello, reverseBody, receipt;
+        std::array<uint16_t, 3U> wireSizes;
+    };
+    const Link links[] = {
+        {182U, 172U, 498U, {182U, 182U, 172U}},
+        {244U, 234U, 462U, {244U, 244U, 0U}},
+        {476U, 234U, 462U, {244U, 244U, 0U}},
+        {495U, 172U, 498U, {182U, 182U, 172U}},
+        {495U, 485U, 481U, {495U, 0U, 0U}},
+        {512U, 502U, 498U, {512U, 0U, 0U}},
+    };
+    for (const auto& link : links) {
+        struct Probe {
+            std::vector<uint8_t> response;
+            bool accepted = false;
+        } probe;
+        modules::SettingsStore settings;
+        modules::ControlMutationService controls;
+        modules::LitchMaxEngine engine;
+        runtime::GameStateMachine state;
+        modules::GamePersistenceCoordinator game(settings, engine, state);
+        modules::BleService service;
+        NimBLECharacteristic characteristic;
+        Check(Peer::Configure(service, settings, controls), "reverse geometry opens queues");
+        Peer::ConfigureLitchcraft(service, game, characteristic);
+        Check(Peer::ActivateMinimumConnectionObjectSession(service, 7U, link.hello,
+                  modules::ConnectionSession::OBJECT_CAPACITY, link.reverseBody),
+              "reverse geometry accepts distinct Hello and Opened limits");
+        service.SetLitchcraftFrameIngressCallbacks(
+            [](void* ctx, modules::BleOtaChunkQueue&, store::StoreProjection,
+               uint32_t, uint16_t maximum) {
+                auto& value = *static_cast<Probe*>(ctx);
+                if (maximum < 13U) return;
+                value.response.resize(maximum);
+                for (size_t i = 0U; i < maximum; ++i) value.response[i] = static_cast<uint8_t>(i);
+                value.response[0U] = 0x4dU;
+                value.response[1U] = 2U;
+                value.response[2U] = store::STORE_SNAPSHOT_CHUNK;
+            },
+            nullptr,
+            [](void* ctx, uint8_t* out, size_t capacity, size_t& size) {
+                auto& value = *static_cast<Probe*>(ctx);
+                if (value.accepted || value.response.empty() || capacity < value.response.size()) return false;
+                size = value.response.size();
+                std::copy(value.response.begin(), value.response.end(), out);
+                return true;
+            },
+            [](void* ctx) { static_cast<Probe*>(ctx)->accepted = true; },
+            nullptr, &probe);
+        Peer::FlushLitchcraft(service);
+        Check(probe.response.size() == link.receipt, "worker receives the negotiated logical limit");
+        std::vector<uint8_t> restored;
+        for (const uint16_t expected : link.wireSizes) {
+            if (expected == 0U) break;
+            std::vector<uint8_t> fragment;
+            if (!Peer::TakeSharedLitchcraftFragment(service, fragment, true) || fragment.size() < 4U) {
+                Check(false, "production reverse sender supplies the expected fragment");
+                break;
+            }
+            const bool first = restored.empty();
+            Check(fragment.size() + modules::connection_session_codec::HEADER_BYTES == expected &&
+                      fragment[0U] == 1U && ((fragment[1U] & 1U) != 0U) == first,
+                  "full session value, fragment version and Begin match the link geometry");
+            if (first) Check(fxe::ReadU16LE(fragment.data() + 2U) == link.receipt,
+                             "first fragment declares the logical Store receipt");
+            restored.insert(restored.end(), fragment.begin() + (first ? 4U : 2U), fragment.end());
+            Check(((fragment[1U] & 2U) != 0U) == (restored.size() == link.receipt),
+                  "End coincides with the complete logical receipt");
+        }
+        Check(probe.accepted && restored == probe.response,
+              "one complete Store response is acknowledged byte-for-byte");
+    }
+#endif
+}
+
 void TestFrameStoreSnapshotFillsReverseCreditsInOneUpdate() {
 #if defined(LITCH_BLE_OTA)
     using Peer = modules::BleServiceConnectionEpochTestPeer;
@@ -6762,8 +7081,9 @@ void TestSharedGameHistoryFragmentsCommitOneExactFrame() {
     modules::BleService service;
     service.SetConnectionGameHistoryIngressCallback(
         [](void* context, const uint8_t* bytes, const size_t size,
-           const uint32_t epoch, const bool) {
+           const uint32_t epoch, const bool, const uint8_t replyFrameBytes) {
             auto& value = *static_cast<Probe*>(context);
+            Check(replyFrameBytes == 20U, "unopened reverse stream keeps the minimum history frame");
             ++value.calls;
             value.size = size;
             value.epoch = epoch;
@@ -6823,6 +7143,173 @@ void TestSharedGameHistoryFragmentsCommitOneExactFrame() {
     Check(Peer::HandleConnectionGameHistoryFragment(
               service, first.data(), first.size()),
           "new Begin recovers after malformed history staging");
+}
+
+void TestCurrentGameReplyUsesTheReverseGrant() {
+#if defined(LITCH_BLE_OTA)
+    using Peer = modules::BleServiceConnectionEpochTestPeer;
+    namespace wire = modules::connection_session_codec;
+    struct Trial { uint16_t packet, reverse, frame, fragments; };
+    for (const auto trial : {Trial{20U, 10U, 20U, 3U}, Trial{512U, 50U, 46U, 1U},
+                             Trial{512U, 502U, 128U, 1U}}) {
+        modules::BleService service;
+        Peer::PrepareProducerGeneration(service);
+        Check(Peer::ActivateMinimumConnectionObjectSession(service, 7U, trial.packet, 16U, trial.reverse),
+              "history fixture opens the negotiated directional Object stream");
+        struct Probe {
+            std::vector<uint8_t> frame;
+            unsigned accepted = 0;
+        } probe;
+        service.SetConnectionGameHistoryIngressCallback(
+            [](void* context, const uint8_t*, size_t, uint32_t, bool, uint8_t frameBytes) {
+                auto& frame = static_cast<Probe*>(context)->frame;
+                frame.resize(frameBytes);
+                for (size_t i = 0; i < frame.size(); ++i) frame[i] = static_cast<uint8_t>(3U * i);
+                return true;
+            }, &probe);
+        const uint8_t first[]{1U, 1U, 8U, 0U, 1U, 2U};
+        const uint8_t last[]{1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U};
+        Check(Peer::HandleConnectionGameHistoryFragment(service, first, sizeof(first)) &&
+                  Peer::HandleConnectionGameHistoryFragment(service, last, sizeof(last)) &&
+                  probe.frame.size() == trial.frame,
+              "history worker receives the selected reverse frame capacity");
+        service.SetConnectionGameHistoryOutputCallbacks(
+            [](void* context, uint8_t* out, size_t capacity, size_t& size, uint32_t& token, uint32_t epoch) {
+                const auto& probe = *static_cast<Probe*>(context);
+                if (epoch != 7U || probe.accepted || probe.frame.size() > capacity) return false;
+                std::copy(probe.frame.begin(), probe.frame.end(), out);
+                size = probe.frame.size();
+                token = 23U;
+                return true;
+            }, [](void* context, uint32_t token, uint32_t epoch) {
+                Check(token == 23U && epoch == 7U, "history delivery binds original token and epoch");
+                ++static_cast<Probe*>(context)->accepted;
+            }, &probe);
+        Check(Peer::FillSharedReverseWindow(service), "history fixture fills the existing reverse credits");
+        Peer::PublishGameHistoryFragment(service);
+        Check(probe.accepted == 0 && Peer::ReleaseSharedReverseWindow(service),
+              "credit pressure leaves the published history frame available for retry");
+        std::vector<uint8_t> rebuilt;
+        for (uint16_t index = 0; index < trial.fragments; ++index) {
+            Peer::PublishGameHistoryFragment(service);
+            std::array<uint8_t, 512U> bytes{};
+            size_t size = 0;
+            wire::PacketView packet;
+            if (!Peer::Session(service).PeekOutput(7U, bytes.data(), bytes.size(), size) ||
+                wire::Codec::Decode({bytes.data(), size}, packet, trial.packet) != wire::Error::None) {
+                Check(false, "a history fragment is present in the actual reverse session");
+                break;
+            }
+            const bool begins = index == 0U, ends = index + 1U == trial.fragments;
+            const size_t header = begins ? 4U : 2U;
+            const auto& body = packet.body;
+            Check(packet.header.kind == wire::Kind::Object &&
+                      packet.header.code == modules::ConnectionSession::GAME_HISTORY_RECEIPT_CODE &&
+                      body.Size() > header && body.Size() <= trial.reverse && body[0U] == 1U &&
+                      body[1U] == ((begins ? 1U : 0U) | (ends ? 2U : 0U)) &&
+                      (!begins || fxe::ReadU16LE(body.Data() + 2U) == trial.frame),
+                  "history envelope and boundaries respect the reverse grant");
+            rebuilt.insert(rebuilt.end(), body.Data() + header, body.Data() + body.Size());
+            Peer::Session(service).AcceptOutput(7U);
+            Check(Peer::ConfirmSharedReverseObject(service, packet.header.sequence),
+                  "receiver confirms the queued history object");
+        }
+        Check(probe.accepted == 1U && rebuilt == probe.frame,
+              "one immutable history frame crosses all fragments without byte changes");
+    }
+#endif
+}
+
+void TestArtworkAndGameHistoryShareOneReverseCredit() {
+#if defined(LITCH_BLE_OTA)
+    using Peer = modules::BleServiceConnectionEpochTestPeer;
+    using Session = modules::ConnectionSession;
+    namespace wire = modules::connection_session_codec;
+    auto run = [](unsigned artworkChunks, unsigned historyFrames) {
+        struct Producers {
+            NimBLECharacteristic egress;
+            std::array<uint8_t, 100U> artwork{0x4dU, 2U, modules::litchcraft_frame_store::STORE_SNAPSHOT_CHUNK};
+            std::array<uint8_t, 20U> history{modules::game_history::FRAME_MAGIC,
+                modules::game_history::PROTOCOL_VERSION, uint8_t(modules::current_game_sync::Opcode::Data)};
+            unsigned artworkLeft = 0U, historyLeft = 0U, peeks = 0U;
+            std::vector<uint8_t> receipts;
+        } producers;
+        producers.artworkLeft = artworkChunks;
+        producers.historyLeft = historyFrames;
+        modules::BleService service;
+        Peer::PrepareProducerGeneration(service);
+        Peer::ConfigureConnectionSessionNotifications(service, producers.egress);
+        Peer::SubscribeDiagnosticState(service);
+        Check(Peer::ActivateMinimumConnectionObjectSession(service, 7U, 20U, 16U, 10U, nullptr, 1U),
+              "history and artwork negotiate a shared one-credit window at minimum MTU");
+        service.SetLitchcraftFrameIngressCallbacks(nullptr, nullptr,
+            [](void* ctx, uint8_t* out, size_t capacity, size_t& size) {
+                auto& p = *static_cast<Producers*>(ctx);
+                ++p.peeks;
+                if (!p.artworkLeft || capacity < p.artwork.size()) return false;
+                size = p.artwork.size();
+                std::copy(p.artwork.begin(), p.artwork.end(), out);
+                return true;
+            }, [](void* ctx) { --static_cast<Producers*>(ctx)->artworkLeft; }, nullptr, &producers);
+        service.SetConnectionGameHistoryOutputCallbacks(
+            [](void* ctx, uint8_t* out, size_t capacity, size_t& size, uint32_t& token, uint32_t epoch) {
+                auto& p = *static_cast<Producers*>(ctx);
+                ++p.peeks;
+                if (!p.historyLeft || epoch != 7U || capacity < p.history.size()) return false;
+                size = p.history.size();
+                token = p.historyLeft;
+                std::copy(p.history.begin(), p.history.end(), out);
+                return true;
+            }, [](void* ctx, uint32_t token, uint32_t epoch) {
+                auto& p = *static_cast<Producers*>(ctx);
+                Check(epoch == 7U && token == p.historyLeft, "history accepts its own current frame");
+                --p.historyLeft;
+            }, &producers);
+        producers.egress.SetNotifyHook([](void* ctx) {
+            auto& p = *static_cast<Producers*>(ctx);
+            const auto& bytes = p.egress.LastTx();
+            wire::PacketView packet;
+            if (wire::Codec::Decode({reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()},
+                                    packet, 20U) != wire::Error::None) {
+                Check(false, "scheduler emits a complete minimum-MTU packet");
+            } else if (packet.header.kind == wire::Kind::Object) {
+                p.receipts.push_back(packet.header.code);
+                Check(packet.header.sequence == p.receipts.size(), "shared Object sequences arrive once in order");
+            }
+        }, &producers);
+
+        // One 100-byte Store chunk takes thirteen Objects. A 20-byte history
+        // frame takes three. With both sources enabled the two backlogs are equal.
+        const unsigned artworkObjects = artworkChunks * 13U;
+        const unsigned historyObjects = historyFrames * 3U;
+        fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+        bool skippedFullWindow = true;
+        for (uint32_t seq = 1U; seq <= artworkObjects + historyObjects; ++seq) {
+            fxe::ManualMillis::AdvanceMs(30U);
+            Peer::UpdateSharedStates(service);
+            if (producers.receipts.size() != seq) {
+                Check(false, "either ready producer uses the newly available credit");
+                return;
+            }
+            const unsigned previousPeeks = producers.peeks;
+            Peer::UpdateSharedStates(service);
+            skippedFullWindow &= producers.peeks == previousPeeks;
+            Check(Peer::ConfirmSharedReverseObject(service, seq), "receiver returns one cumulative credit");
+        }
+        Check(skippedFullWindow, "a full reverse window leaves both producer buffers untouched");
+        Check(producers.artworkLeft == 0U && producers.historyLeft == 0U &&
+              std::count(producers.receipts.begin(), producers.receipts.end(), Session::LITCHCRAFT_RECEIPT_CODE) == artworkObjects &&
+              std::count(producers.receipts.begin(), producers.receipts.end(), Session::GAME_HISTORY_RECEIPT_CODE) == historyObjects,
+              "both producers finish with the exact number of fragments");
+        if (artworkChunks && historyFrames) {
+            Check(std::adjacent_find(producers.receipts.begin(), producers.receipts.end()) == producers.receipts.end(),
+                  "neither ready producer can take two consecutive one-credit grants");
+        }
+    };
+    run(3U, 0U);
+    run(0U, 13U);
+    run(3U, 13U);
+#endif
 }
 
 void TestSharedOtaDataAdmitsOneExactChunk() {
@@ -7668,6 +8155,8 @@ void TestSharedDoneWaitsForActualFinalNotifyAcceptance(
     Check(QueueSharedStatusCommand(service, R"({"cmd":"ota_end"})"), "done fixture queues real OTA end");
     service.DrainEventQueue();
     Check(storage.ends == 1U && Peer::PendingReboot(service), "actual image finalization owns pending reboot");
+    const auto successScene = service.GetOtaLedPresentation();
+    service.ObserveOtaLedReceipt(successScene.phase, successScene.generation, fxe::Millis());
     Peer::ConfigureConnectionSessionNotifications(service, egress);
     Peer::SubscribeDiagnosticState(service);
     struct Capture {
@@ -7760,6 +8249,12 @@ void TestSharedDoneWaitsForActualFinalNotifyAcceptance(
     Check(!restarted && server->DisconnectCount() == disconnects,
           "actual delivered done retains full 499 ms grace before native disconnect");
     fxe::ManualMillis::AdvanceMs(1U);
+    try { service.Update(settings); } catch (const ota_runtime_test::RestartRequested&) { restarted = true; }
+    Check(!restarted && server->DisconnectCount() == disconnects,
+          "notification grace alone cannot reboot before a completed dark frame");
+    const auto darkScene = service.GetOtaLedPresentation();
+    Check(darkScene.phase == modules::OtaLedPhase::Dark, "success has reached dark");
+    service.ObserveOtaLedReceipt(darkScene.phase, darkScene.generation, fxe::Millis());
     try { service.Update(settings); } catch (const ota_runtime_test::RestartRequested&) { restarted = true; }
     Check(!restarted && server->DisconnectCount() == disconnects + 1U &&
               server->LastDisconnect() == 7U,
@@ -9355,10 +9850,21 @@ void TestObjectBenchmarkRealStackLinkCallbacks() {
     server->SetPeerSlots({});
 }
 
+#include "connected_hint_transport_cases.hpp"
+
 int main() {
+    if (std::getenv("LITCH_CONNECTED_HINT_TRANSPORT_ONLY") != nullptr) {
+        TestConnectedHintTransportAdmission();
+        TestConnectedHintTransportCapacity();
+        return g_failures == 0 ? 0 : 1;
+    }
+    TestConnectedHintTransportAdmission();
+    TestConnectedHintTransportCapacity();
     if (std::getenv("LITCH_OWNER_EVIDENCE_ONLY") != nullptr) {
         fxe::ScopedMillisProviderOverride ownerClock(&fxe::ManualMillisProvider);
         fxe::ManualMillis::SetNowMs(0U);
+        TestOwnerEncryptionCallbackAroundProductConnect();
+        TestUnboundFailureCannotReuseSecureDescriptorUntilHostEmpty();
         TestOwnerNativeEvidenceRecoversAfterConnectLookupFailure();
         if (std::getenv("LITCH_OWNER_EVIDENCE_NEIGHBORS") != nullptr) {
             TestRejectedOwnerEpochCannotStartQuietSecurity();
@@ -9411,6 +9917,8 @@ int main() {
         TestForeignOwnerRefusalReachesSharedSessionBeforeDisconnect();
         TestNativePeerIdentityAdmissionAndRecovery();
         TestOwnerNativeEvidenceRecoversAfterConnectLookupFailure();
+        TestOwnerEncryptionCallbackAroundProductConnect();
+        TestUnboundFailureCannotReuseSecureDescriptorUntilHostEmpty();
         TestOwnerSettingsClearExecutionAdmission();
         TestOwnerPreviewSharedConsentAndNativeLease();
         TestOwnerPreviewSharedConsentAndNativeLease(true);
@@ -9423,10 +9931,13 @@ int main() {
     TestLitchcraftExactNotificationsAndEpochs();
     TestSchema4RequiresConnectionSessionIngress();
     TestFrameStoreResidentResponseFitsMinimumObjectPackets();
+    TestSnapshotResponseUsesNegotiatedReverseFragments();
     TestFrameStoreSnapshotFillsReverseCreditsInOneUpdate();
     TestSharedV2InspectRoutesByCapability();
     TestMinimumObjectFragmentsReachStoreWorkerOnlyWhenComplete();
     TestSharedGameHistoryFragmentsCommitOneExactFrame();
+    TestCurrentGameReplyUsesTheReverseGrant();
+    TestArtworkAndGameHistoryShareOneReverseCredit();
     TestSharedOtaDataAdmitsOneExactChunk();
     TestSharedOtaControlCommitsOneOrderedExistingEvent();
     TestSharedOtaStatusFragmentsAtMinimumMtu();
@@ -9498,6 +10009,7 @@ int main() {
     TestConnectionSessionNegotiatesAfterMtuExchange();
     TestOrderedModeDoesNotWaitForObjectCredit();
     TestUnknownOrderedRetainsUnsupportedReceipt();
+    TestInstantConfirmationSession();
     TestBoardStylePreviewSharedSessionMutation();
     TestSleepWakeEnumSettingsSharedSessionMutation();
     TestHintStyleSharedSessionMutation();
@@ -9538,6 +10050,7 @@ int main() {
     TestConsoleOutputOverflowIsNotReportedAsIngressLoss();
     TestConsoleOutputRejectsUnsubscribedAndStaleConnection();
     TestSettingsResponsesUseNegotiatedPeerMtu();
+    TestLegacySnapshotComparesWholeValues();
     TestBulkInvalidationDoesNotDependOnSettingsSubscription();
 
     if (g_failures == 0) {

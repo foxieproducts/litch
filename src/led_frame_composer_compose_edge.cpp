@@ -189,10 +189,18 @@ bool ComposeEdgeLeds(const ComposeContext& ctx,
     // Fade only the ordinary Turn layer. Faults, recovery, text and menus retain
     // immediate priority; their colors and acknowledgement are never faded here.
     const auto interactionPhase = snapshot.interaction.taggedState.tag;
-    const bool ordinaryPhase = IsIdleInteraction(snapshot) ||
-        (interactionPhase == runtime::ChessInteractionPhase::PieceLifted &&
-         !snapshot.render.cpuMoveSettlingActive);
-    const bool ordinaryTurn = ordinaryPhase &&
+    const bool cpuHandback = ctx.cpuLandingAcknowledged;
+    const bool ordinaryPhase = IsIdleInteraction(snapshot) || cpuHandback ||
+        interactionPhase == runtime::ChessInteractionPhase::PieceLifted ||
+        interactionPhase == runtime::ChessInteractionPhase::CaptureStaged ||
+        interactionPhase == runtime::ChessInteractionPhase::ExecutingPlan ||
+        (interactionPhase == runtime::ChessInteractionPhase::AwaitingAction &&
+         snapshot.interaction.taggedState.requiredAction ==
+             runtime::RequiredPhysicalAction::AwaitAcknowledgement) ||
+        interactionPhase == runtime::ChessInteractionPhase::Settling;
+    // Promotion also awaits acknowledgement, but its four side controls
+    // own the perimeter until the player confirms the selection.
+    const bool ordinaryTurn = ordinaryPhase && !IsHumanPromotionActive(snapshot.interaction) &&
         snapshot.game.duckTurnPhase != modules::DuckTurnPhase::DuckRelocation &&
         snapshot.game.setupLifecycle != runtime::SetupLifecycle::FreshSetup &&
         !freshSetupUsesTurnIndicator &&
@@ -209,32 +217,52 @@ bool ComposeEdgeLeds(const ComposeContext& ctx,
         turnPalette.p1 = ctx.p1PieceRgb;
         turnPalette.p2 = ctx.p2PieceRgb;
         const modules::EdgeLedRenderer turnRenderer(turnPalette);
-        const uint16_t scale = snapshot.render.turnScale256;
         modules::EdgeLedState turn;
         turn.mode = modules::EdgeUiMode::IdleTurn;
-        turn.activeSide = baseEdgeState.activeSide;
+        const auto turnSide = snapshot.render.turnBlack
+            ? modules::SideToMove::Black : modules::SideToMove::White;
+        turn.activeSide = snapshot.interaction.statusEdgeActiveSideOverrideValid
+            ? baseEdgeState.activeSide
+            : modules::led_frame_composer::OwnerForSideToMove(turnSide, ctx.firstPlayerIsP2);
         turn.activePalette = baseEdgeState.activePalette;
         turn.animationTimeExplicit = true;
         // Preserve legacy spatial phase through recovery; Away owns its episode.
         turn.nowMs = baseEdgeState.turnAnimStyle == modules::TurnAnimStyle::AwayFromActiveEnd
-            ? snapshot.render.turnElapsedMs : ctx.nowMs;
+            ? snapshot.render.turnElapsedMs
+            : baseEdgeState.turnAnimStyle == modules::TurnAnimStyle::ActiveEndOnly
+                ? snapshot.render.turnElapsedMs + 400U : ctx.nowMs;
         turn.turnAnimStyle = baseEdgeState.turnAnimStyle;
         turn.minimalAnimations = ctx.minimalAnimations;
         turnRenderer.Render(turn, turnFrame);
         for (auto& pixel : turnFrame) {
-            pixel = modules::ScaleRgbSaturatingBy256(pixel, scale);
+            pixel = modules::ScaleRgbSaturatingBy256(pixel, snapshot.render.turnScale256);
         }
-        if (baseEdgeState.mode == modules::EdgeUiMode::IdleTurn && scale < 256U) {
-            // Crossfade the existing spatial owner cue into the selected motion.
-            // This carries authority through waveform troughs and quantization.
-            auto carrier = turn;
-            carrier.minimalAnimations = true;
-            std::array<modules::Rgb, modules::EDGE_LED_COUNT> carrierFrame{};
-            turnRenderer.Render(carrier, carrierFrame);
+        std::array<modules::Rgb, modules::EDGE_LED_COUNT> layer{};
+        const auto addLayer = [&](const modules::EdgeLedState& state, const uint16_t scale) {
+            if (scale == 0U) return;
+            turnRenderer.Render(state, layer);
             for (size_t i = 0U; i < turnFrame.size(); ++i) {
                 turnFrame[i] = modules::AddRgbSaturating(turnFrame[i],
-                    modules::ScaleRgbSaturatingBy256(carrierFrame[i], 256U - scale));
+                    modules::ScaleRgbSaturatingBy256(layer[i], scale));
             }
+        };
+        auto other = turn;
+        other.activeSide = modules::led_frame_composer::OwnerForSideToMove(
+            snapshot.render.turnBlack ? modules::SideToMove::White : modules::SideToMove::Black,
+            ctx.firstPlayerIsP2);
+        if (other.turnAnimStyle == modules::TurnAnimStyle::AwayFromActiveEnd)
+            other.nowMs = snapshot.render.turnOtherElapsedMs;
+        else if (other.turnAnimStyle == modules::TurnAnimStyle::ActiveEndOnly)
+            other.nowMs = snapshot.render.turnOtherElapsedMs + 400U;
+        addLayer(other, snapshot.render.turnOtherScale256);
+        other.minimalAnimations = true;
+        addLayer(other, snapshot.render.turnOtherSteadyScale256);
+        const uint16_t steadyScale = snapshot.render.turnSteadyScale256;
+        if (steadyScale != 0U) {
+            // The quiet end marker shares the move prompt's entry and exit.
+            auto carrier = turn;
+            carrier.minimalAnimations = true;
+            addLayer(carrier, steadyScale);
         }
         // Compose badges/stingers once. Required Hint acknowledgement owns its
         // corners after the ordinary Turn layer, as in the existing renderer.
@@ -261,14 +289,15 @@ bool ComposeEdgeLeds(const ComposeContext& ctx,
     // after menu/Identify composition so those warnings remain visible without
     // hiding the rest of the foreground. Higher recovery-class status retains
     // its explicit priority above health.
+    const bool craftOrGuidedPlacement = in.litchcraftActive || snapshot.interaction.guidedSetupActive;
     const bool healthMayOwnUsb =
         (persistenceDegraded ||
          (runtimeHealthDegradedUsable &&
-          (!ctx.freshSetupActive || in.litchcraftActive))) &&
+          (!ctx.freshSetupActive || craftOrGuidedPlacement))) &&
         !edgeInputs.runtimeHealthPaused &&
         !in.higherPriorityStatusOverlayActive &&
         (baseEdgeState.mode == modules::EdgeUiMode::IdleTurn || menuVisible ||
-         in.menuActive || in.litchcraftActive);
+         in.menuActive || craftOrGuidedPlacement);
     if (healthMayOwnUsb) {
         modules::EdgeLedState healthState = baseEdgeState;
         healthState.mode = modules::EdgeUiMode::HealthDegradedUsable;
@@ -372,12 +401,24 @@ bool ComposeEdgeLeds(const ComposeContext& ctx,
     }
 
     (void)outLedFrame;
+    const auto& phase = snapshot.interaction.taggedState;
+    const bool waitingForCpuPickup = runtime::IsCpuDirectedTransition(phase.plan) &&
+        runtime::AwaitingDirectedPickup(phase, snapshot.board.physicalOccupiedMask);
+    // The CPU's ordinary move prompt reserves the center for square guidance.
+    // Its seat and receding thinking cue can share the physical controls.
+    const bool plainCpuPrompt = IsCpuMovePromptActive(snapshot.interaction) &&
+        !snapshot.interaction.cpuPromotionValid && !ctx.undoPromptActive;
+    const bool pickupFade = plainCpuPrompt && !waitingForCpuPickup &&
+        phase.requiredAction != runtime::RequiredPhysicalAction::CorrectBoard &&
+        (ctx.cpuTentativeCorrectionMask | ctx.captureReturnMask) == 0ULL &&
+        snapshot.render.turnSteadyScale256 != 0U;
     const bool controlSurfaceAvailable = !ctx.renderIntent.HasCelebration() &&
         !ctx.renderIntent.menuForegroundVisible && !in.menuActive && !menuVisible &&
-        !ctx.renderIntent.centerTextOverlayVisible && !snapshot.render.textOverlayActive &&
+        (!ctx.renderIntent.centerTextOverlayVisible || plainCpuPrompt) &&
+        !snapshot.render.textOverlayActive &&
         !edgeInputs.runtimeHealthPaused && !in.higherPriorityStatusOverlayActive &&
         !ctx.invalidBoard.IsActive() &&
-        snapshot.board.physicalOccupiedMask == snapshot.board.expectedOccupiedMask &&
+        (snapshot.board.physicalOccupiedMask == snapshot.board.expectedOccupiedMask || pickupFade) &&
         (ctx.humanIllegalMask | ctx.cpuIllegalMask) == 0ULL &&
         !edgeInputs.placementModeActive && !snapshot.system.safeModeActive &&
         !snapshot.system.hardwareTestActive && !snapshot.system.amptestActive &&
@@ -412,6 +453,7 @@ bool ComposeEdgeLeds(const ComposeContext& ctx,
         : snapshot.render.thinkingControlElapsedMs;
     if (outFixedPhysicalStatusOverlay != nullptr && controlSurfaceAvailable) {
         auto& output = *outFixedPhysicalStatusOverlay;
+        const uint16_t priorControlMask = output.controlMask;
         const UiOwner owner = thinkingOwner;
         const uint8_t ownerBit = owner == UiOwner::P2 ? 2U : 1U;
         if (thinkingScale != 0U && owner != UiOwner::None &&
@@ -439,27 +481,40 @@ bool ComposeEdgeLeds(const ComposeContext& ctx,
         const UiOwner cpuOwner = settings.cpuOwner;
         const uint8_t cpuBank = cpuOwner == UiOwner::P2 ? 6U : 0U;
         const uint16_t cpuBankMask = static_cast<uint16_t>(0x3FU << cpuBank);
-        if (cpuOwner != UiOwner::None && IsIdleInteraction(snapshot) &&
-            !IsSettlingActive(snapshot) && !ctx.undoPromptActive &&
+        const bool fadingCpuThinking = cpuPresentation && thinkingScale != 0U &&
+            owner == cpuOwner && thinkingStyleEnabled && (priorControlMask & cpuBankMask) == 0U &&
+            (in.paletteEditOwners & ownerBit) == 0U;
+        if (cpuOwner != UiOwner::None && (IsIdleInteraction(snapshot) || waitingForCpuPickup || pickupFade || cpuHandback) &&
+            (!IsSettlingActive(snapshot) || cpuHandback) && !ctx.undoPromptActive &&
             !snapshot.game.initialVariantValidationActive &&
             !snapshot.render.bootFadeActive && !snapshot.render.startupPresentationActive &&
             !in.neutralStartupGrid &&
             !in.menuIntent.menuHoldActive &&
-            (output.controlMask & cpuBankMask) == 0U) {
-            // A seat marker, independent of turn and search lifetime. Yield the
-            // whole bank to thinking/preview, including its bank-wide fade.
+            ((output.controlMask & cpuBankMask) == 0U || fadingCpuThinking)) {
+            // As the CPU's thinking cue recedes, return its two seat lights
+            // at the complementary intensity. Palette edits own the bank.
             constexpr animation::ValueToken CPU_BEACON{
                 {4096U, animation::PlaybackMode::Loop, 0U},
                 {animation::Waveform::Breathe, 48U, 128U},
             };
-            const uint16_t scale = ctx.minimalAnimations ? 80U
+            uint16_t scale = ctx.minimalAnimations ? 80U
                 : animation::SampleValue({ctx.nowMs}, CPU_BEACON);
+            if (snapshot.render.turnPresentationValid) {
+                const auto seat = std::min<unsigned>(256U, snapshot.render.turnScale256 +
+                    256U * snapshot.render.turnSteadyScale256 / runtime::TurnIndicatorPresentation::READY_SCALE256);
+                scale = scale * seat / 256U;
+            }
             const auto color = ScaleRgbSaturatingBy256(
                 cpuOwner == UiOwner::P2 ? ctx.p2PieceRgb : ctx.p1PieceRgb, scale);
-            for (const auto role : {hardware::ControlLedRole::Up, hardware::ControlLedRole::Down}) {
-                const auto index = static_cast<uint8_t>(cpuBank + static_cast<uint8_t>(role));
-                output.controlPixels[index] = color;
-                output.controlMask |= static_cast<uint16_t>(1U << index);
+            if (fadingCpuThinking) {
+                output.thinkingSeat = cpuOwner;
+                output.thinkingSeatColor = color;
+            } else {
+                for (const auto role : {hardware::ControlLedRole::Up, hardware::ControlLedRole::Down}) {
+                    const auto index = static_cast<uint8_t>(cpuBank + static_cast<uint8_t>(role));
+                    output.controlPixels[index] = color;
+                    output.controlMask |= static_cast<uint16_t>(1U << index);
+                }
             }
         }
     }

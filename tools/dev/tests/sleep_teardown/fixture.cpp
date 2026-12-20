@@ -90,7 +90,11 @@ esp_err_t esp_sleep_enable_ext1_wakeup(uint64_t mask, esp_sleep_ext1_wakeup_mode
     sleep_sdk::state.requestedExt1 = mask; sleep_sdk::Note("ext1-request"); return ESP_OK;
 }
 esp_err_t esp_sleep_pd_config(esp_sleep_pd_domain_t domain, esp_sleep_pd_option_t option) {
+#if defined(SOC_PM_SUPPORT_RTC_SLOW_MEM_PD) && SOC_PM_SUPPORT_RTC_SLOW_MEM_PD
     if (domain == ESP_PD_DOMAIN_RTC_SLOW_MEM) ++sleep_sdk::state.slowPowerConfigCalls;
+#else
+    (void)domain;
+#endif
     sleep_sdk::state.rtcPowerOn = option == ESP_PD_OPTION_ON;
     return ESP_OK;
 }

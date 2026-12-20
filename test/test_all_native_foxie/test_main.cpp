@@ -1,13 +1,10 @@
 #include <cstdio>
 
-#include "generated/all_native_registry.hpp"
+#include <litch_suite_registry.hpp>
 
 #include "foxie_embedded/millis.hpp"
 
-// Aggregated foxie_embedded native test runner.
-//
-// The per-suite wrapper translation units and this registry header are generated at
-// build time by: tools/pio/generate_test_all_native_foxie.py
+// tools/native/generate.py supplies the suite registry and independent translation units.
 
 #define DECLARE_TEST_MAIN(suite) int suite##_main();
 ALL_NATIVE_TEST_SUITES(DECLARE_TEST_MAIN)

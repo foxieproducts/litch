@@ -4,10 +4,16 @@
 
 #include <mcu-max.h>
 
+#include <litch_max/classic_repetition_history.hpp>
+
 #include "foxie_embedded/millis.hpp"
 #include "modules/engine.hpp"
+#include "modules/game_history_protocol.hpp"
+#include "modules/game_persistence.hpp"
+#include "modules/game_persistence_coordinator_update_internal.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/vs_cpu_difficulty.hpp"
+#include <litch_max/duck_chess_rules.hpp>
 
 namespace {
 
@@ -51,6 +57,46 @@ bool ClassicResultsEqual(const modules::ClassicThinkResult& lhs,
         }
     }
     return true;
+}
+
+bool BuildRepeatedRootHistory(const void* context,
+                              litch_max::classic_chess::RepetitionHistory& out,
+                              size_t maxKeys) {
+    out.Clear();
+    const auto* fen = static_cast<const char*>(context);
+    uint64_t key = 0U;
+    return fen != nullptr && maxKeys >= 2U &&
+        litch_max::classic_chess::TryRepetitionKey(fen, key) &&
+        out.AddKey(key) && out.AddKey(key);
+}
+
+void CheckRepetitionSnapshotSuppressesSeedAndStaleFloor() {
+    modules::LitchMaxEngine engine;
+    engine.Reset();
+    constexpr const char* FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    modules::ThinkConfig config;
+    config.maxDepth = 2U;
+    config.reversibleHalfmoves = 8U;
+    config.buildRepetitionHistory = &BuildRepeatedRootHistory;
+    config.repetitionHistoryContext = FEN;
+    config.completedRootFloor.fromSquare = 52U;
+    config.completedRootFloor.toSquare = 36U;
+    config.completedRootFloor.source = modules::ThinkCandidateSource::Search;
+    config.completedRootFloor.rootKind = modules::ThinkRootKind::ClassicFull;
+    config.completedRootFloor.scoreValid = true;
+    modules::ThinkCandidate seed;
+    Check(!engine.GetImmediateThinkCandidate(seed, config) && !seed.IsAvailable(),
+          "third-occurrence root does not receive an immediate recovery seed");
+    Check(engine.StartThink(config), "third-occurrence root search starts");
+    // The borrowed callback is not consulted while the engine later polls.
+    config.buildRepetitionHistory = nullptr;
+    config.repetitionHistoryContext = nullptr;
+    uint8_t progress = 0U;
+    modules::UciMove best;
+    const modules::ThinkState state = engine.PollThinkProgress(progress, best);
+    Check(state == modules::ThinkState::Done,
+          "third-occurrence root completes as a drawn terminal result");
+    Check(best.Empty(), "repeated root cannot reuse a stale completed-root floor");
 }
 
 void CheckOutcomeProbeRestoresSpecialState(
@@ -330,7 +376,120 @@ void CheckClassicInterruptionRestoresPosition(const char* fixture,
 
 } // namespace
 
+void CheckDuckHistoryContext() {
+    using namespace modules;
+    constexpr const char* initial = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    constexpr const char* moves[] = {"g1f3", "g8f6", "f3g1", "f6g8"};
+    constexpr uint8_t from[] = {62U, 6U, 45U, 21U}, to[] = {45U, 21U, 62U, 6U};
+    constexpr uint8_t ducks[] = {35U, 36U, 27U, 28U, 35U};
+    game_history::Position positions[5];
+    uint8_t fields[4U * UNDO_HISTORY_FIELDS_PER_MOVE]{};
+    litch_max::DuckChessFen fen(initial);
+    for (uint8_t i = 0; i < 4U; ++i) {
+        const bool encoded = game_history::EncodePosition(fen.CStr(), game_history::Variant::Classic,
+                                                         game_history::INVALID_SQUARE, positions[i]);
+        Check(encoded, "Duck history fixture encodes");
+        if (!encoded) return;
+        game_persistence_update_internal::BuildUndoPersistFieldsFromFen(
+            fen.CStr(), i % 2U ? SideToMove::Black : SideToMove::White, from[i], to[i],
+            false, 255U, 0U, fields + i * UNDO_HISTORY_FIELDS_PER_MOVE);
+        litch_max::DuckChessMoveResult applied;
+        const bool legal = litch_max::TryApplyDuckMove(fen.CStr(), ducks[i], moves[i], applied);
+        Check(legal, "Duck history fixture move legal");
+        if (!legal) return;
+        fen = applied.resultingFen;
+    }
+    const bool encoded = game_history::EncodePosition(fen.CStr(), game_history::Variant::Classic,
+                                                       game_history::INVALID_SQUARE, positions[4]);
+    Check(encoded, "Duck history current position encodes");
+    if (!encoded) return;
+    DuckHistoryView view{positions, fields, ducks, ducks + 1U, 4U, 0U, 5U, 5U, ducks[4]};
+    ThinkConfig config;
+    FindRepeatedDuckMove(positions[4], view, config);
+    Check(config.duckRepeatedFrom == from[0] && config.duckRepeatedTo == to[0],
+          "Duck history uses production quiet undo fields for matching root");
+    fields[3] = to[0];
+    FindRepeatedDuckMove(positions[4], view, config);
+    Check(config.duckRepeatedFrom == 64U && config.duckRepeatedTo == 64U,
+          "Duck history rejects inconsistent capture metadata and clears prior hint");
+    fields[3] = 255U;
+    view.size = 4U;
+    FindRepeatedDuckMove(positions[4], view, config);
+    Check(config.duckRepeatedFrom == 64U && config.duckRepeatedTo == 64U,
+          "Duck history rejects misaligned ring");
+    view.size = 5U;
+    FindRepeatedDuckMove(positions[3], view, config);
+    Check(config.duckRepeatedFrom == 64U && config.duckRepeatedTo == 64U,
+          "Duck history rejects stale current position after undo");
+    view.count = 3U;
+    view.size = 4U;
+    view.duckSquare = ducks[3];
+    FindRepeatedDuckMove(positions[3], view, config);
+    Check(config.duckRepeatedFrom == 64U && config.duckRepeatedTo == 64U,
+          "Duck history after undo does not retain the removed repetition");
+    game_history::Position wrapped[5];
+    for (uint8_t i = 0; i < 5U; ++i) wrapped[(i + 2U) % 5U] = positions[i];
+    view = {wrapped, fields, ducks, ducks + 1U, 4U, 2U, 5U, 5U, ducks[4]};
+    FindRepeatedDuckMove(positions[4], view, config);
+    Check(config.duckRepeatedFrom == from[0] && config.duckRepeatedTo == to[0],
+          "Duck history respects wrapped position ring");
+}
+
+void CheckDuckProgressShuttleContext() {
+    using namespace modules;
+    constexpr const char* initial = "k7/8/8/8/8/8/8/Q6K w - - 0 1";
+    constexpr const char* moves[] = {
+        "a1a2", "a8b8", "a2b2", "b8c8", "b2a1", "c8d8",
+        "a1a2", "d8e8", "a2b2", "e8f8", "b2a1", "f8g8"};
+    constexpr uint8_t from[] = {56U, 0U, 48U, 1U, 49U, 2U, 56U, 3U, 48U, 4U, 49U, 5U};
+    constexpr uint8_t to[] = {48U, 1U, 49U, 2U, 56U, 3U, 48U, 4U, 49U, 5U, 56U, 6U};
+    constexpr uint8_t duckMoves[] = {35U, 36U, 27U, 28U, 26U, 34U, 29U,
+                                     37U, 18U, 25U, 20U, 33U, 19U};
+    game_history::Position positions[13]{};
+    uint8_t fields[12U * UNDO_HISTORY_FIELDS_PER_MOVE]{};
+    uint8_t duckFrom[12]{}, duckTo[12]{};
+    litch_max::DuckChessFen fen(initial);
+    for (uint8_t i = 0U; i < 12U; ++i) {
+        Check(game_history::EncodePosition(fen.CStr(), game_history::Variant::Classic,
+                                           game_history::INVALID_SQUARE, positions[i]),
+              "progress shuttle pre-move position encodes");
+        game_persistence_update_internal::BuildUndoPersistFieldsFromFen(
+            fen.CStr(), i % 2U == 0U ? SideToMove::White : SideToMove::Black,
+            from[i], to[i], false, 255U, 0U,
+            fields + i * UNDO_HISTORY_FIELDS_PER_MOVE);
+        duckFrom[i] = duckMoves[i];
+        duckTo[i] = duckMoves[i + 1U];
+        litch_max::DuckChessMoveResult applied;
+        Check(litch_max::TryApplyDuckMove(fen.CStr(), duckFrom[i], moves[i], applied),
+              "progress shuttle move is pseudo-legal with recorded Duck");
+        Check(!applied.capturedPieceValid, "progress shuttle does not capture");
+        if (applied.capturedPieceValid)
+            return;
+        fen = applied.resultingFen;
+    }
+    Check(game_history::EncodePosition(fen.CStr(), game_history::Variant::Classic,
+                                       game_history::INVALID_SQUARE, positions[12]),
+          "progress shuttle current position encodes");
+    constexpr uint8_t capacity = 129U, start = 120U;
+    game_history::Position wrapped[capacity]{};
+    for (uint8_t i = 0U; i < 13U; ++i)
+        wrapped[(start + i) % capacity] = positions[i];
+    DuckHistoryView view{wrapped, fields, duckFrom, duckTo, 12U, start,
+                         capacity, 13U, duckMoves[12]};
+    ThinkConfig config;
+    FindRepeatedDuckMove(positions[12], view, config);
+    Check(config.duckRepeatedFrom == from[0] && config.duckRepeatedTo == to[0],
+          "progress fallback accepts wrapped 3-move quiet shuttle with changing defender");
+    fields[3U * UNDO_HISTORY_FIELDS_PER_MOVE + 3U] = to[3];
+    FindRepeatedDuckMove(positions[12], view, config);
+    Check(config.duckRepeatedFrom == 64U && config.duckRepeatedTo == 64U,
+          "progress fallback rejects capture metadata in the shuttle window");
+}
+
 int main() {
+    CheckDuckHistoryContext();
+    CheckDuckProgressShuttleContext();
+    CheckRepetitionSnapshotSuppressesSeedAndStaleFloor();
     {
         modules::LitchMaxEngine replayEngine;
         replayEngine.Reset();
@@ -465,6 +624,43 @@ int main() {
     }
     Check(best1.View() == best2.View(), "best move stable for same seed");
 
+    {
+        const fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+        auto cfg = modules::MakeThinkConfigForVsCpuLevel(11U, 1U);
+        Check(modules::ApplyBoardClassicLevel11Cap(cfg, 11U, true) &&
+                  cfg.maxThinkMs == 10750U && cfg.maxNodes == 67759U,
+              "board Classic level 11 applies the fixed time and node ceiling");
+        cfg.cpuRequestAtMs = UINT32_MAX - 1000U;
+        cfg.cpuRequestAtValid = true;
+        fxe::ManualMillis::SetNowMs(cfg.cpuRequestAtMs + cfg.maxThinkMs);
+        eng.Reset();
+        Check(eng.StartThink(cfg), "a delayed worker can still return an immediately legal decision");
+        uint8_t progress = 0U;
+        modules::UciMove best;
+        modules::ThinkStats stats;
+        modules::ClassicThinkResult result;
+        Check(eng.PollThinkProgress(progress, best) == modules::ThinkState::Done &&
+                  eng.GetLastThinkStats(stats) && stats.stopReason == modules::ThinkStopReason::Deadline &&
+                  stats.nodeCount == 0U && eng.GetLastClassicThinkResult(result) &&
+                  result.source == modules::ThinkCandidateSource::Seed && eng.ApplyUciMove(best.CStr()),
+              "expired board budget across clock wrap delivers its legal Seed without starting a root");
+
+        auto terminalCfg = modules::MakeThinkConfigForVsCpuLevel(11U, 11U);
+        Check(modules::ApplyBoardClassicLevel11Cap(terminalCfg, 11U, true),
+              "natural-finish fixture receives the same board cap");
+        fxe::ManualMillis::SetNowMs(1234U);
+        eng.Reset();
+        Check(eng.SetFen("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1") && eng.StartThink(terminalCfg),
+              "terminal-position fixture starts with fixed timing");
+        modules::UciMove noMove;
+        const auto terminalState = eng.PollThinkProgress(progress, noMove);
+        modules::ThinkStats terminalStats;
+        Check(terminalState == modules::ThinkState::Done && eng.GetLastThinkStats(terminalStats) &&
+                  terminalStats.stopReason == modules::ThinkStopReason::Exhausted &&
+                  fxe::ManualMillis::NowMs() == 1234U,
+              "a natural terminal result returns immediately without waiting for the cap");
+    }
+
     // Opening sanity: at a mid-high VS-CPU level, the engine should not pick an
     // obviously weak edge pawn move like a2a3 from the initial position.
     {
@@ -501,8 +697,24 @@ int main() {
 
         const char* forcedMateFen =
             "r1b1kbr1/3pp2p/7n/3KPp2/pp1N1Pp1/5n2/P2P2PP/RQB3R1 b q - 3 20";
-        modules::ThinkConfig coachCfg =
-            modules::MakeThinkConfigForVsCpuLevel(10U, 1U);
+        if (!modules::CLASSIC_QUICK_LEVELS) {
+            const auto historical = modules::MakeThinkConfigForVsCpuLevel(10U, 1U);
+            uint8_t progress = 0U;
+            modules::UciMove best;
+            Check(eng.SetFen(forcedMateFen) && eng.StartThink(historical) &&
+                      eng.PollThinkProgress(progress, best) == modules::ThinkState::Done && best.Equals("e7e6"),
+                  "the original level-10 CPU profile retains the witnessed forced-mate move");
+        }
+        const fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+        auto coachCfg = modules::MakeThinkConfigForVsCpuLevel(11U, 1U);
+        coachCfg.continuousAnalysis = true;
+        coachCfg.minimumCalculationMs = 500U;
+        coachCfg.maxThinkMs = 90000U;
+        coachCfg.maxNodes = 150000U;  // Bound the native fixture's sustained search.
+        coachCfg.maxDepth = 0U;
+        coachCfg.progressObserver = {[](void*, const uint32_t nodes) {
+            if (nodes == 128U) fxe::ManualMillis::AdvanceMs(500U);
+        }, nullptr};
 
         eng.Reset();
         Check(eng.SetFen(forcedMateFen), "SetFen forced-mate coaching fixture");
@@ -515,7 +727,7 @@ int main() {
         Check(coachState == modules::ThinkState::Done,
               "PollThinkProgress done (forced-mate coaching fixture)");
         Check(coachBest.View() == "e7e6",
-              "level-10 coaching search finds the forced-mate move");
+              "sustained coaching analysis finds the forced-mate move");
 
         Check(eng.GetLastClassicThinkResult(coachResult),
               "classic search exposes its bounded root result");

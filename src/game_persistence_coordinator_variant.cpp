@@ -170,6 +170,12 @@ bool GamePersistenceCoordinator::TryTakeSetupPresentationEvent(
     return false;
 }
 
+void GamePersistenceCoordinator::QueueSetupReady() {
+    m_pendingSetupPresentationEvents |= SETUP_READY_EVENT_BIT;
+    m_setupPresentationEventObservationSequence = m_stateMachine.GetLastBoardObservationSequence();
+    m_standardSetupWasComplete = true;
+}
+
 void GamePersistenceCoordinator::CancelSetupPresentationEvents() {
     m_pendingSetupPresentationEvents = 0U;
 }
@@ -345,20 +351,14 @@ void GamePersistenceCoordinator::UpdateGameVariantActivation() {
         IsCanonicalFreshFen(m_cachedFen) &&
         m_stateMachine.GetMovedSquaresMask() == 0ULL &&
         m_undoHistoryFieldCount == 0U;
-    if (interaction.board.valid && untouchedFreshSetup) {
+    if (interaction.board.valid && untouchedFreshSetup && !m_standardSetupWasComplete) {
         uint8_t readyDuck = INVALID_DUCK_SQUARE;
-        const uint64_t extra = interaction.board.occupiedMask &
-                               ~INITIAL_CHESS_OCCUPANCY;
-        const bool playableSetup =
-            HasAllStandardSetupPieces(interaction.board.occupiedMask) &&
-            (extra == 0ULL ||
-             TryGetProvisionalSetupDuckCandidate(
-                 interaction.board.occupiedMask, readyDuck));
-        if (playableSetup && stable && !m_standardSetupWasComplete) {
-            m_pendingSetupPresentationEvents |= SETUP_READY_EVENT_BIT;
-            m_setupPresentationEventObservationSequence =
-                interaction.board.sequence;
-            m_standardSetupWasComplete = true;
+        uint64_t target = INITIAL_CHESS_OCCUPANCY;
+        if (TryGetProvisionalSetupDuckCandidate(interaction.board.occupiedMask, readyDuck)) {
+            target |= UINT64_C(1) << readyDuck;
+        }
+        if (m_stateMachine.IsPlacementTargetReady(target)) {
+            QueueSetupReady();
         }
     }
     if (IsInitialDuckRetirementObservation()) {

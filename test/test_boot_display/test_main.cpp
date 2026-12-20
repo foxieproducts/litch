@@ -19,6 +19,39 @@ void Begin(modules::BootDisplay& display, uint32_t now = 1000U) {
     display.Apply(frame, false, true);
     display.Presented();
 }
+
+void FoxSparkleCadence() {
+    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
+    modules::BootDisplay display;
+    Begin(display);
+    hardware::PhysicalLedFrame previous{};
+    unsigned movingFrames = 0U;
+    unsigned transitions = 0U;
+    unsigned largestRedStep = 0U;
+    // Sample the fully lit fox at the normal 33 ms board cadence.
+    for (uint32_t elapsed = 270U; elapsed < modules::BootDisplay::FOX_MS; elapsed += 33U) {
+        fxe::ManualMillis::SetNowMs(1000U + modules::BootDisplay::BLACK_LEAD_IN_MS + elapsed);
+        hardware::PhysicalLedFrame current{};
+        display.Apply(current, false, false);
+        if (elapsed > 270U) {
+            ++transitions;
+            bool changed = false;
+            for (uint16_t index = 0U; index < 256U; ++index) {
+                if (!modules::boot_fox_asset::IsYellow(index)) continue;
+                const unsigned before = previous[index].r;
+                const unsigned after = current[index].r;
+                const unsigned step = before > after ? before - after : after - before;
+                if (step > largestRedStep) largestRedStep = step;
+                changed = changed || step != 0U;
+            }
+            if (changed) ++movingFrames;
+        }
+        previous = current;
+    }
+    Check(movingFrames == transitions, "fox sparkles progress on consecutive 33 ms frames");
+    Check(largestRedStep < 96U, "a single fox frame stays below half the sparkle's contrast range");
+}
+
 void Policy() {
     fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
     modules::BootDisplay display;
@@ -188,4 +221,4 @@ void Policy() {
     std::printf("[BOOT_DISPLAY] state_bytes=%zu asset_bytes=%zu yellow=%u would_catch_empty_boot_trigger=yes bypass=SDK/optics\n",sizeof(display),sizeof(modules::boot_fox_asset::PIXELS)+sizeof(modules::boot_fox_asset::YELLOW_MASK),yellow);
 }
 }
-int main() { Policy();return failures ? 1 : 0; }
+int main() { Policy(); FoxSparkleCadence(); return failures ? 1 : 0; }

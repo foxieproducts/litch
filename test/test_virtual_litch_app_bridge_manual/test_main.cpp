@@ -1,4 +1,5 @@
 #include "bounded_hint_engine.hpp"
+#include "modules/game_persistence_coordinator.hpp"
 #include "virtual_litch_ble_adapter.hpp"
 
 #include <ArduinoJson.h>
@@ -61,7 +62,15 @@ void AddMask(JsonObject out, const char* key, const uint64_t mask) {
 }
 
 void Frame(runtime::VirtualLitchSession& session,
-           const modules::VirtualLitchBleAdapter& ble, JsonObject out) {
+           const modules::VirtualLitchBleAdapter& ble,
+           const test_support::BoundedHintEngine& engine, JsonObject out) {
+    out["local_search_starts"] = engine.LocalSearchStarts();
+    session.RunControlIngress([](void* context, modules::SettingsStore&,
+                                 modules::ControlMutationService&, modules::GamePersistenceCoordinator& game) {
+        auto& frame = *static_cast<JsonObject*>(context);
+        frame["connected_engine_accepted"] = game.ConnectedHintAcceptedCount();
+        frame["connected_hint_request_id"] = game.ConnectedHintRequestId();
+    }, &out);
     const auto& state = session.State();
     const auto& semantic = session.SemanticFrame();
     const auto& physical = session.PhysicalFrame();
@@ -156,10 +165,15 @@ void Require(const virtual_litch_result result) {
 
 void Execute(const JsonObjectConst request,
              runtime::VirtualLitchSession& session,
-             modules::VirtualLitchBleAdapter& ble, JsonObject response) {
+             modules::VirtualLitchBleAdapter& ble,
+             test_support::BoundedHintEngine& engine, JsonObject response) {
     const std::string op = request["op"] | "";
     const std::string channel = request["channel"] | "";
-    if (op == "connect") {
+    if (op == "local_poll_gate") {
+        if (!request["enabled"].is<bool>())
+            throw std::invalid_argument("local_poll_gate requires enabled bool");
+        engine.SetPollGate(request["enabled"].as<bool>());
+    } else if (op == "connect") {
         ble.Connect(request["connected"] | false, request["mtu"] | 247U);
     } else if (op == "subscribe") {
         ble.Subscribe(channel, request["enabled"] | false);
@@ -224,7 +238,7 @@ void Execute(const JsonObjectConst request,
         Require(session.DispatchRuntimeHealthFact(fact));
         ble.Pump();
     } else if (op == "frame") {
-        Frame(session, ble, response.createNestedObject("frame"));
+        Frame(session, ble, engine, response.createNestedObject("frame"));
     } else if (op == "store_worker") {
         if (!request["enabled"].is<bool>()) {
             throw std::invalid_argument("store_worker requires enabled bool");
@@ -284,7 +298,7 @@ int main(int argc, char** argv) {
         response["id"] = request["id"] | 0U;
         try {
             if (error) throw std::invalid_argument(error.c_str());
-            Execute(request.as<JsonObjectConst>(), session, ble,
+            Execute(request.as<JsonObjectConst>(), session, ble, sessionFixture.engine,
                     response.to<JsonObject>());
             response["ok"] = true;
         } catch (const std::exception& failure) {

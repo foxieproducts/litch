@@ -258,6 +258,16 @@ namespace firmware_internal {
 void FinishStartup() {
     auto& sys = GetSystem();
     InitializeEarlyUpdater(sys);
+#if defined(LITCH_ESP32S3)
+    // A rollback to the previous image cannot interpret a newly created
+    // guided hold. Keep existing-hold recovery available while this image is
+    // provisional; ordinary game and empty-board Craft controls are unaffected.
+    sys.gamePersistence.SetGuidedHoldAdmissionCallback(
+        [](void* context) {
+            const auto& system = *static_cast<FirmwareSystem*>(context);
+            return !system.otaBootAwaitingHealth || system.ble.IsOtaRuntimeAccepted();
+        }, &sys);
+#endif
     const auto& hardwareProfile = sys.runtimeHardware.resolved;
     const auto servicesElapsed = fxe::ElapsedTime::StartNow();
     auto phaseElapsed = fxe::ElapsedTime::StartNow();
@@ -473,9 +483,9 @@ void FinishStartup() {
     if (currentGameSyncConfigured && settingsWorkerStarted) {
         sys.ble.SetConnectionGameHistoryIngressCallback(
             [](void* context, const uint8_t* bytes, const size_t size,
-               const uint32_t connectionEpoch, const bool otaBusy) {
+               const uint32_t connectionEpoch, const bool otaBusy, const uint8_t replyFrameBytes) {
                 return static_cast<firmware::CurrentGameSyncRuntime*>(context)
-                    ->Admit(bytes, size, connectionEpoch, otaBusy);
+                    ->Admit(bytes, size, connectionEpoch, otaBusy, replyFrameBytes);
             },
             &sys.currentGameSync);
         sys.ble.SetConnectionGameHistoryOutputCallbacks(
@@ -517,10 +527,10 @@ void FinishStartup() {
         sys.ble.SetLitchcraftFrameIngressCallbacks(
             [](void* context, modules::BleOtaChunkQueue& queue,
                const modules::litchcraft_frame_store::StoreProjection projection,
-               const uint32_t ownerEpoch, const uint16_t packetMaximum) {
+               const uint32_t ownerEpoch, const uint16_t snapshotResponseMaximum) {
                 static_cast<firmware::SettingsPersistenceWorker*>(context)
                     ->NotifyLitchcraftFrameIngress(
-                        queue, projection, ownerEpoch, packetMaximum);
+                        queue, projection, ownerEpoch, snapshotResponseMaximum);
             },
             [](void* context, const uint8_t* bytes, const size_t size,
                const uint32_t ownerEpoch) {

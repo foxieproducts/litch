@@ -48,9 +48,9 @@ def find_repo_root(start: Path | None = None) -> Path:
     if current.is_file():
         current = current.parent
     for candidate in (current, *current.parents):
-        if (candidate / "platformio.ini").is_file() and (candidate / "app").is_dir():
+        if (candidate / "tools/native/CMakeLists.txt").is_file() and (candidate / "app").is_dir():
             return candidate
-    raise CodeHealthError("repository root not found (expected platformio.ini and app/)")
+    raise CodeHealthError("repository root not found (expected tools/native/CMakeLists.txt and app/)")
 
 
 def _git(repo_root: Path, *args: str) -> str:
@@ -478,7 +478,7 @@ def expand_repo_paths(
 ) -> list[str]:
     """Expand explicit repository files/directories with a hard, visible bound."""
 
-    ignored_parts = {".git", ".pio", ".dart_tool", "build", "__pycache__"}
+    ignored_parts = {".git", ".dart_tool", "build", "__pycache__"}
     files: set[str] = set()
     for selector in selectors:
         candidate = repo_root / selector

@@ -11,15 +11,12 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
-import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import zlib
 
-import firmware_artifact
-import relink_firmware
 
 
 MAX_BUNDLE_SIZE = 64 * 1024 * 1024
@@ -28,13 +25,13 @@ MAX_MEMBERS = 12000
 MAX_MANIFEST_SIZE = 4 * 1024 * 1024
 MAX_LICENSE_SIZE = 256 * 1024
 MAX_TAR_SIZE = MAX_EXPANDED_SIZE + MAX_MEMBERS * 1024 + 10240
+NATIVE_BUILDER_IMAGE = "espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91"
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 SOURCE_SHA = re.compile(r"[0-9a-f]{40}\Z")
 PRIVATE_KEY = re.compile(rb"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----\r?\n[A-Za-z0-9]")
 PEM_BLOCK = re.compile(rb"-----BEGIN ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY)-----\r?\n.+?-----END \1-----", re.DOTALL)
 # Exact public certs.c fixtures from Mbed TLS 2b8e772fc1cb0732cda3bae7d1e9d6f4cfaf63d9.
 # Source SHA-256: a11c0dc43dea7addc8efa255bcfebedd2d5f33a78c83342a182598ab8b14f291.
-MBEDTLS_ARCHIVE_SHA256 = "3d56277224b066118b6c48a973ae18fdf8078448bf54b482ac5557699e52f223"
 PUBLIC_TEST_KEY_SHA256 = frozenset({
     "660d13287799f69599adf0aff1db46ee42b4c492b0f153f620f89a639dcb8f7d",
     "c14642ce0c12abd0f9d0b2cb92010abca23bd8f8ee674163750f3c5179c6bf6a",
@@ -43,12 +40,37 @@ PUBLIC_TEST_KEY_SHA256 = frozenset({
     "145e105c1386fe6404119b0073f1fc9e5df78dbf0d10a447b710ed94b8cd99be",
     "f305b97578b0afe7afa39be4f2e9cec557a22d4fa28b70561f1f60086cd2a1d0",
 })
+# Exact files from the pinned Arduino-ESP32 4.0.0 archive. These two
+# upstream example fixtures contain host-path strings but no private keys.
+# They are retained byte-for-byte; the component archive and these hashes
+# identify their public source provenance.
+NATIVE_PUBLIC_HOST_PATH_FIXTURES = {
+    "source/components/arduino/libraries/Insights/examples/MinimalDiagnostics/README.md":
+        "18ed844f0eed882a66a4754fcb7883be9138b19ceed8c25feaebac212f69b761",
+    "source/components/arduino/libraries/Update/examples/AWS_S3_OTA_Update/StartCounter.ino.bin":
+        "2e233d709b5360df26388fb3031820e6b21afe3fda7941d55ea8ee1620622419",
+}
+# Review older source bundles against the build policy embedded in their receipts.
+NATIVE_POLICY_PATH = Path(__file__).with_name("firmware_native_sources.json")
+ARCHIVED_NATIVE_POLICY = "5670749a0a9512ed42d9b256e2829b2214a557fc07d5c18ee9f1c066f6fb6e06"
+ARCHIVED_NATIVE_POLICY_BLOB = "477197e26ed0daabf5e0dc0bfc417486efdd4fcf"
 SOURCE_POLICY_PATH = Path(__file__).with_name("firmware_relink_sources.json")
 LICENSE_POLICY_PATH = Path(__file__).with_name("firmware_license_manifest.json")
 LITCH_MAX_LEGAL_PATHS = frozenset({
     "lib/litch-max/LICENSE", "lib/litch-max/vendor/mcu-max/LICENSE",
     "lib/litch-max/docs/mcu_max_provenance.md",
+    "lib/litch-max/vendor/esp32-rust-chess/LICENSE",
+    "lib/litch-max/vendor/esp32-rust-chess/LICENSE-tinychess",
+    "lib/litch-max/vendor/esp32-rust-chess/README.md",
 })
+# These are input-file hashes from the two reviewed shipping S3 source policies
+# and the pre-NNUE engine snapshot in their receipts. New production bundles
+# always use the current policy. Historical inspection requires an exact match.
+PRE_NNUE_SNAPSHOT_SHA256 = "47d19edd81f130c21636bf7e5cd07aee0351eb79db3963d62ecbae9ffd0f7e11"
+PRE_NNUE_RELINK_POLICIES = {
+    "70a27eef29ab2ff4f46ac81e46007f422912cd640fb52ef91944a07c7a99a42c": "2196938042eb3390474c46fb2ca7551c86ff558b",
+    "262b214710bad4dd02df6ed5ac6b42390fdff3e2902169c43506792c4314dce3": "2d2ac6b79e09a5ee81693fd66bf7176d4941789b",
+}
 REQUIRED_FILES = frozenset({
     "README.md", "relink_firmware.py", "firmware_artifact.py", "relink.json",
     "notices/NOTICE.md", "notices/LGPL-2.1.txt", "notices/LGPL-3.0.txt", "notices/GPL-3.0.txt",
@@ -71,33 +93,68 @@ def reject_private_material(name: str, data: bytes) -> None:
             if digest(match[0].replace(b"\r\n", b"\n")) not in PUBLIC_TEST_KEY_SHA256:
                 raise ValueError("unknown private key in SDK input")
         data = PEM_BLOCK.sub(b"", data)
-    if (PRIVATE_KEY.search(data) or b"/Users/" in data or b"/home/" in data
-            or re.search(rb"AKIA[0-9A-Z]{16}", data)):
+    if name == "source/project/tools/idf6/audit_firmware.py":
+        # The audited source contains these two byte-string sentinels solely to
+        # reject such paths from produced firmware images; they are not paths.
+        data = data.replace(b'b"/Users/"', b"").replace(b'b"/home/"', b"")
+    if PRIVATE_KEY.search(data) or re.search(rb"AKIA[0-9A-Z]{16}", data):
+        raise ValueError("private key or host-path material in compliance input")
+    expected_fixture_sha = NATIVE_PUBLIC_HOST_PATH_FIXTURES.get(name)
+    if ((b"/Users/" in data or b"/home/" in data)
+            and digest(data) != expected_fixture_sha):
         raise ValueError("private key or host-path material in compliance input")
 
 
-def safe_member(name: str) -> bool:
+def native_inspection_policy(expected_sha: str | None) -> dict:
+    data = NATIVE_POLICY_PATH.read_bytes()
+    if expected_sha is None or digest(data) == expected_sha:
+        return json.loads(data)
+    if expected_sha == ARCHIVED_NATIVE_POLICY:
+        old = subprocess.run(["git", "cat-file", "blob", ARCHIVED_NATIVE_POLICY_BLOB],
+                             cwd=Path(__file__).resolve().parents[2], capture_output=True)
+        if old.returncode == 0 and digest(old.stdout) == expected_sha:
+            return json.loads(old.stdout)
+    raise ValueError("unrecognized native source policy")
+
+
+def safe_member(name: str, policy: dict | None = None, native: dict | None = None) -> bool:
     path = PurePosixPath(name)
     contained = (bool(name) and not path.is_absolute() and path.as_posix() == name
             and all(part not in (".", "..", ".git", ".aws", ".env") for part in path.parts)
             and "\\" not in name and not any(ord(c) < 32 or ord(c) == 127 for c in name))
     if not contained:
         return False
-    if name in REQUIRED_FILES | {"bundle.json"}:
+    if name in REQUIRED_FILES | {"bundle.json", "native_firmware.py", "native_source.json",
+                                 "native_relink.json", "component_source.json"}:
         return True
     if name.startswith("objects/"):
         return path.suffix in (".o", ".a")
     if name.startswith("notices/"):
-        return path.suffix in (".md", ".txt", ".json")
+        return path.suffix in (".md", ".txt", ".json") or path.name in {
+            "LICENSE", "COPYING", "NOTICE", "COPYING.LESSER",
+        } or path.name.upper().startswith(("LICENSE", "COPYING", "NOTICE"))
     if name.startswith("sdk/"):
         return path.suffix in (".h", ".hpp", ".inc", ".ld")
     if name == "source/project/variants/litch_esp32s3/pins_arduino.h":
         return True
     if name.startswith("source/project/"):
-        policy = json.loads(SOURCE_POLICY_PATH.read_text())
+        if native is None:
+            native = native_inspection_policy(None)
+        relative = name.removeprefix("source/project/")
+        if (relative in native["project_files"]
+                or any(relative.startswith(prefix) for prefix in native["project_prefixes"])
+                or relative.startswith(native["engine_prefix"])):
+            return True
+        if policy is None:
+            policy = json.loads(SOURCE_POLICY_PATH.read_text())
         return name.removeprefix("source/project/") in policy["first_party_files"] + policy["vendor_files"]
+    if name.startswith("source/components/arduino/"):
+        return True
+    if name == "native_source.json" or name == "native_relink.json":
+        return True
     if name.startswith("source/opening_book_baseline/"):
-        policy = json.loads(SOURCE_POLICY_PATH.read_text())
+        if policy is None:
+            policy = json.loads(SOURCE_POLICY_PATH.read_text())
         return name.removeprefix("source/opening_book_baseline/") in policy["opening_book_baseline"]["files"]
     if name.startswith(("source/libraries/ArduinoJson/src/", "source/libraries/NimBLE-Arduino/src/")):
         return path.suffix in (".h", ".hpp", ".inc")
@@ -119,6 +176,24 @@ def litch_max_legal_records() -> dict[str, dict]:
     if records.keys() != LITCH_MAX_LEGAL_PATHS:
         raise ValueError("trusted Litch-Max license policy is incomplete")
     return records
+
+
+def inspection_policy(policy_sha256: str | None, snapshot_sha256: str | None) -> dict:
+    historical_blob = PRE_NNUE_RELINK_POLICIES.get(policy_sha256)
+    if historical_blob and snapshot_sha256 != PRE_NNUE_SNAPSHOT_SHA256:
+        raise ValueError("historical relink policy requires its authenticated pre-NNUE engine")
+    current = SOURCE_POLICY_PATH.read_bytes()
+    if policy_sha256 is None or policy_sha256 == digest(current):
+        return json.loads(current)
+    if not historical_blob:
+        raise ValueError("relink policy differs from the reviewed S3 source and engine")
+    # verify-archive already checks out full history. Read the exact file by its
+    # reviewed blob ID even if the original shipping commit predates public history.
+    archived = subprocess.run(["git", "cat-file", "blob", historical_blob],
+                              cwd=Path(__file__).resolve().parents[2], capture_output=True)
+    if archived.returncode or digest(archived.stdout) != policy_sha256:
+        raise ValueError("archived S3 verification requires the reviewed relink policy from source history")
+    return json.loads(archived.stdout)
 
 
 def validate_license_text(data: bytes) -> None:
@@ -192,7 +267,7 @@ def source_snapshot(root: Path, source_sha: str) -> bytes:
     root = root.resolve()
     if not SOURCE_SHA.fullmatch(source_sha):
         raise ValueError("Litch-Max snapshot requires a complete source commit identity")
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pio"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "idf6"))
     from verify_litch_max import verify_snapshot
     data = canonical_json(verify_snapshot(root, source_sha))
     if not 0 < len(data) <= MAX_MANIFEST_SIZE:
@@ -208,97 +283,12 @@ def installation_selector() -> bytes:
             + b"\xff" * ota_trial.OTA_DATA_SECTOR_SIZE)
 
 
-def opening_book_inputs(root: Path, source_sha: str) -> dict[str, bytes]:
-    """Supply only the reviewed historical inputs of the authored opening table."""
-    baseline = json.loads(SOURCE_POLICY_PATH.read_text())["opening_book_baseline"]
-    if not SOURCE_SHA.fullmatch(source_sha):
-        raise ValueError("historical source requires the admitted source commit")
-
-    def admitted(relative: str) -> bytes:
-        path = root / relative
-        if (path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root)
-                or path.stat().st_size > MAX_MANIFEST_SIZE):
-            raise ValueError("invalid historical source input")
-        data = path.read_bytes()
-        original = source_bytes(root, source_sha, relative)
-        if data != original:
-            raise ValueError("historical source differs from admitted Git source")
-        return data
-
-    manifest = json.loads(admitted(baseline["manifest"]))
-    if (set(manifest) != {"head", "files"} or manifest["head"] != baseline["source_sha"]
-            or not isinstance(manifest["files"], dict)
-            or set(manifest["files"]) != set(baseline["files"])
-            or digest(canonical_json(manifest)) != baseline["manifest_sha256"]):
-        raise ValueError("historical source manifest differs from reviewed baseline")
-    files = {}
-    hashes = {}
-    for relative in baseline["files"]:
-        name = "source/opening_book_baseline/" + relative
-        if not safe_member(name):
-            raise ValueError("unapproved opening-book baseline source")
-        data = admitted(baseline["local_root"] + "/" + relative)
-        if digest(data) != manifest["files"][relative]:
-            raise ValueError("historical source bytes differ from reviewed baseline")
-        reject_private_material(name, data)
-        files[name] = data
-        hashes[relative] = digest(data)
-    files["notices/opening_book_baseline.json"] = canonical_json({
-        "head": baseline["source_sha"], "files": hashes})
-    return files
-
-
-def legal_inputs(root: Path, manifest: Path, evidence_root: Path) -> tuple[dict, dict[str, bytes]]:
-    legal = json.loads(manifest.read_text())
-    if legal.get("schema_version") != 1 or legal.get("target") != "litch-esp32s3":
-        raise ValueError("license manifest must describe the shipping S3 schema")
-    for required in litch_max_legal_records().values():
-        if required not in legal["legal_files"]:
-            raise ValueError("license manifest omits or changes required Litch-Max terms")
-    contents = {}
-    for item in legal["legal_files"]:
-        relative = PurePosixPath(item["path"])
-        if relative.is_absolute() or ".." in relative.parts or str(relative) in contents:
-            raise ValueError("invalid or repeated license evidence path")
-        path = evidence_root / relative
-        if not path.exists() and evidence_root != root:
-            path = root / relative
-        if (path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_MANIFEST_SIZE
-                or not (path.resolve().is_relative_to(root) or path.resolve().is_relative_to(evidence_root))):
-            raise ValueError("license evidence path escapes its owner")
-        data = path.read_bytes()
-        if digest(data) != item["sha256"]:
-            raise ValueError(f"license evidence bytes changed for {relative}")
-        contents[str(relative)] = data
-    for field in ("framework_selection", "runtime_selection"):
-        if legal[field] not in contents:
-            raise ValueError("selected archive evidence is not hash bound")
-    return legal, contents
-
-
-def runtime_archives(selection: dict, installed: dict, contents: dict[str, bytes]) -> list[dict]:
-    if (selection.get("package") != "espressif/toolchain-xtensa-esp32s3"
-            or selection.get("version") != "8.4.0+2021r2-patch5"
-            or installed.get("name") != "toolchain-xtensa-esp32s3"
-            or installed.get("version") != selection["version"]):
-        raise ValueError("runtime toolchain package identity differs from reviewed evidence")
-    system = installed.get("system")
-    if not isinstance(system, str) or system not in selection["variants"]:
-        raise ValueError("runtime toolchain host variant is not reviewed")
-    variant = selection["variants"][system]
-    if (variant["package_metadata"] not in contents
-            or ("distribution_provenance" in variant and variant["distribution_provenance"] not in contents)):
-        raise ValueError("runtime host provenance is not hash bound")
-    metadata = json.loads(contents[variant["package_metadata"]])
-    if any(installed.get(key) != metadata.get(key) for key in ("name", "version", "system")):
-        raise ValueError("runtime host metadata does not match the installed package")
-    return variant["archives"]
-
-
 def write_bundle(files: dict[str, bytes], source_sha: str, firmware_sha256: str,
-                 original_elf_sha256: str, output: Path) -> Path:
+                 original_elf_sha256: str, output: Path, *, build_system: str | None = None,
+                 native_source_policy_sha256: str | None = None) -> Path:
     """Write deterministic regular-file members; never archive a directory tree."""
-    if "bundle.json" in files or any(not safe_member(name) for name in files):
+    native_policy = native_inspection_policy(native_source_policy_sha256)
+    if "bundle.json" in files or any(not safe_member(name, native=native_policy) for name in files):
         raise ValueError("invalid compliance member name")
     manifest = {
         "schema_version": 1, "target": "esp32s3", "source_sha": source_sha,
@@ -306,7 +296,21 @@ def write_bundle(files: dict[str, bytes], source_sha: str, firmware_sha256: str,
         "files": {name: {"sha256": digest(data), "size_bytes": len(data)}
                   for name, data in sorted(files.items())},
     }
+    if build_system is not None:
+        if build_system != "idf6" or not native_source_policy_sha256 or not SHA256.fullmatch(native_source_policy_sha256):
+            raise ValueError("invalid native compliance build identity")
+        manifest["build_system"] = build_system
+        manifest["native_source_policy_sha256"] = native_source_policy_sha256
     members = {**files, "bundle.json": canonical_json(manifest)}
+    native_modes = {}
+    if build_system == "idf6" and "native_source.json" in files:
+        source_manifest = json.loads(files["native_source.json"])
+        native_modes = {"source/project/" + name: record["mode"]
+                        for name, record in source_manifest.get("files", {}).items()}
+        if "component_source.json" in files:
+            component_manifest = json.loads(files["component_source.json"])
+            native_modes.update({"source/components/arduino/" + name: record["mode"]
+                                 for name, record in component_manifest.get("files", {}).items()})
     if len(members) > MAX_MEMBERS or sum(map(len, members.values())) > MAX_EXPANDED_SIZE:
         raise ValueError("compliance bundle exceeds expanded bounds")
     buffer = io.BytesIO()
@@ -315,7 +319,7 @@ def write_bundle(files: dict[str, bytes], source_sha: str, firmware_sha256: str,
             for name, data in sorted(members.items()):
                 member = tarfile.TarInfo(name)
                 member.size = len(data)
-                member.mode = 0o644
+                member.mode = 0o755 if native_modes.get(name) == "100755" else 0o644
                 archive.addfile(member, io.BytesIO(data))
     data = buffer.getvalue()
     if len(data) > MAX_BUNDLE_SIZE:
@@ -325,7 +329,8 @@ def write_bundle(files: dict[str, bytes], source_sha: str, firmware_sha256: str,
     with tempfile.TemporaryDirectory(prefix=".compliance-", dir=output) as temporary:
         staged = Path(temporary) / path.name
         staged.write_bytes(data)
-        inspect_bundle(staged, firmware_sha256, source_sha)
+        inspect_bundle(staged, firmware_sha256, source_sha,
+                       expected_native_source_policy_sha256=native_source_policy_sha256)
         # No overwrite, even if another process creates this final name.
         os.link(staged, path)
     return path
@@ -335,7 +340,9 @@ def inspect_bundle(path: Path, expected_firmware_sha256: str,
                    expected_source_sha: str, *,
                    expected_license_sha256: str | None = None,
                    expected_litch_max_license_sha256: str | None = None,
-                   expected_litch_max_snapshot_sha256: str | None = None) -> dict[str, object]:
+                   expected_litch_max_snapshot_sha256: str | None = None,
+                   expected_relink_policy_sha256: str | None = None,
+                   expected_native_source_policy_sha256: str | None = None) -> dict[str, object]:
     """Validate exact bounded asset identity, paths, inventory and every member."""
     path = Path(path)
     if not SHA256.fullmatch(expected_firmware_sha256) or not SOURCE_SHA.fullmatch(expected_source_sha):
@@ -348,6 +355,9 @@ def inspect_bundle(path: Path, expected_firmware_sha256: str,
     if (expected_litch_max_snapshot_sha256 is not None
             and not SHA256.fullmatch(expected_litch_max_snapshot_sha256)):
         raise ValueError("invalid expected Litch-Max snapshot identity")
+    if (expected_relink_policy_sha256 is not None
+            and not SHA256.fullmatch(expected_relink_policy_sha256)):
+        raise ValueError("invalid expected S3 source and relink policy identity")
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_BUNDLE_SIZE:
         raise ValueError("compliance bundle must be a bounded regular file")
     data = path.read_bytes()
@@ -355,10 +365,15 @@ def inspect_bundle(path: Path, expected_firmware_sha256: str,
     if path.name != f"firmware_compliance_{asset_sha}.tar.gz":
         raise ValueError("compliance filename must match its SHA-256")
     observed = {}
+    native_policy = native_inspection_policy(expected_native_source_policy_sha256)
+    policy = ({"first_party_files": [], "vendor_files": [], "opening_book_baseline": {"files": []}}
+              if expected_native_source_policy_sha256 else
+              inspection_policy(expected_relink_policy_sha256, expected_litch_max_snapshot_sha256))
     selector = None
     opening_manifest = None
     library_snapshot = None
     manifest = None
+    member_modes = {}
     expanded = 0
     try:
         if data[:10] != b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff":
@@ -381,7 +396,7 @@ def inspect_bundle(path: Path, expected_firmware_sha256: str,
             if member.tobuf(format=tarfile.USTAR_FORMAT, encoding="utf-8", errors="strict") != header:
                 raise ValueError("noncanonical compliance header metadata")
             offset += 512
-            if (not member.isfile() or not safe_member(member.name)
+            if (not member.isfile() or not safe_member(member.name, policy, native_policy)
                     or member.name in observed or len(observed) >= MAX_MEMBERS
                     or member.linkname or member.uid or member.gid or member.mtime
                     or member.uname or member.gname):
@@ -399,6 +414,7 @@ def inspect_bundle(path: Path, expected_firmware_sha256: str,
             offset = padded_end
             reject_private_material(member.name, content)
             observed[member.name] = {"sha256": digest(content), "size_bytes": len(content)}
+            member_modes[member.name] = member.mode
             if member.name == "bundle.json":
                 manifest = json.loads(content)
                 if canonical_json(manifest) != content:
@@ -426,9 +442,14 @@ def inspect_bundle(path: Path, expected_firmware_sha256: str,
             raise ValueError("compliance archive lacks its end markers")
     except (tarfile.TarError, zlib.error, OSError, EOFError, UnicodeError, json.JSONDecodeError) as error:
         raise ValueError("malformed compliance archive") from error
-    if (not isinstance(manifest, dict) or set(manifest) != {
-            "schema_version", "target", "source_sha", "firmware_sha256",
-            "original_elf_sha256", "files"}
+    native_manifest = isinstance(manifest, dict) and manifest.get("build_system") == "idf6"
+    expected_manifest_keys = ({"schema_version", "target", "source_sha", "firmware_sha256",
+                               "original_elf_sha256", "build_system",
+                               "native_source_policy_sha256", "files"}
+                              if native_manifest else
+                              {"schema_version", "target", "source_sha", "firmware_sha256",
+                               "original_elf_sha256", "files"})
+    if (not isinstance(manifest, dict) or set(manifest) != expected_manifest_keys
             or manifest["schema_version"] != 1 or manifest["target"] != "esp32s3"
             or manifest["source_sha"] != expected_source_sha
             or manifest["firmware_sha256"] != expected_firmware_sha256
@@ -436,23 +457,214 @@ def inspect_bundle(path: Path, expected_firmware_sha256: str,
             or not SHA256.fullmatch(manifest["original_elf_sha256"])):
         raise ValueError("compliance manifest does not match the admitted S3 source/image")
     observed.pop("bundle.json", None)
+    if native_manifest:
+        expected_keys = {"schema_version", "target", "source_sha", "firmware_sha256",
+                         "original_elf_sha256", "build_system", "native_source_policy_sha256", "files"}
+        if (set(manifest) != expected_keys or manifest.get("schema_version") != 1
+                or manifest.get("target") != "esp32s3"
+                or manifest.get("source_sha") != expected_source_sha
+                or manifest.get("firmware_sha256") != expected_firmware_sha256
+                or not SHA256.fullmatch(str(manifest.get("original_elf_sha256", "")))):
+            raise ValueError("native compliance manifest does not match the admitted S3 source/image")
+        policy_sha = manifest["native_source_policy_sha256"]
+        if (not isinstance(policy_sha, str) or not SHA256.fullmatch(policy_sha)
+                or (expected_native_source_policy_sha256 is not None
+                    and policy_sha != expected_native_source_policy_sha256)):
+            raise ValueError("native compliance source policy differs from the reviewed input")
+        files_manifest = manifest["files"]
+        if not isinstance(files_manifest, dict) or observed != files_manifest:
+            raise ValueError("native compliance inventory differs from its manifest")
+        source_data = None
+        relink_data = None
+        for name, expected in (("native_source.json", "source"),
+                               ("native_relink.json", "relink"),
+                               ("component_source.json", "Arduino source")):
+            if name not in observed:
+                raise ValueError(f"native bundle lacks {expected} provenance")
+        def member_bytes(name: str) -> bytes:
+            # Members were fully parsed and hashed above; bounded reread is safe.
+            with tarfile.open(path, "r:gz") as archive:
+                member = archive.extractfile(name)
+                if member is None:
+                    raise ValueError("native provenance member is unreadable")
+                return member.read(MAX_EXPANDED_SIZE + 1)
+        source_data = json.loads(member_bytes("native_source.json"))
+        relink_data = json.loads(member_bytes("native_relink.json"))
+        component_data = json.loads(member_bytes("component_source.json"))
+        if not isinstance(source_data, dict) or not isinstance(relink_data, dict):
+            raise ValueError("native source/relink provenance must be JSON objects")
+        if (source_data.get("source_sha") != expected_source_sha
+                or source_data.get("schema_version") != 1
+                or relink_data.get("source_sha") != expected_source_sha
+                or relink_data.get("firmware_sha256") != expected_firmware_sha256
+                or relink_data.get("build_system") != "idf6"
+                or source_data.get("engine_commit") != relink_data.get("engine_sha")):
+            raise ValueError("native source and linked-image provenance disagree")
+        if (relink_data.get("idf_version") != "6.1.1"
+                or relink_data.get("toolchain") != "xtensa-esp-elf-gcc 15.2.0 esp-15.2.0_20251204"
+                or relink_data.get("reproduction_image") != NATIVE_BUILDER_IMAGE
+                or relink_data.get("build_environment") not in ("docker", "activated")
+                or (relink_data.get("build_environment") == "docker"
+                    and relink_data.get("builder_image") != NATIVE_BUILDER_IMAGE)
+                or (relink_data.get("build_environment") == "activated"
+                    and relink_data.get("builder_image") is not None)):
+            raise ValueError("native relink recipe differs from the reviewed ESP-IDF/GCC environment")
+        source_records = source_data.get("files")
+        if not isinstance(source_records, dict):
+            raise ValueError("native source manifest is invalid")
+        for name, record in source_records.items():
+            if (not isinstance(name, str) or not safe_member("source/project/" + name, policy, native_policy)
+                    or not isinstance(record, dict) or set(record) != {"mode", "sha256"}
+                    or record.get("mode") not in ("100644", "100755")
+                    or not isinstance(record.get("sha256"), str)
+                    or not SHA256.fullmatch(record["sha256"])):
+                raise ValueError("native source manifest contains an invalid file record")
+        expected_source_members = {"source/project/" + name for name in source_records}
+        actual_source_members = {name.removeprefix("source/project/") for name in observed
+                                 if name.startswith("source/project/")}
+        if (actual_source_members != set(source_records)
+                or any(observed["source/project/" + name]["sha256"] != record.get("sha256")
+                       for name, record in source_records.items())):
+            raise ValueError("native source tree differs from its portable manifest")
+        required = {"README.md", "INSTALL.md", "relink_firmware.py", "native_firmware.py",
+                    "native_source.json", "native_relink.json", "component_source.json", "firmware_artifact.py",
+                    "notices/NOTICE.md", "notices/LITCH-LICENSE.txt",
+                    "notices/LITCH-MAX-LICENSE.txt", "notices/sparkfun_veml6030.md"}
+        native_policy = native_inspection_policy(policy_sha)
+        if policy_sha != ARCHIVED_NATIVE_POLICY:
+            native_notices = {"notices/native/" + name: value
+                              for name, value in native_policy["supplemental_notices"].items()}
+            if (relink_data.get("supplemental_notices") != native_notices
+                    or any(observed.get(name, {}).get("sha256") != value for name, value in native_notices.items())):
+                raise ValueError("native runtime and component notices differ from the reviewed source policy")
+        if policy_sha != ARCHIVED_NATIVE_POLICY and expected_litch_max_snapshot_sha256 is not None:
+            engine_records = {name.removeprefix("lib/litch-max/"): record
+                              for name, record in source_records.items() if name.startswith("lib/litch-max/")}
+            if (not isinstance(library_snapshot, dict) or library_snapshot.get("schema") != 1
+                    or library_snapshot.get("commit") != source_data.get("engine_commit")
+                    or library_snapshot.get("files") != engine_records):
+                raise ValueError("native engine source differs from the selected Git snapshot")
+        if not required <= observed.keys() or not expected_source_members:
+            raise ValueError("native compliance bundle is incomplete")
+        for relative in source_records:
+            if not (relative in native_policy["project_files"]
+                    or any(relative.startswith(prefix) for prefix in native_policy["project_prefixes"])
+                    or relative.startswith(native_policy["engine_prefix"])):
+                raise ValueError("native source manifest contains an unreviewed source path")
+        if (not isinstance(source_data.get("engine_commit"), str)
+                or not SOURCE_SHA.fullmatch(source_data["engine_commit"])
+                or not isinstance(source_data.get("source_date_epoch"), int)
+                or set(source_data) != {"schema_version", "source_sha", "engine_commit",
+                                        "source_date_epoch", "files"}
+                or any(not isinstance(record, dict) or set(record) != {"mode", "sha256"}
+                       or record.get("mode") not in ("100644", "100755")
+                       or not isinstance(record.get("sha256"), str)
+                       or not SHA256.fullmatch(record["sha256"])
+                       for record in source_records.values())):
+            raise ValueError("native source manifest fields are malformed")
+        if any(member_modes["source/project/" + name] != (0o755 if record["mode"] == "100755" else 0o644)
+               for name, record in source_records.items()):
+            raise ValueError("native source file modes differ from their portable manifest")
+        if (not isinstance(component_data, dict) or set(component_data) != {
+                "schema_version", "component", "archive", "archive_sha256", "files"}
+                or component_data["schema_version"] != 1
+                or component_data["component"] != "ARDUINO_COMPONENT"
+                or component_data["archive"] != "arduino-component-4.0.0.zip"
+                or not isinstance(component_data["archive_sha256"], str)
+                or not SHA256.fullmatch(component_data["archive_sha256"])):
+            raise ValueError("native Arduino source manifest is malformed")
+        component_records = component_data["files"]
+        if not isinstance(component_records, dict):
+            raise ValueError("native Arduino component manifest is invalid")
+        for name, record in component_records.items():
+            if (not isinstance(name, str) or not safe_member("source/components/arduino/" + name)
+                    or not isinstance(record, dict) or set(record) != {"mode", "sha256"}
+                    or record.get("mode") not in ("100644", "100755")
+                    or not isinstance(record.get("sha256"), str)
+                    or not SHA256.fullmatch(record["sha256"])):
+                raise ValueError("native Arduino component manifest contains an invalid file record")
+        actual_component = {name.removeprefix("source/components/arduino/") for name in observed
+                            if name.startswith("source/components/arduino/")}
+        if (actual_component != set(component_records)
+                or digest(member_bytes("component_source.json")) != relink_data.get("component_source_sha256")
+                or any(not isinstance(record, dict) or set(record) != {"mode", "sha256"}
+                       or record.get("mode") not in ("100644", "100755")
+                       or not isinstance(record.get("sha256"), str)
+                       or not SHA256.fullmatch(record["sha256"])
+                       for record in component_records.values())
+                or any(observed["source/components/arduino/" + name]["sha256"] != record.get("sha256")
+                       or member_modes["source/components/arduino/" + name] !=
+                       (0o755 if record.get("mode") == "100755" else 0o644)
+                       for name, record in component_records.items())):
+            raise ValueError("bundled Arduino source differs from its portable manifest")
+        dependencies = relink_data.get("dependencies")
+        dependency_licenses = relink_data.get("dependency_licenses")
+        if not isinstance(dependencies, list) or not isinstance(dependency_licenses, list):
+            raise ValueError("native dependency provenance is malformed")
+        # The candidate CLI is also invoked by filename, from tools/release.
+        project_root = str(Path(__file__).resolve().parents[2])
+        if project_root not in sys.path:
+            sys.path.insert(0, project_root)
+        from tools.idf6.build import DEPENDENCIES as IDF6_DEPENDENCIES
+        pinned_dependencies = [{"name": name, "url": url, "sha256": archive_sha}
+                               for name, url, archive_sha, _ in IDF6_DEPENDENCIES]
+        if dependencies != pinned_dependencies:
+            raise ValueError("native dependency archive pins differ from the reviewed build recipe")
+        expected_archives = {item.get("name"): item.get("sha256") for item in dependencies
+                             if isinstance(item, dict)}
+        observed_archives = {item.get("archive"): item.get("archive_sha256")
+                             for item in dependency_licenses if isinstance(item, dict)}
+        expected_urls = {item.get("name"): item.get("url") for item in dependencies
+                         if isinstance(item, dict)}
+        observed_urls = {item.get("archive"): item.get("upstream_url")
+                         for item in dependency_licenses if isinstance(item, dict)}
+        if (expected_archives != observed_archives or expected_urls != observed_urls
+                or len(expected_archives) != len(dependencies)
+                or any(not isinstance(item, dict)
+                       or item.get("license_status") not in ("captured",
+                          "No standalone LICENSE/COPYING/NOTICE file was present in the pinned archive.")
+                       for item in dependency_licenses)):
+            raise ValueError("native dependency license index differs from pinned source archives")
+        if expected_archives.get(component_data["archive"]) != component_data["archive_sha256"]:
+            raise ValueError("bundled Arduino source does not match its pinned upstream archive")
+        for dependency in dependency_licenses:
+            if not isinstance(dependency, dict) or not isinstance(dependency.get("licenses"), list):
+                raise ValueError("native dependency license index is malformed")
+            for item in dependency["licenses"]:
+                member = item.get("path") if isinstance(item, dict) else None
+                if (member not in observed or observed[member]["sha256"] != item.get("sha256")
+                        or observed[member]["size_bytes"] != item.get("size_bytes")):
+                    raise ValueError("native upstream license bytes differ from their provenance index")
+        for member, expected_sha in (("notices/LITCH-LICENSE.txt", expected_license_sha256),
+                                     ("notices/LITCH-MAX-LICENSE.txt", expected_litch_max_license_sha256)):
+            if expected_sha is not None and observed[member]["sha256"] != expected_sha:
+                raise ValueError("native first-party license differs from the selected source grant")
+        return {"filename": path.name, "size_bytes": len(data), "sha256": asset_sha,
+                "firmware_sha256": expected_firmware_sha256, "source_sha": expected_source_sha,
+                "build_system": "idf6", "native_source_policy_sha256": policy_sha}
+    if expected_native_source_policy_sha256 is not None:
+        raise ValueError("official builds require a native ESP-IDF source and relink bundle")
+    if (not isinstance(library_snapshot, dict) or library_snapshot.get("schema") != 1
+            or not isinstance(library_snapshot.get("files"), dict)):
+        raise ValueError("bundle lacks a valid Litch-Max source snapshot")
+    library_files = library_snapshot["files"]
     required_notices = litch_max_legal_records()
-    for relative in LITCH_MAX_LEGAL_PATHS - {"lib/litch-max/LICENSE"}:
+    for relative in required_notices.keys() - {"lib/litch-max/LICENSE"}:
+        if (expected_relink_policy_sha256 in PRE_NNUE_RELINK_POLICIES
+                and relative.startswith("lib/litch-max/vendor/esp32-rust-chess/")):
+            continue
         expected_hash = required_notices[relative]["sha256"]
         names = ["notices/" + expected_hash + ".txt"]
         if relative.endswith("mcu_max_provenance.md"):
             names.append("notices/mcu_max_provenance.md")
-        if any(observed.get(name, {}).get("sha256") != expected_hash for name in names):
+        record = library_files.get(relative.removeprefix("lib/litch-max/"), {})
+        if (not isinstance(record, dict) or record.get("sha256") != expected_hash
+                or any(observed.get(name, {}).get("sha256") != expected_hash for name in names)):
             raise ValueError("bundle omits or changes required Litch-Max vendor notices")
     library_hash = observed.get("notices/LITCH-MAX-LICENSE.txt", {}).get("sha256")
     if (not library_hash or observed.get("notices/" + library_hash + ".txt", {}).get("sha256")
             != library_hash):
         raise ValueError("bundle Litch-Max license notice differs from its source grant")
-    policy = json.loads(SOURCE_POLICY_PATH.read_text())
-    if (not isinstance(library_snapshot, dict) or library_snapshot.get("schema") != 1
-            or not isinstance(library_snapshot.get("files"), dict)):
-        raise ValueError("bundle lacks a valid Litch-Max source snapshot")
-    library_files = library_snapshot["files"]
     for relative in policy["first_party_files"] + policy["vendor_files"]:
         if relative.startswith("lib/litch-max/"):
             record = library_files.get(relative.removeprefix("lib/litch-max/"), {})
@@ -482,459 +694,6 @@ def inspect_bundle(path: Path, expected_firmware_sha256: str,
             "firmware_sha256": expected_firmware_sha256, "source_sha": expected_source_sha}
 
 
-class BundleInputs:
-    """Translate this one S3 command graph into a relocatable public input set."""
-
-    def __init__(self, root: Path, build: Path, metadata: dict, stage: Path):
-        self.root, self.build, self.metadata, self.stage = root.resolve(), build.resolve(), metadata, stage
-        self.framework = Path(metadata["framework_dir"]).resolve()
-        self.libdeps = self.root / ".pio/libdeps/litch-esp32s3"
-        self.sdk = self.framework / "tools/sdk/esp32s3"
-        self.toolchain = Path(metadata["link"]["argv"][0]).resolve().parent.parent
-        self.toolchain_identity = json.loads((self.toolchain / "package.json").read_text())
-        self.esptool = Path(metadata["elf_to_bin"]["argv"][1]).resolve()
-        self.toolchain_files = {}
-        self.files = {}
-        self.records = {item["path"]: item for item in metadata["inputs"]}
-        text = Path(metadata["linker_map"]["path"]).read_text()
-        # Omit archives with no selected member rather than distributing
-        # unrelated optional SDK components merely mentioned by the link command.
-        self.used_archives = {self.absolute(path) for path in re.findall(
-            r"([^\s()]+\.a)\(", text.split("Discarded input sections", 1)[0])}
-        self.framework_archives = {Path(item["path"]).resolve()
-                                   for item in metadata["framework_archives"]}
-        self.link_archives = {Path(path).resolve() for path in metadata["link"]["inputs"]
-                              if path.endswith(".a")}
-        self.selected_libraries = {path.name[3:-2] for path in
-            self.used_archives | self.framework_archives}
-
-    def complete_dependencies(self, temporary: Path) -> None:
-        # -MMD intentionally drops system-marked headers and their transitive
-        # includes. Ask the same production compiler for the complete closure;
-        # preprocessing performs no code generation or build-product mutation.
-        sys.path.insert(0, str(self.root / "tools/pio"))
-        from capture_firmware_relink import complete_compile_dependencies
-        records = [obj for archive in self.metadata["framework_archives"]
-                   for obj in archive["objects"]] + self.metadata["application_rebuild"]
-        if not 1 <= len(records) <= 512:
-            raise ValueError("relink compile closure exceeds its bound")
-        for record in records:
-            record["dependencies"] = complete_compile_dependencies(record, self.root, temporary)
-        print(f"Resolved complete compiler dependencies for {len(records)} translation units", file=sys.stderr)
-
-    def validate_project_sources(self, source_sha: str) -> None:
-        policy = json.loads(SOURCE_POLICY_PATH.read_text())
-        expected = set(policy["first_party_files"] + policy["vendor_files"])
-        actual = {Path(value).relative_to(self.root).as_posix()
-                  for item in self.metadata["application_rebuild"] for value in item["dependencies"]
-                  if Path(value).is_relative_to(self.root) and not Path(value).is_relative_to(self.libdeps)}
-        delivery = self.metadata["project_sources"]
-        actual.update(Path(value).relative_to(self.root).as_posix()
-                      for item in delivery for value in item["dependencies"])
-        for generated, preferred in policy["generated_sources"].items():
-            if generated not in actual:
-                raise ValueError("generated source is absent from the compiler input closure")
-            actual.update(preferred)
-        sources = {Path(item["source"]).relative_to(self.root).as_posix()
-                   for item in self.metadata["application_rebuild"]}
-        delivered_sources = {Path(item["source"]).relative_to(self.root).as_posix()
-                             for item in delivery}
-        if policy.get("schema_version") != 1 or policy.get("target") != "litch-esp32s3":
-            raise ValueError("invalid shipping S3 source allowlist")
-        differences = []
-        for group, observed, reviewed in (
-            ("files", actual, expected),
-            ("translation_units", sources, set(policy["translation_units"])),
-            ("source_translation_units", delivered_sources, set(policy["source_translation_units"])),
-        ):
-            for label, paths in (("absent from allowlist", observed - reviewed),
-                                 ("absent from build", reviewed - observed)):
-                if paths:
-                    differences.append(f"{group} {label}: {', '.join(sorted(paths))}")
-        if differences:
-            raise ValueError("application source closure differs from the reviewed allowlist\n" + "\n".join(differences))
-        for relative in sorted(expected):
-            original = source_bytes(self.root, source_sha, relative)
-            if self.checked(self.root / relative) != original:
-                raise ValueError(f"public source differs from admitted Git source: {relative}")
-        self.project_sources = expected
-
-    def validate_licenses(self, legal: dict, contents: dict[str, bytes]) -> None:
-        for field, package in (("framework_selection", self.framework),
-                               ("runtime_selection", self.toolchain)):
-            selection = json.loads(contents[legal[field]])
-            if selection.get("target") != "litch-esp32s3":
-                raise ValueError("archive license selection targets another board")
-            observed = {path.relative_to(package).as_posix(): path
-                        for path in self.used_archives if path.is_relative_to(package)}
-            selected = (runtime_archives(selection, self.toolchain_identity, contents)
-                        if field == "runtime_selection" else selection["archives"])
-            records = {item["package_path"]: item for item in selected}
-            if len(records) != len(selected) or observed.keys() != records.keys():
-                raise ValueError("selected archive closure differs from reviewed license evidence")
-            for relative, path in observed.items():
-                record = records[relative]
-                data = self.checked(path)
-                if len(data) != record["bytes"] or digest(data) != record["sha256"]:
-                    raise ValueError("selected archive bytes differ from reviewed license evidence")
-                if not record["license_paths"] or any(name not in contents for name in record["license_paths"]):
-                    raise ValueError("selected archive lacks its complete license evidence")
-
-    def absolute(self, value: str) -> Path:
-        return (self.root / value).resolve()
-
-    def checked(self, path: Path) -> bytes:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_EXPANDED_SIZE:
-            raise ValueError(f"invalid compliance input: {path.name}")
-        data = path.read_bytes()
-        record = self.records.get(str(path.resolve()))
-        if record and (len(data) != record["size"] or digest(data) != record["sha256"]):
-            raise ValueError(f"captured build input changed: {path.name}")
-        return data
-
-    def location(self, path: Path) -> str:
-        path = path.resolve()
-        if path.is_relative_to(self.toolchain):
-            return "{toolchain}/" + path.relative_to(self.toolchain).as_posix()
-        if path == self.esptool:
-            return "{esptool}"
-        if path.is_relative_to(self.build):
-            relative = path.relative_to(self.build).as_posix()
-            if relative in ("firmware.elf", "firmware.bin", "firmware.map"):
-                return "{work}/" + relative
-            return "{work}/objects/build/" + relative
-        if path.is_relative_to(self.sdk):
-            relative = path.relative_to(self.sdk).as_posix()
-            if path.suffix == ".a" or relative.split("/", 1)[0] in ("lib",):
-                return "{work}/objects/sdk/" + relative
-            # ld and memory-profile directories hold both scripts and archives.
-            return "{bundle}/sdk/" + relative
-        if path.is_relative_to(self.framework):
-            relative = path.relative_to(self.framework).as_posix()
-            return "{bundle}/source/arduino" + ("/" + relative if relative != "." else "")
-        if path == self.libdeps or path.is_relative_to(self.libdeps):
-            relative = path.relative_to(self.libdeps).as_posix()
-            return "{bundle}/source/libraries" + ("/" + relative if relative != "." else "")
-        if path == self.root or path.is_relative_to(self.root):
-            relative = path.relative_to(self.root).as_posix()
-            return "{bundle}/source/project" + ("/" + relative if relative != "." else "")
-        raise ValueError(f"unapproved relink path: {path.name}")
-
-    def add(self, path: Path) -> None:
-        path = path.resolve()
-        data = self.checked(path)
-        if path.is_relative_to(self.toolchain):
-            self.toolchain_files[path.relative_to(self.toolchain).as_posix()] = digest(data)
-            return
-        location = self.location(path)
-        name = location.removeprefix("{bundle}/").removeprefix("{work}/")
-        if not safe_member(name):
-            raise ValueError(f"input has no approved public role: {name}")
-        target = self.stage / name
-        if name in self.files:
-            return
-        if name == "objects/sdk/lib/libmbedx509.a" and digest(data) != MBEDTLS_ARCHIVE_SHA256:
-            raise ValueError("public test-key exception requires the exact reviewed SDK archive")
-        if name == "sdk/qio_qspi/sections.ld":
-            # Espressif's generated provenance comment contains its CI runner
-            # workspace. Preserve the upstream-relative provenance, not that
-            # build host path; linker directives are unchanged.
-            data = data.replace(
-                b"/* Generated from: /home/runner/work/esp32-arduino-lib-builder/esp32-arduino-lib-builder/",
-                b"/* Generated from: esp32-arduino-lib-builder/")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-        if path.suffix in (".o", ".a"):
-            relink_firmware.remove_private_debug(target, self.toolchain)
-            data = target.read_bytes()
-        reject_private_material(name, data)
-        self.files[name] = data
-
-    def command(self, argv: list[str], *, compile_command: bool = False) -> list[str]:
-        output = []
-        index = 0
-        while index < len(argv):
-            token = argv[index]
-            index += 1
-            if token.startswith("@") or "plugin" in token.lower():
-                raise ValueError("response files and compiler plugins are not admitted")
-            if index == 1:
-                output.append("{python}" if Path(token).name.startswith("python")
-                              else self.location(Path(token)))
-            elif token.startswith("-ffile-prefix-map="):
-                source, replacement = token[len("-ffile-prefix-map="):].rsplit("=", 1)
-                output.append("-ffile-prefix-map=" + self.location(Path(source)) + "=" + replacement)
-            elif token.startswith("-I"):
-                path = self.absolute(token[2:])
-                # Keep exactly the source/header closure; no application header
-                # or unrelated SDK include search directory is shipped.
-                if path in self.include_directories:
-                    output.append("-I" + self.location(path))
-            elif token.startswith("-L"):
-                path = self.absolute(token[2:])
-                if path.is_relative_to(self.sdk):
-                    output.append("-L{work}/objects/sdk/" + path.relative_to(self.sdk).as_posix())
-                    output.append("-L{bundle}/sdk/" + path.relative_to(self.sdk).as_posix())
-                else:
-                    output.append("-L" + self.location(path))
-            elif token.startswith("-l") and len(token) > 2:
-                if token[2:] in self.selected_libraries:
-                    output.append(token)
-            elif token.startswith("-Wl,-Map="):
-                output.append("-Wl,-Map={work}/firmware.map")
-            elif token.startswith("/") or self.absolute(token).is_file() or token.startswith(".pio/"):
-                output.append(self.location(self.absolute(token)))
-            else:
-                output.append(token)
-        if compile_command:
-            # The original project operands (-Iinclude, src/foo.cpp, local
-            # library headers) are relative. Keep those __FILE__ spellings
-            # when the standalone command uses an absolute bundle path.
-            output.append("-ffile-prefix-map={bundle}/source/project/=")
-            output.append("-ffile-prefix-map={bundle}/source/libraries/=.pio/libdeps/litch-esp32s3/")
-            output.append("-ffile-prefix-map={bundle}/sdk/=arduino/tools/sdk/esp32s3/")
-        return output
-
-    def collect(self) -> dict:
-        for relative in sorted(self.project_sources):
-            self.add(self.root / relative)
-        self.framework_dependencies = {dependency for archive in self.metadata["framework_archives"]
-                                       for obj in archive["objects"] for dependency in obj["dependencies"]}
-        self.framework_dependencies.update(dependency for obj in self.metadata.get("application_rebuild", [])
-                                           for dependency in obj["dependencies"])
-        self.include_directories = {parent for dependency in self.framework_dependencies
-                                    for parent in Path(dependency).parents}
-        for dependency in sorted(self.framework_dependencies):
-            self.add(Path(dependency))
-        for directory in [self.framework / "cores/esp32", self.libdeps / "NeoPixelBus/src", *(
-                self.framework / "libraries" / name / "src"
-                for name in ("FS", "Wire", "SPI", "Update", "LittleFS"))]:
-            for path in sorted(directory.rglob("*")):
-                if path.is_file() and safe_member(self.location(path).removeprefix("{bundle}/")):
-                    self.add(path)
-        link_argv = self.metadata["link"]["argv"]
-        link_dirs = [self.absolute(value[2:]) for value in link_argv if value.startswith("-L")]
-        scripts = [link_argv[index + 1] for index, value in enumerate(link_argv) if value == "-T"]
-        seen_scripts = set()
-        while scripts:
-            name = scripts.pop()
-            if name in seen_scripts or len(seen_scripts) > 64:
-                raise ValueError("repeated or excessive linker script includes")
-            seen_scripts.add(name)
-            path = next((directory / name for directory in link_dirs
-                         if (directory / name).is_file()), None)
-            if path is None:
-                raise ValueError(f"missing selected linker script: {name}")
-            self.add(path)
-            scripts.extend(re.findall(r'^\s*INCLUDE\s+[\"\']?([^\s\"\']+)', path.read_text(), re.MULTILINE))
-        for value in self.metadata["link"]["inputs"]:
-            path = Path(value).resolve()
-            if path.suffix == ".o" or path in self.used_archives | self.framework_archives:
-                self.add(path)
-        compiles, archives = [], []
-        for archive in self.metadata["framework_archives"]:
-            for obj in archive["objects"]:
-                compiles.append({"source": self.location(Path(obj["source"])).removeprefix("{bundle}/"),
-                                 "object": self.location(Path(obj["object"])).removeprefix("{work}/"),
-                                 "argv": self.command(obj["argv"], compile_command=True)})
-            archives.append({"archive": self.location(Path(archive["path"])).removeprefix("{work}/"),
-                             "commands": [self.command(argv) for argv in archive["commands"]]})
-        for obj in self.metadata.get("application_rebuild", []):
-            compiles.append({"source": self.location(Path(obj["source"])).removeprefix("{bundle}/"),
-                             "object": self.location(Path(obj["object"])).removeprefix("{work}/"),
-                             "argv": self.command(obj["argv"], compile_command=True)})
-        return {"schema_version": 1, "target": "esp32s3", "compile": compiles,
-                "archives": archives, "link": self.command(self.metadata["link"]["argv"]),
-                "image": self.command(self.metadata["elf_to_bin"]["argv"]),
-                "toolchain_files": self.toolchain_files,
-                "toolchain_system": self.toolchain_identity["system"],
-                "firmware_sha256": self.metadata["artifacts"]["bin"]["sha256"],
-                "original_elf_sha256": self.metadata["artifacts"]["elf"]["sha256"]}
-
-
-def prepare(root: Path, build: Path, source_sha: str, output: Path,
-            license_manifest: Path | None = None, license_root: Path | None = None) -> Path:
-    root, build = root.resolve(), build.resolve()
-    if not SOURCE_SHA.fullmatch(source_sha):
-        raise ValueError("source SHA must be a complete commit identity")
-    actual = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
-                            capture_output=True, text=True).stdout.strip()
-    if actual != source_sha:
-        raise ValueError("source SHA does not match this checkout")
-    first_party_license = source_license(root, source_sha)
-    litch_max_license = source_license(root, source_sha, "lib/litch-max/LICENSE")
-    litch_max_snapshot = source_snapshot(root, source_sha)
-    capture = build / "firmware_relink.json"
-    if not capture.is_file() or capture.stat().st_size > 16 * 1024 * 1024:
-        raise ValueError("run the shipping S3 relink-info capture before packaging")
-    metadata = json.loads(capture.read_text())
-    if (metadata.get("schema_version") != 1 or metadata.get("environment") != "litch-esp32s3"
-            or Path(metadata["project_dir"]).resolve() != root
-            or Path(metadata["build_dir"]).resolve() != build):
-        raise ValueError("relink capture belongs to another source/build owner")
-    if "project_sources" not in metadata:
-        raise ValueError("refresh shipping S3 relink-info to capture complete original sources")
-    for record in metadata["artifacts"].values():
-        path = Path(record["path"])
-        if path.stat().st_size != record["size"] or digest(path.read_bytes()) != record["sha256"]:
-            raise ValueError("captured firmware artifact changed")
-    firmware_artifact.inspect_firmware(build / "firmware.bin")
-    legal, legal_contents = legal_inputs(root,
-        license_manifest or root / "tools/release/firmware_license_manifest.json",
-        (license_root or root).resolve())
-    if legal_contents["lib/litch-max/LICENSE"] != litch_max_license:
-        raise ValueError("Litch-Max legal evidence differs from the selected source grant")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".firmware-compliance-", dir=output.parent) as temporary:
-        stage = Path(temporary) / "source and relink"
-        stage.mkdir()
-        inputs = BundleInputs(root, build, metadata, stage)
-        inputs.validate_licenses(legal, legal_contents)
-        inputs.complete_dependencies(Path(temporary))
-        inputs.validate_project_sources(source_sha)
-        recipe = inputs.collect()
-        files = inputs.files
-        files.update(opening_book_inputs(root, source_sha))
-        files["notices/LITCH-LICENSE.txt"] = first_party_license
-        files["notices/LITCH-MAX-LICENSE.txt"] = litch_max_license
-        files["notices/litch-max.snapshot.json"] = litch_max_snapshot
-        notices = ["# Litch firmware notices\n",
-                   "The original Litch software license is in LITCH-LICENSE.txt, copied exactly "
-                   "from the selected source commit. Third-party terms follow.\n\n",
-                   "Arduino-ESP32 is used under GNU LGPL version 2.1 or later. "
-                   "NeoPixelBus 2.8.4 is used under GNU LGPL version 3 or later. "
-                   "The GNU GPL version 3 companion text is included.\n\n"
-                   "See source/arduino and source/libraries/NeoPixelBus for corresponding "
-                   "library sources, README.md for recombination, and INSTALL.md for S3 installation.\n\n"
-                   "Litch-Max original software is under MPL 2.0; its exact grant is in "
-                   "LITCH-MAX-LICENSE.txt. Its nested mcu-max/micro-Max grant and attribution "
-                   "are in mcu_max_provenance.md, "
-                   "License and attribution; SparkFun VEML6030 attribution is in "
-                   "sparkfun_veml6030.md, License and attribution disposition.\n"]
-        for item in legal["legal_files"]:
-            data = legal_contents[item["path"]]
-            name = "notices/" + item["sha256"] + ".txt"
-            files[name] = data
-            notices.append(f"\n## {item['component']}\n\n{item['license']}\n\n"
-                           f"Source: {item['source_url']}\n\nSee {Path(name).name}.\n")
-            if item["component"] == "Arduino core and source libraries":
-                files["notices/LGPL-2.1.txt"] = data
-            if "NeoPixelBus" in item["component"]:
-                files["notices/LGPL-3.0.txt"] = data
-            if item["path"].endswith("/gcc/COPYING3"):
-                files["notices/GPL-3.0.txt"] = data
-            if item["path"] in ("lib/litch-max/docs/mcu_max_provenance.md", "docs/vendor/sparkfun_veml6030.md"):
-                files["notices/" + Path(item["path"]).name] = data
-        files["notices/NOTICE.md"] = "".join(notices).encode()
-        files["notices/provenance.json"] = canonical_json(legal)
-        files["relink.json"] = canonical_json(recipe)
-        for name in ("relink_firmware.py", "firmware_artifact.py"):
-            files[name] = (root / "tools/release" / name).read_bytes()
-        files["README.md"] = (
-            "# Litch S3 firmware source and relink materials\n\n"
-            f"These materials correspond to firmware SHA-256 `{recipe['firmware_sha256']}` "
-            f"and source commit `{source_sha}`. The original firmware source and required project "
-            "headers are supplied in source/project under MPL 2.0. The Litch grant is in "
-            "notices/LITCH-LICENSE.txt; the separate Litch-Max grant covering its original library "
-            "source is in notices/LITCH-MAX-LICENSE.txt. Third-party files, including nested "
-            "mcu-max/micro-Max, retain their own notices and terms.\n\n"
-            "The historical Foxie-owned opening-book inputs in source/opening_book_baseline "
-            "also use that MPL grant; the mcu-max files retain their vendor terms in notices/NOTICE.md.\n\n"
-            "This bundle supplies the Arduino and NeoPixelBus sources used by this firmware, linkable application "
-            "objects, selected SDK inputs, and exact third-party notices. See notices/NOTICE.md "
-            "and notices/LITCH-LICENSE.txt for the original Litch software terms.\n\n"
-            "Prerequisites: Python 3, Espressif xtensa-esp32s3-elf GCC 8.4.0 esp-2021r2-patch5, "
-            "and esptool.py 4.9.0. Obtain the pinned toolchain through PlatformIO; the package "
-            "identity is espressif/toolchain-xtensa-esp32s3@8.4.0+2021r2-patch5. "
-            f"This bundle requires its producing host package, `{inputs.toolchain_identity['system']}`. "
-            "Use that host or a compatible environment with those exact package bytes; a different "
-            "host package with the same version is insufficient. Other host variants are unverified. "
-            "The recipe validates selected runtime/header bytes.\n\n"
-            "Run `python3 relink_firmware.py --output /new/output --toolchain /path/to/toolchain "
-            "--esptool /path/to/esptool.py`. This rebuilds the included Arduino and NeoPixelBus libraries "
-            "and the application translation units that use NeoPixelBus headers. "
-            "For a modified library, edit source/arduino or source/libraries/NeoPixelBus and add `--modified`. "
-            "The source/project directory also supplies the remaining original firmware and "
-            "Litch-Max and foxie_embedded source, including Litch-Max's nested upstream C inputs. "
-            "Those remaining application objects stay linkable in objects/; "
-            "this library-recombination command rebuilds only the selected library consumers. "
-            "Neither mode uploads, signs, or publishes firmware.\n\n"
-            "Original-image verification restores the admitted ELF descriptor digest only after "
-            "checking the rebuilt image, then requires the exact original whole-image SHA-256. "
-            "This compensates only for removed debug metadata; any other byte change fails. "
-            "Modified mode keeps its fresh ELF digest and produces a new image identity.\n\n"
-            "Copied object/archive DWARF source, type and path data is removed; address-only "
-            ".debug_frame CFI is retained because the Xtensa linker needs it for correct unwind data. "
-            "Original compilation flags are preserved before that removal. Espressif's generated sections.ld "
-            "provenance comment uses an upstream-relative path; linker directives are unchanged. "
-            "SDK libmbedx509.a contains only the exact public Mbed TLS certs.c test keys recorded "
-            "by the pinned dependency, not device or distribution credentials.\n\n"
-            "Install a rebuilt image using INSTALL.md. The public toolchain and esptool prerequisites "
-            "do not require this project's private repository, signing keys, or services.\n\n"
-            "## Generated engine tables\n\n"
-            "The supplied .inc files preserve the exact firmware inputs; regenerating tables is optional "
-            "and is separate from the library relink command. Preferred inputs are in "
-            "source/project/lib/litch-max/tools/engine_knowledge. For KPK, compile generate_kpk.cpp with a host "
-            "C++17 compiler (`c++ -std=c++17 -O2 source/project/lib/litch-max/tools/engine_knowledge/generate_kpk.cpp "
-            "-o /tmp/litch-generate-kpk`), then run `/tmp/litch-generate-kpk "
-            "--check source/project/lib/litch-max/src/classic_chess_kpk_data.inc`, or use its "
-            "`--write /path/to/table.inc` option after modifying the generator.\n\n"
-            "The current opening table retains its original generator in the historical subdirectory; "
-            "the standalone library's newer generation mode has a different baseline purpose. "
-            "Historical opening-book generation needs Python 3 with python-chess, CMake 3.20 or newer, and host "
-            "C11/C++17 compilers. Copy notices/opening_book_baseline.json to a temporary file and add "
-            "a `root` property containing the absolute path to source/opening_book_baseline; preserve "
-            "its `head` and `files` properties. From the extracted bundle run:\n\n"
-            "```sh\npython3 source/project/lib/litch-max/tools/engine_knowledge/historical/generate_opening_book.py "
-            "--baseline-manifest /path/to/local-baseline.json --artifact-dir /new/temporary/campaign "
-            "--output /path/to/table.inc --jobs 2\n```\n\n"
-            "This runs 408 complete Full5 searches. The original location-dependent baseline manifest "
-            "was not retained. A local manifest changes the generated provenance digest, so this is "
-            "a usable modification path, not a claim of byte-identical table regeneration. The supplied "
-            "historical source bytes are pinned to the commit recorded in the baseline JSON; no Git "
-            "checkout, private service, stored search results or external engine dataset is required.\n"
-        ).encode()
-        files["installation/otadata.bin"] = installation_selector()
-        files["INSTALL.md"] = (
-            "# Install a rebuilt image on Litch ESP32-S3\n\n"
-            "These steps apply to an already provisioned Litch V2, V3, or V3.3 ESP32-S3 board "
-            "with 8 MiB flash and OTA0 at 0x10000. They preserve saved settings "
-            "and filesystem data. They replace OTA0 and its boot selector. Do not use them for "
-            "a C3 board or factory provisioning.\n\n"
-            "Use Python 3 and public esptool 4.9.0 (`python3 -m pip install esptool==4.9.0`). "
-            "The relinker only prepares firmware.bin; installation is a separate action on the "
-            "board you select. This firmware build uses no secure-boot signing or flash encryption. "
-            "A separately secured board needs its owner's applicable authorization material.\n\n"
-            "1. Finish the rebuild and keep its firmware.bin. For these existing-board steps, "
-            "keep the image at or below 2 MiB, which fits supported existing OTA0 layouts. "
-            "Do not erase flash or overwrite the bootloader, partition table, NVS, or filesystem.\n"
-            "2. Disconnect USB. Hold P1-X while inserting USB to enter the ESP32-S3 ROM loader. "
-            "Select this board's newly enumerated ROM serial port; release P1-X before writing.\n"
-            "3. From the extracted bundle, run the command below, replacing PORT and the image path:\n\n"
-            "```sh\npython3 -m esptool --chip esp32s3 --port \"PORT\" --baud 921600 "
-            "--before no_reset --after watchdog_reset write_flash -z --flash_mode dio "
-            "--flash_freq 80m --flash_size 8MB 0x10000 \"/path/to/firmware.bin\" "
-            "0xe000 installation/otadata.bin\n```\n\n"
-            "The supplied 8 KiB selector marks OTA0 valid using the same selector generation "
-            "as the project ROM recovery tool. Wait for esptool's successful transfer/hash check. "
-            "The board should return to its ordinary startup. If it does not, release P1-X and "
-            "cold replug USB. After an interrupted write, repeat the ROM procedure on the same "
-            "board with the same complete image and selector; do not factory erase. "
-            "Successful transfer verifies bytes, while the behavior of your modified library "
-            "must be checked on the board.\n"
-        ).encode()
-        for name, data in files.items():
-            if not safe_member(name):
-                raise ValueError("unapproved source/relink member")
-            reject_private_material(name, data)
-            path = stage / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-        relink_firmware.run(stage, Path(temporary) / "verified", inputs.toolchain, inputs.esptool)
-        return write_bundle(files, source_sha, recipe["firmware_sha256"],
-                            recipe["original_elf_sha256"], output)
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -943,15 +702,15 @@ def main() -> int:
     command.add_argument("--build-dir", type=Path, required=True)
     command.add_argument("--source-sha", required=True)
     command.add_argument("--output", type=Path, required=True)
-    command.add_argument("--license-manifest", type=Path)
-    command.add_argument("--license-root", type=Path)
+    command.add_argument("--native-work", type=Path, required=True,
+                         help="Package a full-source ESP-IDF 6 native build receipt")
     args = parser.parse_args()
     try:
         # Build/verification diagnostics belong on stderr; stdout is one asset path.
         from contextlib import redirect_stdout
         with redirect_stdout(sys.stderr):
-            path = prepare(args.root, args.build_dir, args.source_sha, args.output,
-                           args.license_manifest, args.license_root)
+            from native_firmware import prepare_bundle
+            path = prepare_bundle(args.root, args.build_dir, args.native_work, args.source_sha, args.output)
         print(path)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"firmware-compliance: {error}", file=sys.stderr)

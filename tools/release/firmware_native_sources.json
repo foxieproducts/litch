@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "target": "litch-esp32s3-idf6",
+  "project_prefixes": [
+    "include/",
+    "src/",
+    "lib/foxie_embedded/",
+    "lib/PCA95x5/",
+    "lib/SparkFun_Ambient_Light_Sensor_Arduino_Library/",
+    "variants/litch_esp32s3/"
+  ],
+  "project_files": [
+    "LICENSE",
+    "tools/partitions/partitions-8MB-ota-spiffs.csv",
+    "docs/vendor/sparkfun_veml6030.md",
+    "tools/dev/ota_trial.py",
+    "tools/dev/verify_usb_configuration.py",
+    "tools/release/firmware_artifact.py",
+    "tools/release/release_identity.py",
+    "tools/idf6/CMakeLists.txt",
+    "tools/idf6/audit_firmware.py",
+    "tools/idf6/build.py",
+    "tools/idf6/capture_relink.py",
+    "tools/idf6/container-image.txt",
+    "tools/idf6/dependencies.json",
+    "tools/idf6/harden_nimble_repeat_pairing.py",
+    "tools/idf6/litch_nimble_add_rollback.inc",
+    "tools/idf6/litch_nimble_security_store.inc",
+    "tools/idf6/main/CMakeLists.txt",
+    "tools/idf6/nimble_header_roots.cmake",
+    "tools/idf6/nvs-chunk-recovery.patch",
+    "tools/idf6/nvs-startup.patch",
+    "tools/idf6/sdkconfig.defaults",
+    "tools/idf6/tinyusb-reset-setup.patch",
+    "tools/idf6/verify_litch_max.py",
+    "tools/idf6/verify_usb_identity.py"
+  ],
+  "engine_prefix": "lib/litch-max/",
+  "supplemental_notices": {
+    "arduino-esp32/LGPL-2.1.txt": "a9bdde5616ecdd1e980b44f360600ee8783b1f99b8cc83a2beb163a0a390e861",
+    "esp32-arduino-lib-builder/USB_CONFIGURATION_NOTICE.txt": "5c27340addd0535aee90a788aaa4c7823b396e411bd2bd901add5a3485e0127a",
+    "xtensa-esp-elf/gcc/COPYING3": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+    "xtensa-esp-elf/gcc/COPYING.RUNTIME": "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74",
+    "xtensa-esp-elf/newlib/COPYING.NEWLIB": "fcfb5ec69b6ab52676dcc4dab7cf4338c8000ef97812dadd35b8592a640a8419"
+  }
+}

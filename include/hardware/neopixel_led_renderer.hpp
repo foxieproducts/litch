@@ -9,12 +9,15 @@
 #include "modules/led_renderer.hpp"
 
 #ifdef ARDUINO
+#include "hardware/idf6_rmt_strip.hpp"
+#ifndef LITCH_S3_IDF6_RMT
 #include <NeoPixelBus.h>
+#endif
 #endif
 
 namespace hardware {
 
-#if defined(ARDUINO) && defined(LITCH_HW_VARIANT_S3)
+#if defined(ARDUINO) && defined(LITCH_HW_VARIANT_S3) && !defined(LITCH_S3_IDF6_RMT)
 template <typename RgbMethod, typename RgbwMethod>
 class S3SelectableStrip {
   public:
@@ -99,7 +102,7 @@ class NeoPixelLedRenderer final : public modules::ILedRenderer {
 
     // Restores the RMT/GPIO routing after external code temporarily drives the
     // data pins as plain GPIO during power sequencing.
-    void RestoreOutputPinRouting();
+    bool RestoreOutputPinRouting();
 
     void Show() override;
 
@@ -140,7 +143,10 @@ class NeoPixelLedRenderer final : public modules::ILedRenderer {
     void LogShowFailure(const char* reason);
 
 #ifdef ARDUINO
-#if defined(LITCH_HW_VARIANT_S3)
+#if defined(LITCH_S3_IDF6_RMT)
+    using BoardStripType = Idf6RmtStrip;
+    using EdgeStripType = Idf6RmtStrip;
+#elif defined(LITCH_HW_VARIANT_S3)
     // RMT0 drives the board and RMT1 drives the separate status strip.
     // V3.3 SIDE-A requires >200 us reset; WS2812x uses the same data pulse
     // widths as SK6812 here and provides a 300 us reset. V2/V3 keep 80 us.

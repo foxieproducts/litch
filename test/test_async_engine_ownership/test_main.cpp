@@ -2,6 +2,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 
@@ -25,6 +26,7 @@
 #include "../../src/virtual_litch_session_internal.hpp"
 
 void CheckCpuThinkingJourneys(fxe::test_support::TestResults& results);
+void CheckDuckPlacementPublicationPanel(fxe::test_support::TestResults& results);
 
 namespace {
 
@@ -251,11 +253,14 @@ class ControlledHintEngine final : public modules::IEngine {
         return false;
     }
 
+    bool WorkerCompleted(const modules::AsyncThinkWorker& worker, const uint32_t expected) const {
+        return pollCompletions.load(std::memory_order_acquire) >= expected && !worker.IsActive();
+    }
+
     bool WaitForWorkerCompletion(const modules::AsyncThinkWorker& worker,
                                  const uint32_t expected = 0U) const {
         for (uint32_t attempt = 0U; attempt < 1000000U; ++attempt) {
-            if (pollCompletions.load(std::memory_order_acquire) >= expected &&
-                !worker.IsActive()) {
+            if (WorkerCompleted(worker, expected)) {
                 return true;
             }
             std::this_thread::yield();
@@ -401,13 +406,13 @@ void CheckPollReturnIsNotWorkerQuiescence(
     engine.ReleaseFirstPoll();
     results.Check(engine.WaitForStatsEntry() && worker.IsActive(),
                   "real worker still owns engine after poll returns");
-    results.Check(!engine.WaitForWorkerCompletion(worker),
-                  "post-completion wait must not succeed during statistics cleanup");
+    // Only this thread can release statistics cleanup. Observe the completed
+    // poll and live worker together before allowing the worker to finish.
+    results.Check(engine.pollCompletions.load(std::memory_order_acquire) == 1U &&
+                      !engine.WorkerCompleted(worker, 1U),
+                  "a completed poll does not retire the worker during statistics cleanup");
     engine.releaseStats.store(true, std::memory_order_release);
-    for (uint32_t attempt = 0U; attempt < 1000000U && worker.IsActive(); ++attempt) {
-        std::this_thread::yield();
-    }
-    results.Check(!worker.IsActive() && worker.IsDone(),
+    results.Check(engine.WaitForWorkerCompletion(worker, 1U) && worker.IsDone(),
                   "released cleanup publishes a complete inactive worker");
 }
 
@@ -1931,6 +1936,10 @@ int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     fxe::test_support::TestResults results("ASYNC_ENGINE_OWNERSHIP");
     results.Start();
+    if (std::getenv("LITCH_DUCK_PLACEMENT_PANEL") != nullptr) {
+        CheckDuckPlacementPublicationPanel(results);
+        return results.Finish();
+    }
     fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
     fxe::ManualMillis::SetNowMs(1000U);
     CheckPollReturnIsNotWorkerQuiescence(results);

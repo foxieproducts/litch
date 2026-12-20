@@ -5,6 +5,7 @@
 #include "modules/assistance_preferences.hpp"
 #include "modules/beginner_mode_policy.hpp"
 #include "modules/promotion_piece_cue.hpp"
+#include "modules/ui_color_wheel.hpp"
 
 #include "runtime/directed_physical_prompt.hpp"
 #include "runtime/game_state_machine_render_state.hpp"
@@ -94,7 +95,7 @@ void ApplySquareStatePrompts(const ComposeContext& ctx,
 
     // Settling is mandatory progress feedback. Optional placement/restore
     // effects cooperate above it; physical-action and correction prompts win.
-    if (IsSettlingActive(snapshot) && ctx.moveToSquare < 64U) {
+    if (IsSettlingActive(snapshot) && !ctx.cpuLandingAcknowledged && ctx.moveToSquare < 64U) {
         static constexpr uint32_t DEFAULT_SETTLE_PRESENTATION_MS = 2000U;
         const uint32_t durationMs =
             ctx.settlePresentationDurationMs == 0U
@@ -133,8 +134,16 @@ void ApplySquareStatePrompts(const ComposeContext& ctx,
                  255U * static_cast<uint16_t>(solidBlend) + 127U) / 255U);
 
         if (isTo) {
+            // Let the timed confirmation finish into the board color. The
+            // CPU can publish its next move in the same frame as acceptance.
+            uint16_t release = 256U;
+            if (ctx.settings.cpuOwner != modules::UiOwner::None &&
+                snapshot.render.humanMoveSettlingActive && ctx.settleTimingValid) {
+                const uint32_t remaining = ctx.settleDurationMs - std::min(ctx.settleElapsedMs, ctx.settleDurationMs);
+                release = modules::animation::EaseInOut256(remaining, 260U);
+            }
             ioFinalSquare = modules::AlphaBlendRgb(
-                ioFinalSquare, ctx.settleMoverPieceRgb, alphaBase);
+                ioFinalSquare, ctx.settleMoverPieceRgb, static_cast<uint8_t>(alphaBase * release / 256U));
         }
     }
     if (ctx.promoMoveValid && ctx.promoToSquare < 64U &&
@@ -142,6 +151,38 @@ void ApplySquareStatePrompts(const ComposeContext& ctx,
         ioPieceRgb = ctx.promoMoverPieceRgb;
     }
     ApplyPlacementEffects(ctx, forceOff, logicalSq, ioFinalSquare);
+    // A destination re-lift turns off the inward piece lights immediately.
+    // The outer rail can finish the same cue while correction is still pending.
+    const bool arrival = logicalSq == snapshot.render.cpuLandingSquare;
+    const bool pickup = !occupied && logicalSq == snapshot.render.cpuLiftedSquare;
+    if ((arrival || pickup) &&
+        !ctx.invalidBoard.IsActive() && !ctx.renderIntent.HasCelebration() &&
+        !ctx.renderIntent.menuForegroundVisible && !snapshot.render.textOverlayActive &&
+        !snapshot.interaction.placementModeActive && !ctx.undoPromptActive &&
+        (ctx.humanIllegalMask | ctx.cpuIllegalMask | ctx.cpuTentativeCorrectionMask | ctx.captureReturnMask) == 0ULL &&
+        !in.higherPriorityStatusOverlayActive && !runtime::IsRuntimeHealthPlayPaused(in.runtimeHealth)) {
+        using Landing = runtime::CpuLandingPresentation;
+        const uint32_t age = snapshot.render.cpuLandingElapsedMs;
+        const auto owner = OwnerForSideToMove(snapshot.render.cpuLandingBlack ?
+            modules::SideToMove::Black : modules::SideToMove::White, ctx.firstPlayerIsP2);
+        if (arrival) {
+            const auto accent = owner == modules::UiOwner::P2 ? ctx.p2AccentRgb : ctx.p1AccentRgb;
+            const auto progress = modules::animation::EaseInOut256(age, Landing::HOLD_MS);
+            const auto color = modules::AlphaBlendRgb(accent, PieceRgbForOwner(ctx, owner),
+                static_cast<uint8_t>(255U * progress / 256U));
+            const auto start = ctx.minimumBrightness ? 255U : snapshot.render.cpuLandingInitialAlpha;
+            const auto alpha = start + (255U - start) * progress / 256U;
+            const uint32_t releaseAge = age - std::min<uint32_t>(age, Landing::HOLD_MS);
+            const auto release = 256U - modules::animation::EaseInOut256(releaseAge, Landing::RELEASE_MS);
+            ioFinalSquare = modules::AlphaBlendRgb(ioFinalSquare, color, static_cast<uint8_t>(alpha * release / 256U));
+        } else {
+            const auto wheel = owner == modules::UiOwner::P2 ? ctx.p2Wheel : ctx.p1Wheel;
+            const auto color = modules::ui_color_wheel::WheelToRgb(static_cast<uint8_t>(wheel + 32U));
+            const auto release = 256U - modules::animation::EaseInOut256(snapshot.render.cpuLiftElapsedMs, Landing::LIFT_RELEASE_MS);
+            const auto start = ctx.minimumBrightness ? 255U : snapshot.render.cpuLiftAlpha;
+            ioFinalSquare = modules::AlphaBlendRgb(ioFinalSquare, color, static_cast<uint8_t>(start * release / 256U));
+        }
+    }
     const auto& plan = snapshot.interaction.taggedState.plan;
     const uint32_t arrivalElapsed = ctx.settleVisualElapsedMs;
     const bool promotionSelecting = ctx.promoMoveValid &&

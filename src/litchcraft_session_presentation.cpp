@@ -17,7 +17,7 @@ LitchcraftSession::PresentationAccess LitchcraftSession::FramePresentationAccess
 
 LitchcraftSession::PresentationAccess LitchcraftSession::ButtonPresentationAccess(
     const ButtonEvent& event) const {
-    if (!m_active || m_modeChordFormed) return PresentationAccess::Control;
+    if (!m_active || m_modeChordFormed || m_guidedEntry != GuidedEntry::Ready) return PresentationAccess::Control;
     if (IsXButton(event.button) || IsOButton(event.button))
         return event.event == fxe::Button::Event::Release
             ? FramePresentationAccess() : PresentationAccess::Control;

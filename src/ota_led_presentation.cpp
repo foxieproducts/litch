@@ -11,6 +11,9 @@ void ComposeOtaLedPresentation(
     if (!presentation.active) {
         return;
     }
+    if (presentation.phase != OtaLedPhase::Progress) {
+        return;
+    }
 
     // A circulating amber pulse indicates activity; steady purple edge LEDs
     // carry byte progress. Neither cue depends on reading board orientation.
@@ -37,6 +40,13 @@ void ApplyOtaPhysicalStatusPresentation(
     const hardware::BoardRevision revision,
     hardware::PhysicalLedFrame& physical) {
     if (!presentation.active) {
+        return;
+    }
+    if (presentation.phase != OtaLedPhase::Progress) {
+        const auto green = ScaleRgbSaturatingBy256(Rgb{0U, 255U, 0U}, presentation.level256);
+        for (uint8_t status = 0U; status < modules::EDGE_LED_COUNT; ++status) {
+            hardware::ApplyFixedPhysicalStatusPixel(revision, status, green, physical);
+        }
         return;
     }
     const auto topology = hardware::BoardLedTopologyFor(revision);

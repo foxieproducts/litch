@@ -9,6 +9,7 @@ import 'package:litch_mobile/l10n/generated/app_localizations.dart';
 import 'package:litch_mobile/src/models/game_archive.dart';
 import 'package:litch_mobile/src/engine/engine_runtime.dart';
 import 'package:litch_mobile/src/models/provider_game_provenance.dart';
+import 'package:litch_mobile/src/models/standard_chess_replay.dart';
 import 'package:litch_mobile/src/screens/app_chess_play_screen.dart';
 import 'package:litch_mobile/src/screens/game_library_screen.dart';
 import 'package:litch_mobile/src/screens/post_game_review_screen.dart';
@@ -974,80 +975,101 @@ void main() {
     );
   });
 
-  testWidgets('deep replay returns to the top at 200 percent text', (
-    WidgetTester tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(320, 640));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await repository.close();
-    final _MemoryRepository deepRepository = _MemoryRepository(
-      snapshot: GameLibrarySnapshot(
-        games: List<GameArchive>.generate(200, _scaledArchive),
-      ),
-    );
-    repository = deepRepository;
-    await tester.pumpWidget(
-      _harness(repository, textScaler: const TextScaler.linear(2)),
-    );
-    await _finishLibraryLoad(tester);
-    final ScrollableState scrollable = tester.state<ScrollableState>(
-      find
-          .descendant(
-            of: find.byKey(const ValueKey<String>('game-library-list')),
-            matching: find.byType(Scrollable),
+  testWidgets(
+    'deep review preserves its row through return and active refresh',
+    (WidgetTester tester) async {
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await repository.close();
+      final _MemoryRepository deepRepository = _MemoryRepository(
+        snapshot: GameLibrarySnapshot(
+          games: List<GameArchive>.generate(200, _scaledArchive),
+        ),
+      );
+      repository = deepRepository;
+      await tester.pumpWidget(
+        _harness(repository, textScaler: const TextScaler.linear(2)),
+      );
+      await _finishLibraryLoad(tester);
+      final ScrollableState scrollable = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey<String>('game-library-list')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      final double rowExtent = tester
+          .getSize(find.byKey(const ValueKey<String>('game-library-row-0')))
+          .height;
+      final double listStart = tester
+          .renderObject<RenderSliverVariedExtentList>(
+            find.byType(SliverVariedExtentList),
           )
-          .first,
-    );
-    final double rowExtent = tester
-        .getSize(find.byKey(const ValueKey<String>('game-library-row-0')))
-        .height;
-    final double listStart = tester
-        .renderObject<RenderSliverVariedExtentList>(
-          find.byType(SliverVariedExtentList),
-        )
-        .constraints
-        .precedingScrollExtent;
-    scrollable.position.jumpTo(listStart + 80 * rowExtent);
-    await tester.pump();
-    await _finishLibraryLoad(tester);
-    final Finder selected = find.byKey(
-      const ValueKey<String>('game-library-game-scale-0119'),
-    );
-    expect(selected, findsOneWidget);
-    await tester.ensureVisible(selected);
-    await tester.pump();
-    final double pixelsBefore = scrollable.position.pixels;
-    final Finder selectedRow = find.byKey(
-      const ValueKey<String>('game-library-row-80'),
-    );
-    expect(tester.getSize(selectedRow).height, rowExtent);
-    expect(
-      tester.getSize(selected).height,
-      inInclusiveRange(48, rowExtent - 8),
-    );
+          .constraints
+          .precedingScrollExtent;
+      scrollable.position.jumpTo(listStart + 80 * rowExtent);
+      await tester.pump();
+      await _finishLibraryLoad(tester);
+      final Finder selected = find.byKey(
+        const ValueKey<String>('game-library-game-scale-0119'),
+      );
+      expect(selected, findsOneWidget);
+      await tester.ensureVisible(selected);
+      await tester.pump();
+      final double pixelsBefore = scrollable.position.pixels;
+      final double selectedTopBefore = tester.getRect(selected).top;
+      final List<String> idsBefore = deepRepository.snapshot.games
+          .map((game) => game.libraryId)
+          .toList(growable: false);
+      final Finder selectedRow = find.byKey(
+        const ValueKey<String>('game-library-row-80'),
+      );
+      expect(tester.getSize(selectedRow).height, rowExtent);
+      expect(
+        tester.getSize(selected).height,
+        inInclusiveRange(48, rowExtent - 8),
+      );
 
-    await tester.tap(selected);
-    await tester.pumpAndSettle();
-    await deepRepository.rename('scale-0119', 'Deep anchor');
-    await tester.pump();
-    Navigator.of(tester.element(find.byType(PostGameReviewScreen))).pop();
-    await tester.pump();
-    await _finishLibraryLoad(tester);
+      await tester.tap(selected);
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(scrollable.position.pixels, closeTo(pixelsBefore, 1));
+      expect(
+        deepRepository.snapshot.games
+            .map((game) => game.libraryId)
+            .toList(growable: false),
+        idsBefore,
+        reason: 'The first Back must not depend on a library change.',
+      );
+      expect(selected, findsOneWidget);
+      expect(tester.getRect(selected).top, closeTo(selectedTopBefore, 1));
+      expect(tester.getRect(selected).bottom, lessThan(844));
 
-    expect(pixelsBefore, greaterThan(0));
-    expect(scrollable.position.pixels, 0);
-    expect(
-      find.byKey(const ValueKey<String>('game-library-game-scale-0199')),
-      findsOneWidget,
-    );
-    expect(
-      deepRepository.snapshot.games
-          .singleWhere((game) => game.libraryId == 'scale-0119')
-          .displayName,
-      'Deep anchor',
-    );
-    expect(tester.takeException(), isNull);
-  });
+      await tester.ensureVisible(selected);
+      await tester.tap(selected);
+      await tester.pumpAndSettle();
+      await deepRepository.rename('scale-0119', 'Deep anchor');
+      await tester.pump();
+      Navigator.of(tester.element(find.byType(PostGameReviewScreen))).pop();
+      await tester.pump();
+      await _finishLibraryLoad(tester);
+
+      expect(pixelsBefore, greaterThan(0));
+      expect(scrollable.position.pixels, closeTo(pixelsBefore, 1));
+      expect(selected, findsOneWidget);
+      expect(tester.getRect(selected).top, closeTo(selectedTopBefore, 1));
+      expect(tester.getRect(selected).bottom, lessThan(844));
+      expect(
+        deepRepository.snapshot.games
+            .singleWhere((game) => game.libraryId == 'scale-0119')
+            .displayName,
+        'Deep anchor',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('opens the production offline position draft', (
     WidgetTester tester,
@@ -1461,7 +1483,7 @@ void main() {
       }
       expect(repository.snapshot.games.length, 10);
       final List<bool> staleNotices = <bool>[];
-      final List<double> returnOffsets = <double>[];
+      final List<double> scrollChanges = <double>[];
       for (int visit = 0; visit < 3; visit += 1) {
         final ScrollableState list = tester.state<ScrollableState>(
           find
@@ -1479,6 +1501,7 @@ void main() {
         );
         await tester.ensureVisible(lastGame);
         await tester.pump();
+        final double pixelsBeforeReview = list.position.pixels;
         await tester.tap(lastGame);
         await tester.pumpAndSettle();
         expect(find.byType(PostGameReviewScreen), findsOneWidget);
@@ -1502,16 +1525,16 @@ void main() {
         await tester.pumpAndSettle();
         await _finishLibraryLoad(tester);
         staleNotices.add(find.text('Game deleted').evaluate().isNotEmpty);
-        returnOffsets.add(list.position.pixels);
+        scrollChanges.add(list.position.pixels - pixelsBeforeReview);
       }
       expect(
         staleNotices,
         <bool>[false, false, false],
         reason:
             'Delete feedback must not replay after a review round trip. '
-            'Return offsets: $returnOffsets',
+            'Scroll changes: $scrollChanges',
       );
-      expect(returnOffsets, <double>[0, 0, 0]);
+      expect(scrollChanges, everyElement(closeTo(0, 1)));
       expect(repository.snapshot.games.length, 10);
       expect(tester.takeException(), isNull);
     },
@@ -2148,6 +2171,106 @@ void main() {
     await tester.tap(back);
     await tester.pumpAndSettle();
     expect(find.text('No saved games yet'), findsOneWidget);
+  });
+
+  testWidgets('a new move keeps the earlier position open in Game Review', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final at = DateTime.utc(2026, 10, 1);
+    final game = GameArchive(
+      libraryId: 'live-review',
+      boardGameId: 'board-live-review',
+      createdAt: at,
+      updatedAt: at,
+      status: GameArchiveStatus.active,
+      captureQuality: GameCaptureQuality.complete,
+      variant: GameVariant.classic,
+      outcome: GameOutcome.ongoing,
+      winner: GameWinner.none,
+      lineRevision: 1,
+      positions: const [ArchivedPosition(ply: 0, fen: classicInitialFen)],
+      transitions: const [],
+    );
+    const opening = ['e2e4', 'e7e5', 'g1f3', 'b8c6'];
+    final initial = replayStandardChessExtension(game, opening);
+    await repository.save(initial);
+    await tester.pumpWidget(_harness(repository));
+    await _finishLibraryLoad(tester);
+    await tester.tap(
+      find.byKey(const ValueKey('game-library-game-live-review')),
+    );
+    await tester.pumpAndSettle();
+
+    for (final key in ['review-first-position', 'review-next-position']) {
+      final button = find.byKey(ValueKey(key));
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pump();
+    }
+    expect(find.text('Position 2 of 5'), findsOneWidget);
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('post-game-review-scroll')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final position = tester.state<ScrollableState>(scrollable).position;
+    position.jumpTo(position.maxScrollExtent * 0.4);
+    await tester.pump();
+    final before = position.pixels;
+    expect(before, greaterThan(0));
+
+    await repository.save(
+      replayStandardChessExtension(initial, [...opening, 'f1b5']),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Position 2 of 6'), findsOneWidget);
+    expect(
+      tester.state<ScrollableState>(scrollable).position.pixels,
+      closeTo(before, 1),
+    );
+    final last = find.byKey(const ValueKey('review-last-position'));
+    await tester.ensureVisible(last);
+    await tester.tap(last);
+    await tester.pump();
+    expect(find.text('Position 6 of 6'), findsOneWidget);
+  });
+
+  testWidgets('adding an older saved game preserves the Games list offset', (
+    WidgetTester tester,
+  ) async {
+    await repository.close();
+    repository = _MemoryRepository(
+      snapshot: GameLibrarySnapshot(
+        games: List.generate(120, (index) => _scaledArchive(index + 1)),
+      ),
+    );
+    await tester.pumpWidget(_harness(repository));
+    await _finishLibraryLoad(tester);
+    final scrollable = find
+        .descendant(
+          of: find.byKey(const ValueKey('game-library-list')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final position = tester.state<ScrollableState>(scrollable).position;
+    position.jumpTo(5000);
+    await tester.pumpAndSettle();
+    final before = position.pixels;
+    expect(before, greaterThan(0));
+
+    await repository.save(_scaledArchive(0));
+    await tester.pumpAndSettle();
+    final list = tester.widget<SliverVariedExtentList>(
+      find.byType(SliverVariedExtentList),
+    );
+    expect(list.delegate.estimatedChildCount, 121);
+    expect(
+      tester.state<ScrollableState>(scrollable).position.pixels,
+      closeTo(before, 1),
+    );
   });
 
   testWidgets('different-game updates cannot replace an open detail', (

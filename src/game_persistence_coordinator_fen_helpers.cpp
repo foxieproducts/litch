@@ -36,7 +36,7 @@ bool GamePersistenceCoordinator::IsCurrentEngineFenEquivalent(
     if (m_cachedFen.Equals(nowFen.View())) {
         return true;
     }
-    if (!IsDuckGame()) {
+    if (!IsDuckGame() && !m_guidedImportedBranch) {
         return false;
     }
 

@@ -109,7 +109,7 @@ void LitchcraftSession::EndConnection() {
     m_priorityQueueOffset = 0xffU;
     m_snapshotActive = false;
     m_replacing = false;
-    m_received.reset();
+    if (auto* const legacy = LegacyRgbTransfer()) legacy->received.reset();
     m_bulkRequest = 0U;
     m_bulkNextOffset = 0U;
     m_paletteStagingCount = 0U;
@@ -166,8 +166,10 @@ void LitchcraftSession::Ack(const uint16_t request, const Status status) {
         m_canvasInvalidated = false;
     }
 }
-void LitchcraftSession::StartSnapshot(const uint16_t request, const bool bulk) {
-    m_snapshot = m_canvas;
+LitchcraftSession::Status LitchcraftSession::StartSnapshot(const uint16_t request, const bool bulk) {
+    auto* const legacy = LegacyRgbTransfer();
+    if (legacy == nullptr) return Status::Unsupported;
+    legacy->snapshot = m_canvas;
     m_snapshotRevision = m_revision;
     m_snapshotSession = m_session;
     m_snapshotRequest = request;
@@ -184,6 +186,7 @@ void LitchcraftSession::StartSnapshot(const uint16_t request, const bool bulk) {
     m_queueCount = 0U;
     m_queueHead = 0U;
     m_priorityQueueOffset = 0xffU;
+    return Status::Ok;
 }
 bool LitchcraftSession::PeekPacket(Packet& out) {
     BulkPacket bulk;
@@ -252,7 +255,7 @@ bool LitchcraftSession::PeekPacket(BulkPacket& out, const size_t maximumPayload)
         out.size = required.size;
         return true;
     }
-    if (m_snapshotActive) {
+    if (const auto* const legacy = LegacyRgbTransfer(); m_snapshotActive && legacy != nullptr) {
         if (m_snapshotAck) {
             std::copy_n(m_snapshotState.bytes.begin(), m_snapshotState.size, out.bytes.begin());
             out.size = m_snapshotState.size;
@@ -275,7 +278,7 @@ bool LitchcraftSession::PeekPacket(BulkPacket& out, const size_t maximumPayload)
                 256U - offset, (boundedPayload - 14U) / 3U));
             m_snapshotPeekElements = count;
             for (uint8_t i = 0U; i < count; ++i) {
-                const auto color = m_snapshot[offset + i];
+                const auto color = legacy->snapshot[offset + i];
                 out.bytes[14U + i * 3U] = color.r;
                 out.bytes[15U + i * 3U] = color.g;
                 out.bytes[16U + i * 3U] = color.b;
@@ -499,7 +502,8 @@ void LitchcraftSession::HandleBulkPacket(const uint8_t* bytes,
     // final:u8, element count:u8, followed by count packed RGB triples.
     const uint16_t request = bytes != nullptr && size >= 8U
         ? Read16(bytes + 6U) : 0U;
-    if (StoreIsSoleArtworkOwner()) {
+    auto* const legacy = LegacyRgbTransfer();
+    if (StoreIsSoleArtworkOwner() || legacy == nullptr) {
         Ack(request, Status::Unsupported);
         return;
     }
@@ -552,7 +556,7 @@ void LitchcraftSession::HandleBulkPacket(const uint8_t* bytes,
     }
     for (uint16_t index = 0U; index < count; ++index) {
         const size_t source = 12U + size_t(index) * 3U;
-        m_replacement[offset + index] = {
+        legacy->replacement[offset + index] = {
             bytes[source], bytes[source + 1U], bytes[source + 2U]};
     }
     m_bulkNextOffset = static_cast<uint16_t>(offset + count);
@@ -567,7 +571,7 @@ void LitchcraftSession::HandleBulkPacket(const uint8_t* bytes,
     }
     EndStroke();
     StartStroke(Source::App);
-    m_strokeChanged = ReplaceCanvas(m_replacement);
+    m_strokeChanged = ReplaceCanvas(legacy->replacement);
     EndStroke();
     ++m_revision;
     m_replacing = false;

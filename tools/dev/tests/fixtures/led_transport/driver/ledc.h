@@ -25,7 +25,7 @@ namespace fixture::pwm {
 enum class Api { Timer, Stop, Duty, Update, Resume, Channel, Pause };
 struct Call { Api api; unsigned value; uint64_t atUs; };
 struct State {
-    unsigned calls = 0U, failAt = 0U, frequency = 4882U, duty = 37U;
+    unsigned calls = 0U, failAt = 0U, reportedFrequency = 4882U, duty = 37U;
     unsigned idle = 0U, badAttach = 0U, badConfig = 0U;
     bool paused = true, stopped = true;
     uint64_t zeroAtUs = 0U;
@@ -45,7 +45,6 @@ inline int ledc_timer_config(const ledc_timer_config_t* c) {
     if (c->speed_mode != LEDC_LOW_SPEED_MODE || c->timer_num != 3U ||
         c->duty_resolution != 14U || c->freq_hz != 4882U || c->clk_cfg != LEDC_USE_APB_CLK)
         ++s.badConfig;
-    s.frequency = c->freq_hz;
     // Pinned SDK resets the timer counter but preserves its paused state.
     return 0;
 }
@@ -79,7 +78,7 @@ inline int ledc_timer_resume(unsigned, unsigned) {
     }
     return result;
 }
-inline unsigned ledc_get_freq(unsigned, unsigned) { return fixture::pwm::state.frequency; }
+inline unsigned ledc_get_freq(unsigned, unsigned) { return fixture::pwm::state.reportedFrequency; }
 inline unsigned ledc_get_duty(unsigned, unsigned) { return fixture::pwm::state.duty; }
 inline int ledc_channel_config(const ledc_channel_config_t* c) {
     auto& s = fixture::pwm::state;

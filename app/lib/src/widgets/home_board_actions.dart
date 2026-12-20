@@ -8,6 +8,28 @@ import '../controllers/board_actions_controller.dart';
 import '../localization/litch_strings.dart';
 import '../models/litch_control_action.dart';
 
+Future<bool> confirmBoardNewGame(BuildContext context) async {
+  final strings = litchStrings(context);
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text(strings.newGameQuestion),
+      content: Text(strings.newGameWarning),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: Text(strings.cancelAction),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: Text(strings.startNewGame),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true;
+}
+
 class HomeBoardActions extends StatefulWidget {
   const HomeBoardActions({
     super.key,
@@ -193,27 +215,9 @@ class _HomeBoardActionsState extends State<HomeBoardActions> {
     final openingController = controller;
     final openingSession = controller.sessionToken;
     try {
-      final bool? confirmed = await showDialog<bool>(
-        context: context,
-        builder: (BuildContext dialogContext) {
-          return AlertDialog(
-            title: Text(litchStrings(context).newGameQuestion),
-            content: Text(litchStrings(context).newGameWarning),
-            actions: <Widget>[
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: Text(litchStrings(context).cancelAction),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: Text(litchStrings(context).startNewGame),
-              ),
-            ],
-          );
-        },
-      );
+      final confirmed = await confirmBoardNewGame(context);
       if (!context.mounted ||
-          confirmed != true ||
+          !confirmed ||
           controller != openingController ||
           controller.sessionToken != openingSession) {
         return;

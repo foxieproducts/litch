@@ -169,8 +169,7 @@ class LitchcraftSession final {
         m_occupiedEntryRejected = false;
         return rejected;
     }
-    // High-MTU artwork frames arrive through the already allocated OTA data
-    // lane. They stage into the same replacement canvas and publish one Ack.
+    // High-MTU artwork frames arrive through the shared OTA data lane.
     void HandleBulkPacket(const uint8_t* bytes, size_t size,
                           bool entryEligible, uint64_t occupancy);
     void ObserveOccupancy(uint64_t occupiedMask);
@@ -180,11 +179,16 @@ class LitchcraftSession final {
     void SetControlFeedback(ControlLedFeedback* feedback) { m_controlFeedback = feedback; }
     void FillControlFeedbackInputs(ControlLedFeedbackInputs& inputs) const;
     void ObserveButton(const ButtonEvent& event);
-    void ObserveButton(const ButtonEvent& event, uint32_t eventTimeMs);
+    void ObserveButton(const ButtonEvent& event, uint32_t eventTimeMs,
+                       bool verifyOnScan = false);
     ModeChordResult ObserveEntryButton(const ButtonEvent& event,
                                        uint32_t eventTimeMs, bool eligible,
                                        bool blockedByOccupancy = false,
-                                       uint64_t occupancy = 0U);
+                                       uint64_t occupancy = 0U, bool verifyOnScan = false);
+    void ObserveModeChordOccupancy(uint64_t occupancy);
+    bool NeedsPhysicalModeScan() const { return m_modeChordReleasePending; }
+    bool TakePhysicalModeScan(uint64_t occupancy, uint32_t nowMs);
+    void EnterFromEmptyBoard();
     bool TryExpireEntryButton(uint32_t nowMs, ButtonEvent& outEvent,
                               uint32_t& outEventTimeMs);
     // Borrow the solitary buffered edge for presentation without consuming it.
@@ -199,6 +203,9 @@ class LitchcraftSession final {
         m_physicalButtonTickTimeValid = true;
     }
     void Update();
+    // A held game transfers its current Hall mask. Brush input starts after
+    // the first empty board, including on a visit to an incomplete placement.
+    bool SetGuidedMode(bool active, uint64_t logicalOccupancy);
     void Exit();
     bool ConsumeExited();
     bool ConsumeActivity();
@@ -225,6 +232,8 @@ class LitchcraftSession final {
     }
     bool OwnsButton(const ButtonEvent&) const { return IsActive(); }
     bool IsWaitingForLift() const { return m_blockedOccupancy != 0U; }
+    bool IsWaitingForGuidedClear() const { return m_guidedEntry == GuidedEntry::Clearing; }
+    bool NeedsGuidedEntryScan() const { return m_guidedEntry == GuidedEntry::CheckHall; }
     uint32_t SessionId() const { return m_session; }
     uint32_t Revision() const { return m_revision; }
     uint64_t Occupancy() const { return m_occupancy; }
@@ -301,6 +310,10 @@ class LitchcraftSession final {
     void Compose(BoardLedFrame& board,
                  std::array<Rgb, EDGE_LED_COUNT>& status);
     enum class PresentationAccess : uint8_t { None, Control, Frame };
+    PresentationAccess HallPresentationAccess() const {
+        return IsActive() && m_guidedEntry == GuidedEntry::Ready
+            ? PresentationAccess::Frame : PresentationAccess::Control;
+    }
     PresentationAccess PacketPresentationAccess(const uint8_t* bytes, size_t size) const;
     PresentationAccess OrderedPresentationAccess(uint8_t opcode) const;
     bool PacketWaitsForPresentedFrame(const uint8_t* bytes, size_t size) const;
@@ -348,7 +361,7 @@ class LitchcraftSession final {
     void PublishColorPickStatus();
     void Queue(const Packet& packet);
     void Ack(uint16_t request, Status status = Status::Ok);
-    void StartSnapshot(uint16_t request, bool bulk = false);
+    Status StartSnapshot(uint16_t request, bool bulk = false);
     void EndStroke();
     void StartStroke(Source source, uint16_t stroke = 0U);
     bool PaintSquare(uint8_t square, uint16_t request);
@@ -380,7 +393,7 @@ class LitchcraftSession final {
     void MarkModeChanged();
     void MarkPaletteChanged();
     void FinishExit();
-    void EnterFromBoardControls(uint64_t occupancy);
+    void StartModeSession(uint64_t occupancy);
     void ObservePhysicalButton(const ButtonEvent& event);
     void UpdatePhysicalButtons();
     void ResetPhysicalButtons();
@@ -526,7 +539,9 @@ class LitchcraftSession final {
     bool m_presentationCaptured = false;
     bool m_presentationActual = false;
     uint16_t m_timelineSample = 0U;
+#if !defined(LITCH_ESP32S3)
     Canvas m_strokeBefore{};
+#endif
     Source m_strokeSource = Source::None;
     uint16_t m_strokeId = 0U;
     bool m_strokeChanged = false;
@@ -541,8 +556,18 @@ class LitchcraftSession final {
     bool m_pickPending = false;
     bool m_pickConfirmed = false;
     bool m_pickPriorStrokeChanged = false;
-    Canvas m_replacement{};
-    std::bitset<ELEMENT_COUNT> m_received{};
+    struct LegacyRgbBuffers {
+        Canvas replacement{};
+        std::bitset<ELEMENT_COUNT> received{};
+        Canvas snapshot{};
+    };
+#if defined(LITCH_ESP32S3)
+    // The Store owns artwork even before it has recovered a frame.
+    static constexpr LegacyRgbBuffers* LegacyRgbTransfer() { return nullptr; }
+#else
+    LegacyRgbBuffers m_legacyRgb{};
+    LegacyRgbBuffers* LegacyRgbTransfer() { return &m_legacyRgb; }
+#endif
     bool m_replacing = false;
     uint32_t m_replaceAtMs = 0U;
     uint32_t m_session = 0U;
@@ -581,6 +606,8 @@ class LitchcraftSession final {
     bool m_activity = false;
     uint64_t m_occupancy = 0U;
     uint64_t m_blockedOccupancy = 0U;
+    enum class GuidedEntry : uint8_t { Ready, CheckHall, Clearing };
+    GuidedEntry m_guidedEntry = GuidedEntry::Ready;
     ControlLedFeedback* m_controlFeedback = nullptr;
     bool m_physicalButtonTicksAllowed = true;
     bool m_physicalButtonTickTimeValid = false;
@@ -595,6 +622,8 @@ class LitchcraftSession final {
     bool m_modeChordPending = false;
     bool m_modeChordFormed = false;
     bool m_modeChordReleasePending = false;
+    uint64_t m_modeChordFirstOccupancy = 0U;
+    bool m_modeChordBoardChanged = false;
     uint32_t m_modeChordStartedMs = 0U;
     static constexpr size_t QUEUE_CAPACITY = 96U;
     std::array<Packet, QUEUE_CAPACITY> m_queue{};
@@ -608,7 +637,6 @@ class LitchcraftSession final {
     bool m_resyncSent = false;
     bool m_snapshotActive = false;
     bool m_snapshotAck = false;
-    Canvas m_snapshot{};
     uint32_t m_snapshotRevision = 0U;
     uint32_t m_snapshotSession = 0U;
     uint16_t m_snapshotRequest = 0U;
@@ -679,5 +707,10 @@ class LitchcraftSession final {
     uint32_t m_v2StartedAtMs = 0U;
     uint32_t m_v2ProgressAtMs = 0U;
 };
+
+#if defined(LITCH_ESP32S3)
+static_assert(sizeof(LitchcraftSession) <= 6656U,
+              "the Store-owned S3 session fits within 6.5 KiB");
+#endif
 
 } // namespace modules

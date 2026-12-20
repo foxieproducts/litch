@@ -421,6 +421,18 @@ inline void ApplyFixedPhysicalStatusOverlay(
         return;
     }
     if (ResolveBoardRevision(revision) != BoardRevision::V3_3S3) return;
+    if (overlay.thinkingSeat != modules::UiOwner::None) {
+        const bool p2 = overlay.thinkingSeat == modules::UiOwner::P2;
+        const auto alpha = overlay.controlAlpha255[p2 ? 1U : 0U];
+        for (const auto role : {ControlLedRole::Up, ControlLedRole::Down}) {
+            const auto bit = 1U << ((p2 ? 6U : 0U) + static_cast<uint8_t>(role));
+            const auto target = V3_3PhysicalIndexForLogicalControl(p2, role, controlBanksSwapped);
+            // A direction drawn by Thinking blends over the full seat below.
+            // Styles that draw only O leave that direction to fade by itself.
+            physical[256U + target] = (overlay.controlMask & bit) != 0U
+                ? overlay.thinkingSeatColor : modules::AlphaBlendRgb(overlay.thinkingSeatColor, modules::RGB_BLACK, alpha);
+        }
+    }
     for (uint8_t index = 0U; index < 12U; ++index) {
         if ((overlay.controlMask & (1U << index)) == 0U) continue;
         const auto role = static_cast<ControlLedRole>(index % 6U);

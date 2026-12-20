@@ -17,7 +17,7 @@ sys.path.insert(0, str(RELEASE_TOOLS))
 
 import official_candidate as candidate
 from test_firmware_artifact import make_esp32s3_image
-from test_firmware_compliance import FIXTURE_LICENSE, make_bundle_fixture, make_engine_fixture
+from test_firmware_compliance import FIXTURE_LICENSE, make_bundle_fixture, make_engine_fixture, native_bundle_files
 
 
 class CandidateFixture:
@@ -25,7 +25,8 @@ class CandidateFixture:
         self.base = Path(directory)
         self.root = self.base / "source"
         self.root.mkdir()
-        for name in (*candidate.BUILD_INPUTS, candidate.release_identity.PUBSPEC,
+        for name in (*candidate.BUILD_INPUTS, *candidate.NATIVE_BUILD_INPUTS, *candidate.MODERN_NATIVE_INPUTS,
+                     candidate.release_identity.PUBSPEC,
                      candidate.release_identity.APP_IDENTITY):
             if name in ("lib/litch-max/LICENSE", "lib/litch-max.snapshot.json"):
                 continue
@@ -33,6 +34,7 @@ class CandidateFixture:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fixture build input\n")
         (self.root / "LICENSE").write_bytes(FIXTURE_LICENSE)
+        (self.root / candidate.NATIVE_POLICY).write_bytes(candidate.firmware_compliance.NATIVE_POLICY_PATH.read_bytes())
         make_engine_fixture(self.root)
         (self.root / candidate.VERSION_HEADER).write_text('const char* FIRMWARE_VERSION = "0.9.0-9";\n')
         (self.root / "app/pubspec.yaml").write_text("version: 0.9.0+11\n")
@@ -62,9 +64,25 @@ class CandidateFixture:
 
     def prepare(self, channel="stable"):
         self.bundle_index = getattr(self, "bundle_index", 0) + 1
-        self.compliance = make_bundle_fixture(
-            self.base / f"compliance-{self.bundle_index}", candidate.sha256(self.firmware.read_bytes()), self.source_sha,
-            source_root=self.root)
+        firmware_sha = candidate.sha256(self.firmware.read_bytes())
+        files = native_bundle_files(self.source_sha, firmware_sha)
+        files["notices/LITCH-LICENSE.txt"] = FIXTURE_LICENSE
+        files["notices/LITCH-MAX-LICENSE.txt"] = FIXTURE_LICENSE
+        files["notices/litch-max.snapshot.json"] = candidate.firmware_compliance.source_snapshot(self.root, self.source_sha)
+        snapshot = json.loads(files["notices/litch-max.snapshot.json"])
+        source = json.loads(files["native_source.json"])
+        source["engine_commit"] = snapshot["commit"]
+        for relative, record in snapshot["files"].items():
+            name = "lib/litch-max/" + relative
+            source["files"][name] = record
+            files["source/project/" + name] = (self.root / name).read_bytes()
+        recipe = json.loads(files["native_relink.json"])
+        recipe["engine_sha"] = snapshot["commit"]
+        files["native_source.json"] = candidate.firmware_compliance.canonical_json(source)
+        files["native_relink.json"] = candidate.firmware_compliance.canonical_json(recipe)
+        self.compliance = candidate.firmware_compliance.write_bundle(
+            files, self.source_sha, firmware_sha, "d" * 64, self.base / f"compliance-{self.bundle_index}",
+            build_system="idf6", native_source_policy_sha256=candidate.sha256((self.root / candidate.NATIVE_POLICY).read_bytes()))
         return candidate.prepare(self.root, self.firmware, channel,
                                  self.source_sha, self.base_sha, self.output, self.compliance)
 
@@ -216,6 +234,14 @@ class OfficialCandidateTests(unittest.TestCase):
                                       f.base_sha, f.output, bundle)
                 self.assertFalse(f.output.exists())
 
+    def test_new_candidate_rejects_legacy_bundle(self):
+        f = self.fixture
+        bundle = make_bundle_fixture(f.base / "archived-bundle", candidate.sha256(f.firmware.read_bytes()),
+                                     f.source_sha, source_root=f.root)
+        with self.assertRaises(ValueError):
+            candidate.prepare(f.root, f.firmware, "beta", f.source_sha, f.base_sha, f.output, bundle)
+        self.assertFalse(f.output.exists())
+
     def test_compliance_descriptor_and_archive_are_strictly_bounded(self):
         f = self.fixture
         digest = f.prepare()
@@ -226,6 +252,7 @@ class OfficialCandidateTests(unittest.TestCase):
         for changes in ({"source_sha": "0" * 40}, {"firmware_sha256": "0" * 64},
                         {"size_bytes": True}, {"size_bytes": descriptor["size_bytes"] + 1},
                         {"filename": "../bundle.tar.gz"}, {"extra": "unexpected"},
+                        {"build_system": "unknown"}, {"native_source_policy_sha256": "f" * 64},
                         {"sha256": "0" * 64}):
             with self.subTest(changes=changes):
                 changed = {**receipt, "compliance_bundle": {**descriptor, **changes}}
@@ -234,7 +261,8 @@ class OfficialCandidateTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     candidate.verify(f.output, f.source_sha, candidate.sha256(data))
         for license_name, license_hash in ((name, value) for name in (
-                "LICENSE", "lib/litch-max/LICENSE", "lib/litch-max.snapshot.json")
+                "LICENSE", "lib/litch-max/LICENSE", "lib/litch-max.snapshot.json",
+                candidate.NATIVE_POLICY)
                                          for value in (None, "bad", "0" * 64)):
             with self.subTest(license_name=license_name, license_hash=license_hash):
                 inputs = dict(receipt["input_sha256"])
@@ -244,7 +272,8 @@ class OfficialCandidateTests(unittest.TestCase):
                     inputs[license_name] = license_hash
                 data = candidate.artifact.render_manifest_json({**receipt, "input_sha256": inputs}).encode()
                 (f.output / "candidate.json").write_bytes(data)
-                with self.assertRaisesRegex(ValueError, "license|LICENSE|snapshot"):
+                expected = "source policy|build input" if license_name.startswith("tools/") else "license|LICENSE|snapshot"
+                with self.assertRaisesRegex(ValueError, expected):
                     candidate.verify(f.output, f.source_sha, candidate.sha256(data))
         (f.output / "candidate.json").write_bytes(original)
         with patch.object(candidate.firmware_compliance, "MAX_BUNDLE_SIZE", descriptor["size_bytes"] - 1):
@@ -470,7 +499,8 @@ class OfficialCandidateTests(unittest.TestCase):
                          + manifest["notes"]["sha256"] + ".md")
         self.assertEqual(manifest["artifact"]["sha256"], candidate.sha256(f.firmware.read_bytes()))
         self.assertNotEqual(manifest["artifact"]["sha256"], manifest["artifact"]["image_sha256"])
-        self.assertEqual(set(receipt["input_sha256"]), set(candidate.BUILD_INPUTS))
+        self.assertEqual(set(receipt["input_sha256"]),
+                         set((*candidate.BUILD_INPUTS, *candidate.NATIVE_BUILD_INPUTS, *candidate.MODERN_NATIVE_INPUTS)))
         self.assertEqual(receipt["input_sha256"]["LICENSE"], candidate.sha256(FIXTURE_LICENSE))
         self.assertEqual(receipt["input_sha256"]["lib/litch-max/LICENSE"], candidate.sha256(FIXTURE_LICENSE))
         self.assertTrue({
@@ -484,7 +514,8 @@ class OfficialCandidateTests(unittest.TestCase):
         source_notice = (f.output / "assets" / candidate.source_notice_name(
             receipt["compliance_bundle"])).read_text()
         self.assertIn("Arduino-ESP32 core under LGPL-2.1-or-later", source_notice)
-        self.assertIn("NeoPixelBus under LGPL-3.0-or-later", source_notice)
+        self.assertIn("ESP-IDF", source_notice)
+        self.assertNotIn("NeoPixelBus", source_notice)
         self.assertNotIn("LGPL", notes)
         self.assertNotIn("fixture build input", notes)
         self.assertEqual(len(receipt["files"]), 7)
@@ -848,9 +879,14 @@ class OfficialCandidateTests(unittest.TestCase):
         jobs = dict(re.findall(r"(?ms)^  ([a-z][a-z_-]*):\n(.*?)(?=^  [a-z][a-z_-]*:|\Z)",
                                source.split("\njobs:\n", 1)[1]))
         self.assertEqual(set(jobs), {"candidate", "admit", "draft", "promote", "release_metadata"})
-        self.assertIn("./litch build s3 --compile-only", jobs["candidate"])
+        self.assertIn('build_native_candidate.sh --source-sha "$EXPECTED_SHA"', jobs["candidate"])
+        self.assertIn('LITCH_RELEASE_BUILD_ENV: docker', jobs["candidate"])
+        self.assertIn('--firmware "$RUNNER_TEMP/native-candidate/firmware.bin"', jobs["candidate"])
+        self.assertIn('"${bundles[0]}"', jobs["candidate"])
+        self.assertNotIn(".pio/build", jobs["candidate"])
         self.assertIn("tools/release/verify_release_artifacts.py", jobs["candidate"])
         self.assertIn("--local-validation-ref", jobs["candidate"])
+        self.assertIn("official_candidate.py prepare --require-native", jobs["candidate"])
         self.assertIn("github_promotion.py admit-build", jobs["admit"])
         for name in ("candidate", "admit"):
             self.assertNotIn("contents: write", jobs[name])
@@ -870,16 +906,24 @@ class OfficialCandidateTests(unittest.TestCase):
         self.assertIn("id-token: write", jobs["release_metadata"])
         self.assertNotIn("pull_request", source)
 
-    def test_workflow_installs_the_canonical_esptool_requirement(self):
-        source = (
-            RELEASE_TOOLS.parents[1]
-            / ".github/workflows/firmware_candidate.yml"
-        ).read_text()
-        self.assertIn(
-            "from tools.dev.tool_requirements import ESPTOOL_REQUIREMENT",
-            source,
-        )
-        self.assertNotIn("esptool_install_argv", source)
+    def test_native_release_and_pr_environment_use_the_same_pinned_container(self):
+        root = RELEASE_TOOLS.parents[1]
+        image = (root / "tools/idf6/container-image.txt").read_text().strip()
+        self.assertRegex(image, r"^espressif/idf:v6[.]1[.]1@sha256:[0-9a-f]{64}$")
+        for path in (RELEASE_TOOLS / "build_native_candidate.sh", root / ".github/workflows/firmware_sdk6.yml"):
+            self.assertIn("tools/idf6/container-image.txt", path.read_text())
+
+    def test_native_and_historical_source_notices_preserve_their_own_terms(self):
+        bundle = {"filename": "firmware_compliance_" + "1" * 64 + ".tar.gz"}
+        legacy = candidate.compliance_notice(bundle)
+        self.assertIn(b"NeoPixelBus under LGPL-3.0-or-later", legacy)
+        native = {**bundle, "build_system": "idf6"}
+        new = candidate.compliance_notice(native)
+        self.assertIn(b"ESP-IDF", new)
+        self.assertIn(b"Arduino-ESP32 core under LGPL-2.1-or-later", new)
+        self.assertNotIn(b"NeoPixelBus", new)
+        self.assertIn(bundle["filename"].encode(), new)
+        self.assertNotEqual(candidate.source_notice_name(bundle), candidate.source_notice_name(native))
 
 
 

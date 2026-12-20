@@ -99,9 +99,12 @@ final class Central {
                     phase = "did_disconnect"
                     error = cause
                 }
+                let nativeError = error as NSError?
                 central.diagnostics?.record(phase, peripheralId: peripheral.identifier,
-                    fields: ["state": peripheral.state.rawValue, "has_error": error != nil,
-                             "error_code": error.map { ($0 as NSError).code } ?? 0,
+                    fields: ["state": peripheral.state.rawValue, "has_error": nativeError != nil,
+                             "error_code": nativeError?.code ?? 0,
+                             "is_cb_error": nativeError?.domain == CBErrorDomain,
+                             "is_att_error": nativeError?.domain == CBATTErrorDomain,
                              "task_match": central.connectRegistry.hasTask(key: peripheral.identifier)])
                 central.connectRegistry.updateTask(
                     key: peripheral.identifier,

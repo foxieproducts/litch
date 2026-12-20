@@ -298,7 +298,7 @@ variants:
         active_level: "n/a"
         pull: external_or_board_level
         notes: Wire.begin() uses the SDA GPIO from the board's Arduino variant.
-        source_files: [boards/litch_esp32c3.json, variants/litch_esp32c3/pins_arduino.h, src/firmware_app_boot_services.cpp]
+        source_files: [variants/litch_esp32c3/pins_arduino.h, src/firmware_app_boot_services.cpp]
         confidence: confirmed
       - signal_name: i2c_scl
         gpio: 6
@@ -306,7 +306,7 @@ variants:
         active_level: "n/a"
         pull: external_or_board_level
         notes: Wire.begin() uses the SCL GPIO from the board's Arduino variant.
-        source_files: [boards/litch_esp32c3.json, variants/litch_esp32c3/pins_arduino.h, src/firmware_app_boot_services.cpp]
+        source_files: [variants/litch_esp32c3/pins_arduino.h, src/firmware_app_boot_services.cpp]
         confidence: confirmed
     absent_or_placeholder_signals:
       - signal_name: p2_dpad_up

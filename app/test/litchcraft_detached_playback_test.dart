@@ -365,8 +365,19 @@ void main() {
     await finish(service.requestCurrentHomeStateSnapshot(id));
     final game = service.latestHomeState!;
     expect(game.position.fen, contains('4P3/8/PPPP1PPP/RNBQKBNR b'));
+    Future<void> keepCurrentGame() async {
+      expect(controller.status, LitchcraftStatus.gameActive);
+      expect(controller.gameEntryChoice, isNotNull);
+      final keep = find.byKey(const ValueKey('craft-game-entry-keep'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.ensureVisible(keep);
+      await tester.tap(keep);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(controller.gameEntryChoice, isNull);
+    }
+
     await finish(controller.enter());
-    expect(controller.status, LitchcraftStatus.boardNotEmpty);
+    await keepCurrentGame();
     final gameWrites = ble.writes.length;
     await tester.tap(find.byKey(const ValueKey('craft-preview')));
     await tester.pump();
@@ -389,13 +400,43 @@ void main() {
       isFalse,
       reason: 'Empty occupancy cannot auto-admit an in-progress game',
     );
+    expect(service.latestHomeState!.position.fen, game.position.fen);
+    // A shell refresh while the same app-only visit is open must not prompt
+    // again or take over the board, even after every piece is removed.
+    final clockBeforeRefresh = service.latestHomeState!.clockStatus;
     await finish(controller.enter());
-    expect(controller.status, LitchcraftStatus.gameActive);
+    expect(controller.appOnlyForCurrentVisit, isTrue);
+    expect(controller.gameEntryChoice, isNull);
+    expect(find.byKey(const ValueKey('craft-game-entry-choice')), findsNothing);
+    expect(mutationsSince(gameWrites), isEmpty);
+    expect(service.latestHomeState!.position.fen, game.position.fen);
+    expect(
+      service.latestHomeState!.clockStatus?.running,
+      clockBeforeRefresh?.running,
+    );
+    expect(
+      service.latestHomeState!.clockStatus?.paused,
+      clockBeforeRefresh?.paused,
+    );
+
+    // Leaving and returning is a new visit to the still-active legacy game.
+    await tester.pumpWidget(studio(active: false));
+    await finish(controller.leave());
+    await tester.pumpWidget(studio());
+    await finish(controller.enter());
+    await keepCurrentGame();
     expect(controller.boardActive, isFalse);
     expect(controller.animationPlaybackPending, isFalse);
-    await tester.tap(find.byKey(const ValueKey('craft-preview')));
+    final preview = find.byKey(const ValueKey('craft-preview'));
+    final retryWrites = ble.writes.length;
+    expect(find.byTooltip('Preview on this device'), findsOneWidget);
+    await tester.tap(preview);
+    await tester.pump();
+    expect(find.byTooltip('Pause preview on this device'), findsOneWidget);
+    await tester.tap(preview);
     await tester.pump();
     expect(find.byTooltip('Preview on this device'), findsOneWidget);
+    expect(mutationsSince(retryWrites), isEmpty);
     debugPrint(
       'DETACHED active-game e2-e4 preserved; empty retry rejected; '
       'next=finish-game-in-Play or continue-phone-preview',

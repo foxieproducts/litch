@@ -24,6 +24,7 @@ const char* GameWinnerToString(const GameWinner winner) {
         case GameWinner::None: return "None";
         case GameWinner::White: return "White";
         case GameWinner::Black: return "Black";
+        case GameWinner::Draw: return "Draw";
         default: return "Unknown";
     }
 }

@@ -8,6 +8,7 @@ import 'package:litch_mobile/src/controllers/litchcraft_controller.dart';
 import 'package:litch_mobile/src/controllers/litchcraft_library.dart';
 import 'package:litch_mobile/src/models/litchcraft_animation.dart';
 import 'package:litch_mobile/src/models/litchcraft_artwork.dart';
+import 'package:litch_mobile/src/models/litchcraft_document_session.dart';
 import 'package:litch_mobile/src/models/litchcraft_state.dart';
 import 'package:litch_mobile/src/services/litch_ble_service.dart';
 import 'package:litch_mobile/src/services/litchcraft_artwork_store.dart';
@@ -109,6 +110,56 @@ void main() {
       }
     },
   );
+  test(
+    'opening the About preset preserves saved artwork and edited draft',
+    () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final store = LitchcraftArtworkStore(
+        await SharedPreferences.getInstance(),
+      );
+      final original = _animatedArtwork();
+      await store.save(
+        LitchcraftLibrarySnapshot(artworks: [original], draft: original),
+      );
+      final ble = LitchBleService(
+        pendingOtaStore: MemoryOtaTargetStore(),
+        ble: _NoopBle(),
+      );
+      final controller = LitchcraftController(ble);
+      final library = LitchcraftLibrary(controller, store: store);
+      try {
+        await library.ready;
+        controller.beginStroke();
+        controller.paintSquares([0]);
+        controller.endStroke();
+        final edited = library.session.document;
+        expect(sameLitchcraftDocument(edited, original.document), isFalse);
+        await library.loadVersionArtwork(1);
+        expect(library.animationDocument.frames, hasLength(80));
+        expect(
+          sameLitchcraftDocument(library.previousDraft!.document, edited),
+          isTrue,
+        );
+        final restored = await store.load();
+        expect(
+          sameLitchcraftDocument(
+            restored.artworks.single.document,
+            original.document,
+          ),
+          isTrue,
+        );
+        expect(
+          sameLitchcraftDocument(restored.previousDraft!.document, edited),
+          isTrue,
+        );
+      } finally {
+        library.dispose();
+        controller.dispose();
+        await ble.dispose();
+      }
+    },
+  );
+
   test(
     'duplicate ordered artwork favorites survive library load and save',
     () async {

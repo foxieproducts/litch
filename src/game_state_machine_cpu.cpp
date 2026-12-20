@@ -155,6 +155,7 @@ bool GameStateMachine::QueueCpuMove(const uint8_t fromSquare,
     }
 
     m_cpuExecution.queued = true;
+    m_cpuExecution.instantConfirmation = m_instantMoveConfirmation;
     m_cpuExecution.promotionSuffixLower = promotionSuffixLower;
 
     // Clear any stale CPU-illegal markers from prior prompts. Prompt
@@ -184,9 +185,6 @@ bool GameStateMachine::TryFinalizeCpuMove() {
         return false;
     }
 
-    // If settle is disabled, preserve legacy immediate-finalize behavior.
-    const uint32_t settleDurationMs = m_config.settleDurationMs;
-
     // For destination captures, don't allow the move to finalize until the
     // destination has been observed empty at least once.
     const PhysicalTransitionPlan& pendingPlan =
@@ -205,7 +203,8 @@ bool GameStateMachine::TryFinalizeCpuMove() {
         return false;
     }
 
-    if (!IsSensorsStableForPlacement()) {
+    // A debounced observation must still complete the whole directed plan.
+    if (!m_cpuExecution.instantConfirmation && !IsSensorsStableForPlacement()) {
         return false;
     }
 
@@ -238,9 +237,10 @@ bool GameStateMachine::TryFinalizeCpuMove() {
     CancelInitialKingPlacementPrompt();
 
     m_cpuExecution.illegalMask = 0;
+    const bool settleAfterPlacement = !m_cpuExecution.instantConfirmation && m_config.settleDurationMs != 0U;
     ClearCpuMove(true);
 
-    if (settleDurationMs != 0U) {
+    if (settleAfterPlacement) {
         StartCpuMoveSettling(settleSquare);
     }
 

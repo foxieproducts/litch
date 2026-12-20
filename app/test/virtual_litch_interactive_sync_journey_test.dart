@@ -1,5 +1,6 @@
 import 'support/memory_ota_target_store.dart';
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -9,7 +10,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
 import 'package:litch_mobile/src/controllers/litchcraft_controller.dart';
 import 'package:litch_mobile/src/controllers/litchcraft_library.dart';
+import 'package:litch_mobile/src/controllers/game_resume_controller.dart';
+import 'package:litch_mobile/src/models/game_resume_position.dart';
 import 'package:litch_mobile/src/models/litch_device_capabilities.dart';
+import 'package:litch_mobile/src/models/game_archive.dart';
 import 'package:litch_mobile/src/models/litchcraft_animation.dart';
 import 'package:litch_mobile/src/models/litchcraft_animation_codec.dart';
 import 'package:litch_mobile/src/models/litchcraft_animation_renderer.dart';
@@ -28,6 +32,10 @@ import 'package:litch_mobile/src/screens/litchcraft_screen.dart';
 import 'package:litch_mobile/src/screens/home_screen.dart';
 import 'package:litch_mobile/src/services/app_trace_recorder.dart';
 import 'package:litch_mobile/src/services/connection_session.dart';
+import 'package:litch_mobile/src/services/ble_game_resume_transport.dart';
+import 'package:litch_mobile/src/services/physical_game_history_ingestion.dart';
+import 'package:litch_mobile/src/services/game_library_repository.dart';
+import 'package:litch_mobile/src/services/game_library_store.dart';
 import 'package:litch_mobile/src/services/connection_session_codec.dart';
 import 'package:litch_mobile/src/services/connection_litchcraft_codec.dart';
 import 'package:litch_mobile/src/services/connection_litchcraft_frame_store.dart';
@@ -923,7 +931,60 @@ class _MalformedStoreBodyBle extends VirtualLitchBle {
   bool corruptStoreBody = false;
   final corruptedCopies = <Map<String, Object?>>[];
   final _byEnvelope = <String, List<int>>{};
-  final originalBodyChunks = <String, Map<int, List<int>>>{};
+
+  Map<String, Map<int, Uint8List>> readOriginalBodyChunks() {
+    // emitted holds native bytes before deliver changes the callback copy.
+    final streams = <(int, int), SplayTreeMap<int, Uint8List>>{};
+    for (final packet in emitted) {
+      final object = packet.sessionPacket;
+      if (object == null ||
+          object.kind != ConnectionSessionKind.object ||
+          object.code != ConnectionLitchcraftCodec.receiptCode) {
+        continue;
+      }
+      final fragments = streams.putIfAbsent(
+        (packet.epoch, object.token),
+        SplayTreeMap<int, Uint8List>.new,
+      );
+      final original = fragments.putIfAbsent(object.sequence, () => object.body);
+      if (!identical(original, object.body)) {
+        expect(object.body, original, reason: 'A replay must keep its bytes');
+      }
+    }
+
+    final wanted = {
+      for (final copy in corruptedCopies) copy['bodyKey'] as String,
+    };
+    final result = <String, Map<int, Uint8List>>{};
+    for (final stream in streams.entries) {
+      final (epoch, token) = stream.key;
+      final assembler = ConnectionLitchcraftAssembler();
+      for (final fragment in stream.value.values) {
+        final bytes = assembler.accept(fragment);
+        if (bytes == null ||
+            bytes.length < 3 ||
+            bytes[0] != LitchcraftV2Protocol.magic ||
+            bytes[1] != LitchcraftV2Protocol.version ||
+            bytes[2] != LitchcraftV2Protocol.frameStoreSnapshotChunk) {
+          continue;
+        }
+        final receipt = LitchcraftV2Packet.decode(bytes);
+        if (receipt == null) {
+          throw const FormatException('Invalid native Store SnapshotChunk');
+        }
+        final key = '$epoch:$token:${receipt.requestId}';
+        if (!wanted.contains(key) || receipt.payload.first != 0) continue;
+        final chunk = LitchcraftFrameStoreSnapshotChunk.fromPacket(receipt);
+        final parts = result.putIfAbsent(key, () => <int, Uint8List>{});
+        final original = parts.putIfAbsent(chunk.cursor, () => chunk.bytes);
+        if (!identical(original, chunk.bytes)) {
+          expect(chunk.bytes, original, reason: 'A repeated cursor must match');
+        }
+      }
+    }
+    return result;
+  }
+
   @override
   void deliver(VirtualPacket packet, {bool lateCallback = false}) {
     if (packet.channel != 'connection_session') {
@@ -960,35 +1021,29 @@ class _MalformedStoreBodyBle extends VirtualLitchBle {
       final bodyKey = '${packet.epoch}:${p.token}:$request';
       if (status == 0 &&
           !singleFrame &&
+          copy == null &&
+          cursor == 0 &&
           p.body.length > payloadOffset + headerBytes + 2) {
-        (originalBodyChunks[bodyKey] ??= {})[cursor] = p.body.sublist(
-          payloadOffset + headerBytes,
-        );
-        if (copy == null && cursor == 0) {
-          // Saved record or LIVE layout row: length2 is followed by CRC32.
-          final offset =
-              ConnectionSessionCodec.headerBytes +
-              payloadOffset +
-              headerBytes +
-              2;
-          copy = List<int>.of(packet.bytes);
-          copy[offset] ^= 1;
-          _byEnvelope[key] = copy;
-          corruptedCopies.add({
-            'epoch': packet.epoch,
-            'token': p.token,
-            'sequence': p.sequence,
-            'request': request,
-            'cursor': cursor,
-            'bodyKey': bodyKey,
-            'headerBytes': headerBytes,
-            'bodyBytes': payload.getUint32(7, Endian.little),
-            'bodyCrc32': payload.getUint32(11, Endian.little),
-            'offset': offset,
-            'original': packet.bytes,
-            'copy': copy,
-          });
-        }
+        // Saved record or LIVE layout row: length2 is followed by CRC32.
+        final offset =
+            ConnectionSessionCodec.headerBytes + payloadOffset + headerBytes + 2;
+        copy = List<int>.of(packet.bytes);
+        copy[offset] ^= 1;
+        _byEnvelope[key] = copy;
+        corruptedCopies.add({
+          'epoch': packet.epoch,
+          'token': p.token,
+          'sequence': p.sequence,
+          'request': request,
+          'cursor': cursor,
+          'bodyKey': bodyKey,
+          'headerBytes': headerBytes,
+          'bodyBytes': payload.getUint32(7, Endian.little),
+          'bodyCrc32': payload.getUint32(11, Endian.little),
+          'offset': offset,
+          'original': packet.bytes,
+          'copy': copy,
+        });
       }
     }
     if (copy != null) {
@@ -1373,6 +1428,7 @@ void main() {
   _registerPhysicalUndoInterruptedStrokeJourneys();
   _registerQueuedNewJourneys();
   _registerFrameEditPointerJourneys();
+  _registerGuidedCraftBrightnessJourney();
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
@@ -1585,7 +1641,10 @@ void main() {
         published['root_generation'],
         greaterThan(predecessor['root_generation'] as int),
       );
-      expect(published['frame_count'], 32);
+      expect(
+        published['frame_count'],
+        LitchcraftSurprisePreset.pocketSunrise.frameCount,
+      );
       expect(published['playing'], isFalse);
       expect(controller.storeReplacementUnresolved, isFalse);
       expect(controller.animationPlaying, isFalse);
@@ -15093,6 +15152,7 @@ void main() {
           .where((e) => e['event'] == 'litchcraft.recovery_scheduled')
           .toList();
       expect(ble.corruptedCopies, isNotEmpty);
+      final originalBodyChunks = ble.readOriginalBodyChunks();
       for (final entry in ble.corruptedCopies) {
         final before = entry['original'] as List<int>,
             after = entry['copy'] as List<int>;
@@ -15118,7 +15178,18 @@ void main() {
         );
         final originalBody = Uint8List(entry['bodyBytes'] as int);
         var covered = 0;
-        for (final part in ble.originalBodyChunks[entry['bodyKey']]!.entries) {
+        final parts = originalBodyChunks[entry['bodyKey']];
+        expect(
+          parts,
+          isNotNull,
+          reason: 'The corrupted read must have a native receipt',
+        );
+        for (final part in parts!.entries) {
+          expect(
+            part.key,
+            covered,
+            reason: 'Store cursors must cover consecutive bytes',
+          );
           originalBody.setRange(
             part.key,
             part.key + part.value.length,
@@ -15128,7 +15199,10 @@ void main() {
         }
         expect(covered, originalBody.length);
         expect(litchcraftAnimationCrc32(originalBody), entry['bodyCrc32']);
-        final corruptedBody = Uint8List.fromList(originalBody)..[2] ^= 1;
+        expect(originalBody[2], a.body[bodyStart + 2]);
+        expect(b.body[bodyStart + 2], originalBody[2] ^ 1);
+        final corruptedBody = Uint8List.fromList(originalBody)
+          ..[2] = b.body[bodyStart + 2];
         expect(
           litchcraftAnimationCrc32(corruptedBody),
           isNot(entry['bodyCrc32']),
@@ -16101,6 +16175,267 @@ class _InterruptedStrokeBle extends _DelayedPaintCheckpointBle {
       deliver(packet);
     }
   }
+}
+
+void _registerGuidedCraftBrightnessJourney() {
+  testWidgets(
+    'Guided game in Craft permits only validated display lighting writes',
+    (tester) async {
+      final temp = await tester.runAsync(
+        () => Directory.systemTemp.createTemp('litch-guided-brightness-'),
+      );
+      final repo = GameLibraryRepository(
+        GameLibraryStore(Directory('${temp!.path}/library')),
+      );
+      final native = (await tester.runAsync(
+        () => VirtualLitchProcess.start(
+          1,
+          false,
+          hardwareV3: true,
+          liveHistory: true,
+        ),
+      ))!;
+      var ble = VirtualLitchGattBle(native);
+      var service = LitchBleService(
+        ble: ble,
+        gattSessionFactory: ReactiveBleGattSessionFactory(ble),
+        pendingOtaStore: MemoryOtaTargetStore(),
+      );
+      var journey = _Journey(tester, ble, service);
+      var controller = LitchcraftController(service);
+      var library = LitchcraftLibrary(controller);
+      final ingestion = PhysicalGameHistoryIngestion(
+        bleService: service,
+        repository: repo,
+        receiveDirectory: Directory('${temp.path}/receive'),
+      );
+      GameResumeController? resume;
+      GameArchive? saved;
+      var disposed = false;
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        resume?.dispose();
+        unawaited(ingestion.close());
+        if (!disposed) {
+          library.dispose();
+          controller.dispose();
+        }
+        await ble.disposeJourney(tester, service);
+      });
+
+      var occupancy = BigInt.parse('ffff00000000ffff', radix: 16);
+      await journey.hall(occupancy);
+      await ble.advance(tester, 2500);
+      await journey.finish(library.ready);
+      await journey.finish(service.connect(_boardId));
+      await journey.until(
+        () => service.productReady,
+        budgetMs: 12000,
+        reason: 'Initial owner session must become product-ready.',
+      );
+      for (final entry in {
+        'P1_END_PIECE_WHEEL': 185,
+        'P2_END_PIECE_WHEEL': 76,
+        'VS_CPU_PLAYER': 2,
+      }.entries) {
+        await ble.confirmSetting(tester, service, entry.key, entry.value);
+      }
+      ingestion.start();
+      occupancy &= ~(BigInt.one << 52);
+      await journey.hall(occupancy);
+      await ble.advance(tester, 100);
+      occupancy |= BigInt.one << 36;
+      await journey.hall(occupancy);
+      await ble.advance(tester, 2500);
+      await journey.until(
+        () => service.latestHomeState?.position.fen ==
+            'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1',
+        budgetMs: 10000,
+        reason: 'Virtual Litch must recognize the real e2-e4 move.',
+      );
+      for (var index = 0; index < 500; index++) {
+        await journey.tick();
+      }
+      await journey.finish(ingestion.idle);
+      await journey.finish(
+        ingestion.archiveCurrentForReplacement(_boardId).then((archive) {
+          saved = archive;
+        }),
+      );
+      var nextRequestId = 47;
+      resume = GameResumeController(
+        BleGameResumeTransport(
+          service,
+          archiveCurrent: ingestion.archiveCurrentForReplacement,
+        ),
+        nextRequestId: () => nextRequestId++,
+      );
+      await journey.finish(resume.refresh());
+      expect(resume.state.phase, GameResumePhase.idle);
+      final target = GameResumePosition.fromArchive(
+        saved!,
+        saved!.positions.length - 1,
+      );
+      await journey.finish(resume.prepare(target));
+      expect(
+        resume.state.phase,
+        GameResumePhase.setup,
+        reason: 'Prepare rejected: phase=${resume.state.phase} request=${resume.state.requestId} reason=${resume.state.reason} occupancy=${resume.state.occupancyMatches} suspended=${resume.state.suspended}.',
+      );
+      occupancy = target.occupancy;
+      await journey.hall(occupancy);
+      await ble.advance(tester, 2000);
+      await journey.until(
+        () => resume!.canCommit,
+        budgetMs: 30000,
+        reason: 'The current board must satisfy the committed target position.',
+      );
+
+      Future<LitchSettingWriteResult> write(String key, Object value) async {
+        LitchSettingWriteResult? result;
+        await journey.finish(
+          service.writeSettingAcknowledged(
+            deviceId: _boardId,
+            key: key,
+            value: value,
+          ).then((value) => result = value),
+        );
+        if (result is LitchSettingWriteAcknowledged) {
+          final acknowledged = result as LitchSettingWriteAcknowledged;
+          if (acknowledged.outcome.ok &&
+              acknowledged.boardStateConfirmation != null) {
+            await journey.finish(acknowledged.boardStateConfirmation!);
+          }
+        }
+        return result!;
+      }
+
+      Future<void> expectLightingControls(GameResumePhase phase) async {
+        expect(resume?.state.phase, phase);
+        for (final entry in <String, Object>{
+          'BRIGHTNESS': 0,
+          'AUTO_BRIGHTNESS': false,
+        }.entries) {
+          final result = await write(entry.key, entry.value);
+          expect(
+            result,
+            isA<LitchSettingWriteAcknowledged>(),
+            reason: '${entry.key} should be acknowledged in $phase.',
+          );
+          expect(
+            (result as LitchSettingWriteAcknowledged).outcome.ok,
+            isTrue,
+            reason: '${entry.key} should be admitted in $phase.',
+          );
+          expect(service.latestSettingValue(entry.key), entry.value);
+        }
+        final autoOn = await write('AUTO_BRIGHTNESS', true);
+        expect(autoOn, isA<LitchSettingWriteAcknowledged>());
+        expect((autoOn as LitchSettingWriteAcknowledged).outcome.ok, isTrue);
+        expect(service.latestSettingValue('AUTO_BRIGHTNESS'), true);
+        final max = await write('BRIGHTNESS', 8);
+        expect(max, isA<LitchSettingWriteAcknowledged>());
+        expect((max as LitchSettingWriteAcknowledged).outcome.ok, isTrue);
+        expect(service.latestSettingValue('BRIGHTNESS'), 8);
+
+        Future<void> expectRefused(String key, Object value) async {
+          final result = await write(key, value);
+          if (result is LitchSettingWriteAcknowledged) {
+            expect(result.outcome.ok, isFalse, reason: '$key=$value must be rejected in $phase.');
+          } else {
+            expect(result, isA<LitchSettingWriteNotAcknowledged>());
+          }
+        }
+
+        await expectRefused('BRIGHTNESS', 9);
+        await expectRefused('AUTO_BRIGHTNESS', 2);
+        await expectRefused('VS_CPU_LEVEL', 1);
+        expect(service.latestSettingValue('BRIGHTNESS'), 8);
+        expect(service.latestSettingValue('AUTO_BRIGHTNESS'), true);
+        expect(resume?.state.phase, phase);
+      }
+
+      await expectLightingControls(GameResumePhase.setup);
+      await journey.finish(resume.commit(identitiesConfirmed: true));
+      await journey.until(
+        () =>
+            resume?.state.phase == GameResumePhase.committed &&
+            resume?.busy == false,
+        budgetMs: 30000,
+        reason: 'The guided save must finish before entering Craft.',
+      );
+      await journey.finish(resume.suspendToCraft());
+      expect(resume.ownsState, isTrue);
+      expect(resume.state.phase, GameResumePhase.craft);
+      await journey.finish(controller.adoptGuidedBoard());
+      expect(controller.boardActive, isTrue);
+
+      await journey.hall(BigInt.zero);
+      await ble.advance(tester, 300);
+      final seed = LitchcraftDocumentSession(
+        staticLitchcraftDocument(LitchcraftCanvas.blank().paint([0], 1, 0x336699)),
+      )..addFrame();
+      await journey.finish(controller.replaceDocument(seed.document));
+      seed.dispose();
+      await journey.until(
+        () => controller.status == LitchcraftStatus.live && !controller.pending && !controller.storeReplacementUnresolved,
+        budgetMs: 12000,
+        reason: 'Guided Craft Store commit must complete.',
+      );
+      await _expectCleanStoreParity(journey, controller);
+      expect((await journey.frame())['litchcraft_active'], isTrue);
+      await journey.finish(service.disconnect());
+      unawaited(ingestion.close());
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      resume.dispose();
+      resume = null;
+      library.dispose();
+      controller.dispose();
+      disposed = true;
+      await journey.finish(service.dispose());
+      await ble.flush(tester);
+      await journey.finish(ble.close());
+      expect((await journey.frame())['litchcraft_active'], isTrue);
+
+      ble = VirtualLitchGattBle(native);
+      service = LitchBleService(
+        ble: ble,
+        gattSessionFactory: ReactiveBleGattSessionFactory(ble),
+        pendingOtaStore: MemoryOtaTargetStore(),
+      );
+      journey = _Journey(tester, ble, service);
+      controller = LitchcraftController(service);
+      library = LitchcraftLibrary(controller);
+      disposed = false;
+      await journey.finish(library.ready);
+      await journey.finish(service.connect(_boardId));
+      await journey.until(
+        () => service.productReady,
+        budgetMs: 12000,
+        reason: 'Fresh owner session must become product-ready.',
+      );
+      resume = GameResumeController(
+        BleGameResumeTransport(
+          service,
+          archiveCurrent: (_) async => saved!,
+        ),
+        nextRequestId: () => 48,
+      );
+      await journey.finish(resume.refresh());
+      expect(resume.state.phase, GameResumePhase.craft);
+      await journey.finish(controller.adoptGuidedBoard());
+      expect(controller.boardActive, isTrue);
+
+      await expectLightingControls(GameResumePhase.craft);
+      await journey.finish(resume.returnFromCraft());
+      expect(resume.state.phase, GameResumePhase.reconcile);
+      await expectLightingControls(GameResumePhase.reconcile);
+      expect((await journey.frame())['litchcraft_active'], isFalse);
+      await journey.finish(service.disconnect());
+    },
+    skip: Platform.environment['LITCH_VIRTUAL_BRIDGE'] == null,
+  );
 }
 
 void _registerPhysicalUndoInterruptedStrokeJourneys() {

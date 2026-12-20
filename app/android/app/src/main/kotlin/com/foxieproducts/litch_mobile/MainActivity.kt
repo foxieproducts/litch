@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Build
 import android.view.Display
 import android.view.Surface
-import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -62,11 +61,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onStart() {
         super.onStart()
-        // Ask Android to jump-cut its window rotation. Flutter animates only
-        // opted-in content; never stack a whole-window turn over that motion.
-        window.attributes = window.attributes.apply {
-            rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_JUMPCUT
-        }
+        // Keep Android's native rotation animation. orientationState tells
+        // Flutter not to add a second content half-turn over this window turn.
         getSystemService(DisplayManager::class.java)
             .registerDisplayListener(orientationListener, null)
     }
@@ -209,6 +205,7 @@ class MainActivity : FlutterActivity() {
                     mapOf(
                         "side" to side,
                         "compensateHalfTurn" to false,
+                        "nativeRotationTransition" to true,
                     ),
                 )
                 "landscapeSide" -> result.success(side)

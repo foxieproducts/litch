@@ -222,6 +222,12 @@ void ReduceChessInteraction(ChessInteractionModel& model,
             ApplyChessInteractionPlanRequested(model, event);
             return;
         case ChessInteractionEventType::PlanCanceled:
+            if (model.phase.tag == ChessInteractionPhase::Correction &&
+                model.phase.plan.kind == PhysicalTransitionKind::None &&
+                model.phase.pendingActionToken == 0U && model.board.valid && model.board.occupiedMask == 0U) {
+                model.phase = {};
+                return;
+            }
             if ((model.phase.plan.source == PhysicalTransitionSource::Human &&
                  (model.phase.tag == ChessInteractionPhase::PieceLifted ||
                   model.phase.tag == ChessInteractionPhase::CaptureStaged ||

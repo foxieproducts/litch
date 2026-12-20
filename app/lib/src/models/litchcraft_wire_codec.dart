@@ -14,6 +14,9 @@ const int _bitmapBytes = 32;
 const int _valueBytes = 5;
 const int _rgbRawBytes = _headerBytes + litchcraftAnimationEmitterCount * 3;
 
+bool isLitchcraftRgbWireEncoding(int tag) =>
+    tag == _rgbRaw || tag == _rgbBitmap;
+
 bool _sameEmitter(
   LitchcraftAnimatedEmitter left,
   LitchcraftAnimatedEmitter right,

@@ -7,6 +7,75 @@ namespace modules {
 #if defined(LITCH_ESP32S3) && defined(ARDUINO_ARCH_ESP32) && \
     defined(__XTENSA__) && !defined(LITCH_NATIVE)
 
+#if ESP_IDF_VERSION_MAJOR >= 6
+Sha256::~Sha256() {
+    if (m_active) (void)psa_hash_abort(&m_operation);
+}
+
+Sha256::Sha256(const Sha256& other) {
+    *this = other;
+}
+
+Sha256& Sha256::operator=(const Sha256& other) {
+    if (this == &other) return *this;
+    Reset();
+    m_byteLength = other.m_byteLength;
+    m_finished = other.m_finished;
+    m_failed = other.m_failed;
+    if (other.m_active && !m_failed) {
+        m_active = psa_hash_clone(&other.m_operation, &m_operation) == PSA_SUCCESS;
+        m_failed = !m_active;
+    }
+    return *this;
+}
+
+void Sha256::Reset() {
+    if (m_active) (void)psa_hash_abort(&m_operation);
+    m_active = false;
+    m_failed = false;
+    m_byteLength = 0U;
+    m_finished = false;
+}
+
+bool Sha256::Begin() {
+    if (m_active) return true;
+    // Static owners can be constructed before the SDK initializes PSA.
+    m_active = psa_hash_setup(&m_operation, PSA_ALG_SHA_256) == PSA_SUCCESS;
+    m_failed = !m_active;
+    return m_active;
+}
+
+bool Sha256::Update(const uint8_t* const bytes, const size_t length) {
+    if (m_finished || m_failed || (bytes == nullptr && length != 0U) ||
+        length > UINT64_MAX - m_byteLength) {
+        return false;
+    }
+    if (length != 0U &&
+        (!Begin() || psa_hash_update(&m_operation, bytes, length) != PSA_SUCCESS)) {
+        m_failed = true;
+        return false;
+    }
+    m_byteLength += length;
+    return true;
+}
+
+Sha256::Digest Sha256::Finish() {
+    Digest digest{};
+    if (m_finished || m_failed || m_byteLength > UINT64_MAX / 8U || !Begin()) return digest;
+    m_finished = true;
+    size_t size = 0U;
+    if (psa_hash_finish(&m_operation, digest.data(), digest.size(), &size) != PSA_SUCCESS ||
+        size != digest.size()) {
+        m_failed = true;
+        digest.fill(0U);
+        (void)psa_hash_abort(&m_operation);
+    }
+    m_active = false;
+    return digest;
+}
+
+#else
+
 Sha256::~Sha256() {
     mbedtls_sha256_free(&m_context);
 }
@@ -42,6 +111,7 @@ Sha256::Digest Sha256::Finish() {
     }
     return digest;
 }
+#endif
 
 #else
 

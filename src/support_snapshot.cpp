@@ -1,5 +1,6 @@
 #include "modules/support_snapshot.hpp"
 #include <cstring>
+#include "runtime/crash_record.hpp"
 
 namespace modules::support_snapshot {
 namespace {
@@ -84,6 +85,10 @@ size_t EncodeIncident(uint8_t* out, size_t capacity, uint32_t request,
     w.Put(p.watchdogRestarts, 4U); w.Put(p.previousValid, 1U);
     Progress(w, p.current); Progress(w, p.previous);
     w.Put(saved, 4U); w.Put(failed, 4U); w.Put(bootError, 1U);
-    return w.Size();
+    runtime::crash_record::Evidence crash{};
+    const bool include = runtime::crash_record::OptedIn(request) &&
+        runtime::crash_record::Previous(crash);
+    return runtime::crash_record::AppendIncident(out, capacity, w.Size(), request,
+                                                include ? &crash : nullptr);
 }
 } // namespace modules::support_snapshot

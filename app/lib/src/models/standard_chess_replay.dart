@@ -142,13 +142,15 @@ int _square(String name) =>
 /// Loads a canonical, internally consistent standard-chess position.
 ///
 /// This is the shared legality boundary for replay and bounded local review.
-rules.Chess validatedStandardChessInitialPosition(String fen) {
+rules.Chess validatedStandardChessInitialPosition(
+  String fen, {
+  int maximumInitialCounter = standardReplayMaximumInitialCounter,
+}) {
   // Reuse the archive's ASCII/159-byte/six-field syntax gate before the package.
   ArchivedPosition(ply: 0, fen: fen).validate();
   final fields = fen.split(' ');
   for (final field in fields.skip(4)) {
-    if (!_counter.hasMatch(field) ||
-        int.parse(field) > standardReplayMaximumInitialCounter) {
+    if (!_counter.hasMatch(field) || int.parse(field) > maximumInitialCounter) {
       throw const FormatException(
         'Replay FEN counter is outside the proposed bound.',
       );

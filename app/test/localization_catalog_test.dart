@@ -163,6 +163,19 @@ void main() {
     },
   );
 
+  test('English spelling and piece identity copy fit the selected locale', () {
+    final us = lookupAppLocalizations(const Locale('en', 'US'));
+    final uk = lookupAppLocalizations(const Locale('en', 'GB'));
+    expect(us.hintAnalysing, 'Still analyzing.');
+    expect(uk.hintAnalysing, 'Still analysing.');
+    expect(us.undoCancelled, 'Undo canceled.');
+    expect(uk.undoCancelled, 'Undo cancelled.');
+    expect(us.craftRecentColors, 'Recent colors');
+    expect(uk.craftRecentColors, 'Recent colours');
+    expect(us.resumeIdentityCheck, 'I checked each piece’s type and square.');
+    expect(uk.resumeIdentityCheck, us.resumeIdentityCheck);
+  });
+
   test('material event copy is grammatical for rook, queen, and promotion', () {
     final expected = <Locale, (String, String, String)>{
       const Locale('en'): (

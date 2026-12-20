@@ -1,6 +1,7 @@
 #pragma once
 
 #include "modules/edge_led_intent.hpp"
+#include "modules/reset_hold_gesture_controller.hpp"
 
 namespace modules {
 
@@ -21,16 +22,18 @@ inline bool IsGameResetHoldEligible(const GameResetHoldContext& ctx) {
 // action must expose its existing failure cue even while both buttons stay down.
 inline void ProjectGameResetHold(EdgeLedIntent& intent, const UiOwner owner,
                                  const uint32_t elapsedMs, const bool triggered,
-                                 const bool rejected) {
+                                 const bool rejected,
+                                 const uint32_t holdMs = ResetHoldGestureControllerConfig::DEFAULT_HOLD_MS) {
     if (rejected) return;
-    constexpr uint32_t HOLD_MS = 2000U;
+    const uint32_t holdThresholdMs = holdMs == 0U
+        ? ResetHoldGestureControllerConfig::DEFAULT_HOLD_MS : holdMs;
     intent.menuActive = true;
     intent.menuOwner = owner;
     intent.menuSelectionIndex = 0U;
     intent.menuHoldActive = true;
     intent.menuHoldFillAll = true;
-    intent.menuValue01_255 = triggered || elapsedMs >= HOLD_MS
-        ? 255U : static_cast<uint8_t>((elapsedMs * 255U) / HOLD_MS);
+    intent.menuValue01_255 = triggered || elapsedMs >= holdThresholdMs
+        ? 255U : static_cast<uint8_t>((elapsedMs * 255U) / holdThresholdMs);
 }
 
 } // namespace modules

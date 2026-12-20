@@ -4,6 +4,12 @@
 namespace modules::led_frame_composer::internal {
 
 void ConfigureCorrectionFeedback(ComposeContext& ctx) {
+    if (ctx.setupPlacementOwnsBoard) {
+        // Extra pieces are expected while arranging the board. Keep each
+        // bracket visible until that square clears, regardless of other lifts.
+        ctx.correctionFeedback = modules::CorrectionFeedback::Gentle;
+        return;
+    }
     if (ctx.Snapshot().game.kingResignationArmed) return;
     // Grade physical mistakes, not legality: masks still own/cancel conflicting
     // prompts immediately. Self-check and guided Undo retain their direct cues.

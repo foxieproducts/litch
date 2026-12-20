@@ -1,6 +1,18 @@
 #include "runtime/game_state_machine.hpp"
+#include "runtime/desync_detector.hpp"
 
 namespace runtime {
+
+void GameStateMachine::RetireEmptyBoardCorrectionForPlacement() {
+    // Only an unplanned mismatch came from clearing these pieces. Keep every
+    // move, promotion, Duck, CPU or Undo plan with its original authority.
+    const auto& model = m_chessInteractionModel;
+    if (model.board.valid && model.board.occupiedMask == 0U &&
+        model.phase.tag == ChessInteractionPhase::Correction &&
+        model.phase.plan.kind == PhysicalTransitionKind::None && model.phase.pendingActionToken == 0U) {
+        ReduceInteraction(ChessInteractionEvent::MakePlanCanceled());
+    }
+}
 
 bool GameStateMachine::IsSensorsStableForPlacement() const {
     const uint32_t stableMs = m_lastInteractionElapsed.ElapsedMs();
@@ -8,11 +20,18 @@ bool GameStateMachine::IsSensorsStableForPlacement() const {
 }
 
 bool GameStateMachine::HasPlacementMismatch() const {
-    const uint64_t expected = GetExpectedOccupancyMask();
-    const uint64_t physical = m_chessInteractionModel.board.occupiedMask;
-    const uint64_t missing = expected & ~physical;
-    const uint64_t extra = physical & ~expected;
-    return (missing | extra) != 0;
+    return ComputeOccupancyDiff(GetPlacementTargetOccupancy(), GetPhysicalOccupancyMask()).IsMismatch();
+}
+
+bool GameStateMachine::IsPlacementTargetReady(uint64_t target) const {
+    return PlacementMatchIsSettled(ComputeOccupancyDiff(target, GetPhysicalOccupancyMask()));
+}
+
+bool GameStateMachine::PlacementMatchIsSettled(const OccupancyDiff& diff) const {
+    const auto& board = m_chessInteractionModel.board;
+    return board.valid && !diff.IsMismatch() &&
+           fxe::ElapsedTime(board.stableSinceMs).HasElapsed(m_config.placementStableRequiredMs) &&
+           IsSensorsStableForPlacement();
 }
 
 void GameStateMachine::ClearMovePreviewForPlacementMode() {
@@ -44,7 +63,7 @@ void GameStateMachine::EnterPlacementMode() {
 }
 
 bool GameStateMachine::TryEnterPlacementMode() {
-    if (m_placementModeActive) {
+    if (IsPlacementModeActive()) {
         return true;
     }
 
@@ -69,6 +88,10 @@ bool GameStateMachine::TryEnterPlacementMode() {
 }
 
 bool GameStateMachine::ForceEnterPlacementMode() {
+    if (m_guidedSetupHold) {
+        // Guided placement already owns the board and must retain the saved plan.
+        return true;
+    }
     if (IsPromotionActive()) {
         return false;
     }
@@ -100,10 +123,9 @@ void GameStateMachine::ExitPlacementMode() {
 void GameStateMachine::UpdatePlacementMode() {
     const uint64_t previousMissingMask = m_placementMissingMask;
     const uint64_t previousExtraMask = m_placementExtraMask;
-    const uint64_t expected = GetExpectedOccupancyMask();
-    const uint64_t physical = m_chessInteractionModel.board.occupiedMask;
-    m_placementMissingMask = expected & ~physical;
-    m_placementExtraMask = physical & ~expected;
+    const auto diff = ComputeOccupancyDiff(GetPlacementTargetOccupancy(), GetPhysicalOccupancyMask());
+    m_placementMissingMask = diff.missingMask;
+    m_placementExtraMask = diff.extraMask;
 
     if (m_placementMissingMask != previousMissingMask ||
         m_placementExtraMask != previousExtraMask) {
@@ -111,11 +133,20 @@ void GameStateMachine::UpdatePlacementMode() {
     }
 
     // Exit only once the mismatch is fully resolved and sensors are stable.
-    if ((m_placementMissingMask | m_placementExtraMask) == 0) {
-        if (IsSensorsStableForPlacement()) {
-            ExitPlacementMode();
-        }
+    if (!m_guidedSetupHold && PlacementMatchIsSettled(diff)) {
+        ExitPlacementMode();
     }
 }
 
+void GameStateMachine::SetGuidedSetupHold(bool active, uint64_t occupancy) {
+    m_guidedSetupHold = active;
+    m_guidedSetupOccupancy = occupancy;
+    if (active) {
+        m_lastInteractionElapsed.Reset();
+        UpdatePlacementMode();
+    } else {
+        m_placementMissingMask = 0;
+        m_placementExtraMask = 0;
+    }
+}
 } // namespace runtime

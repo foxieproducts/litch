@@ -30,9 +30,12 @@ struct ArchiveOps {
 // Dormant transport owner for one current-line transaction. The embedding BLE
 // owner supplies the current durable pointer on every boundary and owns the
 // asynchronous archive settings mutation.
-class CurrentGameSyncTransfer final {
+template <size_t RetryFrameBytes>
+class BufferedCurrentGameSyncTransfer final {
+    static_assert(RetryFrameBytes >= game_history::MIN_ATT_PAYLOAD_BYTES &&
+                  RetryFrameBytes <= game_history::MAX_FRAME_BYTES);
   public:
-    CurrentGameSyncTransfer(CurrentGameSyncSource& source, ArchiveOps archive = {})
+    BufferedCurrentGameSyncTransfer(CurrentGameSyncSource& source, ArchiveOps archive = {})
         : m_source(source), m_archive(archive) {}
 
     TransferInputResult HandleBegin(const uint8_t* bytes, size_t length, uint32_t connectionEpoch, bool ownerReady, bool otaBusy, uint16_t frameCapacity, const current_game_log::CommitPointer& authority);
@@ -103,7 +106,7 @@ class CurrentGameSyncTransfer final {
     std::array<uint8_t, game_history::MIN_ATT_PAYLOAD_BYTES> m_commitBytes{};
     size_t m_commitLength = 0U;
     current_game_log::CommitPointer m_authority{};
-    std::array<uint8_t, game_history::MAX_FRAME_BYTES> m_pendingFrame{};
+    std::array<uint8_t, RetryFrameBytes> m_pendingFrame{};
     size_t m_pendingLength = 0U;
     uint32_t m_pendingToken = 0U;
     uint32_t m_lastDeliveryToken = 0U;
@@ -114,5 +117,8 @@ class CurrentGameSyncTransfer final {
     std::array<uint8_t, game_history::MIN_ATT_PAYLOAD_BYTES> m_archivedFrame{};
     size_t m_archivedLength = 0U;
 };
+
+using CurrentGameSyncTransfer = BufferedCurrentGameSyncTransfer<game_history::MAX_FRAME_BYTES>;
+using EmbeddedCurrentGameSyncTransfer = BufferedCurrentGameSyncTransfer<EMBEDDED_FRAME_BYTES>;
 
 } // namespace modules::current_game_sync

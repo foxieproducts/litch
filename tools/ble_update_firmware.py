@@ -45,7 +45,7 @@ DEFAULT_NOTIFY_TEST_SIZES = (20, 64, 100, 180, 244, 384, 512)
 DEFAULT_NOTIFY_TEST_PACKET_COUNT = 200
 DEFAULT_CONSOLE_BLE_TEST_BUCKETS = 8
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_LOCAL_FIRMWARE_BIN = REPO_ROOT / ".pio" / "build" / "litch-esp32s3" / "firmware.bin"
+DEFAULT_LOCAL_FIRMWARE_BIN = REPO_ROOT / ".cache" / "firmware" / "s3" / "firmware.bin"
 DEVICE_CACHE_PATH = REPO_ROOT / ".cache" / "ble_update_firmware_device.json"
 
 NOTIFY_TEST_DETAIL_RE = re.compile(
@@ -1430,7 +1430,7 @@ def resolve_firmware_bin_path(raw_path: Optional[str]) -> Path:
             raise SystemExit(f"Firmware .bin file not found: {firmware_bin_path}")
         raise SystemExit(
             "Default firmware .bin file not found: "
-            f"{firmware_bin_path}. Build it first with: pio run -e litch-esp32s3"
+            f"{firmware_bin_path}. Build it with ./litch build s3"
         )
     if firmware_bin_path.suffix.lower() != ".bin":
         raise SystemExit(f"Expected a firmware .bin file, got: {firmware_bin_path}")

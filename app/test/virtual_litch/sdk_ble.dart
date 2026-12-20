@@ -839,10 +839,28 @@ class _SdkCharacteristic implements Characteristic {
   }
 
   @override
-  Stream<List<int>> subscribe() => Future<void>.value().asStream().asyncExpand(
-    (_) => service.ble._subscribeExact(_address),
-  );
+  Stream<List<int>> subscribe({void Function()? onReady}) =>
+      Future<void>.value().asStream().asyncExpand(
+        (_) =>
+            _notifyVirtualReady(service.ble._subscribeExact(_address), onReady),
+      );
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Stream<T> _notifyVirtualReady<T>(Stream<T> source, void Function()? onReady) {
+  if (onReady == null) return source;
+  return Stream<T>.multi((controller) {
+    final subscription = source.listen(
+      controller.add,
+      onError: controller.addError,
+      onDone: controller.close,
+    );
+    controller
+      ..onPause = subscription.pause
+      ..onResume = subscription.resume
+      ..onCancel = subscription.cancel;
+    onReady();
+  });
 }

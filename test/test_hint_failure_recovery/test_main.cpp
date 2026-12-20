@@ -582,8 +582,18 @@ void CheckDeferredHintDuringCastle(fxe::test_support::TestResults& results,
                       "coordinator-backed replay preserves moved-piece ownership and castle prompts");
         uint32_t edgeEnergy = 0U;
         for (const auto color : edge) edgeEnergy += color.r + color.g + color.b;
-        results.Check(edgeEnergy == 0U,
-                      "legal castling keeps the Placement gameplay perimeter quiet");
+        const uint8_t moverHomeStart = fixture.black ? 0U : 16U;
+        bool moverTurnVisible = false;
+        bool unrelatedEdgeVisible = false;
+        for (uint8_t index = 0U; index < edge.size(); ++index) {
+            const auto color = edge[index];
+            const bool lit = color.r != 0U || color.g != 0U || color.b != 0U;
+            if (!lit) continue;
+            if (index >= moverHomeStart && index < moverHomeStart + 8U)
+                moverTurnVisible = true;
+            else
+                unrelatedEdgeVisible = true;
+        }
         std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> physical{};
         for (uint16_t index = 0U; index < hardware::BOARD_LED_COUNT; ++index) {
             physical[hardware::MapLedIndexForSquareAndEdgeRotate(
@@ -645,8 +655,11 @@ void CheckDeferredHintDuringCastle(fxe::test_support::TestResults& results,
         modules::led_frame_composer::Compose(
             referenceInputs, referenceFrame, referenceEdge, referenceGrid);
         bool hintParity = true;
+        bool hintEdgeParity = true;
         for (uint16_t index = 0U; index < hardware::BOARD_LED_COUNT; ++index)
             hintParity = hintParity && sameColor(frame[index], referenceFrame[index]);
+        for (uint8_t index = 0U; index < edge.size(); ++index)
+            hintEdgeParity = hintEdgeParity && sameColor(edge[index], referenceEdge[index]);
         if (std::strcmp(stage, "worker-running-king-placed") == 0) {
             const auto boost = [](const modules::Rgb color) {
                 return modules::ScaleRgbSaturatingBy256(color, 320U);
@@ -672,14 +685,18 @@ void CheckDeferredHintDuringCastle(fxe::test_support::TestResults& results,
         results.Check(king && kingOwner, "background hint preserves the placed king and its player color");
         results.Check(rookFrom && rookTo && hintParity,
                       "background hint leaves the exact snapshot-owned castle frame and both required endpoints unchanged");
+        results.Check(moverTurnVisible && !unrelatedEdgeVisible && hintEdgeParity,
+                      "unfinished castle retains only the mapped mover Turn with no hint or error perimeter overlay");
         results.Check(engine.starts == 1U, "physical castle never starts replacement hint work");
         std::printf("[DEFERRED_HINT_CASTLE] case=%s first=%u rotate=%u stage=%s hint=%u polls=%lu consumed=%lu "
-                    "plan=%u king=%u owner=%u rook_from=%u rook_to=%u replay_parity=%u edge_energy=%lu accepted=%u\n",
+                    "plan=%u king=%u owner=%u rook_from=%u rook_to=%u replay_parity=%u turn_energy=%lu turn_only=%u hint_edge_parity=%u accepted=%u\n",
                     fixture.name, firstPlayerIsP2 ? 2U : 1U, boardRotate, stage,
                     sm.IsHintThinkingActive(), static_cast<unsigned long>(engine.polls),
                     static_cast<unsigned long>(engine.resultsConsumed), plan, king, kingOwner, rookFrom, rookTo,
                     replayParity, static_cast<unsigned long>(edgeEnergy),
-                    plan && king && kingOwner && rookFrom && rookTo && replayParity && edgeEnergy == 0U);
+                    moverTurnVisible && !unrelatedEdgeVisible, hintEdgeParity,
+                    plan && king && kingOwner && rookFrom && rookTo && replayParity &&
+                        moverTurnVisible && !unrelatedEdgeVisible && hintEdgeParity);
     };
     checkpoint("worker-running-king-placed");
     fxe::ManualMillis::AdvanceMs(200U);

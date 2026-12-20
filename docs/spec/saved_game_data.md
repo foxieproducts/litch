@@ -43,9 +43,11 @@ The board saves the last committed chess position and the interaction state need
     Gameplay controls, square/Hall mapping and player-owned status cues follow
     that end assignment: logical-to-raw gameplay rotation is `BOARD_ROTATE XOR
     (GAME_FIRST_PLAYER == 2)`. Logical FEN coordinates and stored near/far palettes
-    remain unchanged. P1 occupies the bottom of Play normally and the top after
-    swapping ends. File letters and rank numbers on all four edges follow the
-    pieces. The upper-left square is a8 normally and h1 after swapping ends.
+    remain unchanged. Play uses the same board view as Setup. With Rotate off,
+    P1 is at the bottom when assigned to end 1. With Rotate on, P1 is at the
+    bottom when assigned to end 2. File letters and rank numbers on all four
+    edges follow the pieces. The upper-left square is a8 when P1 is at the
+    bottom and h1 when P1 is at the top.
     Spoken square names and move guidance use the same algebraic coordinates.
     End hues stay fixed in either board pose.
     Litchcraft ignores this gameplay assignment completely, including raw Hall,
@@ -64,7 +66,8 @@ The board saves the last committed chess position and the interaction state need
     wraparound and the existing other-player color exclusion. An
     opening-arrangement change at the untouched opening queues the K/Q
     correction described below.
-    `BOARD_ROTATE` alone applies the literal 180-degree board/menu rotation.
+    `BOARD_ROTATE` applies the literal 180-degree board rotation. An open Quick
+    Setup menu keeps its glyph and selection marker at the physical end that opened it.
     Animation and semantic-frame composers remain orientation-free: they emit
     logical board squares and logical P1/P2 status edges. The final hardware
     mapping boundary applies gameplay square/end assignment, or literal

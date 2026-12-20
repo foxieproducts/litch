@@ -1004,6 +1004,8 @@ void main() {
     WidgetTester tester,
   ) async {
     final FakeLitchBleService bleService = FakeLitchBleService();
+    bleService.authorized = true;
+    bleService.readinessEvents.add(true);
     bleService.settingsAuthority = LitchSettingsReadAuthority.unavailable;
     bleService.settingsToReturn = const <LitchSetting>[
       LitchSetting(
@@ -1044,6 +1046,8 @@ void main() {
     'takeback grace is discoverable beside move confirmation and formats off',
     (WidgetTester tester) async {
       final FakeLitchBleService bleService = FakeLitchBleService();
+      bleService.authorized = true;
+      bleService.readinessEvents.add(true);
       bleService.settingsToReturn = const <LitchSetting>[
         LitchSetting(
           key: 'MOVE_CONFIRM',

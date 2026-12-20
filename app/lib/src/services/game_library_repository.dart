@@ -372,6 +372,37 @@ class GameLibraryRepository {
     });
   }
 
+  /// Adds one observed current-board theme without replacing history, names,
+  /// profiles or an earlier observation. Optional capture cannot erase a game.
+  Future<GameArchive?> captureCurrentBoardAppearance({
+    required GameArchive expected,
+    required ArchivedGameAppearance appearance,
+    required bool Function() isCurrent,
+  }) => _serialize<GameArchive?>(() async {
+    final read = await _store.read(expected.libraryId);
+    final current = read.archive;
+    if (!isCurrent() ||
+        current == null ||
+        read.recoveredFile != null ||
+        current.origin != GameArchiveOrigin.board ||
+        current.gameId != expected.gameId ||
+        current.lineRevision != expected.lineRevision ||
+        appearance.gameId != current.gameId ||
+        appearance.lineRevision != current.lineRevision) {
+      return null;
+    }
+    if (current.appearance != null) return current;
+    final observed = current.withAppearance(appearance);
+    if (!isCurrent()) return null;
+    await _store.save(observed);
+    if (!isCurrent()) {
+      await _store.save(current);
+      return null;
+    }
+    _notifyChange(game: observed);
+    return observed;
+  });
+
   /// Changes only local attribution after a fresh current-line observation.
   /// No stale archive object is saved over a later move/Undo/import.
   Future<void> assignCurrentBoardPlayer({

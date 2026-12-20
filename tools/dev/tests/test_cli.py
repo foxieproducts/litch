@@ -5,6 +5,7 @@ import contextlib
 import io
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -58,13 +59,13 @@ class CliTests(unittest.TestCase):
             )
 
             def run(argv, **kwargs):
-                if argv[0] == "pio":
+                if str(argv[1]).endswith("/tools/idf6/build.py"):
                     return CompletedCommand(tuple(str(value) for value in argv), 0, "", "")
                 return real_run(argv, **kwargs)
 
             with (
                 mock.patch.object(cli, "LockManager", FakeLockManager),
-                mock.patch.object(cli, "pyserial_install_argv", return_value=child),
+                mock.patch.object(cli, "firmware_python_install_argv", return_value=child),
                 mock.patch.object(runner, "run", side_effect=run),
             ):
                 with self.assertRaises(DevError) as raised:
@@ -82,7 +83,7 @@ class CliTests(unittest.TestCase):
                 workspace = FakeWorkspace(Path(temporary))
                 runner = mock.Mock()
                 runner.run.side_effect = [
-                    CompletedCommand(("pio",), 0, "", ""),
+                    CompletedCommand(("prepare",), 0, "", ""),
                     DevError(detail, exit_code=23),
                 ]
                 with mock.patch.object(cli, "LockManager", FakeLockManager):
@@ -94,43 +95,24 @@ class CliTests(unittest.TestCase):
                 self.assertIn(cli.sys.executable, message)
                 self.assertIn("-m venv .venv", message)
                 self.assertIn(". .venv/bin/activate", message)
-                self.assertIn("platformio==6.1.19", message)
+                self.assertNotIn("platformio", message)
                 self.assertIn("./litch bootstrap firmware", message)
                 self.assertEqual(raised.exception.exit_code, 23)
                 self.assertNotIn("--break-system-packages", message)
                 self.assertNotIn("sudo", message)
                 self.assertTrue(runner.run.call_args.kwargs["capture"])
 
-    def test_firmware_bootstrap_installs_platformio_tools_and_pinned_pyserial(self) -> None:
+    def test_firmware_bootstrap_fetches_only_pinned_sources_and_serial_tools(self):
         with tempfile.TemporaryDirectory() as temporary:
             workspace = FakeWorkspace(Path(temporary))
             runner = FakeRunner()
             with mock.patch.object(cli, "LockManager", FakeLockManager):
                 cli._bootstrap(workspace, "firmware", runner, 0)
-
-        self.assertEqual(
-            [call["argv"] for call in runner.calls],
-            [
-                (
-                    "pio",
-                    "pkg",
-                    "install",
-                    "--project-dir",
-                    str(workspace.root),
-                    "-e",
-                    "native",
-                    "-e",
-                    "litch-esp32s3",
-                ),
-                (
-                    str(Path(cli.sys.executable)),
-                    "-m",
-                    "pip",
-                    "install",
-                    "pyserial==3.5",
-                ),
-            ],
-        )
+        prepare, install = [call["argv"] for call in runner.calls]
+        self.assertTrue(prepare[1].endswith("/tools/idf6/build.py"))
+        self.assertIn("--prepare-only", prepare)
+        self.assertIn("--online", prepare)
+        self.assertEqual(install[1:], ("-m", "pip", "install", "pyserial==3.5", "esptool>=5,<6"))
 
     def test_interactive_no_args_menu_teaches_the_direct_command(self) -> None:
         output = StringIO()
@@ -270,15 +252,10 @@ class CliTests(unittest.TestCase):
         self.assertIn("building S3", output.getvalue())
         self.assertNotIn("c3", output.getvalue().casefold())
 
-    def test_explicit_c3_build_remains_supported_without_help_advertising_it(self) -> None:
-        parser = cli._parser()
-        self.assertEqual(parser.parse_args(["build", "c3"]).target, "c3")
-
-        output = StringIO()
-        with self.assertRaises(SystemExit):
-            with redirect_stdout(output):
-                parser.parse_args(["build", "--help"])
-        self.assertNotIn("c3", output.getvalue().casefold())
+    def test_c3_is_rejected_at_the_command_boundary(self):
+        for command in ("build", "flash", "bin", "monitor"):
+            with self.subTest(command=command), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                cli._parser().parse_args([command, "c3"])
 
     def test_build_all_cannot_implicitly_expand_to_legacy_c3(self) -> None:
         parser = cli._parser()
@@ -394,19 +371,6 @@ class CliTests(unittest.TestCase):
                 parser.parse_args(["flash", "--batch", selector, "board"])
             self.assertEqual(rejected.exception.code, 2)
 
-        for options in ([], ["--factory"]):
-            args = parser.parse_args(["flash", "c3", "--batch", *options])
-            with (
-                self.subTest(options=options),
-                mock.patch("tools.dev.batch_flash.flash_batch") as batch,
-                mock.patch("tools.dev.factory_station.build_factory_firmware") as build,
-                self.assertRaisesRegex(DevError, "requires the S3 USB target") as rejected,
-            ):
-                cli._flash(FakeWorkspace(Path("/repo")), args, FakeRunner(), 0)
-            self.assertEqual(rejected.exception.exit_code, 2)
-            batch.assert_not_called()
-            build.assert_not_called()
-
     def test_flash_batch_ctrl_c_uses_normal_interrupt_exit(self) -> None:
         with (
             mock.patch.object(cli.Workspace, "discover", return_value=FakeWorkspace(Path("/repo"))),
@@ -502,7 +466,7 @@ class CliTests(unittest.TestCase):
         discover.assert_called_once_with(adb_executable="/sdk/adb")
         station.assert_called_once_with(
             workspace=workspace, runner=runner, lock_timeout=7, firmware=firmware,
-            camera_choice=android, platformio_core_dir=mock.ANY, verbose=False,
+            camera_choice=android, verbose=False,
             batch_name="SERIES.1", records_path=Path("/tmp/results.csv"), resume=False,
         )
         self.assertIn("1. Built-in camera", output.getvalue())
@@ -572,7 +536,6 @@ class CliTests(unittest.TestCase):
         prompt.assert_not_called()
         station.assert_not_called()
 
-
     def test_identity_selectors_reject_duplicates(self) -> None:
         parser = cli._parser()
         duplicated = (
@@ -594,111 +557,13 @@ class CliTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     parser.parse_args(argv)
 
-    def test_s3_build_uses_canonical_pio_and_postbuild_usb_check(self) -> None:
+    def test_s3_build_and_compile_only_both_require_native_qualification(self):
+        workspace = FakeWorkspace(Path("/repo"))
+        runner = FakeRunner()
         for compile_only in (False, True):
-            with self.subTest(compile_only=compile_only), tempfile.TemporaryDirectory() as temporary:
-                workspace = FakeWorkspace(Path(temporary))
-                runner = FakeRunner()
-                options = ["--compile-only"] if compile_only else []
-                args = cli._parser().parse_args(["build", "s3", *options])
-                with (
-                    mock.patch.object(cli.Workspace, "discover", return_value=workspace),
-                    mock.patch.object(cli, "LockManager", FakeLockManager),
-                    mock.patch.object(
-                        cli, "platformio_sleep_dependencies", wraps=cli.platformio_sleep_dependencies,
-                    ) as sleep_dependencies,
-                    redirect_stdout(StringIO()),
-                ):
-                    self.assertEqual(cli.run(args, runner=runner), 0)
-                commands = [call["argv"] for call in runner.calls]
-                self.assertEqual(commands[1], ("pio", "run", "-e", "litch-esp32s3"))
-                self.assertTrue(commands[0][1].endswith("tools/dev/verify_usb_configuration.py"))
-                self.assertEqual(len(commands), 3 if compile_only else 4)
-                if compile_only:
-                    sleep_dependencies.assert_not_called()
-                else:
-                    sleep_dependencies.assert_called_once_with(workspace.root, "litch-esp32s3")
-                    self.assertTrue(commands[2][1].endswith("tools/dev/check_sleep_sdk_wake.py"))
-                self.assertTrue(commands[-1][1].endswith("tools/dev/verify_usb_configuration.py"))
-                self.assertIn("--firmware", commands[-1])
-                self.assertTrue(commands[-1][-1].endswith(".pio/build/litch-esp32s3/firmware.elf"))
-
-    def test_s3_build_refuses_delivery_when_sleep_check_fails_after_compile(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            workspace = FakeWorkspace(Path(temporary))
-            runner = FakeRunner()
-            record = runner.run
-
-            def run(argv, **kwargs):
-                result = record(argv, **kwargs)
-                if str(argv[1]).endswith("tools/dev/check_sleep_sdk_wake.py"):
-                    raise DevError("controlled Sleep regression", exit_code=23)
-                return result
-
-            with mock.patch.object(runner, "run", side_effect=run):
-                with self.assertRaises(DevError) as raised:
-                    cli._build_one(workspace.root, "s3", runner)
-            self.assertEqual(raised.exception.exit_code, 23)
-            commands = [call["argv"] for call in runner.calls]
-            self.assertEqual(commands[1], ("pio", "run", "-e", "litch-esp32s3"))
-            self.assertEqual(len(commands), 3)
-            self.assertTrue(commands[-1][1].endswith("tools/dev/check_sleep_sdk_wake.py"))
-            self.assertFalse(any("--firmware" in command for command in commands))
-
-    def test_s3_sleep_gate_runs_real_checker_with_relocated_dependencies(self) -> None:
-        root = cli.REPO_ROOT
-        core_source = Path(os.environ.get("PLATFORMIO_CORE_DIR") or Path.home() / ".platformio")
-        packages_source = Path(os.environ.get("PLATFORMIO_PACKAGES_DIR") or core_source / "packages").expanduser()
-        if not packages_source.is_absolute():
-            packages_source = root / packages_source
-        installed_sdk = packages_source / "framework-arduinoespressif32/tools/sdk/esp32s3"
-        self.assertTrue(installed_sdk.is_dir(), "bootstrap the pinned S3 firmware dependencies")
-        common_git = Path(subprocess.check_output(
-            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root, text=True).strip())
-        workspace_source = Path(os.environ.get("PLATFORMIO_WORKSPACE_DIR") or root / ".pio")
-        libdeps_source = Path(os.environ.get("PLATFORMIO_LIBDEPS_DIR") or workspace_source / "libdeps").expanduser()
-        if not libdeps_source.is_absolute():
-            libdeps_source = root / libdeps_source
-        json_sources = [libdeps_source / "litch-esp32s3/ArduinoJson/src",
-                        common_git.parent / ".pio/libdeps/litch-esp32s3/ArduinoJson/src"]
-        json_source = next((path for path in json_sources if (path / "ArduinoJson.h").is_file()), None)
-        self.assertIsNotNone(json_source, "bootstrap the pinned S3 ArduinoJson dependency")
-        with tempfile.TemporaryDirectory() as temporary:
-            core = Path(temporary) / "relocated core"
-            workspace = Path(temporary) / "relocated workspace"
-            sdk = core / "packages/framework-arduinoespressif32/tools/sdk/esp32s3"
-            sdk.parent.mkdir(parents=True)
-            sdk.symlink_to(installed_sdk, target_is_directory=True)
-            json_include = workspace / "libdeps/litch-esp32s3/ArduinoJson/src"
-            json_include.parent.mkdir(parents=True)
-            json_include.symlink_to(json_source, target_is_directory=True)
-            output = StringIO()
-            runner = Runner(output=output, announce_commands=False)
-            run_real = runner.run
-            calls = []
-            checker_output = []
-
-            def run(argv, **kwargs):
-                calls.append(tuple(str(value) for value in argv))
-                if argv[0] == "pio":
-                    return CompletedCommand(tuple(argv), 0, "", "")
-                result = run_real(argv, capture=True, **kwargs)
-                checker_output.append(result.stdout)
-                return result
-
-            with (
-                mock.patch.dict(os.environ, {"PLATFORMIO_CORE_DIR": str(core),
-                    "PLATFORMIO_WORKSPACE_DIR": str(workspace), "PLATFORMIO_LIBDEPS_DIR": "",
-                    "PLATFORMIO_PACKAGES_DIR": ""}),
-                mock.patch.object(cli, "_verify_usb_configuration"),
-                mock.patch.object(runner, "run", side_effect=run),
-            ):
-                cli._build_one(root, "s3", runner)
-            check = calls[1]
-            self.assertEqual(check[check.index("--sdk") + 1], str(sdk))
-            self.assertEqual(check[check.index("--json-include") + 1], str(json_include))
-            self.assertIn("pre_entry_P1=pulse actual_ULP_words=21", checker_output[0])
-            self.assertIn("fresh_P1_wakes=1", checker_output[0])
+            with self.subTest(compile_only=compile_only), mock.patch.object(cli, "run_native_firmware") as build:
+                cli._build_one(workspace.root, "s3", runner, compile_only=compile_only)
+                build.assert_called_once_with(workspace.root, runner)
 
     def test_test_selection_is_explicit_and_reuses_warm_app_inputs(self) -> None:
         with redirect_stdout(StringIO()), contextlib.redirect_stderr(StringIO()):
@@ -724,17 +589,67 @@ class CliTests(unittest.TestCase):
                     runner, 0)
                 cli._flutter(workspace, cli._parser().parse_args(
                     ["app", "test", "--all"]), runner, 0)
+                cli._flutter(workspace, cli._parser().parse_args(
+                    ["app", "test", "--all", "--", "--tags=slow"]), runner, 0)
         self.assertEqual(
             runner.calls[0]["argv"],
-            ("pio", "test", "-e", "native", "-f", "test_one", "-f", "test_two"),
+            (sys.executable, str(workspace.root / "tools/native/run.py"), "-f", "test_one", "-f", "test_two"),
         )
         self.assertEqual(runner.calls[1]["argv"],
                          ("flutter", "test", "--no-pub", "--concurrency=1",
                           "--plain-name", "named outcome", "test/example_test.dart"))
         self.assertEqual(runner.calls[2]["argv"],
-                         ("flutter", "test", "--no-pub", "--concurrency=4"))
+                         (sys.executable, str(workspace.root / "tools/qa/interactive_sync.py"),
+                          "--profile", "full"))
+        self.assertEqual(runner.calls[3]["argv"],
+                         ("flutter", "test", "--no-pub", "--concurrency=4", "--tags=slow"))
         self.assertEqual(runner.calls[1]["timeout_seconds"], 120)
-        self.assertEqual(runner.calls[2]["timeout_seconds"], 120)
+        self.assertEqual(runner.calls[2]["timeout_seconds"], cli.COMMAND_TIMEOUT_SECONDS["flutter"])
+        self.assertEqual(runner.calls[3]["timeout_seconds"], cli.COMMAND_TIMEOUT_SECONDS["flutter"])
+        self.assertEqual(runner.calls[2]["cwd"], workspace.root)
+        self.assertEqual(runner.calls[3]["cwd"], workspace.root / "app")
+
+    def test_full_app_options_reach_qualification_unless_a_subset_is_explicit(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            workspace = FakeWorkspace(Path(temporary))
+            runner = FakeRunner()
+            app = workspace.root / "app"
+            target = "test/example_test.dart"
+            (app / "test").mkdir(parents=True)
+            (app / target).touch()
+            with mock.patch.object(cli, "LockManager", FakeLockManager):
+                def dispatch(*arguments):
+                    parsed = cli._parser().parse_args(["app", "test", "--all", "--", *arguments])
+                    cli._flutter(workspace, parsed, runner, 0)
+
+                for options in (("--reporter", "expanded"), ("--concurrency=2",),
+                                ("-j", "2", "-r", "json"),
+                                ("--dart-define-from-file", target), ("--name=",)):
+                    with self.subTest(options=options):
+                        dispatch(*options)
+                        self.assertEqual(runner.calls[-1]["cwd"], workspace.root)
+                        self.assertEqual(runner.calls[-1]["argv"], (
+                            sys.executable, str(workspace.root / "tools/qa/interactive_sync.py"),
+                            "--profile", "full", "--", *options,
+                        ))
+
+                for options, forwarded in ((("test/",), ()), ((target, "./test/"), ()),
+                                           (("test/", "-r", "expanded"), ("--", "-r", "expanded"))):
+                    with self.subTest(options=options):
+                        dispatch(*options)
+                        self.assertEqual(runner.calls[-1]["argv"], (
+                            sys.executable, str(workspace.root / "tools/qa/interactive_sync.py"),
+                            "--profile", "full", *forwarded,
+                        ))
+
+                for options in (("--reporter", "expanded", target),
+                                ("--concurrency=2", "--plain-name", "specific case"),
+                                ("-x", "slow", "--reporter=expanded"),
+                                (target, "--run-skipped")):
+                    with self.subTest(options=options):
+                        dispatch(*options)
+                        self.assertEqual(runner.calls[-1]["cwd"], app)
+                        self.assertEqual(runner.calls[-1]["argv"][-len(options):], options)
 
     def test_flutter_run_maps_options_and_passthrough(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1269,58 +1184,9 @@ class CliTests(unittest.TestCase):
     def test_bin_path_is_checkout_local(self) -> None:
         workspace = FakeWorkspace(Path("/repo/worktree"))
         self.assertEqual(
-            cli._firmware_bin(workspace, "c3"),
-            Path("/repo/worktree/.pio/build/litch-esp32c3/firmware.bin"),
+            cli._firmware_bin(workspace, "s3"),
+            Path("/repo/worktree/.cache/firmware/s3/firmware.bin"),
         )
-
-    def test_custom_build_directory_is_used_for_bin_and_elf_validation(self) -> None:
-        workspace = FakeWorkspace(Path("/repo/worktree"))
-        for override, expected in (
-            ("/tmp/private-preview", Path("/tmp/private-preview")),
-            ("private-preview", workspace.root / "private-preview"),
-        ):
-            with self.subTest(override=override), mock.patch.dict(
-                os.environ, {"PLATFORMIO_BUILD_DIR": override}
-            ), mock.patch.object(cli, "_verify_usb_configuration") as verify:
-                cli._build_one(workspace.root, "s3", FakeRunner())
-                self.assertEqual(
-                    cli._firmware_bin(workspace, "s3"),
-                    expected / "litch-esp32s3" / "firmware.bin",
-                )
-                self.assertEqual(
-                    verify.call_args.args[2],
-                    expected / "litch-esp32s3" / "firmware.elf",
-                )
-
-    def test_interpolated_build_paths_reject_before_build(self) -> None:
-        for overrides in (
-            {"PLATFORMIO_BUILD_DIR": "${PROJECT_DIR}/preview"},
-            {"PLATFORMIO_BUILD_DIR": "${platformio.workspace_dir}/preview"},
-            {"PLATFORMIO_WORKSPACE_DIR": "${PROJECT_DIR}/workspace"},
-        ):
-            runner = FakeRunner()
-            with (
-                self.subTest(overrides=overrides),
-                mock.patch.dict(os.environ, {
-                    "PLATFORMIO_BUILD_DIR": "", "PLATFORMIO_WORKSPACE_DIR": "", **overrides,
-                }),
-                mock.patch.object(cli, "_verify_usb_configuration") as verify,
-            ):
-                with self.assertRaisesRegex(DevError, "literal absolute or project-relative path"):
-                    cli._build_one(Path("/repo/worktree"), "s3", runner)
-                self.assertEqual(runner.calls, [])
-                verify.assert_not_called()
-
-    def test_literal_build_override_ignores_unused_workspace_interpolation(self) -> None:
-        workspace = FakeWorkspace(Path("/repo/worktree"))
-        with mock.patch.dict(os.environ, {
-            "PLATFORMIO_BUILD_DIR": "/tmp/preview",
-            "PLATFORMIO_WORKSPACE_DIR": "${PROJECT_DIR}/workspace",
-        }):
-            self.assertEqual(
-                cli._firmware_bin(workspace, "s3"),
-                Path("/tmp/preview/litch-esp32s3/firmware.bin"),
-            )
 
     def test_code_health_is_one_passthrough_and_keeps_reporter_arguments(self) -> None:
         parsed = cli._parser().parse_args(
@@ -1399,20 +1265,17 @@ class CliTests(unittest.TestCase):
             with (
                 mock.patch.object(cli.Workspace, "discover", return_value=workspace),
                 mock.patch.object(cli, "LockManager", FakeLockManager),
-                mock.patch.dict(os.environ, {"PLATFORMIO_BUILD_DIR": str(root / "pio-build")}),
             ):
                 args = cli._parser().parse_args(["release", "check", "--firmware"])
                 self.assertEqual(cli.run(args, runner=runner), 0)
             commands = [call["argv"] for call in runner.calls]
             self.assertIn("tools/release/verify_release_artifacts.py", commands[0])
-            self.assertIn(("pio", "run", "-e", "litch-esp32s3"), commands)
-            self.assertEqual(commands[-2], ("pio", "run", "-e", "litch-esp32s3", "-t", "relink-info"))
-            self.assertEqual(commands[-1][:-1], (
-                cli.sys.executable, "tools/release/firmware_compliance.py", "prepare",
-                "--root", str(root), "--build-dir", str(root / "pio-build/litch-esp32s3"),
-                "--source-sha", workspace.head, "--output",
+            self.assertEqual(len(commands), 2)
+            self.assertEqual(commands[1][:-1], (
+                "tools/release/build_native_candidate.sh", "--source-sha", workspace.head, "--output",
             ))
-            self.assertFalse(Path(commands[-1][-1]).exists())
+            self.assertEqual(Path(commands[1][-1]).name, "native-candidate")
+            self.assertFalse(Path(commands[1][-1]).parent.exists())
 
     def test_lock_timeout_must_be_finite(self) -> None:
         for value in ("nan", "inf", "-1"):

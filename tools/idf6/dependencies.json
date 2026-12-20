@@ -1,0 +1,68 @@
+{
+  "archives": [
+    {
+      "name": "esp-idf",
+      "version": "6.1.1",
+      "archive": "esp-idf-v6.1.1.zip",
+      "url": "https://dl.espressif.com/github_assets/espressif/esp-idf/releases/download/v6.1.1/esp-idf-v6.1.1.zip",
+      "sha256": "07572e75dd4ea96aea493af1614f3314ea90c5e205259b485d2c809e8d45986d",
+      "directory": "esp-idf-v6.1.1"
+    },
+    {
+      "name": "arduino-esp32",
+      "version": "4.0.0",
+      "archive": "arduino-component-4.0.0.zip",
+      "url": "https://components.espressif.com/api/downloads/?object_type=component&object_id=d88272dd-3882-4def-907d-ce0c022c6817",
+      "sha256": "4516d5097b7f10230ebc7da9b86012ff510ac92bd72fb8f2a8a7cf115cf33273",
+      "directory": "arduino-esp32"
+    },
+    {
+      "name": "esp32-arduino-lib-builder",
+      "version": "1088015c61d6a2e24c1e32e1d88640ec95e4507e",
+      "archive": "arduino-lib-builder-full.tar.gz",
+      "url": "https://codeload.github.com/espressif/esp32-arduino-lib-builder/tar.gz/1088015c61d6a2e24c1e32e1d88640ec95e4507e",
+      "sha256": "df0c595dd93c62e3b285e3f70ee106d1866f4f7375c4e9bfe4fbd5892dbd1b73",
+      "directory": "esp32-arduino-lib-builder-1088015c61d6a2e24c1e32e1d88640ec95e4507e"
+    },
+    {
+      "name": "tinyusb",
+      "version": "db48be663bc5ee8b7958fce005f42b7689090642",
+      "archive": "tinyusb-full.tar.gz",
+      "url": "https://codeload.github.com/hathach/tinyusb/tar.gz/db48be663bc5ee8b7958fce005f42b7689090642",
+      "sha256": "e9273e1e9ae7a64de5e678ab1104ad3a42e069ba0ddbf03f906334ae1e9452f8",
+      "directory": "tinyusb-db48be663bc5ee8b7958fce005f42b7689090642"
+    },
+    {
+      "name": "esp_littlefs",
+      "version": "1.23.1",
+      "archive": "littlefs-component-1.23.1.zip",
+      "url": "https://components.espressif.com/api/downloads/?object_type=component&object_id=69a2329b-d868-477b-b9c9-f25e2ce5241f",
+      "sha256": "e277085b6d576a4d1b00e713f18468e998fa0c9ea078061da172011e457d65b3",
+      "directory": "littlefs"
+    },
+    {
+      "name": "NimBLE-Arduino",
+      "version": "2.3.7",
+      "archive": "nimble-arduino-2.3.7.tar.gz",
+      "url": "https://codeload.github.com/h2zero/NimBLE-Arduino/tar.gz/refs/tags/2.3.7",
+      "sha256": "463224a525567fcba82417dfa9f3447c4313d74657ba8b33d1392141881b3d7b",
+      "directory": "NimBLE-Arduino-2.3.7"
+    },
+    {
+      "name": "ArduinoJson",
+      "version": "6.21.5",
+      "archive": "arduinojson-6.21.5.tar.gz",
+      "url": "https://codeload.github.com/bblanchon/ArduinoJson/tar.gz/refs/tags/v6.21.5",
+      "sha256": "27cd4891596fa1a70e35851231958ea2b0719a37d0af110e9e085eb5500be0c3",
+      "directory": "ArduinoJson-6.21.5"
+    }
+  ],
+  "toolchain": {
+    "name": "xtensa-esp-elf",
+    "version": "esp-15.2.0_20251204",
+    "gcc": "15.2.0",
+    "newlib": "4.5.0",
+    "url": "https://github.com/espressif/crosstool-NG/releases/download/esp-15.2.0_20251204/xtensa-esp-elf-15.2.0_20251204-x86_64-linux-gnu.tar.xz",
+    "sha256": "3d50f5cd5f173acfd524e07c1cd69bc99585731a415ca2e5bce879997fe602b8"
+  }
+}

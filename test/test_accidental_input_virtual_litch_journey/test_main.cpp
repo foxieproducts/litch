@@ -212,13 +212,13 @@ void FreshSetupExtra() {
               board.Advance(200U) == VIRTUAL_LITCH_OK && !RedFault(board),
           JOURNEY, "the provisional Duck is not mislabeled as correction");
     Check(Observe(board, withDuckCandidate | (UINT64_C(1) << EXTRA)) &&
-              !Rainbow(board, EXTRA) && !RedFault(board), JOURNEY,
-          "an accidental extra during setup does not immediately flash a fault");
+              Amber(board, EXTRA) && !RedFault(board), JOURNEY,
+          "an extra during setup gets an immediate local amber bracket");
     Log(board, JOURNEY, "extra-b3", EXTRA, "remove-b3-then-place-e2");
     Check(board.Advance(300U) == VIRTUAL_LITCH_OK && Amber(board, EXTRA) &&
               !RedFault(board), JOURNEY, "setup extra gets the same gentle local cue");
-    Check(board.Advance(1200U) == VIRTUAL_LITCH_OK && Rainbow(board, EXTRA) &&
-              RedFault(board), JOURNEY, "persistent setup extra gets clear strong correction");
+    Check(board.Advance(1200U) == VIRTUAL_LITCH_OK && Amber(board, EXTRA) &&
+              !RedFault(board), JOURNEY, "a persistent setup extra keeps the same local cue");
     Check(Observe(board, withDuckCandidate) && !RedFault(board) &&
               board.UndoHistoryMoveCount() == 0U, JOURNEY,
           "removing the extra restores calm missing-piece setup, not a game move");

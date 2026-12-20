@@ -90,7 +90,25 @@ static_assert(sizeof(LitchSdkAclSnapshot) == 92, "ACL witness storage budget");
 namespace {
 LitchSdkAclSnapshot g_aclSnapshot{{}, 0, LITCH_ACL_PHASE_COUNT, 0, 0, 0, 0,
                                 0, LITCH_ACL_PHASE_COUNT, 0, 0, 0, 0};
+uint32_t g_attTxErrorsPacked;
 } // namespace
+
+extern "C" void LitchSdkAttTxError(unsigned error) {
+    if (error >= LITCH_SDK_ATT_TX_ERROR_COUNT) return;
+    const unsigned shift = error * 8U;
+    const uint32_t increment = UINT32_C(1) << shift;
+    uint32_t observed = __atomic_load_n(&g_attTxErrorsPacked, __ATOMIC_RELAXED);
+    for (;;) {
+        if (((observed >> shift) & UINT32_C(0xFF)) == UINT32_C(0xFF)) return;
+        const uint32_t next = observed + increment;
+        if (__atomic_compare_exchange_n(&g_attTxErrorsPacked, &observed, next, true,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return;
+    }
+}
+
+extern "C" uint32_t LitchSdkAttTxErrors(void) {
+    return __atomic_load_n(&g_attTxErrorsPacked, __ATOMIC_RELAXED);
+}
 
 extern "C" void LitchSdkAclObserve(unsigned phase, uint32_t connectionFlags,
                                     int status, unsigned lengthOrDelta,

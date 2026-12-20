@@ -1,0 +1,64 @@
+{"fen":"4k3/8/8/8/4K3/8/8/R7 w - - 0 1","id":"E01","stratum":"KRK"}
+{"fen":"k7/8/2K5/8/8/8/8/7R b - - 0 1","id":"E02","stratum":"KRK"}
+{"fen":"r7/8/8/8/8/4k3/8/4K3 w - - 0 1","id":"E03","stratum":"KRK"}
+{"fen":"7r/8/8/8/8/2k5/8/K7 b - - 0 1","id":"E04","stratum":"KRK"}
+{"fen":"k7/8/5KQ1/8/8/8/8/8 w - - 0 1","id":"E05","stratum":"KQK"}
+{"fen":"k7/8/2K5/1Q6/8/8/8/8 b - - 0 1","id":"E06","stratum":"KQK"}
+{"fen":"8/8/8/8/8/5kq1/8/K7 w - - 0 1","id":"E07","stratum":"KQK"}
+{"fen":"8/8/8/8/1q6/4k3/8/K7 b - - 0 1","id":"E08","stratum":"KQK"}
+{"fen":"4k3/8/8/8/P7/8/8/R3K3 w - - 0 1","id":"E09","stratum":"R+P vs K"}
+{"fen":"k7/8/8/3P4/8/2K5/8/7R b - - 0 1","id":"E10","stratum":"R+P vs K"}
+{"fen":"r7/8/8/7p/8/4k3/8/4K3 w - - 0 1","id":"E11","stratum":"R+P vs K"}
+{"fen":"7r/8/2k5/8/3p4/8/8/K7 b - - 0 1","id":"E12","stratum":"R+P vs K"}
+{"fen":"7r/6k1/8/8/8/8/6K1/R7 w - - 0 1","id":"E13","stratum":"R vs R"}
+{"fen":"8/8/3k4/3p4/3P4/3K4/8/8 w - - 0 1","id":"E14","stratum":"P vs P"}
+{"fen":"r7/8/8/8/7k/8/6K1/8 b - - 0 1","id":"E15","stratum":"R vs R"}
+{"fen":"7k/8/6K1/7P/8/8/8/8 w - - 0 1","id":"E16","stratum":"rook pawn"}
+{"fen":"6R1/k7/8/6K1/8/8/8/8 w - - 0 1","id":"H-01","stratum":"KRK"}
+{"fen":"8/2K5/7R/2k5/8/8/8/8 w - - 0 1","id":"H-02","stratum":"KRK"}
+{"fen":"8/2K5/8/4R3/8/8/8/2k5 w - - 0 1","id":"H-03","stratum":"KRK"}
+{"fen":"8/8/3R2K1/8/8/8/8/2k5 b - - 0 1","id":"H-04","stratum":"KRK"}
+{"fen":"8/8/8/8/8/8/2K5/4R1k1 b - - 0 1","id":"H-05","stratum":"KRK"}
+{"fen":"8/4R3/8/8/5k2/3K4/8/8 b - - 0 1","id":"H-06","stratum":"KRK"}
+{"fen":"k7/8/8/8/5K2/8/8/5r2 w - - 0 1","id":"H-07","stratum":"KRK"}
+{"fen":"4r3/8/4K3/8/8/3k4/8/8 w - - 0 1","id":"H-08","stratum":"KRK"}
+{"fen":"2K5/8/8/5r2/3k4/8/8/8 w - - 0 1","id":"H-09","stratum":"KRK"}
+{"fen":"8/4K3/3r4/8/8/7k/8/8 b - - 0 1","id":"H-10","stratum":"KRK"}
+{"fen":"8/1K6/8/8/2r5/8/8/5k2 b - - 0 1","id":"H-11","stratum":"KRK"}
+{"fen":"8/2K2k2/8/8/8/7r/8/8 b - - 0 1","id":"H-12","stratum":"KRK"}
+{"fen":"6K1/8/8/8/3Q4/8/8/4k3 w - - 0 1","id":"H-13","stratum":"KQK"}
+{"fen":"1Q6/8/8/8/k7/3K4/8/8 w - - 0 1","id":"H-14","stratum":"KQK"}
+{"fen":"7Q/8/8/8/1k6/6K1/8/8 w - - 0 1","id":"H-15","stratum":"KQK"}
+{"fen":"8/1Q6/6k1/8/7K/8/8/8 b - - 0 1","id":"H-16","stratum":"KQK"}
+{"fen":"8/8/K7/8/6k1/8/8/5Q2 b - - 0 1","id":"H-17","stratum":"KQK"}
+{"fen":"8/8/8/8/4K3/1k6/8/4Q3 b - - 0 1","id":"H-18","stratum":"KQK"}
+{"fen":"8/5k2/8/8/2q5/8/8/K7 w - - 0 1","id":"H-19","stratum":"KQK"}
+{"fen":"8/2q5/8/8/8/5k2/8/1K6 w - - 0 1","id":"H-20","stratum":"KQK"}
+{"fen":"7K/8/q7/6k1/8/8/8/8 w - - 0 1","id":"H-21","stratum":"KQK"}
+{"fen":"4K3/2q5/8/8/4k3/8/8/8 b - - 0 1","id":"H-22","stratum":"KQK"}
+{"fen":"2k3K1/8/8/8/8/8/2q5/8 b - - 0 1","id":"H-23","stratum":"KQK"}
+{"fen":"4k3/8/8/8/1K6/8/7q/8 b - - 0 1","id":"H-24","stratum":"KQK"}
+{"fen":"4k3/1R6/8/5K2/8/8/5P2/8 w - - 0 1","id":"H-25","stratum":"R+P vs K"}
+{"fen":"8/2K2R1P/8/8/8/4k3/8/8 b - - 0 1","id":"H-26","stratum":"R+P vs K"}
+{"fen":"8/p7/8/5r2/8/8/6K1/1k6 w - - 0 1","id":"H-27","stratum":"R+P vs K"}
+{"fen":"5kr1/8/8/8/8/1p6/8/2K5 b - - 0 1","id":"H-28","stratum":"R+P vs K"}
+{"fen":"8/8/8/8/5R2/K7/5Pr1/k7 w - - 0 1","id":"H-29","stratum":"R+P vs R"}
+{"fen":"7K/8/6r1/8/1P6/3k4/1R6/8 b - - 0 1","id":"H-30","stratum":"R+P vs R"}
+{"fen":"8/8/2p5/8/8/1K2k3/2R5/4r3 w - - 0 1","id":"H-31","stratum":"R+P vs R"}
+{"fen":"R7/8/8/K7/5k2/p6r/8/8 b - - 0 1","id":"H-32","stratum":"R+P vs R"}
+{"fen":"1r6/3k4/5P2/2RP4/8/4p3/8/1K6 w - - 0 1","id":"H-33","stratum":"R+2P vs R+P"}
+{"fen":"8/3k4/8/7P/3P4/1p3r2/8/1R5K b - - 0 1","id":"H-34","stratum":"R+2P vs R+P"}
+{"fen":"8/2p2P2/5R2/8/4p1k1/8/2r3K1/8 w - - 0 1","id":"H-35","stratum":"R+2P vs R+P"}
+{"fen":"8/r5P1/1p3k2/8/8/5pK1/8/2R5 b - - 0 1","id":"H-36","stratum":"R+2P vs R+P"}
+{"fen":"8/5k2/R7/7K/8/8/8/4r3 w - - 0 1","id":"H-37","stratum":"R vs R"}
+{"fen":"1r6/5K2/5R2/1k6/8/8/8/8 w - - 0 1","id":"H-38","stratum":"R vs R"}
+{"fen":"r2k4/8/8/8/8/2K2R2/8/8 b - - 0 1","id":"H-39","stratum":"R vs R"}
+{"fen":"8/1k2r3/8/8/5R2/5K2/8/8 b - - 0 1","id":"H-40","stratum":"R vs R"}
+{"fen":"8/8/K7/8/5P2/5p2/6R1/2rk4 w - - 0 1","id":"H-41","stratum":"R+P vs R+P"}
+{"fen":"8/8/1p3K2/8/2P3k1/3r4/8/2R5 w - - 0 1","id":"H-42","stratum":"R+P vs R+P"}
+{"fen":"8/8/8/8/3k4/4r1p1/3R3P/2K5 b - - 0 1","id":"H-43","stratum":"R+P vs R+P"}
+{"fen":"K7/6p1/P7/8/1r6/6R1/1k6/8 b - - 0 1","id":"H-44","stratum":"R+P vs R+P"}
+{"fen":"8/2P2K2/8/3r3P/1k6/1p6/6p1/1R6 w - - 0 1","id":"H-45","stratum":"R+2P vs R+2P"}
+{"fen":"3r4/pK6/1pR1P1P1/6k1/8/8/8/8 w - - 0 1","id":"H-46","stratum":"R+2P vs R+2P"}
+{"fen":"8/R3p3/8/8/3k3P/3r4/P1K3p1/8 b - - 0 1","id":"H-47","stratum":"R+2P vs R+2P"}
+{"fen":"3R4/p7/8/1P1p4/K3P3/4rk2/8/8 b - - 0 1","id":"H-48","stratum":"R+2P vs R+2P"}

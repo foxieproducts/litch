@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:litch_mobile/src/models/board_health_status.dart';
 import 'package:litch_mobile/src/models/support_board_collection.dart';
 import 'package:litch_mobile/src/models/support_diagnostics.dart';
 import 'package:litch_mobile/src/models/support_report.dart';
@@ -31,6 +32,8 @@ class _CollectionBle implements LitchBleService {
   String get connectedId => 'private-board';
   @override
   int get connectionSessionToken => generation;
+  @override
+  SupportCrashEvidence? get earlierUpdateCrashForCurrentOwner => null;
   @override
   LitchSupportSessionDiagnostics get supportSessionDiagnostics =>
       const LitchSupportSessionDiagnostics(

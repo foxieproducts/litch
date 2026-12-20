@@ -188,14 +188,12 @@ void Checkpoint(const runtime::VirtualLitchSession& session,
 
 void CheckMissingSetupGuidance(const runtime::VirtualLitchSession& session) {
     const uint64_t missing = OPENING & ~session.State().physical_occupied_mask;
-    const bool removingExtras = IsRedFault(session);
     constexpr uint64_t KINGS = (UINT64_C(1) << 60U) | (UINT64_C(1) << 4U);
     for (uint8_t square = 0U; square < 64U; ++square) {
         if ((missing & (UINT64_C(1) << square)) == 0ULL) continue;
         const auto center = OutputEnergy(session, square);
         Check(center[0] == 0U && center[1] == 0U,
               "undetected setup pieces stay black in semantic and physical output");
-        if (removingExtras) continue;
         for (const auto slot : {hardware::SquareLedSlot::Square0,
                                 hardware::SquareLedSlot::Square2}) {
             const auto output = OutputEnergy(session, square, slot);
@@ -389,10 +387,15 @@ void RunSetupCenterOccupancyJourney(const bool boardRotate, const bool firstPlay
     constexpr uint8_t EXTRA = 27U;
     Check(Observe(session, partial | (UINT64_C(1) << D4) | (UINT64_C(1) << EXTRA)) &&
               session.Advance(1500U) == VIRTUAL_LITCH_OK &&
-              IsRedFault(session) && !PairLit(session, 60U),
+              !IsRedFault(session) && !PairLit(session, 60U),
           "second extra requires removal and suppresses optional king assistance");
+    for (const auto rail : {hardware::SquareLedSlot::Square0, hardware::SquareLedSlot::Square2}) {
+        const auto color = Led(session, EXTRA, rail);
+        Check(color.r > color.g && color.g > 0U && color.b == 0U,
+              "both rails stay amber around the second extra");
+    }
     CheckMissingSetupGuidance(session);
-    Checkpoint(session, "invalid-extra", "rejected-strong-correction", "remove-d5");
+    Checkpoint(session, "invalid-extra", "local-amber", "remove-d5");
     Check(Observe(session, partial | (UINT64_C(1) << D4)) &&
               !IsRedFault(session) && PairLit(session, 60U),
           "removing the invalid extra restores the enabled king bracket");

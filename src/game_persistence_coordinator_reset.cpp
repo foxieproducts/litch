@@ -9,7 +9,7 @@
 namespace modules {
 
 bool GamePersistenceCoordinator::ResetEngine() {
-    if (m_litchcraft.IsActive()) return false;
+    if (m_litchcraft.IsActive() || GuidedResumeActive()) return false;
     ControlDispatchContext context{*this};
     const uint32_t sequence = m_eventIngress.Dispatch(
         runtime::AppEvent::MakeResetRequested(fxe::Millis()),
@@ -40,6 +40,7 @@ ControlCoordinatorResult GamePersistenceCoordinator::CheckReplacementAdmission(
 }
 
 bool GamePersistenceCoordinator::ResetEngineInternal(const bool resetKqPromptTracking) {
+    if (GuidedResumeActive()) return false;
     if (CheckReplacementAdmission(ReplacementKind::NewGame) !=
         ControlCoordinatorResult::Applied) {
         return false;
@@ -67,6 +68,10 @@ bool GamePersistenceCoordinator::ResetEngineInternal(const bool resetKqPromptTra
     m_hintLastSideToMoveValid = false;
     m_hintPendingStart = false;
 
+    m_guidedImportedBranch=false;
+    SetGuidedPhase(guided_resume::Phase::Idle);
+    (void)m_settings.Doc().remove(guided_resume::HOLD_KEY);
+    (void)m_settings.Doc().remove(guided_resume::BRANCH_KEY);
     m_engine.Reset();
     const auto& doc = m_settings.Doc();
     const bool firstPlayerIsP2 = first_player_migration::ReadFirstPlayerIsP2FromDoc(doc);

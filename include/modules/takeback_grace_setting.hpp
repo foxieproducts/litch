@@ -7,7 +7,7 @@
 namespace modules::takeback_grace_setting {
 
 static constexpr const char* KEY = "TAKEBACK_GRACE_SECONDS";
-static constexpr uint32_t DEFAULT_SECONDS = 0U;
+static constexpr uint32_t DEFAULT_SECONDS = 1U;
 static constexpr uint32_t MIN_SECONDS = 0U;
 static constexpr uint32_t MAX_SECONDS = 10U;
 

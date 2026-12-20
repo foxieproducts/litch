@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cstdlib>
 #include <stdexcept>
 #include <utility>
 
@@ -11,6 +12,7 @@
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/home_state_wire_codec.hpp"
 #include "modules/settings_state_wire_codec.hpp"
+#include "modules/game_history_snapshot_reader.hpp"
 
 namespace modules {
 
@@ -45,13 +47,46 @@ void VirtualLitchBleAdapter::Configure(
     void* context, SettingsStore& settings, ControlMutationService& controls, GamePersistenceCoordinator& game) {
     auto& self = *static_cast<VirtualLitchBleAdapter*>(context);
     auto& ble = self.m_ble;
+    const char* const historyMode = std::getenv("LITCH_VIRTUAL_HISTORY");
+    if (historyMode != nullptr && std::strcmp(historyMode, "1") == 0) {
+        const char* const cpuMode = std::getenv("LITCH_CURRENT_GAMES_CPU_FIXTURE");
+        if (cpuMode != nullptr && std::strcmp(cpuMode, "1") == 0) {
+            settings.Doc()["VS_CPU_PLAYER"] = 2;
+            settings.Doc()["VS_CPU_LEVEL"] = 1;
+        }
+        self.m_historySettings = &settings;
+        self.m_historyGame = &game;
+        game.SetGameHistoryIdentityGenerator(
+            [](void* context, game_history::GameId& id) {
+                id = {};
+                id.bytes[0] = ++static_cast<VirtualLitchBleAdapter*>(context)
+                                      ->m_historyIdentity;
+                return true;
+            }, &self);
+        if (!game.LoadOrInitialize()) {
+            throw std::runtime_error("history identity initialization failed");
+        }
+        game.SetReplacementAdmissionCallback(
+            [](void* context, const GameHistoryPersistenceState& live,
+               GamePersistenceCoordinator::ReplacementKind) {
+                const auto& authority =
+                    static_cast<VirtualLitchBleAdapter*>(context)->m_historyAuthority;
+                if (!authority.present || authority.gameId != live.gameId ||
+                    authority.lineRevision != live.lineRevision) {
+                    return ControlCoordinatorResult::StorageUnavailable;
+                }
+                return authority.archiveRequired
+                    ? ControlCoordinatorResult::ArchiveRequired
+                    : ControlCoordinatorResult::Applied;
+            }, &self);
+    }
     if (!ble.m_eventQueue.Begin() || !ble.m_connectionProjection.Begin() || !ble.m_otaChunkQueue.Begin()) {
         throw std::runtime_error("BLE ingress unavailable");
     }
     ble.m_settings = &settings;
     ble.m_server = NimBLEDevice::getServer();
     ble.m_bleSettings.Configure(&settings, &ble.m_eventQueue,
-                                 &ble.m_droppedEvents);
+                                &ble.m_droppedEvents);
     ble.SetControlMutationService(&controls);
     ble.SetLitchcraftCoordinator(&game);
     ble.SetLitchcraftRuntimeEligible(true);
@@ -69,10 +104,12 @@ void VirtualLitchBleAdapter::Configure(
         &ServiceFrameIngress, &ServiceFramePriority, &PeekFrameResponse,
         &AcceptFrameResponse,
         [](void*, uint16_t, uint32_t) { return false; }, &self);
+    const bool liveHistory = self.m_historyGame != nullptr;
     ble.SetConnectionGameHistoryIngressCallback(
-        &AdmitGameHistoryFrame, &self);
+        liveHistory ? &AdmitGameHistoryFrame : &AdmitLegacyGameHistoryFrame, &self);
     ble.SetConnectionGameHistoryOutputCallbacks(
-        &PeekGameHistoryFrame, &AcceptGameHistoryFrame, &self);
+        liveHistory ? &PeekGameHistoryFrame : &PeekLegacyGameHistoryFrame,
+        liveHistory ? &AcceptGameHistoryFrame : &AcceptLegacyGameHistoryFrame, &self);
     // Persistence worker boundary: immediately successful receipts isolate
     // transport latency. This fixture does not claim physical flash timing.
     const LitchcraftPersistence::Ops persistenceOps{
@@ -123,9 +160,119 @@ bool VirtualLitchBleAdapter::MemoryFrameFile::Read(
     return true;
 }
 
-bool VirtualLitchBleAdapter::AdmitGameHistoryFrame(
+// Test-only persistence seam: the snapshot reader, log and sync transfer are
+// production code, but storage and save receipts are synchronous in memory.
+// Only complete, nonterminal retained prefixes are supported. This does not
+// model the persistence worker, power loss or cold reboot.
+bool VirtualLitchBleAdapter::RefreshHistory() {
+    // No durable chess line exists while variant detection is still undecided.
+    // Avoid a fixture-only settings snapshot rewrite on every virtual tick.
+    if (m_historyGame->GetGameVariant() == GameVariant::Undecided) return false;
+    if (!m_historyGame->PrepareSettingsSnapshotForLifecycle())
+        return false;
+    GamePersistenceState state;
+    if (!ReadGamePersistenceState(m_historySettings->Doc(), state))
+        return false;
+    game_history::GameHistorySnapshotReader reader(state);
+    game_history::GameHistoryCaptureSnapshot snapshot;
+    if (!reader.Build(snapshot) || snapshot.basePly != 0 || snapshot.shouldSeal)
+        return false;
+    if (m_historyAuthority.present && m_historyAuthority.gameId == snapshot.gameId && m_historyAuthority.lineRevision == snapshot.lineRevision)
+        return true;
+    current_game_log::LineSource line{
+        &snapshot, static_cast<uint16_t>(snapshot.CurrentPly() + 1U),
+        [](void* context, uint16_t ply, game_history::Record& out) {
+            auto& snap = *static_cast<game_history::GameHistoryCaptureSnapshot*>(context);
+            out = {};
+            out.outboxSequence = ply + 1U;
+            out.gameId = snap.gameId;
+            out.lineRevision = snap.lineRevision - snap.CurrentPly() + ply;
+            out.ply = ply;
+            if (ply == 0U) {
+                out.type = game_history::RecordType::LineBase;
+                out.variant = snap.variant;
+                out.position = snap.basePosition;
+                return true;
+            }
+            game_history::GameHistoryCaptureStep step;
+            if (!snap.readStep(snap.stepContext, ply - 1U, step)) return false;
+            out.type = game_history::RecordType::CommittedPly;
+            out.position = step.afterPosition;
+            out.transition = step.transition;
+            return true;
+        }};
+    current_game_log::CommitPointer candidate;
+    uint32_t receipt = 0U;
+    current_game_log::Result result;
+    if (!m_historyAuthority.present) {
+        result = m_historyLog.InitializeLine(line, true, candidate, receipt);
+    } else if (m_historyAuthority.gameId == snapshot.gameId) {
+        result = m_historyLog.Rewrite(m_historyAuthority, line, candidate, receipt);
+    } else {
+        result = m_historyLog.ReplaceLine(m_historyAuthority, line, true, candidate, receipt);
+    }
+    if (result != current_game_log::Result::Applied || !m_historyLog.ConfirmPromotion(candidate, receipt))
+        return false;
+    m_historyAuthority = candidate;
+    return true;
+}
+
+current_game_sync::ArchiveAdmission VirtualLitchBleAdapter::AdmitArchive(void* context, const current_game_log::CommitPointer& authority, const current_game_sync::Digest&) {
+    auto& self = *static_cast<VirtualLitchBleAdapter*>(context);
+    uint32_t receipt = 0;
+    if (self.m_historyLog.AcknowledgeArchived(authority, self.m_archiveCandidate, receipt) != current_game_log::Result::Applied ||
+        !self.m_historyLog.ConfirmPromotion(self.m_archiveCandidate, receipt))
+        return current_game_sync::ArchiveAdmission::Rejected;
+    return current_game_sync::ArchiveAdmission::Accepted;
+}
+
+bool VirtualLitchBleAdapter::AdmitGameHistoryFrame(void* context, const uint8_t* bytes, size_t size, uint32_t epoch, bool otaBusy, uint8_t replyFrameBytes) {
+    auto& self = *static_cast<VirtualLitchBleAdapter*>(context);
+    if (!bytes || size < 8)
+        return false;
+    if (self.m_historyEpoch != epoch) {
+        self.m_historyTransfer.Abandon();
+        self.m_historyEpoch = epoch;
+        self.m_historyReplyFrameBytes = replyFrameBytes;
+    }
+    using namespace current_game_sync;
+    TransferInputResult result;
+    switch (bytes[2]) {
+        case 0x20:
+            if (!self.RefreshHistory() && self.m_historyAuthority.present)
+                return false;
+            result = self.m_historyTransfer.HandleBegin(bytes, size, epoch, true, otaBusy, self.m_historyReplyFrameBytes, self.m_historyAuthority);
+            break;
+        case 0x25:
+            result = self.m_historyTransfer.HandleCommit(bytes, size, epoch, true, otaBusy, self.m_historyAuthority);
+            break;
+        case 0x27:
+            result = self.m_historyTransfer.HandleArchiveAck(bytes, size, epoch, true, otaBusy, self.m_historyAuthority);
+            if (self.m_historyTransfer.PendingArchiveOperationToken()) {
+                self.m_historyAuthority = self.m_archiveCandidate;
+                self.m_historyTransfer.ArchiveCompleted(epoch, self.m_historyTransfer.PendingArchiveOperationToken(), true, self.m_historyAuthority);
+            }
+            break;
+        default:
+            return false;
+    }
+    return result != TransferInputResult::Dropped && result != TransferInputResult::IoFailure;
+}
+bool VirtualLitchBleAdapter::PeekGameHistoryFrame(void* context, uint8_t* out, size_t capacity, size_t& size, uint32_t& token, uint32_t epoch) {
+    auto& self = *static_cast<VirtualLitchBleAdapter*>(context);
+    if (!self.m_historyTransfer.NextNotification(epoch, self.m_historyAuthority, out, capacity, size))
+        return false;
+    token = self.m_historyTransfer.PendingNotificationToken();
+    return true;
+}
+void VirtualLitchBleAdapter::AcceptGameHistoryFrame(void* context, uint32_t token, uint32_t epoch) {
+    auto& self = *static_cast<VirtualLitchBleAdapter*>(context);
+    (void)self.m_historyTransfer.NotificationAccepted(epoch, token);
+}
+
+bool VirtualLitchBleAdapter::AdmitLegacyGameHistoryFrame(
     void* const context, const uint8_t* const bytes, const size_t size,
-    const uint32_t, const bool) {
+    const uint32_t, const bool, const uint8_t) {
     auto& self = *static_cast<VirtualLitchBleAdapter*>(context);
     if (bytes == nullptr || size < 8U ||
         size > self.m_gameHistoryFrame.size()) {
@@ -150,7 +297,7 @@ bool VirtualLitchBleAdapter::AdmitGameHistoryFrame(
     return true;
 }
 
-bool VirtualLitchBleAdapter::PeekGameHistoryFrame(
+bool VirtualLitchBleAdapter::PeekLegacyGameHistoryFrame(
     void* const context, uint8_t* const out, const size_t capacity,
     size_t& size, uint32_t& token, const uint32_t) {
     auto& self = *static_cast<VirtualLitchBleAdapter*>(context);
@@ -167,7 +314,7 @@ bool VirtualLitchBleAdapter::PeekGameHistoryFrame(
     return true;
 }
 
-void VirtualLitchBleAdapter::AcceptGameHistoryFrame(
+void VirtualLitchBleAdapter::AcceptLegacyGameHistoryFrame(
     void* const context, const uint32_t token, const uint32_t) {
     auto& self = *static_cast<VirtualLitchBleAdapter*>(context);
     if (self.m_gameHistoryFrameReady &&
@@ -177,7 +324,9 @@ void VirtualLitchBleAdapter::AcceptGameHistoryFrame(
 }
 
 bool VirtualLitchBleAdapter::MemoryFrameFile::Write(
-    void* context, const size_t offset, const uint8_t* bytes,
+    void* context,
+    const size_t offset,
+    const uint8_t* bytes,
     const size_t size) {
     auto& self = *static_cast<MemoryFrameFile*>(context);
     if (bytes == nullptr || offset > self.bytes.size() ||
@@ -230,14 +379,14 @@ void VirtualLitchBleAdapter::SynchronizeFrameStream() {
 void VirtualLitchBleAdapter::ServiceFrameIngress(
     void* context, BleOtaChunkQueue& queue,
     const litchcraft_frame_store::StoreProjection projection,
-    const uint32_t ownerEpoch, const uint16_t packetMaximum) {
+    const uint32_t ownerEpoch, const uint16_t snapshotResponseMaximum) {
     auto& self = *static_cast<VirtualLitchBleAdapter*>(context);
     // Hold the real bulk FIFO at its existing worker callback boundary.
     // Admission, retained credits, priority Cancel and reverse output still run.
     if (!self.m_storeIngressEnabled) return;
     self.AdoptFrameOwner(ownerEpoch);
     if (self.m_frameResponseSize != 0U) return;
-    self.m_frameReceiver.SetSnapshotPacketMaximum(packetMaximum);
+    self.m_frameReceiver.SetSnapshotResponseMaximum(snapshotResponseMaximum);
     self.m_frameReceiver.SetProjection(projection);
     while (queue.TryPeekLitchcraftFrameStore()) {
         const uint8_t* bytes = nullptr;
@@ -450,6 +599,21 @@ void VirtualLitchBleAdapter::Pump() {
         }
         (void)m_frameStream.TryPresentRequested();
     }
+    // The production settings worker publishes authority after a durable log
+    // commit. This fixture uses the same generation comparisons and State45
+    // layout following its synchronous current-line store operation.
+    if (m_historyGame != nullptr) {
+        const auto& live = m_historyGame->GetGameHistoryPersistenceState();
+        if ((!m_historyAuthority.present || live.gameId != m_historyAuthority.gameId ||
+             live.lineRevision != m_historyAuthority.lineRevision ||
+             live.currentPly != m_historyAuthority.currentPly) && RefreshHistory()) {
+            ++m_historyPublicationRevision;
+            if (m_historyPublicationRevision == UINT32_MAX) m_historyPublicationRevision = 1U;
+        }
+        const uint8_t lineBody[] = {1U, static_cast<uint8_t>(m_historyAuthority.present ? 1U : 0U)};
+        (void)m_ble.PublishConnectionState(ConnectionSession::CURRENT_GAME_LINE_STATE_CODE,
+            m_historyPublicationRevision, lineBody, sizeof(lineBody));
+    }
     const auto healthState = m_session.BoardHealthConnectionState();
     const auto healthRevision = static_cast<uint32_t>(
         fxe::ReadU16LE(healthState.runtime.data() + 1U)) + 1U;
@@ -462,9 +626,17 @@ void VirtualLitchBleAdapter::Pump() {
     (void)m_ble.PublishConnectionState(
         ConnectionSession::BOARD_HEALTH_CONTEXT_STATE_CODE, contextIdentity,
         healthState.context.data(), healthState.context.size());
+    if (m_historyGame != nullptr) {
+        // Same coherent palette publisher as production firmware_home_state.cpp.
+        const auto palette = settings_state_wire::EncodeLivePalette(m_session.SettingsForPersistenceTest());
+        uint32_t paletteIdentity = fxe::Crc32(palette.data(), palette.size());
+        if (paletteIdentity == 0U) paletteIdentity = 1U;
+        (void)m_ble.PublishConnectionState(settings_state_wire::LIVE_PALETTE_STATE_CODE,
+            paletteIdentity, palette.data(), palette.size());
+    }
     settings_state_wire::Payload settingsPayload;
     if (settings_state_wire::Encode(
-            m_session.SettingsForPersistenceTest(), settingsPayload)) {
+            m_session.SettingsForPersistenceTest(), settingsPayload, m_ble.SupportsNoSettlingReadback())) {
         uint32_t identity =
             fxe::Crc32(settingsPayload.data(), settingsPayload.size());
         if (identity == 0U) identity = 1U;

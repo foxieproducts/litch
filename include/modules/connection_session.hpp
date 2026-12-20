@@ -22,7 +22,8 @@ class ConnectionSession final {
     // leased record must also fit the shared artwork/OTA byte arena.
     static constexpr uint8_t OBJECT_CAPACITY = 26U;
     static constexpr size_t REVERSE_OBJECT_PACKET_BYTES = 512U;
-    static constexpr uint8_t STATE_CAPACITY = 33U;
+    // Codes 1..23 and 37..50. Existing clients admit up to 37 retained keys.
+    static constexpr uint8_t STATE_CAPACITY = 37U;
     static constexpr uint16_t FEATURE_ORDERED = 0x0001U;
     static constexpr uint16_t FEATURE_STATE = 0x0002U;
     static constexpr uint16_t FEATURE_OBJECT = 0x0008U;
@@ -34,6 +35,8 @@ class ConnectionSession final {
     static constexpr uint16_t LITCHCRAFT_OBJECT_TOPIC = 1U;
     static constexpr uint16_t LITCHCRAFT_REVERSE_OBJECT_TOPIC = 2U;
     static constexpr uint8_t REVERSE_OBJECT_CAPACITY = 8U;
+    static constexpr size_t LITCHCRAFT_FRAGMENT_BEGIN_BYTES = 4U;
+    static constexpr size_t LITCHCRAFT_FRAGMENT_CONTINUATION_BYTES = 2U;
     static constexpr uint8_t SUPPORT_OBJECT_OPCODE = 0x44U;
     static constexpr uint8_t PUBLIC_SUPPORT_OBJECT_OPCODE = 0x45U;
     static constexpr uint8_t GAME_HISTORY_OBJECT_OPCODE = 0x30U;
@@ -115,6 +118,9 @@ class ConnectionSession final {
     bool PublishReverseObject(uint8_t code, uint32_t request,
                               const uint8_t* body, size_t size, bool bulk = false);
     bool HasBulkReverseObject() const;
+    [[nodiscard]] bool HasReverseObjectCredit() const {
+        return m_reverseObjectNextSequence <= m_reverseObjectGrantThrough;
+    }
     [[nodiscard]] uint32_t LastPublishedReverseObjectSequence() const {
         return m_reverseObjectNextSequence - 1U;
     }
@@ -144,6 +150,7 @@ class ConnectionSession final {
     uint16_t PacketMaximum() const { return m_packetMaximum; }
     uint16_t ObjectMaximumBody() const { return m_objectMaximumBody; }
     uint16_t ReverseObjectMaximumBody() const { return m_reverseObjectMaximumBody; }
+    uint8_t ReverseObjectCapacity() const { return m_reverseObjectCapacity; }
     uint32_t SuccessfulReverseObjectReplays() const { return m_successfulReverseObjectReplays; }
 #if defined(LITCH_PANIC_DIAGNOSTIC) || defined(LITCH_NATIVE)
     struct LiveObjectDiagnostics {
@@ -181,7 +188,7 @@ class ConnectionSession final {
         std::array<uint8_t, REVERSE_OBJECT_PACKET_BYTES> bytes{};
         uint16_t size = 0U;
         uint32_t sequence = 0U;
-        uint32_t lastSentAtMs = 0U;
+        uint32_t recoveryStartedAtMs = 0U;
         uint8_t sendAttempts = 0U;
         bool bulk = false;
         bool pending = false;

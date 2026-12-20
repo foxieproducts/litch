@@ -71,6 +71,11 @@ bool GamePersistenceCoordinator::TryGetCachedHintMoveForCurrentPosition(uint8_t&
 }
 
 void GamePersistenceCoordinator::ClearCachedHintResults() {
+    CancelConnectedHint();
+    m_connectedManualHintPending = false;
+    m_connectedPendingHintUse = false;
+    m_connectedHintAccepted = false;
+    m_connectedAcceptedUci.Clear();
     m_stateMachine.RetireManualHintRequest();
     RetireThinkDiagnostics(ThinkRequestKind::Hint);
     m_hintCompletedDifficulty = 0U;

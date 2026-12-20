@@ -57,6 +57,24 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        externalNativeBuild {
+            cmake {
+                arguments += listOf(
+                    "-DLITCH_HINT_SHARED=ON",
+                    "-DBUILD_TESTING=OFF",
+                    "-DANDROID_STL=c++_shared",
+                )
+                targets += "litch_hint"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("../../native/litch_hint/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     signingConfigs {

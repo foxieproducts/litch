@@ -1,0 +1,255 @@
+--- a/app/src/engine_bench.cpp
++++ b/app/src/engine_bench.cpp
+@@ -262,7 +262,7 @@
+         else checksum = CppKernel(job.work, job.limit);
+     } else if (rust) {
+         ok = bench_rust_search(job.work == Work::Nodes ? job.limit : 0U,
+-            job.work == Work::Millis ? job.limit : 0U, job.work == Work::Depth ? job.limit : 12U, &result) == 1U;
++            job.work == Work::Millis ? job.limit : 0U, job.work == Work::Depth ? job.limit : 90U, &result) == 1U;
+     } else {
+         ok = CppSearch(job, fixture.halfclock, result, guard);
+     }
+--- a/app/src/main.cpp
++++ b/app/src/main.cpp
+@@ -49,12 +49,13 @@
+     return true;
+ }
+ void Status() {
+-    Serial.printf("BENCH status app=%s serial=%s nonce=%08x elf=%s usb=303a:4001 mhz=%u worker_core=%u worker_stack=%u worker=%u busy=%u phase=%s opt=%s cpp_workspace=%u rust_tables=%u rust_tt_entry=%u heap=%u largest=%u min_heap=%u storage_attempts=%u\n",
++    Serial.printf("BENCH status app=%s serial=%s nonce=%08x elf=%s usb=303a:4001 mhz=%u worker_core=%u worker_stack=%u worker=%u busy=%u phase=%s opt=%s cpp_workspace=%u rust_tables=%u rust_tt_entry=%u heap=%u largest=%u min_heap=%u storage_attempts=%u stock=1 rust_active_tt=%u history=%u\n",
+         PREFIX,serialId,nonce,elf,unsigned(getCpuFrequencyMhz()),WORKER_CORE,WORKER_STACK,unsigned(worker!=nullptr),
+         unsigned(busy.load()),pieStatus.load() ? "pie" : "scalar",OPT,CppWorkspaceBytes(),
+         bench_rust_tables_bytes(),bench_rust_tt_entry_bytes(),unsigned(heap_caps_get_free_size(RAM)),
+         unsigned(heap_caps_get_largest_free_block(RAM)),unsigned(heap_caps_get_minimum_free_size(RAM)),
+-        unsigned(blockedStorage.load()));
++        unsigned(blockedStorage.load()), busy.load() ? 0U : bench_stock_entries(),
++        busy.load() ? 0U : bench_stock_history_len());
+ }
+ bool Single(const Job& job) {
+     const bool ok = Run(job);
+@@ -124,11 +125,11 @@
+     if (xQueueSend(queue,&cmd,0) != pdTRUE) { busy.store(false); Serial.println("BENCH rejected queue"); }
+ }
+ void Dispatch(char* line) {
+-    char* argv[9]{};
++    char* argv[66]{};
+     unsigned argc = 0;
+     char* save = nullptr;
+     for (auto* s = strtok_r(line," \t",&save); s != nullptr; s = strtok_r(nullptr," \t",&save)) {
+-        if (argc == 9U) { Serial.println("BENCH rejected syntax"); return; }
++        if (argc == 66U) { Serial.println("BENCH rejected syntax"); return; }
+         argv[argc++] = s;
+     }
+     if (argc < 2 || std::strcmp(argv[0],"bench") != 0) return;
+@@ -142,6 +143,27 @@
+         }
+         return;
+     }
++    if (argc == 2 && !std::strcmp(argv[1], "newgame")) {
++        if (busy.load()) { Serial.println("BENCH rejected busy"); return; }
++        Serial.println(bench_stock_new_game() ? "BENCH newgame ok" : "BENCH rejected newgame");
++        return;
++    }
++    if (argc == 8 && !std::strcmp(argv[1], "history-start")) {
++        if (busy.load()) { Serial.println("BENCH rejected busy"); return; }
++        char fen[160]{};
++        std::snprintf(fen, sizeof(fen), "%s %s %s %s %s %s",
++                      argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]);
++        Serial.println(bench_stock_history_start(fen) ? "BENCH history ok" : "BENCH rejected history");
++        return;
++    }
++    if (argc >= 3 && !std::strcmp(argv[1], "history-push")) {
++        if (busy.load()) { Serial.println("BENCH rejected busy"); return; }
++        for (unsigned i = 2; i < argc; ++i) {
++            if (!bench_stock_history_push(argv[i])) { Serial.println("BENCH rejected history"); return; }
++        }
++        Serial.printf("BENCH history pushed=%u total=%u\n", argc - 2U, bench_stock_history_len());
++        return;
++    }
+     if (argc == 8 && !std::strcmp(argv[1],"position")) {
+         if (busy.load()) {
+             Serial.println("BENCH rejected busy");
+@@ -185,7 +207,7 @@
+         while (arm < 6U && std::strcmp(argv[2],Name(static_cast<Arm>(arm)))) ++arm;
+         while (work < 8U && std::strcmp(argv[4],Name(static_cast<Work>(work)))) ++work;
+         if (arm >= 6U || work >= 8U) { Serial.println("BENCH rejected arm-or-work"); return; }
+-        constexpr unsigned CAP[] = {4096,4096,4096,2000000,60000,12,100000,4096};
++        constexpr unsigned CAP[] = {4096,4096,4096,2000000,120000,12,100000,4096};
+         if (!Number(argv[3],1,13,cmd.job.caseId) || !Number(argv[5],1,CAP[work],cmd.job.limit) ||
+             (argc == 7 && (!Number(argv[6],320,1365,cmd.job.tt) ||
+              (cmd.job.tt != 320 && cmd.job.tt != 426 && cmd.job.tt != 1365)))) {
+--- a/bridge/bench_rust.h
++++ b/bridge/bench_rust.h
+@@ -13,6 +13,11 @@
+     char move[8];
+ } BenchRustResult;
+ 
++uint32_t bench_stock_new_game(void);
++uint32_t bench_stock_history_start(const char* fen);
++uint32_t bench_stock_history_push(const char* move);
++uint32_t bench_stock_history_len(void);
++uint32_t bench_stock_entries(void);
+ uint32_t bench_rust_prepare(const char* fen, const char* quiet_uci, uint32_t tt_entries);
+ uint32_t bench_rust_search(uint32_t node_cap, uint32_t time_ms, uint32_t depth_cap, BenchRustResult* out);
+ uint32_t bench_rust_kernel(uint32_t mode, uint32_t reps, uint32_t* digest);
+--- a/bridge/src/lib.rs
++++ b/bridge/src/lib.rs
+@@ -1,7 +1,7 @@
+ #![no_std]
+ 
+ use chess_core::{PieceChanges, Position, parse_uci};
+-use chess_engine::{Engine, SearchHooks, SearchLimits, SearchTables, TtEntry, nnue::{Accumulator, AccumulatorStack}};
++use chess_engine::{Engine, SearchHooks, SearchLimits, SearchTables, TtEntry, nnue::Accumulator};
+ use core::{cell::UnsafeCell, ffi::{CStr, c_char}, hint::black_box, mem::size_of};
+ 
+ unsafe extern "C" {
+@@ -27,9 +27,9 @@
+     root: Option<Position>,
+     changes: Option<PieceChanges>,
+     acc: Accumulator,
+-    search_acc: AccumulatorStack,
+-    tables: SearchTables,
+-    tt: [TtEntry; MAX_TT_ENTRIES],
++    history_position: Option<Position>,
++    history: [u64; 256],
++    history_len: usize,
+     entries: usize,
+     simd: bool,
+ }
+@@ -38,13 +38,65 @@
+     root: None,
+     changes: None,
+     acc: Accumulator::new(),
+-    search_acc: AccumulatorStack::new(),
+-    tables: SearchTables::new(),
+-    tt: [TtEntry::EMPTY; MAX_TT_ENTRIES],
++    history_position: None,
++    history: [0; 256],
++    history_len: 0,
+     entries: 0,
+     simd: false,
+ }));
+ 
++// All state is owned by the single search worker; history commands are accepted
++// only while it is idle. The engine borrows disjoint static table storage.
++static TABLES: WorkerOwned<SearchTables> = WorkerOwned(UnsafeCell::new(SearchTables::new()));
++static TT: WorkerOwned<[TtEntry; MAX_TT_ENTRIES]> = WorkerOwned(UnsafeCell::new([TtEntry::EMPTY; MAX_TT_ENTRIES]));
++static ENGINE: WorkerOwned<Option<Engine<'static>>> = WorkerOwned(UnsafeCell::new(None));
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn bench_stock_new_game() -> u32 {
++    if let Some(engine) = unsafe { &mut *ENGINE.0.get() }.as_mut() { engine.new_game(); }
++    1
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn bench_stock_history_start(fen: *const c_char) -> u32 {
++    if fen.is_null() { return 0; }
++    let Ok(fen) = unsafe { CStr::from_ptr(fen) }.to_str() else { return 0; };
++    let Ok(pos) = Position::from_fen(fen) else { return 0; };
++    let state = unsafe { &mut *STATE.0.get() };
++    state.history_position = Some(pos);
++    state.history_len = 0;
++    1
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn bench_stock_history_push(text: *const c_char) -> u32 {
++    if text.is_null() { return 0; }
++    let Ok(text) = unsafe { CStr::from_ptr(text) }.to_str() else { return 0; };
++    let state = unsafe { &mut *STATE.0.get() };
++    let Some(pos) = state.history_position.as_ref() else { return 0; };
++    let Some(mv) = parse_uci(pos, text) else { return 0; };
++    let hash = pos.hash();
++    let next = pos.make_move(mv);
++    if state.history_len == state.history.len() {
++        state.history.copy_within(1.., 0);
++        state.history_len -= 1;
++    }
++    state.history[state.history_len] = hash;
++    state.history_len += 1;
++    state.history_position = Some(next);
++    1
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn bench_stock_entries() -> u32 {
++    unsafe { (*STATE.0.get()).entries as u32 }
++}
++
++#[unsafe(no_mangle)]
++pub extern "C" fn bench_stock_history_len() -> u32 {
++    unsafe { (*STATE.0.get()).history_len as u32 }
++}
++
+ #[repr(C)]
+ pub struct BenchRustResult {
+     pub nodes: u32,
+@@ -101,11 +153,19 @@
+             state.changes = Some(changes);
+         }
+     }
+-    state.acc.refresh(&root);
+-    state.search_acc.refresh(&root);
++    if state.history_position.as_ref() != Some(&root) { return 0; }
++    if state.entries != entries as usize || unsafe { (*ENGINE.0.get()).is_none() } {
++        // Drop the prior borrow before configuring a different table slice.
++        unsafe { *ENGINE.0.get() = None; }
++        let tables = unsafe { &mut *TABLES.0.get() };
++        let tt = unsafe { &mut *TT.0.get() };
++        let mut engine = Engine::new(tables, &mut tt[..entries as usize]);
++        engine.new_game();
++        unsafe { *ENGINE.0.get() = Some(engine); }
++        state.entries = entries as usize;
++    }
++    if state.changes.is_some() { state.acc.refresh(&root); }
+     state.root = Some(root);
+-    state.entries = entries as usize;
+-    Engine::new(&mut state.tables, &mut state.tt[..state.entries]).new_game();
+     1
+ }
+ 
+@@ -113,7 +173,7 @@
+ pub unsafe extern "C" fn bench_rust_kernel(mode: u32, reps: u32, out: *mut u32) -> u32 {
+     let state = unsafe { &mut *STATE.0.get() };
+     let Some(root) = state.root.as_ref() else { return 0; };
+-    if reps == 0 || out.is_null() || mode > 3 { return 0; }
++    if reps == 0 || out.is_null() || mode > 2 { return 0; }
+     let mut digest = 2166136261_u32;
+     for _ in 0..reps {
+         let acc = black_box(&mut state.acc);
+@@ -123,7 +183,6 @@
+                 acc.evaluate(root.side_to_move())
+             }
+             1 => acc.evaluate(black_box(root.side_to_move())),
+-            3 => state.search_acc.evaluate(root.side_to_move()),
+             _ => {
+                 let Some(delta) = state.changes.as_ref() else { return 0; };
+                 acc.apply(black_box(delta));
+@@ -141,7 +200,7 @@
+ struct Clock;
+ impl SearchHooks for Clock {
+     fn now_ms(&self) -> u64 { unsafe { bench_now_us() / 1000 } }
+-    fn check_interval(&self) -> u64 { 64 }
++    fn check_interval(&self) -> u64 { 128 }
+     fn should_stop(&self) -> bool {
+         unsafe { bench_cooperate(); bench_should_stop() != 0 }
+     }
+@@ -152,12 +211,11 @@
+     let state = unsafe { &mut *STATE.0.get() };
+     let Some(root) = state.root.as_ref() else { return 0; };
+     if out.is_null() || depth > 90 || (nodes == 0 && ms == 0 && depth == 0) { return 0; }
+-    let limits = SearchLimits {
+-        max_nodes: (nodes != 0).then_some(nodes as u64),
+-        hard_time_ms: (ms != 0).then_some(ms as u64),
+-        ..SearchLimits::depth(if depth == 0 { 90 } else { depth as u8 })
+-    };
+-    let result = Engine::new(&mut state.tables, &mut state.tt[..state.entries]).search(root, &[], &limits, &mut Clock);
++    let mut limits = if ms != 0 { SearchLimits::move_time(ms as u64) }
++        else { SearchLimits::depth(if depth == 0 { 90 } else { depth as u8 }) };
++    limits.max_nodes = (nodes != 0).then_some(nodes as u64);
++    let Some(engine) = unsafe { &mut *ENGINE.0.get() }.as_mut() else { return 0; };
++    let result = engine.search(root, &state.history[..state.history_len], &limits, &mut Clock);
+     let mv = result.best_move;
+     if mv.is_null() || result.nodes > u32::MAX as u64 { return 0; }
+     let mut best = [0u8; 8];

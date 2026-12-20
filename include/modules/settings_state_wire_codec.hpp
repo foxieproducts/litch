@@ -11,7 +11,13 @@
 namespace modules::settings_state_wire {
 
 inline constexpr uint8_t VERSION = 2U;
+inline constexpr uint8_t MOVE_CONFIRM_INDEX = 6U;
+inline constexpr uint8_t NO_SETTLING_VALUE = 3U;
+// Read-only opt-in on the current Ordered stream, discovered in enumeration.
+inline constexpr uint8_t MOVE_CONFIRM_OPTIONS_VERSION = 3U;
 inline constexpr uint8_t VISIBLE_COUNT = 37U;
+inline constexpr uint8_t BRIGHTNESS_INDEX = 0U;
+inline constexpr uint8_t AUTO_BRIGHTNESS_INDEX = 31U;
 inline constexpr size_t PAYLOAD_BYTES = 84U;
 inline constexpr size_t FRAGMENT_BYTES = 10U;
 inline constexpr uint8_t FIRST_STATE_CODE = 14U;
@@ -46,7 +52,7 @@ inline constexpr uint8_t P2_END_MUTATION_INDEX = VISIBLE_COUNT + 1U;
 
 using Payload = std::array<uint8_t, PAYLOAD_BYTES>;
 
-bool Encode(const SettingsStore& settings, Payload& out);
+bool Encode(const SettingsStore& settings, Payload& out, bool includesNoSettling = false);
 
 // Resolves one stable visible index and normalized uint16 value into the
 // descriptor's actual JSON value. The returned variant borrows storage from doc.

@@ -14,16 +14,6 @@ constexpr uint16_t KING_ASSIST_FLASH_SCALE256 = 512U;
 constexpr uint16_t KING_ASSIST_REST_SCALE256 = 72U;
 constexpr uint16_t KING_ASSIST_CENTER_SCALE256 = 96U;
 
-modules::LitchMaxEngine::PieceSide SideForFenPiece(const char piece) {
-    if (piece >= 'A' && piece <= 'Z') {
-        return modules::LitchMaxEngine::PieceSide::White;
-    }
-    if (piece >= 'a' && piece <= 'z') {
-        return modules::LitchMaxEngine::PieceSide::Black;
-    }
-    return modules::LitchMaxEngine::PieceSide::None;
-}
-
 modules::UiOwner ExpectedOwnerAt(
     const ComposeContext& ctx,
     const BoardComposeRuntime& runtime,
@@ -31,7 +21,7 @@ modules::UiOwner ExpectedOwnerAt(
     const auto& snapshot = ctx.Snapshot();
     if (snapshot.board.enginePiecesValid) {
         const modules::LitchMaxEngine::PieceSide side =
-            SideForFenPiece(snapshot.board.enginePieces[logicalSq]);
+            OccupiedChessPieceSide(snapshot, ctx.expectedOcc64, logicalSq);
         const modules::UiOwner owner = OwnerForPieceSide(
             side, ctx.firstPlayerIsP2);
         if (owner != modules::UiOwner::None) {
@@ -135,8 +125,8 @@ void ApplyFreshSetupPresentation(
         // Both home sides remain useful while leftover pieces need removal.
         if (expected && !occupied) {
             const modules::UiOwner owner = ExpectedOwnerAt(ctx, runtime, logicalSq);
-            ioFinalSquare = ScaleRgbSaturating(PieceRgbForOwner(ctx, owner),
-                                               MISSING_SETUP_SQUARE_SCALE256);
+            const auto color = isDuckPiece ? RGB_YELLOW : PieceRgbForOwner(ctx, owner);
+            ioFinalSquare = ScaleRgbSaturating(color, MISSING_SETUP_SQUARE_SCALE256);
         } else if ((ctx.invalidBoard.extraMask & squareMask) != 0ULL) {
             ApplyExtraSetupSquare(
                 ctx,

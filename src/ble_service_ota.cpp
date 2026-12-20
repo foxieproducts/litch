@@ -13,6 +13,9 @@
 #include "modules/ble_service_internal.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litchcraft_session.hpp"
+#if defined(ARDUINO) && defined(LITCH_ESP32S3)
+#include "modules/sdk_att_witness.hpp"
+#endif
 
 namespace modules {
 namespace {
@@ -65,6 +68,14 @@ BleOtaTransactionOps BleService::GetOtaTransactionOps() {
         &BleService::FlushOtaBackend,
         &BleService::EndOtaBackend,
         &BleService::AbortOtaBackend,
+        [](void* context, uint32_t size, const OtaResumeOffer& offer, uint32_t& crc) {
+            auto& self = *static_cast<BleService*>(context);
+            return !self.m_otaSimulationMode && self.m_otaWriteStageLen == 0U &&
+                   self.m_otaPlatformAdapter &&
+                   self.m_otaPlatformAdapter->ResumeWithScratch(
+                       size, offer, crc, self.m_otaWriteStageBuffer,
+                       sizeof(self.m_otaWriteStageBuffer));
+        },
     };
 }
 
@@ -123,7 +134,12 @@ void BleService::RejectOtaBeginCandidate(const uint32_t sessionEpoch) {
 
 void BleService::AbortOtaTransfer(const bool stopIdentify,
                                   const bool invalidateQueuedData,
-                                  const uint32_t ownedSessionEpoch) {
+                                  const uint32_t ownedSessionEpoch,
+                                  const bool disconnected) {
+    const bool holdLedProgress = disconnected && m_otaTransaction.IsActive() &&
+                                 !m_otaSimulationMode && !m_otaPendingReboot;
+    const uint8_t ledPercent = holdLedProgress
+        ? GetOtaLedPresentation().percent : 0U;
     uint32_t cleanupEpoch = ownedSessionEpoch;
     if (cleanupEpoch == 0U) {
         cleanupEpoch = m_otaTransaction.SessionEpoch();
@@ -137,6 +153,9 @@ void BleService::AbortOtaTransfer(const bool stopIdentify,
         (void)m_otaChunkQueue.AdvanceEpochIfCurrent(cleanupEpoch);
     }
     ResetOtaTransferState(stopIdentify);
+    if (holdLedProgress) {
+        m_otaLedReconnect.NoteDisconnect(ledPercent, fxe::Millis());
+    }
 }
 
 bool BleService::HandleRejectedOtaBeginCandidateIngressFailure() {
@@ -294,6 +313,7 @@ void BleService::HandleOtaChunkPacket(const uint8_t* const data,
             (rawPercent > 100U) ? 100U : static_cast<uint8_t>(rawPercent);
     }
     m_otaProgressPercent = progressPercent;
+    m_otaLedReconnect.NoteProgress(progressPercent);
     if (m_otaSimulationMode) {
         return;
     }
@@ -390,6 +410,28 @@ bool BleService::NotifyOtaStatus(const char* const status, const char* const det
                       static_cast<unsigned long>(m_otaExpectedSize));
 #if defined(LITCH_BLE_OTA)
     } else if (std::strcmp(status, "done") == 0 && m_otaWriteCallCount != 0U) {
+#if defined(ARDUINO) && defined(LITCH_ESP32S3)
+        if (m_otaPendingReboot) {
+            std::snprintf(payload,
+                          sizeof(payload),
+                          "{\"st\":\"done\",\"pct\":%u,\"rx\":%lu,\"total\":%lu,\"wb\":%lu,\"wm\":%lu,\"txe\":%lu}",
+                          static_cast<unsigned>(m_otaProgressPercent),
+                          static_cast<unsigned long>(m_otaBytesReceived),
+                          static_cast<unsigned long>(m_otaExpectedSize),
+                          static_cast<unsigned long>(m_otaWriteBytesFlushed),
+                          static_cast<unsigned long>(m_otaWriteTotalMs),
+                          static_cast<unsigned long>(LitchSdkAttTxErrors()));
+        } else {
+            std::snprintf(payload,
+                          sizeof(payload),
+                          "{\"st\":\"done\",\"pct\":%u,\"rx\":%lu,\"total\":%lu,\"wb\":%lu,\"wm\":%lu}",
+                          static_cast<unsigned>(m_otaProgressPercent),
+                          static_cast<unsigned long>(m_otaBytesReceived),
+                          static_cast<unsigned long>(m_otaExpectedSize),
+                          static_cast<unsigned long>(m_otaWriteBytesFlushed),
+                          static_cast<unsigned long>(m_otaWriteTotalMs));
+        }
+#else
         std::snprintf(payload,
                       sizeof(payload),
                       "{\"st\":\"done\",\"pct\":%u,\"rx\":%lu,\"total\":%lu,\"wb\":%lu,\"wm\":%lu}",
@@ -398,6 +440,7 @@ bool BleService::NotifyOtaStatus(const char* const status, const char* const det
                       static_cast<unsigned long>(m_otaExpectedSize),
                       static_cast<unsigned long>(m_otaWriteBytesFlushed),
                       static_cast<unsigned long>(m_otaWriteTotalMs));
+#endif
 #endif
     } else {
         std::snprintf(payload,
@@ -513,7 +556,10 @@ void BleService::WakeLitchcraftFrameIngress() {
         {art.SessionId(), art.SelectedFrame(), art.AnimationTopology(),
          art.IsActive(), art.IsAnimationPlaying()},
         m_bleSettings.CurrentConnectionEpoch(),
-        m_connectionSession.PacketMaximum());
+        litchcraft_frame_store::SnapshotResponseMaximum(
+            m_connectionSession.PacketMaximum(),
+            m_connectionSession.ReverseObjectMaximumBody(),
+            m_connectionSession.ReverseObjectCapacity()));
 }
 
 bool BleService::DrainOneOtaChunk() {

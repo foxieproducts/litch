@@ -73,6 +73,8 @@ struct PhysicalBoardState {
     uint64_t expectedOccupiedMask = 0;
     uint64_t moverOccupiedMask = 0;
     uint64_t opponentOccupiedMask = 0;
+    // Chess pieces for presentation. A staged setup supplies its own target
+    // while the authoritative game remains held.
     std::array<char, 64> enginePieces{};
     bool enginePiecesValid = false;
 };
@@ -93,6 +95,9 @@ struct InteractionStateView {
     bool duckUndoRelocationPending = false;
     bool kingQueenSwapPromptActive = false;
     bool placementModeActive = false;
+    bool guidedSetupActive = false;
+    bool stagedGuidedPlacement = false;
+    uint8_t stagedDuckSquare = modules::INVALID_DUCK_SQUARE;
     uint64_t placementMissingMask = 0;
     uint64_t placementExtraMask = 0;
     bool interactionStartedFromMismatch = false;
@@ -176,6 +181,7 @@ struct GameStateView {
     uint8_t duckSquare = modules::INVALID_DUCK_SQUARE;
     uint8_t initialDuckCandidateSquare = modules::INVALID_DUCK_SQUARE;
     bool initialVariantValidationActive = false;
+    bool openingPlacementPending = false;
     SetupLifecycle setupLifecycle = SetupLifecycle::Gameplay;
     modules::DuckTurnPhase duckTurnPhase = modules::DuckTurnPhase::ChessMove;
     modules::VariantOutcome variantOutcome{};
@@ -197,7 +203,12 @@ struct RenderStateView {
     bool manualHintAcknowledgmentValid = false;
     bool turnPresentationValid = false;
     uint16_t turnScale256 = 0U;
+    uint16_t turnSteadyScale256 = 0U;
     uint32_t turnElapsedMs = 0U;
+    bool turnBlack = false;
+    uint16_t turnOtherScale256 = 0U;
+    uint16_t turnOtherSteadyScale256 = 0U;
+    uint32_t turnOtherElapsedMs = 0U;
     bool hintDisplayRequested = false;
     bool hintFeedbackPending = false;
     bool hintFeedbackTimingValid = false;
@@ -246,6 +257,13 @@ struct RenderStateView {
     uint32_t settleElapsedMs = 0;
     uint32_t settleDurationMs = 0;
     uint32_t settleVisualElapsedMs = 0;
+    uint8_t cpuLandingSquare = 255U;
+    uint8_t cpuLandingInitialAlpha = 255U;
+    bool cpuLandingBlack = false;
+    uint32_t cpuLandingElapsedMs = 0U;
+    uint8_t cpuLiftedSquare = 255U;
+    uint8_t cpuLiftAlpha = 0U;
+    uint32_t cpuLiftElapsedMs = 0U;
     uint32_t settlePresentationDurationMs = 0;
     bool humanMoveSettlingActive = false;
     bool cpuMoveSettlingActive = false;
@@ -338,6 +356,14 @@ inline bool IsSettlingActive(const InteractionModelSnapshot& snapshot) {
 inline bool IsIdleInteraction(const InteractionModelSnapshot& snapshot) {
     return snapshot.interaction.taggedState.tag == ChessInteractionPhase::Idle &&
            !snapshot.render.cpuMoveSettlingActive;
+}
+
+inline bool IsAcknowledgedCpuLanding(const InteractionModelSnapshot& snapshot) {
+    return snapshot.render.cpuMoveSettlingActive &&
+           snapshot.interaction.taggedState.tag == ChessInteractionPhase::Idle &&
+           snapshot.render.settleMoverSideKnown &&
+           snapshot.render.settleMoverIsBlack != (snapshot.game.sideToMove == modules::SideToMove::Black) &&
+           snapshot.board.physicalOccupiedMask == snapshot.board.expectedOccupiedMask;
 }
 
 inline bool IsCancelUndoTransitionActive(const InteractionModelSnapshot& snapshot) {

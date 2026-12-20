@@ -41,6 +41,10 @@ char PieceToken(const uint8_t code) {
     return code < sizeof(PIECES) - 1U ? PIECES[code] : '\0';
 }
 
+uint8_t PackedPiece(const Position& position, const uint8_t square) {
+    return (position.bytes[square / 2U] >> ((square % 2U) * 4U)) & 0x0FU;
+}
+
 bool ParseUnsigned32(const char*& cursor,
                      const bool allowZero,
                      uint32_t& out) {
@@ -93,6 +97,14 @@ uint32_t ReadLe32(const uint8_t* const bytes) {
 }
 
 } // namespace
+
+void Position::CopyPlacement(std::array<char, 64>& pieces, uint8_t& duckSquare) const {
+    for (uint8_t square = 0U; square < pieces.size(); ++square) {
+        const uint8_t code = PackedPiece(*this, square);
+        pieces[square] = code == 0U ? '\0' : PieceToken(code);
+    }
+    duckSquare = bytes[42];
+}
 
 bool GameId::IsZero() const {
     for (const uint8_t byte : bytes) {
@@ -274,10 +286,7 @@ bool DecodePosition(const Position& position,
         uint8_t empty = 0U;
         for (uint8_t file = 0U; file < 8U; ++file) {
             const uint8_t square = static_cast<uint8_t>(rank * 8U + file);
-            const uint8_t packed = position.bytes[square / 2U];
-            const uint8_t code = (square % 2U) == 0U
-                                     ? static_cast<uint8_t>(packed & 0x0FU)
-                                     : static_cast<uint8_t>(packed >> 4U);
+            const uint8_t code = PackedPiece(position, square);
             if (code == 0U) {
                 ++empty;
                 continue;

@@ -1,0 +1,43 @@
+name: Native ESP-IDF 6 firmware
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/firmware_sdk6.yml
+      - .gitmodules
+      - include/**
+      - lib/**
+      - lib/litch-max
+      - src/**
+      - tools/dev/verify_usb_configuration.py
+      - tools/idf6/**
+      - tools/partitions/**
+      - tools/release/firmware_artifact.py
+      - variants/litch_esp32s3/**
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build S3 with GCC 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Compile and audit the S3 image
+        run: |
+          docker run --rm \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/project,readonly" \
+            --workdir /project \
+            "$(cat tools/idf6/container-image.txt)" \
+            bash -ec '
+              git config --global --add safe.directory /project
+              git config --global --add safe.directory /project/lib/litch-max
+              python tools/idf6/build.py --work /tmp/litch-build --cache /tmp/litch-downloads --online
+              python tools/idf6/audit_firmware.py /tmp/litch-build/build
+            '

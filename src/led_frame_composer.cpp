@@ -3,7 +3,6 @@
 #include "modules/status_led_frame_adapter.hpp"
 
 namespace modules::led_frame_composer {
-
 void ComposeStartupGrid(
     const fxe::SettingsStore& settings,
     modules::BoardLedFrame& outLedFrame) {
@@ -107,6 +106,19 @@ void Compose(const ComposeInputs& in,
 
     internal::ComposeContext ctx;
     if (!internal::BuildComposeContext(in, ctx)) {
+        return;
+    }
+
+    const auto& scene = ctx.Snapshot();
+    if (scene.interaction.guidedSetupActive && !in.litchcraftActive &&
+        !in.higherPriorityStatusOverlayActive && !scene.system.safeModeActive &&
+        !scene.system.hardwareTestActive && !scene.system.amptestActive &&
+        !scene.system.otaInProgress && !runtime::IsRuntimeHealthPlayPaused(in.runtimeHealth)) {
+        internal::ComposeBoard(ctx, outLedFrame, outGridFrame);
+        if (outSidePrioritySquareMask) *outSidePrioritySquareMask = ctx.initialKingPlacementPromptMask;
+        if (outGridFrameBeforeMenuOverlay) *outGridFrameBeforeMenuOverlay = outGridFrame;
+        internal::ComposeEdgeLeds(ctx, outLedFrame, outEdgeFrame, outFixedPhysicalStatusOverlay);
+        internal::ApplyGlobalBrightnessBoost(outLedFrame, outEdgeFrame, outGridFrame);
         return;
     }
 

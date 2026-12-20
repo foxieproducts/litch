@@ -1,12 +1,29 @@
+import 'package:litch_mobile/src/screens/fen_preview_screen.dart';
+import 'package:litch_mobile/src/models/game_archive.dart';
+import 'package:litch_mobile/src/controllers/game_resume_controller.dart';
+import 'package:litch_mobile/src/services/ble_game_resume_transport.dart';
+import 'package:litch_mobile/src/services/game_resume_protocol.dart';
+import 'package:litch_mobile/src/widgets/game_resume_scope.dart';
+import 'package:litch_mobile/src/screens/game_resume_screen.dart';
+import 'package:litch_mobile/src/models/game_resume_position.dart';
+import 'package:litch_mobile/l10n/generated/app_localizations.dart';
+import 'package:litch_mobile/src/services/physical_game_history_ingestion.dart';
+import 'package:litch_mobile/src/services/game_library_repository.dart';
+import 'package:litch_mobile/src/services/game_library_store.dart';
+import 'package:litch_mobile/src/screens/game_library_screen.dart';
+import 'package:litch_mobile/src/screens/post_game_review_screen.dart';
+import 'package:litch_mobile/src/widgets/game_position_thumbnail.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:litch_mobile/src/controllers/litchcraft_controller.dart';
 import 'package:litch_mobile/src/controllers/litchcraft_library.dart';
 import 'package:litch_mobile/src/models/home_board_snapshot.dart';
+import 'package:litch_mobile/src/models/board_physical_input_state.dart';
 import 'package:litch_mobile/src/models/litchcraft_document_session.dart';
 import 'package:litch_mobile/src/models/litchcraft_state.dart';
 import 'package:litch_mobile/src/screens/litchcraft_screen.dart';
@@ -19,6 +36,7 @@ import 'package:litch_mobile/src/services/litch_gatt_session.dart';
 import 'package:litch_mobile/src/services/litch_control_protocol.dart';
 import 'package:litch_mobile/src/services/litchcraft_protocol.dart';
 import 'package:litch_mobile/src/widgets/home_chessboard.dart';
+import 'package:litch_mobile/src/models/litch_piece_color.dart';
 import 'package:litch_mobile/src/widgets/litchcraft_canvas.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -67,11 +85,17 @@ class _Journey {
     }
   }
 
-  Future<void> until(bool Function() done, {int budgetMs = 10000}) async {
+  Future<void> until(
+    bool Function() done, {
+    int budgetMs = 10000,
+    void Function()? observeFrame,
+  }) async {
     final start = now;
     while (!done() && now - start < budgetMs) {
       await tester.pump();
+      observeFrame?.call();
       if (!done()) await tick();
+      observeFrame?.call();
     }
     expect(done(), isTrue, reason: 'Mode journey exceeded $budgetMs ms');
   }
@@ -316,6 +340,1752 @@ Iterable<LitchcraftV2Packet> _modePackets(
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+  testWidgets(
+    'saved game and FEN resume through virtual BLE',
+    (tester) async {
+      final temp = await tester.runAsync(
+        () => Directory.systemTemp.createTemp('litch-resume-journey-'),
+      );
+      final repo = GameLibraryRepository(
+        GameLibraryStore(Directory('${temp!.path}/library')),
+      );
+      final native = (await tester.runAsync(
+        () => VirtualLitchProcess.start(
+          2,
+          true,
+          hardwareV3: true,
+          liveHistory: true,
+        ),
+      ))!;
+      final ble = VirtualLitchGattBle(native, negotiatedMtu: 247);
+      final journey = _Journey(tester, ble);
+      final ingestion = PhysicalGameHistoryIngestion(
+        bleService: journey.service,
+        repository: repo,
+        receiveDirectory: Directory('${temp.path}/receive'),
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await journey.finish(ingestion.close());
+        await journey.settle(expectStoreBatches: false);
+        await journey.finish(repo.close());
+        await journey.dispose();
+        await tester.runAsync(() => temp.delete(recursive: true));
+      });
+      await journey.connect();
+      var occ = BigInt.parse('ffff00000000ffff', radix: 16);
+      Future<void> hall(int ms) async {
+        await ble.command(tester, {
+          'op': 'hall',
+          'mask': occ.toRadixString(16).padLeft(16, '0'),
+        }, flushOperations: false);
+        await ble.advance(tester, ms);
+      }
+
+      await hall(2500);
+      for (final entry in {
+        'P1_END_PIECE_WHEEL': 185,
+        'P2_END_PIECE_WHEEL': 76,
+        'VS_CPU_PLAYER': 2,
+      }.entries) {
+        await ble.confirmSetting(
+          tester,
+          journey.service,
+          entry.key,
+          entry.value,
+        );
+      }
+      ingestion.start();
+      for (final move in [(52, 36), (12, 28), (62, 45), (1, 18)]) {
+        occ &= ~(BigInt.one << move.$1);
+        await hall(100);
+        occ |= BigInt.one << move.$2;
+        await hall(2500);
+      }
+      await journey.until(
+        () =>
+            journey.service.latestHomeState?.position.fen ==
+            'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3',
+      );
+      await journey.finish(journey.service.disconnect());
+      await journey.finish(journey.service.connect(_boardId));
+      await journey.until(() => journey.service.productReady);
+      for (var i = 0; i < 500; i++) {
+        await journey.tick();
+      }
+      await journey.finish(ingestion.idle);
+      final snapshot = await tester.runAsync(repo.load);
+      expect(snapshot, isNotNull);
+      final saved = snapshot!.games.singleWhere(
+        (a) =>
+            a.currentPly >= 4 &&
+            a.positions.last.fen ==
+                'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3',
+      );
+      expect(saved.boardGameId, isNotNull);
+      final original = saved.toJson();
+      var nextResumeId = 12345;
+      final resume = GameResumeController(
+        BleGameResumeTransport(
+          journey.service,
+          archiveCurrent: ingestion.archiveCurrentForReplacement,
+        ),
+        nextRequestId: () => nextResumeId++,
+      );
+      addTearDown(resume.dispose);
+      Iterable<ConnectionSessionPacket> packetsSince(int start) => ble.writes
+          .skip(start)
+          .where((write) => write['channel'] == 'connection_session')
+          .map(
+            (write) => ConnectionSessionCodec.decode(
+              Uint8List.fromList(write['bytes'] as List<int>),
+            ),
+          )
+          .whereType<ConnectionSessionPacket>();
+
+      Future<void> approveAutomaticPlacement() async {
+        final prepare = find.byKey(const ValueKey('resume-prepare'));
+        final confirm = find.byKey(const ValueKey('resume-replace-confirm'));
+        final before = ble.writes.length;
+        expect(resume.state.automaticPlacement, isTrue);
+        await tester.ensureVisible(prepare);
+        await tester.tap(prepare);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(confirm, findsOneWidget);
+        expect(
+          packetsSince(before).where(
+            (packet) =>
+                (packet.kind == ConnectionSessionKind.ordered &&
+                    packet.code == GameResumeProtocol.orderedOpcode &&
+                    packet.body[4] != 0) ||
+                (packet.kind == ConnectionSessionKind.object &&
+                    packet.code == GameResumeProtocol.objectOpcode),
+          ),
+          isEmpty,
+          reason: 'Prepare must wait for explicit replacement approval',
+        );
+        await tester.tap(confirm);
+        await tester.pump();
+      }
+
+      Future<void> replaceMissingPieceAndVerifyReturn(String fen) async {
+        expect(resume.state.phase, GameResumePhase.reconcile);
+        expect(resume.canConfirmReturn, isFalse);
+        final before = ble.writes.length;
+        occ |= BigInt.one << 51;
+        await hall(2000);
+        await journey.until(
+          () =>
+              resume.state.phase == GameResumePhase.idle &&
+              !resume.busy &&
+              journey.service.latestHomeState?.position.fen == fen,
+          budgetMs: 30000,
+        );
+        expect(
+          packetsSince(before).where(
+            (packet) =>
+                packet.kind == ConnectionSessionKind.ordered &&
+                packet.code == GameResumeProtocol.orderedOpcode &&
+                packet.body[4] == 6,
+          ),
+          isEmpty,
+          reason: 'The board must finish the return from the Hall scan alone',
+        );
+      }
+
+      await tester.pumpWidget(
+        GameResumeScope(
+          controller: resume,
+          bleService: journey.service,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: GameLibraryScreen(repository: repo),
+          ),
+        ),
+      );
+      for (
+        var i = 0;
+        i < 100 && find.byType(GamePositionThumbnail).evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1)),
+        );
+      }
+      expect(find.byType(GamePositionThumbnail), findsWidgets);
+      await tester.tap(find.byType(GamePositionThumbnail).first);
+      await tester.pump(const Duration(milliseconds: 400));
+      for (
+        var i = 0;
+        i < 200 && find.byType(PostGameReviewScreen).evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1)),
+        );
+      }
+      expect(find.byType(PostGameReviewScreen), findsOneWidget);
+      final shown = tester.widget<PostGameReviewScreen>(
+        find.byType(PostGameReviewScreen),
+      );
+      final reviewBoard = tester.widget<HomeChessboard>(
+        find.byType(HomeChessboard),
+      );
+      expect(shown.archive.boardGameId, saved.boardGameId);
+      expect(shown.archive.lineRevision, saved.lineRevision);
+      expect(shown.archive.currentPly, saved.currentPly);
+      expect(reviewBoard.snapshot.lastMoves?.mostRecent, HomeSide.black);
+      expect(reviewBoard.snapshot.lastMoves?.black?.fromSquare, 1);
+      expect(reviewBoard.snapshot.lastMoves?.black?.toSquare, 18);
+      tester
+          .widget<IconButton>(
+            find
+                .ancestor(
+                  of: find.byIcon(Icons.screen_rotation_alt_outlined),
+                  matching: find.byType(IconButton),
+                )
+                .first,
+          )
+          .onPressed!();
+      await tester.pump();
+      final rotatedBoard = tester.widget<HomeChessboard>(
+        find.byType(HomeChessboard),
+      );
+      expect(
+        rotatedBoard.viewFromOppositeEnd,
+        isNot(reviewBoard.viewFromOppositeEnd),
+      );
+      expect(rotatedBoard.snapshot.lastMoves?.black?.toSquare, 18);
+      expect(
+        litchPieceAccentColor(reviewBoard.snapshot, whitePiece: true),
+        litchWheelPreviewColor(76),
+        reason: 'Review must retain logical P1 green from fixed end 2',
+      );
+      expect(
+        litchPieceAccentColor(reviewBoard.snapshot, whitePiece: false),
+        litchWheelPreviewColor(185),
+        reason: 'Review must retain logical P2 purple from fixed end 1',
+      );
+      expect(shown.archive.appearance, isNotNull);
+      expect(reviewBoard.snapshot.physicalStatus?.p1AtOppositeEnd, isTrue);
+      await tester.tap(find.byKey(const ValueKey('review-previous-position')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('review-previous-position')));
+      await tester.pump();
+      await tester.ensureVisible(find.byKey(const ValueKey('resume-position')));
+      expect(find.text('Play from here on Litch'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('resume-position')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(GameResumeScreen), findsOneWidget);
+      await journey.until(
+        () => resume.state.phase == GameResumePhase.idle && !resume.busy,
+      );
+      await tester.pump();
+      expect(find.text(saved.positions[2].fen), findsOneWidget);
+      expect(find.text('Play on this device'), findsNothing);
+      await approveAutomaticPlacement();
+      await journey.until(
+        () => resume.state.phase == GameResumePhase.setup && !resume.busy,
+        budgetMs: 30000,
+      );
+      await journey.finish(resume.suspendToCraft());
+      await journey.until(
+        () => resume.state.phase == GameResumePhase.craft && !resume.busy,
+        budgetMs: 30000,
+      );
+      occ &= ~(BigInt.one << 51);
+      await hall(1000);
+      await journey.finish(resume.returnFromCraft());
+      await journey.until(
+        () => resume.state.phase == GameResumePhase.setup && !resume.busy,
+        budgetMs: 30000,
+      );
+      final generationBeforeReconnect = journey.service.connectionSessionToken;
+      final writesBeforeReconnect = ble.writes.length;
+      await journey.finish(journey.service.disconnect());
+      await journey.finish(journey.service.connect(_boardId));
+      await journey.until(() => journey.service.productReady);
+      await journey.until(
+        () => resume.state.phase == GameResumePhase.setup && !resume.busy,
+        budgetMs: 15000,
+      );
+      expect(
+        journey.service.connectionSessionToken,
+        greaterThan(generationBeforeReconnect),
+      );
+      expect(resume.state.phase, GameResumePhase.setup);
+      expect(resume.state.requestId, 12345);
+      expect(resume.state.automaticPlacement, isTrue);
+      expect(resume.canCommit, false);
+      final resumedBoard = tester.widget<HomeChessboard>(
+        find.descendant(
+          of: find.byType(GameResumeScreen),
+          matching: find.byType(HomeChessboard),
+        ),
+      );
+      expect(resumedBoard.snapshot.p1PieceWheel, 185);
+      expect(resumedBoard.snapshot.p2PieceWheel, 76);
+      final reconnectPackets = packetsSince(writesBeforeReconnect).toList();
+      final resumeCommands = reconnectPackets
+          .where(
+            (packet) =>
+                packet.kind == ConnectionSessionKind.ordered &&
+                packet.code == 29,
+          )
+          .map((packet) => packet.body[4])
+          .toList();
+      expect(resumeCommands, [0], reason: 'reconnect only reads status');
+      expect(
+        reconnectPackets.where(
+          (packet) =>
+              packet.kind == ConnectionSessionKind.object &&
+              packet.code == 0x46,
+        ),
+        isEmpty,
+        reason: 'reconnect must not replay Game Resume prepare Objects',
+      );
+      occ = BigInt.parse('ffef00101000efff', radix: 16);
+      await hall(2000);
+      await journey.until(
+        () => resume.state.phase == GameResumePhase.committed && !resume.busy,
+        budgetMs: 30000,
+      );
+      GameArchive? branch;
+      await journey.finish(
+        ingestion.archiveCurrentForReplacement(_boardId).then((v) {
+          branch = v;
+        }),
+      );
+      expect(branch, isNotNull);
+      expect(branch!.boardGameId, isNot(saved.boardGameId));
+      expect(branch!.currentPly, 0);
+      expect(branch!.positions.first.fen, saved.positions[2].fen);
+
+      occ &= ~(BigInt.one << 62);
+      await hall(100);
+      occ |= BigInt.one << 45;
+      await hall(2500);
+      await journey.until(
+        () =>
+            journey.service.latestHomeState?.position.fen.startsWith(
+              'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/',
+            ) ==
+            true,
+      );
+      expect(
+        journey.service.latestHomeState!.position.fen,
+        'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2',
+      );
+      occ &= ~(BigInt.one << 1);
+      await hall(100);
+      occ |= BigInt.one << 18;
+      await hall(2500);
+      await journey.until(
+        () =>
+            journey.service.latestHomeState?.position.fen ==
+            'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3',
+      );
+      GameArchive? preserved;
+      await journey.finish(
+        repo.findByBoardGameId(saved.boardGameId!).then((v) {
+          preserved = v;
+        }),
+      );
+      final preservedContent = preserved!.toJson()
+        ..remove('updatedAt')
+        ..remove('status');
+      final originalContent = Map<String, dynamic>.from(original)
+        ..remove('updatedAt')
+        ..remove('status');
+      expect(preservedContent, originalContent);
+      const enteredFen =
+          'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/NRBQKB1R w Kkq - 8 22';
+      await tester.pumpWidget(
+        GameResumeScope(
+          controller: resume,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            key: const ValueKey('fen-app'),
+            home: const FenPreviewScreen(),
+          ),
+        ),
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('fen-preview-field')),
+        enteredFen,
+      );
+      await tester.tap(find.byKey(const ValueKey('fen-preview-validate')));
+      await tester.pump();
+      await tester.ensureVisible(find.byKey(const ValueKey('resume-position')));
+      expect(find.text('Play from here on Litch'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('resume-position')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await journey.until(
+        () => resume.state.phase == GameResumePhase.committed && !resume.busy,
+      );
+      await tester.pump();
+      expect(find.text('Play on this device'), findsNothing);
+      final completeFenPlacement = occ;
+      occ &= ~(BigInt.one << 51);
+      await hall(1000);
+      await approveAutomaticPlacement();
+      await journey.until(
+        () => resume.state.phase == GameResumePhase.setup && !resume.busy,
+        budgetMs: 30000,
+      );
+      expect(resume.state.automaticPlacement, isTrue);
+      expect(resume.state.occupancyMatches, isFalse);
+      expect(resume.canCommit, isFalse);
+      occ = completeFenPlacement;
+      await hall(2000);
+      await journey.until(
+        () => resume.state.phase == GameResumePhase.committed && !resume.busy,
+        budgetMs: 30000,
+      );
+      await journey.until(
+        () => journey.service.latestHomeState?.position.fen == enteredFen,
+        budgetMs: 30000,
+      );
+      await journey.finish(resume.suspendToCraft());
+      await journey.until(
+        () => resume.state.phase == GameResumePhase.craft && !resume.busy,
+        budgetMs: 30000,
+      );
+      occ &= ~(BigInt.one << 51);
+      await hall(1000);
+      await journey.finish(resume.returnFromCraft());
+      await journey.until(
+        () => resume.state.phase == GameResumePhase.reconcile && !resume.busy,
+        budgetMs: 30000,
+      );
+      await replaceMissingPieceAndVerifyReturn(enteredFen);
+      await journey.finish(
+        resume.prepare(GameResumePosition.fromArchive(saved, 2)),
+      );
+      await journey.until(
+        () => resume.state.phase == GameResumePhase.setup && !resume.busy,
+        budgetMs: 30000,
+      );
+      occ &= ~(BigInt.one << 51);
+      await hall(1000);
+      await journey.finish(resume.cancel());
+      await journey.until(
+        () => resume.state.phase == GameResumePhase.reconcile && !resume.busy,
+        budgetMs: 30000,
+      );
+      await replaceMissingPieceAndVerifyReturn(enteredFen);
+
+      await journey.finish(ingestion.close());
+      await journey.settle(expectStoreBatches: false);
+      await tester.pumpWidget(const SizedBox());
+      await journey.finish(repo.close());
+      final offline = GameLibraryRepository(
+        GameLibraryStore(Directory('${temp.path}/library')),
+      );
+
+      final reopened = (await tester.runAsync(
+        () => offline.findByBoardGameId(saved.boardGameId!),
+      ))!;
+      expect(reopened.appearance!.toJson(), saved.appearance!.toJson());
+      expect(reopened.positions.last.fen, saved.positions.last.fen);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: GameLibraryScreen(repository: offline),
+        ),
+      );
+      final originalThumbnail = find.byKey(
+        ValueKey('game-thumbnail-${saved.libraryId}'),
+      );
+      for (var i = 0; i < 200 && originalThumbnail.evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1)),
+        );
+      }
+      expect(originalThumbnail, findsOneWidget);
+      final dynamic thumbnailPainter = tester
+          .widget<CustomPaint>(originalThumbnail)
+          .painter;
+      expect(thumbnailPainter.whiteColor, litchWheelPreviewColor(76));
+      expect(thumbnailPainter.blackColor, litchWheelPreviewColor(185));
+      await tester.tap(originalThumbnail);
+      await tester.pump(const Duration(milliseconds: 400));
+      for (
+        var i = 0;
+        i < 200 && find.byType(HomeChessboard).evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 1)),
+        );
+      }
+      final offlineBoard = tester.widget<HomeChessboard>(
+        find.byType(HomeChessboard),
+      );
+      expect(
+        litchPieceAccentColor(offlineBoard.snapshot, whitePiece: true),
+        litchWheelPreviewColor(76),
+      );
+      expect(
+        litchPieceAccentColor(offlineBoard.snapshot, whitePiece: false),
+        litchWheelPreviewColor(185),
+      );
+      await tester.pumpWidget(const SizedBox());
+      await journey.finish(offline.close());
+    },
+    skip: Platform.environment['LITCH_VIRTUAL_BRIDGE'] == null,
+  );
+
+  testWidgets(
+    'Craft and Play preserve artwork and the held game across partial placement',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final temp = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('litch-craft-return-'),
+      ))!;
+      final native = (await tester.runAsync(
+        () => VirtualLitchProcess.start(
+          1,
+          false,
+          hardwareV3: true,
+          liveHistory: true,
+        ),
+      ))!;
+      final ble = VirtualLitchGattBle(native, negotiatedMtu: 247);
+      final journey = _Journey(tester, ble);
+      final repository = GameLibraryRepository(
+        GameLibraryStore(Directory('${temp.path}/library')),
+      );
+      final ingestion = PhysicalGameHistoryIngestion(
+        bleService: journey.service,
+        repository: repository,
+        receiveDirectory: Directory('${temp.path}/receive'),
+      );
+      var nextId = 100;
+      final resume = GameResumeController(
+        BleGameResumeTransport(
+          journey.service,
+          archiveCurrent: ingestion.archiveCurrentForReplacement,
+        ),
+        nextRequestId: () => nextId++,
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        resume.dispose();
+        await journey.finish(ingestion.close());
+        await journey.settle(expectStoreBatches: false);
+        await journey.finish(repository.close());
+        await journey.dispose();
+        await tester.runAsync(() => temp.delete(recursive: true));
+      });
+      await journey.connect();
+      await journey.seed();
+      await journey.finish(journey.controller.leave());
+      final beforeClear = journey.controller.documentSession.document;
+      final mapping = ((await journey.frame())['logical_to_physical'] as List)
+          .cast<int>();
+      Future<void> hall(BigInt logical, int ms) async {
+        var physical = BigInt.zero;
+        for (var square = 0; square < 64; square++) {
+          if ((logical & (BigInt.one << square)) != BigInt.zero) {
+            physical |= BigInt.one << mapping[square];
+          }
+        }
+        await ble.command(tester, {
+          'op': 'hall',
+          'mask': physical.toRadixString(16).padLeft(16, '0'),
+        }, flushOperations: false);
+        await ble.advance(tester, ms);
+      }
+
+      ingestion.start();
+      final opening = BigInt.parse('ffff00000000ffff', radix: 16);
+      final lifted = opening & ~(BigInt.one << 52);
+      final target = lifted | (BigInt.one << 36);
+      await hall(opening, 2500);
+      await hall(lifted, 100);
+      await hall(target, 2500);
+      await journey.finish(
+        journey.service.requestCurrentHomeStateSnapshot(_boardId),
+      );
+      final fen = journey.service.latestHomeState!.position.fen;
+      expect(fen, contains('4P3/8/PPPP1PPP/RNBQKBNR b'));
+      await tester.pumpWidget(
+        GameResumeScope(
+          controller: resume,
+          bleService: journey.service,
+          child: MaterialApp(
+            home: LitchMainScaffold(
+              bleService: journey.service,
+              boardId: _boardId,
+              boards: const [],
+              onDisconnect: journey.service.disconnect,
+              craftController: journey.controller,
+              craftLibrary: journey.library,
+              initialPageIndex: 1,
+              loadAppConsolePreference: () async => false,
+              firmwarePageBuilder: (_, _, _, _, _) => const SizedBox.shrink(),
+            ),
+          ),
+        ),
+      );
+      Future<void> tab(String name) async {
+        final button = find.byKey(ValueKey('main-destination-$name'));
+        await journey.until(() => button.evaluate().isNotEmpty);
+        await tester.tap(button);
+        await tester.pump();
+      }
+
+      final editorCanvas = find.byType(LitchcraftCanvasView);
+      final toolbar = find.byKey(const ValueKey('craft-toolbar'));
+      void expectStableEditor(String phase) {
+        expect(
+          editorCanvas,
+          findsOneWidget,
+          reason: 'The real canvas must stay mounted during $phase.',
+        );
+        expect(
+          toolbar,
+          findsOneWidget,
+          reason: 'The real tools must stay mounted during $phase.',
+        );
+        expect(
+          find.byKey(const ValueKey('craft-connecting-game')),
+          findsNothing,
+          reason: 'No full-workspace connection placeholder is allowed.',
+        );
+        expect(
+          find.text('Connecting your canvas…'),
+          findsNothing,
+          reason: 'Transient preparation must not replace editor status.',
+        );
+        expect(
+          find.text('Preparing artwork…'),
+          findsNothing,
+          reason: 'Delayed preparation must not replace the real editor.',
+        );
+      }
+
+      final clear = find.byKey(const ValueKey('craft-clear-board'));
+      Future<void> craft({required bool occupied}) async {
+        await tab('craft');
+        var sampledTransitionFrames = 0;
+        Element? transitionCanvas;
+        Element? transitionToolbar;
+        void sampleTransitionFrame() {
+          if (journey.controller.preparingGameForCraft ||
+              journey.controller.clearingBoardForCraft) {
+            sampledTransitionFrames++;
+            expectStableEditor('Craft preparation or occupied setup');
+            final currentCanvas = tester.element(editorCanvas);
+            final currentToolbar = tester.element(toolbar);
+            transitionCanvas ??= currentCanvas;
+            transitionToolbar ??= currentToolbar;
+            expect(
+              identical(currentCanvas, transitionCanvas),
+              isTrue,
+              reason: 'Preparation must keep one real canvas element.',
+            );
+            expect(
+              identical(currentToolbar, transitionToolbar),
+              isTrue,
+              reason: 'Preparation must keep one real tools element.',
+            );
+          }
+        }
+
+        sampleTransitionFrame();
+        await journey.until(
+          () =>
+              resume.state.phase == GameResumePhase.craft &&
+              journey.controller.boardActive &&
+              !journey.controller.pending &&
+              journey.controller.clearingBoardForCraft == occupied,
+          budgetMs: 30000,
+          observeFrame: sampleTransitionFrame,
+        );
+        expect(
+          sampledTransitionFrames,
+          greaterThan(0),
+          reason: 'The test must observe a preparation/occupied frame.',
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('craft-game-entry-choice')),
+          findsNothing,
+        );
+        expect(clear, occupied ? findsOneWidget : findsNothing);
+        expectStableEditor('settled ${occupied ? 'occupied' : 'empty'} setup');
+        if (occupied) {
+          final dialog = find.byKey(
+            const ValueKey('craft-occupied-board-dialog'),
+          );
+          expect(dialog, findsOneWidget);
+          final canvasElement = tester.element(editorCanvas);
+          final toolbarElement = tester.element(toolbar);
+          final messageRect = tester
+              .getRect(clear)
+              .expandToInclude(
+                tester.getRect(
+                  find.byKey(const ValueKey('craft-use-app-only')),
+                ),
+              );
+          final viewport = tester.getSize(
+            find.byKey(const ValueKey('main-pages')),
+          );
+          expect(
+            messageRect.height,
+            lessThan(viewport.height * .6),
+            reason: 'The occupied prompt content must stay compact.',
+          );
+          expect(
+            messageRect.width,
+            lessThan(viewport.width * .9),
+            reason: 'The occupied prompt content must not span the editor.',
+          );
+          expect(
+            editorCanvas.hitTestable(),
+            findsNothing,
+            reason:
+                'The occupied notice must block pointer input to the canvas.',
+          );
+          final root = tester
+              .renderObject(editorCanvas)
+              .owner!
+              .semanticsOwner!
+              .rootSemanticsNode!;
+          var effectsSemanticsExposed = false;
+          void visitSemantics(SemanticsNode node) {
+            if (node.getSemanticsData().label.contains('Effects')) {
+              effectsSemanticsExposed = true;
+            }
+            node.visitChildren((child) {
+              visitSemantics(child);
+              return true;
+            });
+          }
+
+          visitSemantics(root);
+          expect(
+            effectsSemanticsExposed,
+            isFalse,
+            reason: 'The notice must block background tool semantics.',
+          );
+          final focused = FocusManager.instance.primaryFocus?.context;
+          var focusInWorkspace = false;
+          focused?.visitAncestorElements((element) {
+            if (identical(element, canvasElement) ||
+                identical(element, toolbarElement)) {
+              focusInWorkspace = true;
+              return false;
+            }
+            return true;
+          });
+          expect(
+            focusInWorkspace,
+            isFalse,
+            reason: 'Keyboard focus must stay outside the dimmed editor.',
+          );
+          final documentBeforeBlockedTap =
+              journey.controller.documentSession.document;
+          final writesBeforeBlockedTap = ble.writes.length;
+          await tester.tapAt(tester.getRect(editorCanvas).center);
+          await tester.pump();
+          expect(
+            sameLitchcraftDocument(
+              journey.controller.documentSession.document,
+              documentBeforeBlockedTap,
+            ),
+            isTrue,
+            reason: 'Blocked taps must not edit the document.',
+          );
+          expect(
+            ble.writes.length,
+            writesBeforeBlockedTap,
+            reason: 'Blocked taps must not send board commands.',
+          );
+          expect(
+            identical(tester.element(editorCanvas), canvasElement),
+            isTrue,
+          );
+          expect(identical(tester.element(toolbar), toolbarElement), isTrue);
+          expect(
+            identical(canvasElement, transitionCanvas),
+            isTrue,
+            reason: 'The occupied overlay must preserve the transition canvas.',
+          );
+          expect(
+            identical(toolbarElement, transitionToolbar),
+            isTrue,
+            reason: 'The occupied overlay must preserve the transition tools.',
+          );
+        }
+      }
+
+      Future<void> play() async {
+        await tab('play');
+        await journey.until(
+          () =>
+              resume.state.phase == GameResumePhase.reconcile &&
+              !journey.controller.selected &&
+              !journey.controller.boardActive,
+        );
+        expect(find.textContaining('not confirmed exit'), findsNothing);
+      }
+
+      await craft(occupied: true);
+      final holdId = resume.state.requestId;
+      await hall(BigInt.one << 36, 120);
+      await hall(BigInt.one << 30, 120);
+      expect(journey.controller.clearingBoardForCraft, isTrue);
+      await hall(BigInt.zero, 300);
+      await journey.until(() => !journey.controller.clearingBoardForCraft);
+      expect(
+        sameLitchcraftDocument(
+          journey.controller.documentSession.document,
+          beforeClear,
+        ),
+        isTrue,
+        reason: 'Moving a piece while clearing must not paint the artwork.',
+      );
+      await hall(BigInt.one << 30, 300);
+      await hall(BigInt.zero, 300);
+      await journey.until(
+        () => !sameLitchcraftDocument(
+          journey.controller.documentSession.document,
+          beforeClear,
+        ),
+      );
+      expect(journey.controller.clearingBoardForCraft, isFalse);
+      final art = journey.controller.documentSession.document;
+      await play();
+      await hall(BigInt.one << 52, 250);
+      await hall(BigInt.zero, 250);
+      await craft(occupied: false);
+      expect(resume.state.requestId, holdId);
+      expect(
+        sameLitchcraftDocument(
+          journey.controller.documentSession.document,
+          art,
+        ),
+        isTrue,
+      );
+      await play();
+      await hall(BigInt.one << 36, 250);
+      await craft(occupied: true);
+      expect(resume.state.requestId, holdId);
+      await hall(BigInt.zero, 300);
+      await journey.until(() => !journey.controller.clearingBoardForCraft);
+      await play();
+      await hall(target, 2500);
+      await journey.until(
+        () => resume.state.phase == GameResumePhase.idle && !resume.busy,
+      );
+      expect(journey.service.latestHomeState!.position.fen, fen);
+      await craft(occupied: true);
+      expect(resume.state.requestId, isNot(holdId));
+
+      // Leave a manually staged position on the board and start a fresh app
+      // connection. No local request/draft from the first app authorizes Commit.
+      await hall(BigInt.zero, 300);
+      await play();
+      await hall(target, 2500);
+      await journey.until(() => resume.state.phase == GameResumePhase.idle);
+      await journey.finish(resume.prepare(GameResumePosition.fromFen(fen)));
+      expect(resume.state.phase, GameResumePhase.setup);
+      final stagedId = resume.state.requestId;
+      await hall(BigInt.one << 36, 200);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await journey.finish(journey.library.flush());
+      await journey.finish(journey.service.disconnect());
+      final coldBle = VirtualLitchGattBle(native, negotiatedMtu: 247);
+      final cold = _Journey(tester, coldBle);
+      final coldHistory = PhysicalGameHistoryIngestion(
+        bleService: cold.service,
+        repository: repository,
+        receiveDirectory: Directory('${temp.path}/reconnect'),
+      );
+      final coldResume = GameResumeController(
+        BleGameResumeTransport(
+          cold.service,
+          archiveCurrent: coldHistory.archiveCurrentForReplacement,
+        ),
+      );
+      try {
+        await cold.finish(cold.service.connect(_boardId));
+        await cold.until(() => cold.service.productReady);
+        coldHistory.start();
+        await cold.finish(coldResume.refresh());
+        expect(coldResume.state.phase, GameResumePhase.setup);
+        expect(coldResume.requestId, isNull);
+        // The partially restored piece was removed before tapping Craft.
+        await coldBle.command(tester, {
+          'op': 'hall',
+          'mask': '0000000000000000',
+        });
+        await coldBle.advance(tester, 300);
+        await tester.pumpWidget(
+          GameResumeScope(
+            controller: coldResume,
+            bleService: cold.service,
+            child: MaterialApp(
+              home: LitchMainScaffold(
+                bleService: cold.service,
+                boardId: _boardId,
+                boards: const [],
+                onDisconnect: cold.service.disconnect,
+                craftController: cold.controller,
+                craftLibrary: cold.library,
+                loadAppConsolePreference: () async => false,
+                firmwarePageBuilder: (_, _, _, _, _) => const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        );
+        final openCraft = find.byKey(const ValueKey('main-destination-craft'));
+        await cold.until(() => openCraft.evaluate().isNotEmpty);
+        await tester.tap(openCraft);
+        await cold.until(
+          () =>
+              cold.controller.boardActive &&
+              !cold.controller.pending &&
+              coldResume.state.phase == GameResumePhase.craft,
+        );
+        expect(coldResume.state.requestId, stagedId);
+        expect(cold.controller.clearingBoardForCraft, isFalse);
+        expect(
+          sameLitchcraftDocument(cold.controller.documentSession.document, art),
+          isTrue,
+        );
+        expect(coldResume.requestId, isNull);
+        await tester.tap(find.byKey(const ValueKey('main-destination-play')));
+        await cold.until(
+          () =>
+              coldResume.state.phase == GameResumePhase.setup &&
+              !cold.controller.selected,
+        );
+        expect(coldResume.state.requestId, stagedId);
+        expect(coldResume.canCommit, isFalse);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        coldResume.dispose();
+        await cold.finish(coldHistory.close());
+        await cold.settle(expectStoreBatches: false);
+        await coldBle.finishTesterWork(tester, cold.service.dispose());
+        await cold.finish(coldBle.close());
+      }
+      semantics.dispose();
+    },
+    skip: Platform.environment['LITCH_VIRTUAL_BRIDGE'] == null,
+  );
+
+  for (final scenario in [
+    'untimed-clear',
+    'timed-clear',
+    'timed-quick-app-only',
+    'timed-quick-back',
+    'timed-delayed-status',
+  ]) {
+    final timed = scenario != 'untimed-clear';
+    final quickExit = scenario.startsWith('timed-quick-');
+    testWidgets(
+      'occupied $scenario Craft entry stays protected while Play pieces are removed',
+      (tester) async {
+        final temp = (await tester.runAsync(
+          () => Directory.systemTemp.createTemp('litch-craft-entry-fast-'),
+        ))!;
+        final native = (await tester.runAsync(
+          () => VirtualLitchProcess.start(
+            1,
+            false,
+            hardwareV3: true,
+            liveHistory: true,
+          ),
+        ))!;
+        final ble = VirtualLitchGattBle(native, negotiatedMtu: 247);
+        final journey = _Journey(tester, ble);
+        final repository = GameLibraryRepository(
+          GameLibraryStore(Directory('${temp.path}/library')),
+        );
+        final ingestion = PhysicalGameHistoryIngestion(
+          bleService: journey.service,
+          repository: repository,
+          receiveDirectory: Directory('${temp.path}/receive'),
+        );
+        var archiveCalls = 0;
+        final archiveWork = <Future<void>>[];
+        var nextId = 300;
+        final resume = GameResumeController(
+          BleGameResumeTransport(
+            journey.service,
+            archiveCurrent: (id) {
+              archiveCalls++;
+              final work = ingestion.archiveCurrentForReplacement(id);
+              archiveWork.add(
+                work.then<void>(
+                  (_) {},
+                  onError: (Object error, StackTrace stackTrace) {},
+                ),
+              );
+              return work;
+            },
+          ),
+          nextRequestId: () => nextId++,
+        );
+        addTearDown(() async {
+          await journey.finish(resume.waitUntilIdle());
+          if (archiveWork.isNotEmpty) {
+            await journey.finish(Future.wait(archiveWork));
+          }
+          await journey.finish(ingestion.idle);
+          await tester.pumpWidget(const SizedBox.shrink());
+          resume.dispose();
+          await journey.finish(ingestion.close());
+          await journey.settle(expectStoreBatches: false);
+          await journey.finish(repository.close());
+          await journey.dispose();
+          await tester.runAsync(() => temp.delete(recursive: true));
+        });
+
+        await journey.connect();
+        await journey.seed();
+        await journey.finish(journey.controller.leave());
+        if (timed) {
+          await ble.confirmSetting(tester, journey.service, 'TIMER', 1);
+        }
+        final mapping = ((await journey.frame())['logical_to_physical'] as List)
+            .cast<int>();
+        Future<void> hall(BigInt logical, int ms) async {
+          var physical = BigInt.zero;
+          for (var square = 0; square < 64; square++) {
+            if ((logical & (BigInt.one << square)) != BigInt.zero) {
+              physical |= BigInt.one << mapping[square];
+            }
+          }
+          await ble.command(tester, {
+            'op': 'hall',
+            'mask': physical.toRadixString(16).padLeft(16, '0'),
+          }, flushOperations: false);
+          await ble.advance(tester, ms);
+        }
+
+        ingestion.start();
+        final opening = BigInt.parse('ffff00000000ffff', radix: 16);
+        final target = (opening & ~(BigInt.one << 52)) | (BigInt.one << 36);
+        await hall(opening, 2500);
+        await hall(opening & ~(BigInt.one << 52), 100);
+        await hall(target, 2500);
+        await journey.finish(
+          journey.service.requestCurrentHomeStateSnapshot(_boardId),
+        );
+        final home = journey.service.latestHomeState!;
+        final fen = home.position.fen;
+        final clock = home.clockStatus;
+        final document = journey.controller.documentSession.document;
+        expect(fen, contains('4P3/8/PPPP1PPP/RNBQKBNR b'));
+        expect(clock?.enabled, timed);
+        expect(
+          clock?.running,
+          timed,
+          reason: 'The test must start with the requested timer state.',
+        );
+
+        // Packet 23 is not published by this virtual firmware bridge. Feed the
+        // bridge's current logical Hall mask through the production state decoder.
+        var revision =
+            journey.service.latestBoardPhysicalInputState?.revision ?? 0;
+        var injectedPhysicalPackets = 0;
+        Future<void> reportCurrentHall(BigInt occupancy) async {
+          var virtualFrame = await journey.frame();
+          for (
+            var attempt = 0;
+            attempt < 100 &&
+                BigInt.parse(virtualFrame['occupancy'] as String, radix: 16) !=
+                    occupancy;
+            attempt++
+          ) {
+            await journey.tick();
+            virtualFrame = await journey.frame();
+          }
+          expect(
+            BigInt.parse(virtualFrame['occupancy'] as String, radix: 16),
+            occupancy,
+            reason: 'Packet 23 must reflect the virtual board Hall snapshot.',
+          );
+          final body = Uint8List(BoardPhysicalInputState.bodyBytes);
+          ByteData.sublistView(body)
+            ..setUint64(0, occupancy.toSigned(64).toInt(), Endian.little)
+            ..setUint16(8, 0, Endian.little);
+          final livePackets = ble.emitted.where((packet) {
+            final shared = packet.sessionPacket;
+            return packet.channel == 'connection_session' &&
+                packet.epoch == ble.nativeEpoch &&
+                packet.pipe != null &&
+                shared?.kind == ConnectionSessionKind.state;
+          }).toList();
+          final bridgePublishedPhysicalState = livePackets.any(
+            (packet) =>
+                packet.sessionPacket!.code == BoardPhysicalInputState.stateCode,
+          );
+          if (injectedPhysicalPackets == 0) {
+            expect(
+              bridgePublishedPhysicalState,
+              isFalse,
+              reason: 'The virtual bridge does not emit Packet 23.',
+            );
+          }
+          final template = livePackets.lastWhere(
+            (packet) =>
+                packet.sessionPacket!.code == BoardPhysicalInputState.stateCode,
+            orElse: () => livePackets.last,
+          );
+          final shared = template.sessionPacket!;
+          revision = shared.sequence >= ConnectionSessionCodec.lastSequence
+              ? 1
+              : shared.sequence + 1;
+          final packet = VirtualPacket(
+            template.channel,
+            ConnectionSessionCodec.encode(
+              ConnectionSessionPacket(
+                kind: ConnectionSessionKind.state,
+                code: BoardPhysicalInputState.stateCode,
+                token: shared.token,
+                sequence: revision,
+                body: body,
+              ),
+            ),
+            template.epoch,
+            template.pipe,
+          );
+          ble.emitted.add(packet);
+          ble.deliver(packet);
+          injectedPhysicalPackets++;
+          await tester.pump();
+          expect(
+            BigInt.from(
+              journey.service.latestBoardPhysicalInputState!.occupancyMask,
+            ).toUnsigned(64),
+            occupancy,
+          );
+        }
+
+        await reportCurrentHall(target);
+        await tester.pumpWidget(
+          GameResumeScope(
+            controller: resume,
+            bleService: journey.service,
+            child: MaterialApp(
+              home: LitchMainScaffold(
+                bleService: journey.service,
+                boardId: _boardId,
+                boards: const [],
+                onDisconnect: journey.service.disconnect,
+                craftController: journey.controller,
+                craftLibrary: journey.library,
+                initialPageIndex: 1,
+                loadAppConsolePreference: () async => false,
+                firmwarePageBuilder: (_, _, _, _, _) => const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        );
+
+        Future<void> tapTab(String destination) async {
+          final button = find.byKey(ValueKey('main-destination-$destination'));
+          await journey.until(() => button.evaluate().isNotEmpty);
+          await tester.tap(button);
+          await tester.pump();
+        }
+
+        final prompt = find.byKey(
+          const ValueKey('craft-occupied-board-dialog'),
+        );
+        final appOnly = find.byKey(const ValueKey('craft-use-app-only'));
+        final backToPlay = find.byKey(
+          const ValueKey('craft-entry-return-to-play'),
+        );
+        var holdNextCraftReceipt = false;
+        var holdEntryEvidence = false;
+        var craftReceiptHeld = false;
+        final heldEntryEvidence = <ConnectionSessionPacket>[];
+        int? heldReceiptRequestId;
+        int capturedCraftRequestId = 0;
+        var heldGameRequestId = 0;
+        bool isCraftActiveStatus(ConnectionSessionPacket packet) =>
+            packet.kind == ConnectionSessionKind.state &&
+            packet.code == LitchcraftProtocol.state &&
+            packet.body.length > 4 &&
+            (packet.body[4] & 0x61) == 0x21;
+        bool isCraftReceipt(ConnectionSessionPacket packet, {int? requestId}) {
+          if (packet.kind != ConnectionSessionKind.state ||
+              packet.code != GameResumeProtocol.stateCode) {
+            return false;
+          }
+          final state = GameResumeProtocol.decode(
+            packet.body,
+            connectionEpoch: ble.nativeEpoch,
+            revision: packet.sequence,
+          );
+          final matches =
+              state?.phase == GameResumePhase.craft &&
+              state?.requestId != 0 &&
+              (requestId == null || state?.requestId == requestId);
+          if (matches) capturedCraftRequestId = state!.requestId;
+          return matches;
+        }
+
+        ble.holdSessionPacket = (packet) {
+          if (holdEntryEvidence &&
+              packet.kind == ConnectionSessionKind.state &&
+              (packet.isHomeState || isCraftActiveStatus(packet))) {
+            heldEntryEvidence.add(packet);
+            return true;
+          }
+          if (!holdNextCraftReceipt ||
+              !isCraftReceipt(packet, requestId: heldReceiptRequestId)) {
+            return false;
+          }
+          holdNextCraftReceipt = false;
+          craftReceiptHeld = true;
+          return true;
+        };
+        void expectGameAndArtwork(
+          String reason, {
+          bool compareClock = true,
+          HomeClockStatus? expectedClock,
+        }) {
+          expect(
+            journey.service.latestHomeState!.position.fen,
+            fen,
+            reason: reason,
+          );
+          if (compareClock) {
+            final currentClock = journey.service.latestHomeState!.clockStatus;
+            final baselineClock = expectedClock ?? clock;
+            expect(
+              currentClock?.enabled,
+              baselineClock?.enabled,
+              reason: reason,
+            );
+            expect(
+              currentClock?.running,
+              baselineClock?.running,
+              reason: reason,
+            );
+            expect(currentClock?.paused, baselineClock?.paused, reason: reason);
+            expect(
+              currentClock?.activeSide,
+              baselineClock?.activeSide,
+              reason: reason,
+            );
+            expect(
+              currentClock?.timerSetting,
+              baselineClock?.timerSetting,
+              reason: reason,
+            );
+            expect(
+              currentClock?.setupState,
+              baselineClock?.setupState,
+              reason: reason,
+            );
+            expect(
+              currentClock?.whiteRemainingSeconds,
+              baselineClock?.whiteRemainingSeconds,
+              reason: reason,
+            );
+            expect(
+              currentClock?.blackRemainingSeconds,
+              baselineClock?.blackRemainingSeconds,
+              reason: reason,
+            );
+          }
+          expect(
+            sameLitchcraftDocument(
+              journey.controller.documentSession.document,
+              document,
+            ),
+            isTrue,
+            reason: '$reason must leave artwork unchanged.',
+          );
+        }
+
+        // First-pump availability is checked before any virtual board tick.
+        final initialPromptStartMs = journey.now;
+        final craftTab = find.byKey(const ValueKey('main-destination-craft'));
+        await journey.until(() => craftTab.evaluate().isNotEmpty);
+        holdEntryEvidence = scenario == 'timed-delayed-status';
+        holdNextCraftReceipt = quickExit;
+        heldReceiptRequestId = quickExit ? nextId : null;
+        await tester.tap(craftTab);
+        final initialPromptWriteStart = ble.sessionWrites.length;
+        final initialPromptActionStart = ble.actionWrites.length;
+        await tester.pump();
+        final initialPromptElapsedMs = journey.now - initialPromptStartMs;
+        final initialPromptWrites = ble.sessionWrites
+            .skip(initialPromptWriteStart)
+            .map((packet) => '${packet.kind.name}:${packet.code}')
+            .toList();
+        final initialPromptActions =
+            ble.actionWrites.length - initialPromptActionStart;
+        expect(prompt, findsOneWidget);
+        expect(
+          appOnly.hitTestable(),
+          findsOneWidget,
+          reason:
+              'The occupied choice must be tappable on the first Craft frame.',
+        );
+        expect(
+          initialPromptElapsedMs,
+          lessThanOrEqualTo(50),
+          reason:
+              'An idle occupied prompt should not wait on virtual BLE work.',
+        );
+        expect(
+          initialPromptWrites,
+          timed
+              ? anyOf(isEmpty, <String>['ordered:29'])
+              : isEmpty,
+          reason: timed
+              ? 'Timed entry may start at most its asynchronous clock hold, but must not wait for Craft or artwork traffic.'
+              : 'The untimed first prompt must issue no new board writes.',
+        );
+        expect(
+          initialPromptActions,
+          0,
+          reason: 'The first prompt frame must not issue a board action.',
+        );
+        expect(journey.controller.boardActive, isFalse);
+        expectGameAndArtwork('Initial occupied prompt', compareClock: !timed);
+        expect(archiveCalls, 0);
+        if (scenario == 'timed-delayed-status') {
+          await journey.until(
+            () =>
+                resume.state.phase == GameResumePhase.craft &&
+                resume.state.requestId != 0,
+            budgetMs: 10000,
+          );
+          heldGameRequestId = resume.state.requestId;
+          final heldGameEpoch = journey.service.connectionSessionToken;
+          expect(resume.state.connectionEpoch, heldGameEpoch);
+          expect(resume.state.reason, 0);
+          await journey.until(
+            () =>
+                find
+                    .text(
+                      'The game clock could not be paused. Try again or return to Play.',
+                    )
+                    .evaluate()
+                    .isNotEmpty,
+            budgetMs: 10000,
+          );
+          expect(
+            heldEntryEvidence.any((packet) => packet.isHomeState),
+            isTrue,
+            reason: 'The app-owned pause Home verification stays delayed.',
+          );
+          expect(journey.controller.needsTimedEntryClockProtection, isTrue);
+          expect(resume.state.phase, GameResumePhase.craft);
+          expect(resume.state.requestId, heldGameRequestId);
+          expect(
+            tester.widget<FilledButton>(appOnly).onPressed,
+            isNotNull,
+            reason:
+                'App-only remains actionable after Home verification times out.',
+          );
+          await tester.tap(appOnly);
+          await tester.pump();
+          holdEntryEvidence = false;
+          ble.releaseWhere(
+            (packet) =>
+                packet.sessionPacket?.isHomeState == true ||
+                (packet.sessionPacket != null &&
+                    isCraftActiveStatus(packet.sessionPacket!)),
+          );
+          await tester.pump();
+          bool returned() => resume.state.confirmsCraftExit(
+            requestId: heldGameRequestId,
+            epoch: heldGameEpoch,
+          );
+          await journey.until(
+            () =>
+                !journey.controller.appOnlyChoiceBusy &&
+                (journey.controller.appOnlyChoiceNeedsRetry || returned()),
+          );
+          if (!returned()) {
+            expect(resume.state.phase, GameResumePhase.craft);
+            expect(resume.state.requestId, heldGameRequestId);
+            expect(journey.controller.needsTimedEntryClockProtection, isTrue);
+            expect(journey.controller.appOnlyForCurrentVisit, isFalse);
+            expect(prompt, findsOneWidget);
+            await tester.tap(backToPlay);
+            await journey.until(returned);
+          }
+          // Return acknowledges Reconcile before the saved position is
+          // committed. Keep the matching placement steady through that step.
+          await hall(target, 2500);
+          await journey.finish(
+            journey.service.requestCurrentHomeStateSnapshot(_boardId),
+          );
+          expect(returned(), isTrue);
+          expect((await journey.frame())['litchcraft_active'], isFalse);
+          final returnedClock = journey.service.latestHomeState!.clockStatus;
+          expect(returnedClock?.running, isTrue);
+          expect(returnedClock?.paused, isFalse);
+          expectGameAndArtwork('Delayed status return', compareClock: false);
+          expect(archiveCalls, 1);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await journey.finish(journey.library.flush());
+          await journey.finish(journey.service.disconnect());
+          return;
+        }
+        final editorCanvas = find.byType(LitchcraftCanvasView);
+        expect(editorCanvas, findsOneWidget);
+        expect(
+          editorCanvas.hitTestable(),
+          findsNothing,
+          reason: 'The prompt must block touches to the underlying canvas.',
+        );
+        final actionsBeforeBlockedTap = ble.actionWrites.length;
+        await tester.tapAt(tester.getRect(editorCanvas).center);
+        await tester.pump();
+        expect(prompt, findsOneWidget);
+        expect(
+          ble.actionWrites.length,
+          actionsBeforeBlockedTap,
+          reason: 'A blocked canvas tap must not issue a board action.',
+        );
+        expectGameAndArtwork('Blocked editor tap', compareClock: !timed);
+
+        if (quickExit) {
+          await journey.until(() => craftReceiptHeld, budgetMs: 10000);
+          expect(prompt, findsOneWidget);
+          expect(find.text('Pausing the game clock…'), findsOneWidget);
+          final actionsBeforeExit = ble.actionWrites.length;
+          if (scenario == 'timed-quick-app-only') {
+            await tester.tap(appOnly);
+          } else {
+            await tester.tap(backToPlay);
+          }
+          await tester.pump();
+          if (scenario == 'timed-quick-app-only') {
+            expect(prompt, findsOneWidget);
+            final appOnlyButton = tester.widget<FilledButton>(appOnly);
+            expect(
+              appOnlyButton.onPressed,
+              isNull,
+              reason:
+                  'The single app-only tap must remain in-flight while the hold is pending.',
+            );
+            expect(find.text('Pausing the game clock…'), findsOneWidget);
+          } else {
+            expect(prompt, findsNothing);
+          }
+          expect(ble.actionWrites.length, actionsBeforeExit);
+          ble.releaseWhere(
+            (packet) =>
+                packet.sessionPacket != null &&
+                isCraftReceipt(
+                  packet.sessionPacket!,
+                  requestId: heldReceiptRequestId,
+                ),
+          );
+          bool returnedFromCraft() =>
+              resume.state.confirmsCraftExit(
+                requestId: capturedCraftRequestId,
+                epoch: ble.nativeEpoch,
+              ) ||
+              (resume.state.phase == GameResumePhase.idle &&
+                  resume.state.requestId == capturedCraftRequestId);
+          await journey.until(() => returnedFromCraft(), budgetMs: 10000);
+          await journey.until(
+            () => journey.service.latestHomeState?.clockStatus?.paused == false,
+            budgetMs: 5000,
+          );
+          if (scenario == 'timed-quick-app-only') {
+            await journey.until(
+              () =>
+                  journey.controller.appOnlyForCurrentVisit &&
+                  journey.controller.selected &&
+                  !journey.controller.boardActive &&
+                  prompt.evaluate().isEmpty,
+              budgetMs: 5000,
+            );
+            expect(
+              editorCanvas.hitTestable(),
+              findsOneWidget,
+              reason: 'App-only must leave the local canvas usable.',
+            );
+          } else {
+            await journey.until(
+              () =>
+                  prompt.evaluate().isEmpty &&
+                  !journey.controller.selected &&
+                  !journey.controller.boardActive,
+              budgetMs: 10000,
+            );
+          }
+          await journey.finish(
+            journey.service.requestCurrentHomeStateSnapshot(_boardId),
+          );
+          final returnedFrame = await journey.frame();
+          expect(returnedFrame['litchcraft_active'], isFalse);
+          expectGameAndArtwork('Quick $scenario exit', compareClock: false);
+          final returnedClock = journey.service.latestHomeState!.clockStatus;
+          expect(returnedClock?.running, isTrue);
+          expect(returnedClock?.paused, isFalse);
+          expect(archiveCalls, 1);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await journey.finish(journey.library.flush());
+          await journey.finish(journey.service.disconnect());
+          return;
+        }
+
+        if (timed) {
+          await journey.until(
+            () =>
+                resume.state.phase == GameResumePhase.craft &&
+                find
+                    .text('Game paused while you decide.')
+                    .evaluate()
+                    .isNotEmpty,
+            budgetMs: 10000,
+          );
+          heldGameRequestId = resume.state.requestId;
+          expect(heldGameRequestId, isNonZero);
+        }
+        final archiveCountWhilePrompted = archiveCalls;
+        if (scenario == 'untimed-clear') {
+          final actionsBeforeAppOnly = ble.actionWrites.length;
+          await tester.tap(appOnly);
+          await tester.pump();
+          await journey.until(() => prompt.evaluate().isEmpty);
+          expect(archiveCalls, archiveCountWhilePrompted);
+          expect(ble.actionWrites.length, actionsBeforeAppOnly);
+          expect((await journey.frame())['litchcraft_active'], isFalse);
+          await tapTab('play');
+          await journey.until(
+            () =>
+                !journey.controller.selected && !journey.controller.boardActive,
+          );
+          expectGameAndArtwork('Untimed app-only return', compareClock: true);
+          expect(archiveCalls, archiveCountWhilePrompted);
+
+          await tapTab('craft');
+          await journey.until(
+            () => appOnly.hitTestable().evaluate().isNotEmpty,
+          );
+          await tester.tap(backToPlay);
+          await tester.pump();
+          await journey.until(() => prompt.evaluate().isEmpty);
+          await journey.until(
+            () =>
+                !journey.controller.selected && !journey.controller.boardActive,
+          );
+          expectGameAndArtwork(
+            'Untimed Back to Play return',
+            compareClock: true,
+          );
+          expect(archiveCalls, archiveCountWhilePrompted);
+
+          await tapTab('craft');
+          await journey.until(
+            () => appOnly.hitTestable().evaluate().isNotEmpty,
+          );
+        }
+        await hall(target, timed ? 30000 : 1200);
+        if (timed) await hall(target, 31200);
+        await journey.finish(
+          journey.service.requestCurrentHomeStateSnapshot(_boardId),
+        );
+        final protectedClock = journey.service.latestHomeState!.clockStatus;
+        expect(protectedClock?.enabled, timed);
+        expect(protectedClock?.running, timed);
+        expect(
+          protectedClock?.paused,
+          timed,
+          reason: 'Only a timed game should be held while the choice is open.',
+        );
+        expect(archiveCountWhilePrompted, timed ? greaterThan(0) : 0);
+        expect(archiveCalls, archiveCountWhilePrompted);
+        expect(
+          journey.service.latestHomeState!.gameStatus.isFinished,
+          isFalse,
+          reason: 'A held one-minute game must not expire during the prompt.',
+        );
+        expect(prompt, findsOneWidget);
+        expect(
+          editorCanvas.hitTestable(),
+          findsNothing,
+          reason: 'The confirmed timed hold must keep editor input blocked.',
+        );
+        expectGameAndArtwork('Protected occupied prompt', compareClock: !timed);
+
+        if (timed) {
+          await journey.until(
+            () =>
+                resume.state.phase == GameResumePhase.craft &&
+                find
+                    .text('Game paused while you decide.')
+                    .evaluate()
+                    .isNotEmpty,
+            budgetMs: 10000,
+          );
+        }
+        final archiveCountBeforeClear = archiveCalls;
+        final requestBeforeEmptyBoard = resume.state.requestId;
+        if (timed) {
+          expect(requestBeforeEmptyBoard, heldGameRequestId);
+        }
+        expect(
+          journey.controller.boardActive,
+          timed,
+          reason: timed
+              ? 'The confirmed hold owns the protected Craft surface while the prompt blocks input.'
+              : 'Untimed entry must remain in Play until the board is empty.',
+        );
+        var remaining = target;
+        for (var square = 0; square < 64; square++) {
+          final bit = BigInt.one << square;
+          if ((remaining & bit) == BigInt.zero) continue;
+          remaining &= ~bit;
+          // Match the bridge's full stable Hall scan window for every lift.
+          await hall(remaining, 2500);
+          await reportCurrentHall(remaining);
+          expectGameAndArtwork(
+            'Ordered Play removal at $square',
+            compareClock: remaining != BigInt.zero,
+            expectedClock: timed ? protectedClock : null,
+          );
+          if (remaining != BigInt.zero) {
+            expect(
+              prompt,
+              findsOneWidget,
+              reason: 'The prompt must remain while occupied squares remain.',
+            );
+            expect(
+              journey.controller.boardActive,
+              timed,
+              reason: timed
+                  ? 'The confirmed game hold must keep the protected Craft surface active.'
+                  : 'Partial removal must not admit board Craft.',
+            );
+            if (timed) {
+              expect(
+                journey.service.latestHomeState!.clockStatus?.paused,
+                isTrue,
+                reason: 'The held clock must stay paused during piece removal.',
+              );
+            }
+            expect(archiveCalls, archiveCountBeforeClear);
+          }
+        }
+        expect(remaining, BigInt.zero);
+        await journey.until(
+          () =>
+              resume.state.phase == GameResumePhase.craft &&
+              resume.state.requestId != 0 &&
+              (timed
+                  ? resume.state.requestId == heldGameRequestId
+                  : resume.state.requestId != requestBeforeEmptyBoard) &&
+              journey.controller.boardActive &&
+              !journey.controller.pending &&
+              !resume.busy,
+          budgetMs: 30000,
+        );
+        expect(
+          prompt,
+          findsNothing,
+          reason:
+              'Empty-board admission should resolve without another tab tap.',
+        );
+        final admittedRequest = resume.state.requestId;
+        expectGameAndArtwork(
+          'Protected empty-board Craft admission',
+          compareClock: false,
+        );
+        expect(
+          admittedRequest,
+          timed ? heldGameRequestId : isNot(requestBeforeEmptyBoard),
+        );
+        expect(resume.state.suspended, isTrue);
+        expect(
+          archiveCalls,
+          archiveCountBeforeClear + (timed ? 0 : 1),
+          reason: timed
+              ? 'The confirmed timed hold must carry through empty admission without a second archive.'
+              : 'The untimed empty-board path should archive its replacement once.',
+        );
+
+        await tester.pump();
+        expect(prompt, findsNothing);
+        await tapTab('play');
+        await journey.until(
+          () =>
+              resume.state.phase == GameResumePhase.reconcile &&
+              !journey.controller.selected &&
+              !journey.controller.boardActive,
+          budgetMs: 10000,
+        );
+        final returnedBoard =
+            (await ble.command(tester, {
+                  'op': 'frame',
+                }, flushOperations: false))['frame']
+                as Map<String, dynamic>;
+        final playVisible = find
+            .byType(HomeChessboard)
+            .hitTestable()
+            .evaluate()
+            .isNotEmpty;
+        expect(
+          returnedBoard['litchcraft_active'],
+          isFalse,
+          reason: 'The explicit Play return must leave native Craft inactive.',
+        );
+        final returnedFen = journey.service.latestHomeState!.position.fen;
+        final returnedArtworkMatches = sameLitchcraftDocument(
+          journey.controller.documentSession.document,
+          document,
+        );
+        final returnedRequest = resume.state.requestId;
+        final returnedSuspended = resume.state.suspended;
+        await journey.finish(resume.waitUntilIdle());
+        if (archiveWork.isNotEmpty) {
+          await journey.finish(Future.wait(archiveWork));
+        }
+        await journey.finish(ingestion.idle);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await journey.finish(journey.library.flush());
+        await journey.finish(journey.service.disconnect());
+        expect(
+          playVisible,
+          isTrue,
+          reason: 'The explicit Play tab should be visible after Craft exit.',
+        );
+        expect(
+          returnedFen,
+          fen,
+          reason: 'Play return must preserve the held game position.',
+        );
+        expect(
+          returnedArtworkMatches,
+          isTrue,
+          reason: 'Play return must preserve the held artwork.',
+        );
+        expect(returnedRequest, admittedRequest);
+        expect(returnedSuspended, isFalse);
+      },
+      skip: Platform.environment['LITCH_VIRTUAL_BRIDGE'] == null,
+    );
+  }
 
   for (final choice in ['discard', 'keep', 'dismiss', 'large text back']) {
     testWidgets('cleared ongoing game Craft entry: $choice', (tester) async {
@@ -856,12 +2626,32 @@ void main() {
             tester.widget<HomeChessboard>(playBoard).snapshot.position?.fen ==
                 gameFen,
       );
-      final position = tester.widget<HomeChessboard>(playBoard).snapshot.position!;
+      final position = tester
+          .widget<HomeChessboard>(playBoard)
+          .snapshot
+          .position!;
       expect(position.pieces[52], isNull, reason: 'Play shows e2 empty');
-      expect(position.pieces[36], 'P', reason: 'Play shows the white pawn on e4');
+      expect(
+        position.pieces[36],
+        'P',
+        reason: 'Play shows the white pawn on e4',
+      );
       expect(position.sideToMove, HomeSide.black);
       final gameFrame = await journey.frame();
       final gameStore = await journey.store();
+      Future<void> keepGameForLocalArtwork() async {
+        final keep = find.byKey(const ValueKey('craft-game-entry-keep'));
+        await journey.until(() => keep.evaluate().isNotEmpty);
+        await tester.tap(keep);
+        await journey.until(
+          () => find
+              .byKey(const ValueKey('craft-game-entry-choice'))
+              .evaluate()
+              .isEmpty,
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
       await tester.tap(find.byKey(const ValueKey('main-destination-craft')));
       await journey.until(
         () =>
@@ -870,16 +2660,18 @@ void main() {
       );
       expect(
         journey.controller.status,
-        LitchcraftStatus.boardNotEmpty,
+        LitchcraftStatus.gameActive,
         reason: journey.controller.errorMessage,
       );
       final occupiedRefusal = await journey.frame();
       expect(occupiedRefusal['litchcraft_active'], isFalse);
       expect(occupiedRefusal['occupancy'], gameFrame['occupancy']);
       expect(journey.service.latestHomeState!.position.fen, gameFen);
-      // Current firmware reports occupancy first. Even after the pieces are
-      // removed, the real resumable game must independently prevent admission.
+      await keepGameForLocalArtwork();
+      // Clearing the Hall sensors cannot make an ongoing game eligible for
+      // ordinary Craft admission.
       await hall(BigInt.zero);
+      expect((await journey.frame())['litchcraft_active'], isFalse);
       await tester.tap(find.byKey(const ValueKey('main-destination-play')));
       await journey.until(() => !journey.controller.selected);
       await tester.tap(find.byKey(const ValueKey('main-destination-craft')));
@@ -909,18 +2701,7 @@ void main() {
         ),
         isTrue,
       );
-      expect(
-        find.byKey(const ValueKey('craft-game-entry-choice')),
-        findsOneWidget,
-      );
-      await tester.tap(find.byKey(const ValueKey('craft-game-entry-keep')));
-      await journey.until(
-        () => find
-            .byKey(const ValueKey('craft-game-entry-choice'))
-            .evaluate()
-            .isEmpty,
-      );
-      await tester.pump(const Duration(milliseconds: 300));
+      await keepGameForLocalArtwork();
       await tester.tap(find.byKey(const ValueKey('main-destination-play')));
       await journey.until(
         () =>
@@ -1144,6 +2925,10 @@ void main() {
 
         await observe(2500);
         await journey.until(() => playBoard.evaluate().isNotEmpty);
+        final page = Scrollable.of(
+          tester.element(playBoard),
+          axis: Axis.vertical,
+        );
         // f3 e5 g4 Qh4#, or two repetitions of Nf3 Nf6 Ng1 Ng8.
         const knightCycle = [(62, 45), (6, 21), (45, 62), (21, 6)];
         final moves = mate
@@ -1172,6 +2957,7 @@ void main() {
 
         final undo = find.byKey(const ValueKey('control:undo'));
         await tester.ensureVisible(undo);
+        await tester.pumpAndSettle();
         await tester.tap(undo);
         await journey.until(
           () => journey.service.latestHomeState?.undoPending == true,
@@ -1179,10 +2965,6 @@ void main() {
         await move(moves.last.$2, moves.last.$1);
         await journey.finish(
           journey.service.requestCurrentHomeStateSnapshot(_boardId),
-        );
-        final page = Scrollable.of(
-          tester.element(playBoard),
-          axis: Axis.vertical,
         );
         page.position.jumpTo(page.position.minScrollExtent);
         await tester.pump();
@@ -1195,7 +2977,10 @@ void main() {
         expect(onPlay().position?.sideToMove, HomeSide.black);
         expect(find.text('P2 to move'), findsOneWidget);
         expect(onPlay().position?.fullmoveNumber, finalMoveNumber - 1);
-        expect(find.text('Classic · Move ${finalMoveNumber - 1}'), findsOneWidget);
+        expect(
+          find.text('Classic · Move ${finalMoveNumber - 1}'),
+          findsOneWidget,
+        );
         await journey.settle();
       },
       variant: TargetPlatformVariant({

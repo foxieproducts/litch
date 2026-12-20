@@ -51,13 +51,13 @@ class FakeTools:
             return self.result(argv, stdout="/xcode/llvm-profdata\n")
         if executable == "xcrun" and argv[1:3] == ("--find", "llvm-cov"):
             return self.result(argv, stdout="/xcode/llvm-cov\n")
-        if executable == "pio" and "--without-testing" in argv:
-            build_dir = Path(environment["PLATFORMIO_BUILD_DIR"])
-            program = build_dir / "native" / "program"
+        if "tools/native/run.py" in argv and "--build-only" in argv:
+            build_dir = Path(argv[argv.index("--build-dir") + 1])
+            program = build_dir / "bin" / argv[argv.index("--filter") + 1]
             program.parent.mkdir(parents=True, exist_ok=True)
             program.write_text("fake executable", encoding="utf-8")
             return self.result(argv, stdout="native build ok\n")
-        if executable in {"program", "program.exe"}:
+        if executable == "test_all_native":
             if "LLVM_PROFILE_FILE" in environment:
                 profile = Path(environment["LLVM_PROFILE_FILE"].replace("%p", "123"))
                 profile.parent.mkdir(parents=True, exist_ok=True)
@@ -136,46 +136,23 @@ class CoverageRunnerTests(unittest.TestCase):
         self.assertIn("abc123", first.build_dir.as_posix())
         self.assertIn("dirty-111111111111", first.build_dir.as_posix())
         self.assertEqual(first.to_dict()["worktree_fingerprint"], "1" * 64)
-        self.assertEqual(first.build_command[-1], "--without-testing")
-        flags = first.build_environment["PLATFORMIO_BUILD_FLAGS"]
+        self.assertEqual(first.build_command[-1], "--build-only")
+        flags = first.build_environment["CXXFLAGS"]
         self.assertIn("-D CALLER_FLAG=1", flags)
         self.assertIn("-fprofile-instr-generate", flags)
         self.assertEqual(
-            first.build_environment["CODE_HEALTH_LINK_FLAGS"],
+            first.build_environment["LDFLAGS"],
             "-fprofile-instr-generate",
         )
-        self.assertEqual(first.build_environment["CODE_HEALTH_CC"], "clang")
-        self.assertEqual(first.build_environment["CODE_HEALTH_CXX"], "clang++")
-        self.assertIn(
-            coverage_runner.PIO_COVERAGE_POST_SCRIPT,
-            first.build_environment["PLATFORMIO_EXTRA_SCRIPTS"],
-        )
+        self.assertEqual(first.build_environment["CC"], "clang")
+        self.assertEqual(first.build_environment["CXX"], "clang++")
         self.assertNotIn("LITCH_NATIVE", flags)
         self.assertEqual(first.to_dict()["build_flags_mode"], "append")
-        self.assertEqual(first.to_dict()["link_flags_mode"], "post-script append")
+        self.assertEqual(first.to_dict()["link_flags_mode"], "append")
         self.assertEqual(
-            first.build_environment["PLATFORMIO_SETTING_ENABLE_TELEMETRY"], "no"
+            first.build_dir.parent,
+            (self.repo_root / "build/code_health/native/cmake").resolve(),
         )
-        self.assertTrue(
-            first.build_environment["PLATFORMIO_BUILD_DIR"].startswith(
-                str((self.repo_root / "build/code_health/native/pio").resolve())
-            )
-        )
-
-    def test_native_plan_records_optional_platformio_core_without_leaking_path(self) -> None:
-        external_core = Path(self.temporary_directory.name) / "pio-core"
-        plan = coverage_runner.plan_native_coverage(
-            repo_root=self.repo_root,
-            output_dir="build/code_health/native",
-            revision="abc123",
-            pio_core_dir=external_core,
-        )
-
-        self.assertEqual(
-            plan.build_environment["PLATFORMIO_CORE_DIR"],
-            str(external_core.resolve()),
-        )
-        self.assertEqual(plan.to_dict()["pio_core_dir"], "pio-core")
 
     def test_revision_key_distinguishes_dirty_worktrees(self) -> None:
         first = coverage_runner.plan_native_coverage(
@@ -193,23 +170,13 @@ class CoverageRunnerTests(unittest.TestCase):
 
         self.assertNotEqual(first.revision_key, second.revision_key)
 
-    def test_native_plan_preserves_caller_extra_scripts(self) -> None:
+    def test_native_plan_preserves_caller_compile_and_link_flags(self) -> None:
         plan = coverage_runner.plan_native_coverage(
-            repo_root=self.repo_root,
-            output_dir="build/code_health/native",
-            revision="abc123",
-            existing_extra_scripts="pre:caller.py\npost:caller-post.py",
+            repo_root=self.repo_root, output_dir="build/code_health/native", revision="abc123",
+            existing_c_flags="-DLOCAL=1", existing_link_flags="-pthread",
         )
-
-        scripts = plan.build_environment["PLATFORMIO_EXTRA_SCRIPTS"].splitlines()
-        self.assertEqual(
-            scripts,
-            [
-                "pre:caller.py",
-                "post:caller-post.py",
-                coverage_runner.PIO_COVERAGE_POST_SCRIPT,
-            ],
-        )
+        self.assertIn("-DLOCAL=1", plan.build_environment["CFLAGS"].split())
+        self.assertIn("-pthread", plan.build_environment["LDFLAGS"].split())
 
     def test_native_suite_manifest_records_inclusions_and_exclusion_reasons(self) -> None:
         for relative in (
@@ -219,8 +186,7 @@ class CoverageRunnerTests(unittest.TestCase):
             "test/test_opt_in/test_main.cpp",
             "test/test_missing_main/README.md",
             "lib/foxie_embedded/tests/test_foxie/test_main.cpp",
-            "tools/pio/generate_test_all_native.py",
-            "tools/pio/generate_test_all_native_foxie.py",
+            "tools/native/generate.py",
             "test/test_all_native/test_main.cpp",
             "test/test_all_native_foxie/test_main.cpp",
         ):
@@ -258,7 +224,7 @@ class CoverageRunnerTests(unittest.TestCase):
 
     def test_failure_diagnostic_prefers_compiler_error_over_suite_footer(self) -> None:
         outcome = coverage_runner.CommandOutcome(
-            args=("pio", "test"),
+            args=("cmake", "--build"),
             returncode=1,
             stdout="Building...\nclang++: error: linker command failed\n",
             stderr="native:test_all_native [ERRORED]\n",
@@ -273,7 +239,7 @@ class CoverageRunnerTests(unittest.TestCase):
     def test_runs_llvm_native_build_program_merge_export_and_normalization(self) -> None:
         tools = FakeTools(
             self.repo_root,
-            {"pio", "clang", "clang++", "llvm-profdata", "llvm-cov"},
+            {"cmake", "clang", "clang++", "llvm-profdata", "llvm-cov"},
         )
 
         result = coverage_runner.run_native_coverage(
@@ -282,7 +248,7 @@ class CoverageRunnerTests(unittest.TestCase):
             revision="abc123",
             executor=tools.execute,
             resolver=tools.resolve,
-            inherited_environment={"PLATFORMIO_BUILD_FLAGS": "-D EXISTING=1"},
+            inherited_environment={"CXXFLAGS": "-D EXISTING=1"},
         )
 
         self.assertTrue(result.ok, result.diagnostics)
@@ -296,10 +262,10 @@ class CoverageRunnerTests(unittest.TestCase):
         build_command = next(
             command for command in result.commands if command.phase == "native-build"
         )
-        self.assertIn("-D EXISTING=1", dict(build_command.environment)["PLATFORMIO_BUILD_FLAGS"])
+        self.assertIn("-D EXISTING=1", dict(build_command.environment)["CXXFLAGS"])
         self.assertIn(
             "-fprofile-instr-generate",
-            dict(build_command.environment)["PLATFORMIO_BUILD_FLAGS"],
+            dict(build_command.environment)["CXXFLAGS"],
         )
         serialized = json.dumps(result.to_dict(), sort_keys=True)
         self.assertNotIn(str(self.repo_root), serialized)
@@ -321,7 +287,7 @@ class CoverageRunnerTests(unittest.TestCase):
         )
 
     def test_forced_backend_does_not_fall_back(self) -> None:
-        tools = FakeTools(self.repo_root, {"pio", "gcc", "g++", "gcov", "gcovr"})
+        tools = FakeTools(self.repo_root, {"cmake", "gcc", "g++", "gcov", "gcovr"})
 
         result = coverage_runner.run_native_coverage(
             repo_root=self.repo_root,
@@ -340,7 +306,7 @@ class CoverageRunnerTests(unittest.TestCase):
     def test_failed_native_test_still_exports_profile_as_failed_evidence(self) -> None:
         tools = FakeTools(
             self.repo_root,
-            {"pio", "clang", "clang++", "llvm-profdata", "llvm-cov"},
+            {"cmake", "clang", "clang++", "llvm-profdata", "llvm-cov"},
         )
         tools.native_program_returncode = 1
 
@@ -359,7 +325,7 @@ class CoverageRunnerTests(unittest.TestCase):
         self.assertIn("test_example", result.diagnostics[0])
 
     def test_uses_xcrun_fallback_for_llvm_tools(self) -> None:
-        tools = FakeTools(self.repo_root, {"pio", "clang", "clang++", "xcrun"})
+        tools = FakeTools(self.repo_root, {"cmake", "clang", "clang++", "xcrun"})
 
         result = coverage_runner.run_native_coverage(
             repo_root=self.repo_root,
@@ -380,7 +346,7 @@ class CoverageRunnerTests(unittest.TestCase):
         )
 
     def test_uses_gcovr_only_when_complete_gcc_fallback_is_available(self) -> None:
-        tools = FakeTools(self.repo_root, {"pio", "gcc", "g++", "gcov", "gcovr"})
+        tools = FakeTools(self.repo_root, {"cmake", "gcc", "g++", "gcov", "gcovr"})
 
         result = coverage_runner.run_native_coverage(
             repo_root=self.repo_root,
@@ -399,10 +365,10 @@ class CoverageRunnerTests(unittest.TestCase):
         environment = dict(build_command.environment)
         self.assertEqual(environment["CC"], "gcc")
         self.assertEqual(environment["CXX"], "g++")
-        self.assertIn("--coverage", environment["PLATFORMIO_BUILD_FLAGS"])
+        self.assertIn("--coverage", environment["CXXFLAGS"])
 
     def test_reports_native_unavailable_without_downloading_tools(self) -> None:
-        tools = FakeTools(self.repo_root, {"pio", "clang", "clang++"})
+        tools = FakeTools(self.repo_root, {"cmake", "clang", "clang++"})
 
         result = coverage_runner.run_native_coverage(
             repo_root=self.repo_root,

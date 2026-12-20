@@ -213,9 +213,27 @@ void Checkpoint(const runtime::VirtualLitchSession& session, const char* run,
         }
     };
     const auto fixed = session.HomeStateSnapshot();
+    const auto addMoveRoute = [&](const uint8_t source, const uint8_t target, const bool duck) {
+        if (source >= 64U || target >= 64U) return;
+        const int dr = int(target / 8U) - source / 8U;
+        const int df = int(target % 8U) - source % 8U;
+        if (duck || dr == 0 || df == 0 || std::abs(dr) == std::abs(df)) {
+            addLine(source, target);
+        } else if (((std::abs(dr) == 2 && std::abs(df) == 1) ||
+                    (std::abs(dr) == 1 && std::abs(df) == 2)) &&
+                   (state.physical_occupied_mask & (UINT64_C(1) << target)) == 0ULL &&
+                   !(fixed.physicalCaptureSquareValid && fixed.physicalCaptureSquare < 64U &&
+                     (state.physical_occupied_mask & (UINT64_C(1) << fixed.physicalCaptureSquare)) != 0ULL)) {
+            const int step = std::abs(dr) == 2 ? (dr > 0 ? 8 : -8) : (df > 0 ? 1 : -1);
+            allowedLanding |= (UINT64_C(1) << source) | (UINT64_C(1) << (source + step)) |
+                              (UINT64_C(1) << (source + 2 * step)) | (UINT64_C(1) << target);
+        }
+    };
     const bool physicalMovement = state.required_action == static_cast<uint8_t>(runtime::RequiredPhysicalAction::LiftPrimary) ||
         state.required_action == static_cast<uint8_t>(runtime::RequiredPhysicalAction::PlacePrimary);
     if (physicalMovement && state.correction_mask == 0ULL) {
+        if (fixed.action == modules::HomeStateAction::Cpu && fixed.physicalMoveValid)
+            addMoveRoute(fixed.physicalFromSquare, fixed.physicalToSquare, false);
         if (fixed.duckRelocationOwner == 'u' || fixed.duckRelocationOwner == 'c')
             addLine(fixed.duckRelocationFromSquare, fixed.duckRelocationToSquare);
         if (session.IsUndoActionPending()) addLine(directedFrom, directedTo);
@@ -236,31 +254,7 @@ void Checkpoint(const runtime::VirtualLitchSession& session, const char* run,
         Check(visible, run, "this named checkpoint owns a visible authoritative Hint landing");
         if (visible) {
             allowedLanding = UINT64_C(1) << target;
-            const int dr = int(target / 8U) - source / 8U;
-            const int df = int(target % 8U) - source % 8U;
-            // Only these named, authoritatively visible checkpoints permit
-            // transient all-four-LED route travel. Suppression checkpoints
-            // retain no exception, even if a cached global tuple survives.
-            if (source < 64U &&
-                (dr == 0 || df == 0 || std::abs(dr) == std::abs(df) ||
-                 presentation == modules::HomeAssistancePresentation::DuckRelocation)) {
-                addLine(source, target);
-            } else if (source < 64U &&
-                       (state.physical_occupied_mask & (UINT64_C(1) << target)) == 0ULL &&
-                       !(projection.physicalCaptureSquareValid && projection.physicalCaptureSquare < 64U &&
-                         (state.physical_occupied_mask & (UINT64_C(1) << projection.physicalCaptureSquare)) != 0ULL) &&
-                       ((std::abs(dr) == 2 && std::abs(df) == 1) ||
-                        (std::abs(dr) == 1 && std::abs(df) == 2))) {
-                // Only a currently visible, real legal knight tuple permits
-                // both L legs. Suppressed/cached tuples permit nothing.
-                const bool verticalFirst = std::abs(dr) == 2;
-                const int step = verticalFirst ? ((dr > 0) - (dr < 0)) * 8
-                                               : (df > 0) - (df < 0);
-                const uint8_t elbow = static_cast<uint8_t>(source + 2 * step);
-                allowedLanding |= UINT64_C(1) << elbow;
-                allowedLanding |= (UINT64_C(1) << source) |
-                    (UINT64_C(1) << (source + step));
-            }
+            addMoveRoute(source, target, duckRelocation);
             if (presentation == modules::HomeAssistancePresentation::DuckCompound ||
                 presentation == modules::HomeAssistancePresentation::LegalGuide)
                 addLine(assistance.duckFromSquare, assistance.duckToSquare);
@@ -883,20 +877,29 @@ void DirectedV33HintAndCpuDestinationJourney(const bool limited) {
             pixel(target,3U).r,pixel(target,3U).g,pixel(target,3U).b,
             frame.applied_brightness_scale_65535,frame.power_limited,frame.applied_led_current_ma,next);
     };
-    const auto steadyMovement = [&](uint8_t source, uint8_t target, const char* stage) {
+    const auto steadyMovement = [&](uint8_t source, uint8_t target, const char* stage,
+                                    bool retiringCpuSource = false) {
         Check(session.Advance(0U) == VIRTUAL_LITCH_OK, run, "render the current acknowledged movement prompt");
-        const auto before = session.SemanticFrame();
+        auto before = session.SemanticFrame();
+        auto previous = before;
         bool steady = true;
         for (uint8_t sample = 0U; sample < 45U; ++sample) {
             Check(session.Advance(20U) == VIRTUAL_LITCH_OK, run, "sample Minimal movement through the mover cadence");
             for (const auto square : {source, target}) for (uint8_t slot = 0U; slot < 3U; ++slot) {
                 const auto a = before.board[square][slot];
                 const auto b = session.SemanticFrame().board[square][slot];
+                if (retiringCpuSource && square == source && slot != 1U && sample < 9U) {
+                    Check(Energy(b) <= Energy(previous.board[square][slot]), run,
+                          "lifting the CPU piece lets its old source rail fade without flashing again");
+                    if (sample == 8U) before.board[square][slot] = b;
+                    continue;
+                }
                 const bool same = a.r == b.r && a.g == b.g && a.b == b.b;
                 if (steady && !same) std::printf("[MINIMAL_MOVEMENT_CHANGE] stage=%s square=%u slot=%u before=%u,%u,%u after=%u,%u,%u\n",
                     stage, square, slot, a.r, a.g, a.b, b.r, b.g, b.b);
                 steady = steady && same;
             }
+            previous = session.SemanticFrame();
         }
         Check(steady && Energy(session.SemanticFrame().board[target][1U]) > 0U, run,
               "Minimal keeps the known source and landing steady with a visible Piece invitation");
@@ -932,9 +935,15 @@ void DirectedV33HintAndCpuDestinationJourney(const bool limited) {
     bool centerPairTogether=true,centerPairBrightened=false;
     for (uint8_t sample=0U;sample<=24U;++sample) {
         const auto current=session.SemanticFrame().board[to][steady];
+        const auto opposite=session.SemanticFrame().board[to][2U - steady];
+        // A straight file enters and exits through the Piece pair. Its two
+        // side rails form the middle travel phase and change brightness together.
+        const auto expectedRail = df == 0 ? opposite : full;
+        const bool rails = Energy(current) > 0U && (knight || (current.r == expectedRail.r &&
+            current.g == expectedRail.g && current.b == expectedRail.b));
         sourceOn=sourceOn || Energy(session.SemanticFrame().board[from][1U])!=0U;
         sourceOff=sourceOff || Energy(session.SemanticFrame().board[from][1U])==0U;
-        Check((knight ? Energy(current)>0U : current.r==full.r && current.g==full.g && current.b==full.b) &&
+        Check(rails &&
                   Energy(pixel(to,0U))>0U && Energy(pixel(to,2U))>0U &&
                   Energy(pixel(to,1U))>0U && Energy(pixel(to,3U))>0U,
               run,"axis-appropriate landing rails and BOTH actual Piece emitters survive quantization and current limiting");
@@ -985,7 +994,7 @@ void DirectedV33HintAndCpuDestinationJourney(const bool limited) {
     uint64_t occupancy=OPENING & ~(UINT64_C(1)<<cpu.physicalFromSquare);
     Check(Observe(session,occupancy),run,"CPU lift reaches the production plan");
     checkpoint("CPU-held",cpu.physicalToSquare,"place-in-directed-CPU-landing");
-    if (!limited) steadyMovement(cpu.physicalFromSquare,cpu.physicalToSquare,"Minimal-CPU-held");
+    if (!limited) steadyMovement(cpu.physicalFromSquare,cpu.physicalToSquare,"Minimal-CPU-held", true);
     occupancy|=UINT64_C(1)<<cpu.physicalToSquare;
     Check(Observe(session,occupancy) && session.Advance(3000U)==VIRTUAL_LITCH_OK &&
               session.UndoHistoryMoveCount()==1U && session.State().correction_mask==0ULL,run,
@@ -1001,15 +1010,17 @@ void DirectedV33HintAndCpuDestinationJourney(const bool limited) {
         steadyMovement(cpu.physicalToSquare,cpu.physicalFromSquare,"Minimal-Undo-held");
         const auto inverseBaseline = session.SemanticFrame();
         Check(Setting(session,"MINIMAL_ANIMATIONS","false"),run,"restore normal movement for inverse travel");
-        bool transit = false, identities = true;
+        bool transit = false, endpointTravel = false, identities = true;
         for (uint16_t sample = 0U; sample < 100U; ++sample) {
             for (uint8_t square = 0U; square < 64U; ++square) {
-                if (square == cpu.physicalFromSquare || square == cpu.physicalToSquare) continue;
                 for (const auto slot : {0U,2U}) {
                     const auto before = inverseBaseline.board[square][slot];
                     const auto current = session.SemanticFrame().board[square][slot];
-                    transit = transit || before.r != current.r || before.g != current.g || before.b != current.b;
+                    const bool changed = before.r != current.r || before.g != current.g || before.b != current.b;
+                    if (square == cpu.physicalFromSquare || square == cpu.physicalToSquare) endpointTravel |= changed;
+                    else transit |= changed;
                 }
+                if (square == cpu.physicalFromSquare || square == cpu.physicalToSquare) continue;
                 if ((occupancy & (UINT64_C(1)<<square)) != 0ULL) {
                     const auto before = inverseBaseline.board[square][1U];
                     const auto current = session.SemanticFrame().board[square][1U];
@@ -1018,8 +1029,10 @@ void DirectedV33HintAndCpuDestinationJourney(const bool limited) {
             }
             Check(session.Advance(20U)==VIRTUAL_LITCH_OK,run,"observe a complete inverse travel pass");
         }
-        Check(transit && identities,run,
-              "Undo carries direction on transit rails while every occupied PiecePair retains its identity");
+        const bool adjacent = std::abs(int(cpu.physicalFromSquare / 8) - cpu.physicalToSquare / 8) <= 1 &&
+            std::abs(int(cpu.physicalFromSquare % 8) - cpu.physicalToSquare % 8) <= 1;
+        Check((adjacent ? endpointTravel && !transit : transit) && identities,run,
+              "Undo follows the selected move's rail path while occupied transit PiecePairs retain their identity");
         checkpoint("Undo-travel",cpu.physicalFromSquare,"return-piece-to-original-square");
         occupancy |= UINT64_C(1)<<cpu.physicalFromSquare;
         Check(Observe(session,occupancy) && session.Advance(100U)==VIRTUAL_LITCH_OK &&
@@ -1144,14 +1157,23 @@ void IndependentLegalMovesAndInwardCheckJourney() {
           session.HintDisplayRequested() && session.TryGetHintMoveSquares(replayFrom, replayTo) &&
           replayFrom == hintFrom && replayTo == hintTo, run,
           "Coaching retap preserves the exact shown Hint while Legal Moves remains disabled");
-    uint64_t occupancy = OPENING & ~(UINT64_C(1) << 52U);
+    // A matching Coach pickup deliberately keeps its directed Hint visible.
+    // Lift a different pawn to see the disabled ordinary Legal Moves layer.
+    const uint8_t probeFrom = hintFrom == 52U ? 51U : 52U;
+    const uint8_t probeTo = probeFrom - 16U;
+    uint64_t occupancy = OPENING & ~(UINT64_C(1) << probeFrom);
     Check(Observe(session, occupancy) &&
-          (session.State().valid_destination_mask & (UINT64_C(1) << 36U)) != 0ULL, run,
+          (session.State().valid_destination_mask & (UINT64_C(1) << probeTo)) != 0ULL, run,
           "raw pickup retains engine legality with P1 Legal Moves disabled");
     Check(session.Advance(150U) == VIRTUAL_LITCH_OK &&
-          Energy(session.SemanticFrame().board[36U][0U]) == 0U &&
-          Energy(session.SemanticFrame().board[36U][2U]) == 0U, run,
-          "disabled P1 destination emitters stay dark past the e4 reveal window");
+          Energy(session.SemanticFrame().board[probeTo][0U]) == 0U &&
+          Energy(session.SemanticFrame().board[probeTo][2U]) == 0U, run,
+          "disabled P1 destination emitters stay dark past the pawn's reveal window");
+    if (probeFrom != 52U) {
+        occupancy = OPENING & ~(UINT64_C(1) << 52U);
+        Check(Observe(session, OPENING) && Observe(session, occupancy) &&
+              session.State().selected_square == 52U, run, "return the probe pawn and lift e2 for the check journey");
+    }
     occupancy |= UINT64_C(1) << 36U;
     Check(Observe(session, occupancy) && session.Advance(2200U) == VIRTUAL_LITCH_OK &&
           session.UndoHistoryMoveCount() == 1U, run, "legal move commits with Legal Moves off");

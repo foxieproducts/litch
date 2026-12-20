@@ -465,6 +465,18 @@ bool GameCommand(GameConsoleCommandContext& ctx, const Console::Args& args) {
                                      static_cast<unsigned long>(elapsedMs),
                                      static_cast<unsigned long>(nodeCount), best.CStr());
             }
+            ctx.console->PrintLn("phone search: last_request_id=%lu accepted=%lu event=%s elapsed_ms=%u offered=%u received=%u admitted=%u phone_depth=%u floor_depth=%u phone_full=%u floor_full=%u",
+                                 static_cast<unsigned long>(ctx.gamePersistence->ConnectedHintRequestId()),
+                                 static_cast<unsigned long>(ctx.gamePersistence->ConnectedHintAcceptedCount()),
+                                 ctx.gamePersistence->ConnectedHintLastEvent(),
+                                 static_cast<unsigned>(ctx.gamePersistence->ConnectedHintLastEventMs()),
+                                 static_cast<unsigned>(ctx.gamePersistence->ConnectedHintReceiptFlags() & 1U),
+                                 static_cast<unsigned>((ctx.gamePersistence->ConnectedHintReceiptFlags() >> 1U) & 1U),
+                                 static_cast<unsigned>((ctx.gamePersistence->ConnectedHintReceiptFlags() >> 2U) & 1U),
+                                 static_cast<unsigned>(ctx.gamePersistence->ConnectedPhoneDepth()),
+                                 static_cast<unsigned>(ctx.gamePersistence->ConnectedFloorDepth()),
+                                 static_cast<unsigned>((ctx.gamePersistence->ConnectedHintReceiptFlags() >> 3U) & 1U),
+                                 static_cast<unsigned>((ctx.gamePersistence->ConnectedHintReceiptFlags() >> 4U) & 1U));
             PrintThinkDiagnostics(ctx, ThinkRequestKind::Hint, true);
             PrintThinkDiagnostics(ctx, ThinkRequestKind::Cpu, true);
             PrintPonderDiagnostics(ctx);

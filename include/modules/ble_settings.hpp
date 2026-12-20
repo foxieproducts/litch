@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +12,8 @@
 #include "modules/settings_store.hpp"
 
 #if defined(LITCH_BLE)
+#include "modules/detail/settings_snapshot_layout.hpp"
+
 class NimBLECharacteristic;
 class NimBLEService;
 #endif
@@ -92,15 +95,13 @@ class BleSettings {
     uint16_t m_trackedControlRequestIds[TRACKED_CONTROL_REQUEST_CAPACITY] = {};
     size_t m_trackedControlRequestCount = 0U;
 
-    struct SnapshotEntry {
-        bool used = false;
-        char value[32] = {};
-    };
+    uint64_t m_snapshotUsed = 0U;
+    std::array<uint32_t, settings_registry::schema::SNAPSHOT.numbers> m_snapshotNumbers{};
+    using SnapshotText = std::array<char, settings_registry::schema::LEGACY_SNAPSHOT_TEXT_BYTES>;
+    std::array<SnapshotText, settings_registry::schema::SNAPSHOT.strings> m_snapshotText{};
 
-    static constexpr size_t SNAPSHOT_CAPACITY = 64;
-    SnapshotEntry m_snapshot[SNAPSHOT_CAPACITY] = {};
-
-    void BuildInitialSnapshot(const SettingsStore& settings);
+    enum class SnapshotPass : uint8_t { Initialize, Observe, Notify };
+    bool ScanSnapshot(const SettingsStore& settings, SnapshotPass pass);
     bool EnqueueSettingRequest(const char* key, const char* valueJson, bool hasValue) const;
     void SendReadWriteSuccess(const SettingsStore& settings,
                               const fxe::SettingDescriptor& descriptor,
@@ -112,7 +113,8 @@ class BleSettings {
     bool SendAdmittedResponse(uint16_t subscriptionValue, const char* payload,
         size_t payloadLen, bool ok, const char* compactPayload = nullptr,
         size_t compactPayloadLen = 0U);
-    [[nodiscard]] bool NotifySettingChanged(const SettingsStore& settings, const fxe::SettingDescriptor& descriptor);
+    [[nodiscard]] bool NotifySettingChanged(const SettingsStore& settings,
+        const fxe::SettingDescriptor& descriptor, uint16_t index);
     void TrackControlRequest(uint16_t requestId);
     void ReleaseTrackedControlRequests();
     void RemoveTrackedControlRequestAt(size_t index);

@@ -244,6 +244,10 @@ void GamePersistenceCoordinator::ConsumeCommittedMoves() {
                     // Duck staging owns the full combined-turn transaction.
                     // The engine, history, clock, and persistence commit only
                     // after the mandatory relocation (or king capture).
+                    if (m_stateMachine.UsesInstantMoveConfirmation()) {
+                        // The same debounced scan can uniquely place both pieces.
+                        havePendingPlan = m_stateMachine.TryClaimPendingInteractionMove(pendingPlan);
+                    }
                     continue;
                 }
             }

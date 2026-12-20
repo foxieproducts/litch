@@ -35,7 +35,7 @@ class BatchFlashTests(unittest.TestCase):
         self.flash.side_effect = lambda **kwargs: kwargs["build_target"]("s3")
         self.locks = self.replace("LockManager")
         self.locks.return_value.lane.return_value = contextlib.nullcontext()
-        self.replace("platformio_build_directory", return_value=self.build_dir)
+        self.replace("firmware_build_directory", return_value=self.build_dir)
         sleep = mock.patch.object(batch_flash.time, "sleep")
         self.sleep = sleep.start()
         self.addCleanup(sleep.stop)
@@ -59,7 +59,6 @@ class BatchFlashTests(unittest.TestCase):
                 runner=self.runner,
                 lock_timeout=7,
                 build_target=self.build,
-                platformio_core_dir=lambda: self.workspace.root,
                 factory_provision=factory,
             )
 
@@ -75,7 +74,7 @@ class BatchFlashTests(unittest.TestCase):
             self.run_batch()
 
         self.build.assert_called_once_with("s3")
-        self.locks.return_value.lane.assert_called_once_with("platformio", timeout=7)
+        self.locks.return_value.lane.assert_called_once_with("firmware", timeout=7)
         self.assertEqual(self.sleep.call_count, 2)
         self.assertEqual(self.flash.call_count, 2)
         for write, candidate in zip(self.flash.call_args_list, (first, second)):

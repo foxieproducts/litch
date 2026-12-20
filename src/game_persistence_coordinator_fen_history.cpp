@@ -33,11 +33,12 @@ void GamePersistenceCoordinator::CopyFenWithCommittedFullmove(
     const auto& history = m_gameHistoryPersistence;
     if (history.valid && history.present && history.currentPly > retained) {
         const unsigned prefix = history.currentPly - retained;
-        if (!history.captureIncomplete) {
+        if (!history.captureIncomplete && !m_guidedImportedBranch) {
             // Older saves normalized a rolled base to move 1. A complete game
             // retains its absolute ply, including when the opening was Black.
             fullmove = 1U + (prefix + (blackAtBase ? 0U : 1U)) / 2U;
-        } else if (fullmove == 1U && (prefix > 2U || history.IsCaptureExhausted())) {
+        } else if (history.captureIncomplete && fullmove == 1U &&
+                   (prefix > 2U || history.IsCaptureExhausted())) {
             // A partial capture starts at sentinel ply 1. After at least two
             // dropped plies, a base still saying move 1 has lost its number.
             out = fen;
@@ -46,10 +47,31 @@ void GamePersistenceCoordinator::CopyFenWithCommittedFullmove(
     }
     const uint32_t blackMoves = (retainedPlies + (blackAtBase ? 1U : 0U)) / 2U;
     fullmove = blackMoves > UINT32_MAX - fullmove ? UINT32_MAX : fullmove + blackMoves;
-    char digits[10];
-    const auto formatted = std::to_chars(digits, digits + sizeof(digits), fullmove);
+    char fullmoveDigits[10];
+    const auto fullmoveText = std::to_chars(
+        fullmoveDigits, fullmoveDigits + sizeof(fullmoveDigits), fullmove);
+    // ClassicGame delegates both counters to this owner, for ordinary games as
+    // well as imported branches. Rolling away a quiet ply must carry its
+    // halfmove contribution into the new Undo base instead of taking the
+    // engine's normalized zero. Duck's rule engine already exports its count;
+    // guided Duck branches continue to use their retained prefix authority.
+    const size_t halfmoveSuffix = fen.View().rfind(' ', suffix - 1U);
+    if ((!IsDuckGame() || m_guidedImportedBranch) && halfmoveSuffix != std::string_view::npos) {
+        char halfmoveDigits[10];
+        const auto halfmoveText = std::to_chars(
+            halfmoveDigits, halfmoveDigits + sizeof(halfmoveDigits),
+            ComputeAuthoritativeHalfmoveClock(retainedPlies));
+        FenString canonical;
+        if (canonical.Assign(fen.View().substr(0U, halfmoveSuffix + 1U)) &&
+            canonical.Append(std::string_view(halfmoveDigits, halfmoveText.ptr - halfmoveDigits)) &&
+            canonical.Append(" ") &&
+            canonical.Append(std::string_view(fullmoveDigits, fullmoveText.ptr - fullmoveDigits))) {
+            out = canonical;
+        } else out = fen;
+        return;
+    }
     if (!out.Assign(fen.View().substr(0U, suffix + 1U)) ||
-        !out.Append(std::string_view(digits, formatted.ptr - digits))) {
+        !out.Append(std::string_view(fullmoveDigits, fullmoveText.ptr - fullmoveDigits))) {
         out = fen;
     }
 }
@@ -172,7 +194,12 @@ bool GamePersistenceCoordinator::RebuildFenHistoryFromUndoState() {
         return false;
     }
 
+    game_history::Position basePosition{};
     uint16_t runningHalfmoveClockPlies = 0;
+    if (game_history::EncodePosition(m_undoBaseFen.CStr(), game_history::Variant::Classic, game_history::INVALID_SQUARE, basePosition)) {
+        uint32_t value=0; for (unsigned i=0;i<4;++i) value|=uint32_t(basePosition.bytes[34+i])<<(8*i);
+        runningHalfmoveClockPlies=static_cast<uint16_t>(value>65535U ? 65535U : value);
+    }
     if (!PushFenHistory(rebuiltFen.CStr(), runningHalfmoveClockPlies)) {
         (void)m_engine.SetFen(m_cachedFen.CStr());
         SeedFenHistoryFromCurrentFen();

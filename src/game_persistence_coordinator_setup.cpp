@@ -38,7 +38,7 @@ bool GamePersistenceCoordinator::RetireInitialDuckForSetup(
 
 bool GamePersistenceCoordinator::CanReturnEmptyBoardToSetup(
     const uint64_t occupiedMask) const {
-    if (m_litchcraft.IsActive() || HasClockTerminalOutcome() || occupiedMask != 0ULL ||
+    if (GuidedResumeActive() || m_litchcraft.IsActive() || HasClockTerminalOutcome() || occupiedMask != 0ULL ||
         m_gameHasAcceptedMove || !m_cachedFen.Equals(INITIAL_FEN) ||
         m_stateMachine.GetMovedSquaresMask() != 0ULL || HasUndoHistory() ||
         m_pendingDuckTurn.valid || m_variantOutcome.IsTerminal() ||

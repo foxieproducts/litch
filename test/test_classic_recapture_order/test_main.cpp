@@ -238,7 +238,8 @@ struct HintBudgetPublication {
     }
 };
 
-void CheckProductionHintBudget() {
+void CheckProductionHintBudget(litch_max::classic_chess::EvaluationBackend backend, bool reverseFutility,
+                               uint32_t nodeLimit, const char* expectedUci, int expectedScore) {
     const char* name = "production-Hint-work-budget";
     const auto root = Position("2r1kb1r/p2q1p2/Q2ppn1p/3P2p1/P7/2N2N1P/1PP2PP1/R1B1R1K1 w k - 0 1");
     const auto before = root;
@@ -246,11 +247,16 @@ void CheckProductionHintBudget() {
     auto request = modules::MakeThinkConfigForVsCpuLevel(11U, 1U);
     request.continuousAnalysis = true;
     request.maxThinkMs = 90000U;
-    request.maxNodes = 330000U;
+    request.maxNodes = nodeLimit;
     request.maxDepth = 5U;
-    const auto production = modules::ResolveClassicSearchConfig(request);
+    auto production = modules::ResolveClassicSearchConfig(request);
+    // This certificate compares the original Litch-Max move orderer's two
+    // policies; the Rust port orders these moves through its own SEE/history.
+    production.algorithm = litch_max::classic_chess::SearchAlgorithm::LitchMax;
+    production.evaluationBackend = backend;
+    production.reverseFutility = reverseFutility;
     Check(production.recaptureOrdering && production.minimumDepth == 1U &&
-              production.maxNodes == 330000U && production.maxDepth == 5U && production.firstRootNodeReserve == 0U,
+              production.maxNodes == nodeLimit && production.maxDepth == 5U && production.firstRootNodeReserve == 0U,
           name, "production continuous-Hint resolver admits scored roots while retaining the explicit comparison cap");
     litch_max::classic_chess::SearchWorkspace workspace;
     auto controlConfig = production;
@@ -269,13 +275,15 @@ void CheckProductionHintBudget() {
     auto config = production;
     config.candidateObserver = {&HintBudgetPublication::Observe, &publication};
     const auto improved = workspace.Run(root, config);
+    const auto expected = Move(expectedUci);
+    const auto logical = [](uint8_t square) { return (square >> 4U) * 8U + (square & 7U); };
     Check(improved.available && !improved.interrupted && !improved.terminal && !improved.preliminaryOnly &&
-              improved.completedDepth == 5U && improved.score == 521 && Same(improved.move, Move("a6e2")) &&
+              improved.completedDepth == 5U && improved.score == expectedScore && Same(improved.move, expected) &&
               improved.nodes <= production.maxNodes && improved.nodes < control.nodes && publication.count == improved.completedDepth &&
               publication.latest.completedDepth == 5U && publication.latest.rootKind == modules::ThinkRootKind::ClassicFull &&
-              publication.latest.scoreValid && publication.latest.score == 521 &&
-              publication.latest.fromSquare == 16U && publication.latest.toSquare == 52U,
-          name, "same allowance publishes successive scored roots and reaches the complete Full5 a6e2 comparison result");
+              publication.latest.scoreValid && publication.latest.score == expectedScore &&
+              publication.latest.fromSquare == logical(expected.from) && publication.latest.toSquare == logical(expected.to),
+          name, "same allowance publishes successive scored roots and reaches the complete Full5 comparison result");
     auto child = root;
     mcumax_position_undo undo{};
     const bool legal = improved.available && mcumax_position_make(&child, improved.move, &undo);
@@ -292,7 +300,44 @@ void CheckProductionHintBudget() {
                 static_cast<unsigned>(improved.available), improved.nodes, improved.completedDepth, improved.score);
 }
 
-void CheckFullWidthOrderingEquivalence() {
+void CheckRustHintBudget() {
+    using namespace litch_max::classic_chess;
+    const char* name = "Rust-production-Hint-work-budget";
+    const auto root = Position("2r1kb1r/p2q1p2/Q2ppn1p/3P2p1/P7/2N2N1P/1PP2PP1/R1B1R1K1 w k - 0 1");
+    const auto before = root;
+    const auto singleton = mcumax;
+    auto request = modules::MakeThinkConfigForVsCpuLevel(11U, 1U);
+    request.continuousAnalysis = true;
+    request.maxDepth = 5U;
+    SearchWorkspace workspace;
+    for (const uint32_t cap : {9000U, 10000U}) {
+        request.maxNodes = cap;
+        auto config = modules::ResolveClassicSearchConfig(request);
+        HintBudgetPublication publication;
+        config.candidateObserver = {&HintBudgetPublication::Observe, &publication};
+        const auto result = workspace.Run(root, config);
+        Check(config.algorithm == SearchAlgorithm::Esp32RustChess && config.recaptureOrdering &&
+              result.available && result.nodes <= cap && publication.count == result.completedDepth &&
+              publication.latest.completedDepth == result.completedDepth && publication.latest.scoreValid &&
+              publication.latest.score == result.score && publication.latest.rootKind == modules::ThinkRootKind::ClassicFull,
+              name, "the selected continuous Hint publishes every complete scored root inside its cap");
+        if (cap == 9000U) {
+            Check(result.interrupted && result.nodes == cap && result.completedDepth == 4U,
+                  name, "the unfinished fifth root retains the completed fourth root");
+        } else {
+            Check(!result.interrupted && result.completedDepth == 5U && Same(result.move, Move("d5e6")) &&
+                  result.score == 1174, name, "the fifth root publishes the scored legal tactical continuation");
+        }
+        auto child = root;
+        mcumax_position_undo undo{};
+        if (Check(mcumax_position_make(&child, result.move, &undo), name, "the recommended move is legal"))
+            mcumax_position_unmake(&child, &undo);
+        Check(std::memcmp(&child, &root, sizeof(root)) == 0 && std::memcmp(&root, &before, sizeof(root)) == 0 &&
+              std::memcmp(&mcumax, &singleton, sizeof(mcumax)) == 0, name, "the search and validation preserve their caller");
+    }
+}
+
+void CheckFullWidthOrderingEquivalence(litch_max::classic_chess::EvaluationBackend backend) {
     using namespace litch_max::classic_chess;
     const struct { const char* name; const char* fen; } cases[] = {
         {"full-reported", "2r1kb1r/p2q1p2/Q2ppn1p/3P2p1/P7/2N2N1P/1PP2PP1/R1B1R1K1 w k - 0 1"},
@@ -310,6 +355,8 @@ void CheckFullWidthOrderingEquivalence() {
     };
     SearchWorkspace workspace;
     SearchConfig config;
+    config.evaluationBackend = backend;
+    config.majorPieceConversion = modules::CLASSIC_MAJOR_PIECE_CONVERSION;
     config.maxDepth = 3U;
     config.minimumDepth = 3U;
     config.maxNodes = 0U;
@@ -363,7 +410,17 @@ void CheckFullWidthOrderingEquivalence() {
 
 int main() {
     CheckResolverPolicy();
-    CheckProductionHintBudget();
+    if (modules::CLASSIC_RUST_SEARCH && modules::CLASSIC_MATE_THREAT) CheckRustHintBudget();
+    using litch_max::classic_chess::EvaluationBackend;
+    CheckProductionHintBudget(EvaluationBackend::Handcrafted, false, 330000U, "a6e2", 521);
+    if (modules::CLASSIC_EVALUATOR == EvaluationBackend::Nnue) {
+        // Full5 recapture ordering takes 100686 vs 120724 nodes in the original
+        // NNUE search, and 40488 vs 45811 with reverse futility.
+        if (modules::CLASSIC_REVERSE_FUTILITY)
+            CheckProductionHintBudget(EvaluationBackend::Nnue, true, 43000U, "a1a3", 1183);
+        else
+            CheckProductionHintBudget(EvaluationBackend::Nnue, false, 110000U, "a6b5", 1187);
+    }
     const Fixture cases[] = {
         {"pawn-before-Knight", "3r3k/8/8/3P4/4PN2/8/8/7K b - - 0 1", "d8d5", "e4d5"},
         {"pinned-pawn-skipped", "3rr2k/8/8/3P4/4PN2/8/8/4K3 b - - 0 1", "d8d5", "f4d5"},
@@ -382,7 +439,9 @@ int main() {
     };
     for (const auto& fixture : cases) CheckFixture(fixture);
     CheckStaleMetadata();
-    CheckFullWidthOrderingEquivalence();
+    CheckFullWidthOrderingEquivalence(EvaluationBackend::Handcrafted);
+    if (modules::CLASSIC_EVALUATOR == EvaluationBackend::Nnue)
+        CheckFullWidthOrderingEquivalence(EvaluationBackend::Nnue);
     std::printf("[CLASSIC_RECAPTURE_ORDER] fixtures=%zu failures=%d ordering-policy=Hint-only evidence=host-work S3-latency=unmeasured\n",
                 sizeof(cases) / sizeof(cases[0]), failures);
     return failures == 0 ? 0 : 1;

@@ -1,5 +1,7 @@
 # Litch documentation
 
+For a first game, start with the board controls. For the question of how Litch knew you moved a pawn, follow it from e2 to e4. The pawn takes a shorter route than the data. [Follow the move](e2e4.md)
+
 | What would you like to do? | Start here |
 | --- | --- |
 | Play a game or use the board buttons | [Board controls and light cues](controls_and_menu.md). Read the [Litch Manual online](https://foxieproducts.com/pages/manual) or open **About → Litch Manual** in the app to read it offline. |

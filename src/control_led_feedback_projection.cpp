@@ -5,6 +5,7 @@
 #include "modules/ui_color_keys.hpp"
 #include "modules/ui_color_wheel.hpp"
 #include "runtime/interaction_domain_types.hpp"
+#include "modules/new_game_guidance.hpp"
 
 namespace modules {
 void ObserveControlLedActionFeedback(ControlLedFeedback& feedback,
@@ -49,6 +50,8 @@ ControlLedFeedbackInputs BuildControlLedFeedbackInputs(const ControlFeedbackProj
         ui_color_wheel::WheelToRgb(firstP2 ? nearWheel : farWheel)};
     if (ctx.snapshot != nullptr) {
         const auto& state = *ctx.snapshot;
+        in.newGameGuidanceActive =
+            EvaluateNewGameGuidance(state).active;
         in.hintFeedbackAllowed = state.render.manualHintAcknowledgmentValid &&
             runtime::IsIdleInteraction(state) &&
             state.board.physicalOccupiedMask == state.board.expectedOccupiedMask &&
@@ -57,13 +60,20 @@ ControlLedFeedbackInputs BuildControlLedFeedbackInputs(const ControlFeedbackProj
             !state.interaction.undoPromptActive;
     }
 
+    const bool occupiedGuidanceEntryPending = in.newGameGuidanceActive &&
+        ctx.craft != nullptr && ctx.craft->IsEntryHoldActive();
     if (ctx.suppressed || (ctx.craft != nullptr &&
-        (ctx.craft->IsEntryHoldActive() || ctx.craft->IsExitHoldActive()))) {
+        ((ctx.craft->IsEntryHoldActive() && !occupiedGuidanceEntryPending) ||
+         ctx.craft->IsExitHoldActive()))) {
         in.scene = ControlFeedbackScene::Suppressed;
         return in;
     }
     if (ctx.craft != nullptr && ctx.craft->IsActive()) {
         ctx.craft->FillControlFeedbackInputs(in);
+        return in;
+    }
+    if (ctx.snapshot != nullptr && ctx.snapshot->interaction.guidedSetupActive) {
+        in.scene = ControlFeedbackScene::Suppressed;
         return in;
     }
     in.coaching = ctx.coaching;

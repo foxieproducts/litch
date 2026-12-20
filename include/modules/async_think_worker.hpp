@@ -34,7 +34,7 @@ class AsyncThinkWorker {
     void RecordPreflight();
     // Native synchronous adapter records its existing Poll/statistics seam.
     void RecordSynchronousPollStarted();
-    void RecordSynchronousResult(ThinkState state, uint32_t nodes, bool nodesValid);
+    void RecordSynchronousResult(ThinkState state, uint32_t nodes, bool nodesValid, uint32_t stackLimitedNodes = 0U);
     void RecordStartFailure();
     // Bounded coherent copy: contention returns false, never spins on a worker.
     bool TryGetDiagnostics(ThinkDiagnostics& out) const;

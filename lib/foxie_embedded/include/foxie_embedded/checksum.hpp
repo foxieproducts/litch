@@ -3,6 +3,10 @@
 #include <cstddef>
 #include <cstdint>
 
+#if (defined(ESP_PLATFORM) || defined(ARDUINO_ARCH_ESP32)) && __has_include(<esp_rom_crc.h>)
+#include <esp_rom_crc.h>
+#endif
+
 namespace fxe {
 
 // CRC of concatenated byte sequences from their finalized CRCs and the second
@@ -41,20 +45,36 @@ inline uint16_t Crc16Ccitt(const uint8_t* data, const size_t size, const uint16_
     return crc;
 }
 
-inline uint32_t Crc32(const uint8_t* data, const size_t size, const uint32_t seed = 0xFFFFFFFFU) {
+// Extend an uncomplemented IEEE CRC-32 state across one chunk.
+inline uint32_t UpdateCrc32(uint32_t state, const uint8_t* data, const size_t size) {
     if (!data || size == 0) {
-        return seed;
+        return state;
     }
 
-    uint32_t crc = seed;
+#if (defined(ESP_PLATFORM) || defined(ARDUINO_ARCH_ESP32)) && __has_include(<esp_rom_crc.h>)
+    // Espressif's ROM API complements the register on both entry and exit.
+    return ~esp_rom_crc32_le(~state, data, size);
+#else
     for (size_t i = 0; i < size; ++i) {
-        crc ^= static_cast<uint32_t>(data[i]);
+        state ^= static_cast<uint32_t>(data[i]);
         for (uint8_t bit = 0; bit < 8; ++bit) {
-            const uint32_t mask = (crc & 1U) ? 0xEDB88320U : 0U;
-            crc = (crc >> 1) ^ mask;
+            const uint32_t mask = (state & 1U) ? 0xEDB88320U : 0U;
+            state = (state >> 1) ^ mask;
         }
     }
-    return ~crc;
+    return state;
+#endif
+}
+
+inline uint32_t Crc32(const uint8_t* data, const size_t size, const uint32_t seed = 0xFFFFFFFFU) {
+    if (!data || size == 0) return seed;
+#if (defined(ESP_PLATFORM) || defined(ARDUINO_ARCH_ESP32)) && __has_include(<esp_rom_crc.h>)
+    // The ROM result is already finalized. Call it directly to keep the
+    // ESP32's size-optimized build from stacking both public CRC wrappers.
+    return esp_rom_crc32_le(~seed, data, size);
+#else
+    return ~UpdateCrc32(seed, data, size);
+#endif
 }
 
 } // namespace fxe

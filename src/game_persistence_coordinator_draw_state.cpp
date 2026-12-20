@@ -75,10 +75,14 @@ void GamePersistenceCoordinator::RefreshDrawStateFromTracking() {
 
     DrawReason reason = DrawReason::None;
     if (!m_engineDerived.inCheckmate) {
-        if (m_engineDerived.inStalemate) {
+        if (m_clockTerminalWinner == GameWinner::Draw || m_variantOutcome.winner == GameWinner::Draw) {
+            reason = DrawReason::OpponentCannotMate;
+        } else if (m_engineDerived.inStalemate) {
             reason = DrawReason::Stalemate;
         } else if (modules::IsInsufficientMaterialDraw(m_cachedFen.CStr())) {
             reason = DrawReason::InsufficientMaterial;
+        } else if (modules::IsProvenDeadPawnPosition(m_cachedFen.CStr())) {
+            reason = DrawReason::DeadPosition;
         } else if (repetitionCount >= 3U) {
             reason = DrawReason::ThreefoldRepetition;
         } else if (modules::IsFiftyMoveDraw(m_halfmoveClockPlies)) {

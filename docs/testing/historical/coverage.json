@@ -1,0 +1,2399 @@
+{
+  "schema_version": "1.0.0",
+  "title": "Historical chess failure coverage matrix",
+  "target": {
+    "litch": "1.0.6",
+    "litch_max": "1.1.0"
+  },
+  "qualification_evidence": {
+    "litch_test_revision": "c184d8473e7153fd2c35e4b7a9c3292f31d86676",
+    "litch_dirty": false,
+    "litch_max_engine_test_revision": "333021e2e70852da1021ac144b1e11dbf585d29b",
+    "litch_max_dirty": false,
+    "source_bound_corpus_version": "1.0.0",
+    "source_bound_checks_passed": 75,
+    "source_bound_check_receipt_retention": "Temporary receipt; per-check results and scopes are retained below.",
+    "reference_library": {
+      "chess": "1.11.2",
+      "module_sha256": "1fde6a8e932508d14b31f6a584497b49c2969fc3c7cdc675347f819f0d667a5b",
+      "python_chess": "1.999"
+    },
+    "native_build_command": "pio test -e native -f test_all_native --without-testing",
+    "native_suite_test_count": 356,
+    "native_suite_status": "passed aggregate on Litch revision c184d8473e7153fd2c35e4b7a9c3292f31d86676; aggregate pass does not reproduce or resolve each historical report",
+    "litch_max_engine_ctest_count": 27,
+    "litch_max_engine_ctest_status": "passed aggregate on Litch-Max revision 333021e2e70852da1021ac144b1e11dbf585d29b; aggregate pass does not establish historical issue resolution",
+    "tests_rerun_for_matrix": false,
+    "summary_path": "docs/testing/historical/qualification.json",
+    "corpus_metadata_note": "Matrix classifications include f0cb8fc metadata corrections. Tested executable catalog unchanged from c184d84; see qualification.json for both corpus digests.",
+    "native_reported_test_case_count": 406
+  },
+  "counts": {
+    "corpus_records": 80,
+    "record_kinds": {
+      "historical_issue": 71,
+      "failure_class": 1,
+      "negative_control": 4,
+      "duplicate_report": 1,
+      "reference_position": 2,
+      "rules_profile": 1
+    },
+    "classifications": {
+      "incomplete": 22,
+      "generalized": 33,
+      "reconstructed": 9,
+      "exact": 15,
+      "hypothetical": 1
+    },
+    "catalog_linked_records": 39,
+    "records_with_related_test_map": 41,
+    "source_bound_executed_checks": 75,
+    "executed_check_results": {
+      "passed": 75
+    },
+    "historical_scope_status": {
+      "partial": 39,
+      "related_coverage_only": 27,
+      "unsupported_or_unverified": 14
+    }
+  },
+  "interpretation": {
+    "classification": "Copied from current corpus record; describes reproduction evidence class, not product pass/fail.",
+    "executed_checks": "Every entry comes directly from the source-bound trial results. Exact provenance verifies only the stated input; each verification_scope limits the claim.",
+    "native_suite_paths": "Derived from catalog native suites. 356 native wrapper suites (406 PlatformIO-reported test cases) and 27 engine CTests passed on the listed revisions; this is not proof that an individual historical symptom was reproduced.",
+    "historical_scope_status": "partial means scoped checks passed but broader historical/product behavior is unproven; related_coverage_only means adjacent/general tests; unsupported_or_unverified means mapped tests explicitly identify unsupported or unverified behavior."
+  },
+  "executed_checks": [
+    {
+      "id": "CLASSIC-NONPAWN-EP",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 46,
+        "positions": 10
+      },
+      "catalog_case_id": "CLASSIC-NONPAWN-EP",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized"
+    },
+    {
+      "id": "CLASSIC-NONPAWN-EP/color-reversed",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 46,
+        "positions": 10
+      },
+      "catalog_case_id": "CLASSIC-NONPAWN-EP",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized"
+    },
+    {
+      "id": "CLASSIC-EDITOR-EP",
+      "status": "passed",
+      "input_provenance": "reconstructed",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 47,
+        "positions": 8
+      },
+      "catalog_case_id": "CLASSIC-EDITOR-EP",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "reconstructed"
+    },
+    {
+      "id": "CLASSIC-EDITOR-EP/color-reversed",
+      "status": "passed",
+      "input_provenance": "reconstructed",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 47,
+        "positions": 8
+      },
+      "catalog_case_id": "CLASSIC-EDITOR-EP",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "reconstructed"
+    },
+    {
+      "id": "CLASSIC-EP-HORIZONTAL-PIN",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 248,
+        "positions": 23
+      },
+      "catalog_case_id": "CLASSIC-EP-HORIZONTAL-PIN",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized"
+    },
+    {
+      "id": "CLASSIC-EP-HORIZONTAL-PIN/color-reversed",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 248,
+        "positions": 23
+      },
+      "catalog_case_id": "CLASSIC-EP-HORIZONTAL-PIN",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized"
+    },
+    {
+      "id": "CLASSIC-EP-CHECK-EVASION",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 52,
+        "positions": 9
+      },
+      "catalog_case_id": "CLASSIC-EP-CHECK-EVASION",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized"
+    },
+    {
+      "id": "CLASSIC-EP-CHECK-EVASION/color-reversed",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 52,
+        "positions": 9
+      },
+      "catalog_case_id": "CLASSIC-EP-CHECK-EVASION",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized"
+    },
+    {
+      "id": "CLASSIC-SF-PINNED-EP-HISTORY",
+      "status": "passed",
+      "input_provenance": "reconstructed",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 792,
+        "positions": 32
+      },
+      "notes": "Reconstructed with halfmove0 to satisfy Classic admission. Append reported PV move f7f8. Original unmodified FEN retained in source record and separate rejection case.",
+      "catalog_case_id": "CLASSIC-SF-PINNED-EP-HISTORY",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "reconstructed",
+      "catalog_note": "Reconstructed with halfmove0 to satisfy Classic admission. Append reported PV move f7f8. Original unmodified FEN retained in source record and separate rejection case."
+    },
+    {
+      "id": "CLASSIC-SF-PINNED-EP-HISTORY/color-reversed",
+      "status": "passed",
+      "input_provenance": "reconstructed",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 792,
+        "positions": 32
+      },
+      "notes": "Reconstructed with halfmove0 to satisfy Classic admission. Append reported PV move f7f8. Original unmodified FEN retained in source record and separate rejection case.",
+      "catalog_case_id": "CLASSIC-SF-PINNED-EP-HISTORY",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "reconstructed",
+      "catalog_note": "Reconstructed with halfmove0 to satisfy Classic admission. Append reported PV move f7f8. Original unmodified FEN retained in source record and separate rejection case."
+    },
+    {
+      "id": "CLASSIC-CUSTOM-REPETITION",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 90,
+        "positions": 15
+      },
+      "catalog_case_id": "CLASSIC-CUSTOM-REPETITION",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact"
+    },
+    {
+      "id": "CLASSIC-CUSTOM-REPETITION/color-reversed",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 90,
+        "positions": 15
+      },
+      "catalog_case_id": "CLASSIC-CUSTOM-REPETITION",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact"
+    },
+    {
+      "id": "CLASSIC-ILLEGAL-EP-INPUT",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 70,
+        "positions": 9
+      },
+      "notes": "Move-safety comparison only; does not reproduce analysis UI crash or establish reachable position.",
+      "catalog_case_id": "CLASSIC-ILLEGAL-EP-INPUT",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact",
+      "catalog_note": "Move-safety comparison only; does not reproduce analysis UI crash or establish reachable position."
+    },
+    {
+      "id": "CLASSIC-ILLEGAL-EP-INPUT/color-reversed",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 70,
+        "positions": 9
+      },
+      "notes": "Move-safety comparison only; does not reproduce analysis UI crash or establish reachable position.",
+      "catalog_case_id": "CLASSIC-ILLEGAL-EP-INPUT",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact",
+      "catalog_note": "Move-safety comparison only; does not reproduce analysis UI crash or establish reachable position."
+    },
+    {
+      "id": "CLASSIC-EP-EDITOR-BEFORE",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 738,
+        "positions": 32
+      },
+      "notes": "Generalization through full FEN reload; Litch has no chess.js put API.",
+      "catalog_case_id": "CLASSIC-EP-EDITOR-BEFORE",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized",
+      "catalog_note": "Generalization through full FEN reload; Litch has no chess.js put API."
+    },
+    {
+      "id": "CLASSIC-EP-EDITOR-BEFORE/color-reversed",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 738,
+        "positions": 32
+      },
+      "notes": "Generalization through full FEN reload; Litch has no chess.js put API.",
+      "catalog_case_id": "CLASSIC-EP-EDITOR-BEFORE",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized",
+      "catalog_note": "Generalization through full FEN reload; Litch has no chess.js put API."
+    },
+    {
+      "id": "CLASSIC-EP-EDITOR-AFTER",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 710,
+        "positions": 31
+      },
+      "notes": "Valid generalized edit relocates g1 knight to h3. Historical put added a seventeenth white piece; that unsupported original editor API is not reproduced.",
+      "catalog_case_id": "CLASSIC-EP-EDITOR-AFTER",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized",
+      "catalog_note": "Valid generalized edit relocates g1 knight to h3. Historical put added a seventeenth white piece; that unsupported original editor API is not reproduced."
+    },
+    {
+      "id": "CLASSIC-EP-EDITOR-AFTER/color-reversed",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 710,
+        "positions": 31
+      },
+      "notes": "Valid generalized edit relocates g1 knight to h3. Historical put added a seventeenth white piece; that unsupported original editor API is not reproduced.",
+      "catalog_case_id": "CLASSIC-EP-EDITOR-AFTER",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized",
+      "catalog_note": "Valid generalized edit relocates g1 knight to h3. Historical put added a seventeenth white piece; that unsupported original editor API is not reproduced."
+    },
+    {
+      "id": "CLASSIC-CASTLE-THROUGH-CHECK",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 317,
+        "positions": 25
+      },
+      "catalog_case_id": "CLASSIC-CASTLE-THROUGH-CHECK",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized"
+    },
+    {
+      "id": "CLASSIC-CASTLE-THROUGH-CHECK/color-reversed",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 317,
+        "positions": 25
+      },
+      "catalog_case_id": "CLASSIC-CASTLE-THROUGH-CHECK",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized"
+    },
+    {
+      "id": "CLASSIC-CASTLE-ATTACKED-ROOK",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 333,
+        "positions": 27
+      },
+      "catalog_case_id": "CLASSIC-CASTLE-ATTACKED-ROOK",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized"
+    },
+    {
+      "id": "CLASSIC-CASTLE-ATTACKED-ROOK/color-reversed",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 333,
+        "positions": 27
+      },
+      "catalog_case_id": "CLASSIC-CASTLE-ATTACKED-ROOK",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized"
+    },
+    {
+      "id": "CLASSIC-PROMOTION-CAPTURES",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 149,
+        "positions": 14
+      },
+      "catalog_case_id": "CLASSIC-PROMOTION-CAPTURES",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized"
+    },
+    {
+      "id": "CLASSIC-PROMOTION-CAPTURES/color-reversed",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 149,
+        "positions": 14
+      },
+      "catalog_case_id": "CLASSIC-PROMOTION-CAPTURES",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized"
+    },
+    {
+      "id": "CLASSIC-SAME-COLOR-BISHOPS",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 197,
+        "positions": 15
+      },
+      "notes": "Rules move set only; material terminal verdict is firmware suite mapping.",
+      "catalog_case_id": "CLASSIC-SAME-COLOR-BISHOPS",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact",
+      "catalog_note": "Rules move set only; material terminal verdict is firmware suite mapping."
+    },
+    {
+      "id": "CLASSIC-SAME-COLOR-BISHOPS/color-reversed",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 197,
+        "positions": 15
+      },
+      "notes": "Rules move set only; material terminal verdict is firmware suite mapping.",
+      "catalog_case_id": "CLASSIC-SAME-COLOR-BISHOPS",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact",
+      "catalog_note": "Rules move set only; material terminal verdict is firmware suite mapping."
+    },
+    {
+      "id": "CLASSIC-FEN-EP-CONVENTION",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 640,
+        "positions": 22
+      },
+      "notes": "Legal EP normalization is explicitly allowed; forceEnpassantSquare is not a Litch API.",
+      "catalog_case_id": "CLASSIC-FEN-EP-CONVENTION",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized",
+      "catalog_note": "Legal EP normalization is explicitly allowed; forceEnpassantSquare is not a Litch API."
+    },
+    {
+      "id": "CLASSIC-FEN-EP-CONVENTION/color-reversed",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 640,
+        "positions": 22
+      },
+      "notes": "Legal EP normalization is explicitly allowed; forceEnpassantSquare is not a Litch API.",
+      "catalog_case_id": "CLASSIC-FEN-EP-CONVENTION",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "generalized",
+      "catalog_note": "Legal EP normalization is explicitly allowed; forceEnpassantSquare is not a Litch API."
+    },
+    {
+      "id": "CLASSIC-CHESSUP-FALSE-DRAW",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 2991,
+        "positions": 109
+      },
+      "notes": "LAN accepted by reference SAN parser. Original erroneous move number omitted; move tokens unaltered.",
+      "catalog_case_id": "CLASSIC-CHESSUP-FALSE-DRAW",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact",
+      "catalog_note": "LAN accepted by reference SAN parser. Original erroneous move number omitted; move tokens unaltered."
+    },
+    {
+      "id": "CLASSIC-CHESSUP-FALSE-DRAW/color-reversed",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 2991,
+        "positions": 109
+      },
+      "notes": "LAN accepted by reference SAN parser. Original erroneous move number omitted; move tokens unaltered.",
+      "catalog_case_id": "CLASSIC-CHESSUP-FALSE-DRAW",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact",
+      "catalog_note": "LAN accepted by reference SAN parser. Original erroneous move number omitted; move tokens unaltered."
+    },
+    {
+      "id": "DUCK-CASTLE-THROUGH-ATTACK",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 26,
+        "positions": 1,
+        "successor_transitions": 26
+      },
+      "catalog_case_id": "DUCK-CASTLE-THROUGH-ATTACK",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "DUCK-CASTLE-THROUGH-ATTACK/color-reversed",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 26,
+        "positions": 1,
+        "successor_transitions": 26
+      },
+      "catalog_case_id": "DUCK-CASTLE-THROUGH-ATTACK",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "DUCK-CASTLE-BLOCKED",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 23,
+        "positions": 1,
+        "successor_transitions": 23
+      },
+      "catalog_case_id": "DUCK-CASTLE-BLOCKED",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "DUCK-CASTLE-BLOCKED/color-reversed",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 23,
+        "positions": 1,
+        "successor_transitions": 23
+      },
+      "catalog_case_id": "DUCK-CASTLE-BLOCKED",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "DUCK-EP-BLOCKED",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 6,
+        "positions": 1,
+        "successor_transitions": 6
+      },
+      "catalog_case_id": "DUCK-EP-BLOCKED",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "DUCK-EP-BLOCKED/color-reversed",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 6,
+        "positions": 1,
+        "successor_transitions": 6
+      },
+      "catalog_case_id": "DUCK-EP-BLOCKED",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "DUCK-EP-LEGAL",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 7,
+        "positions": 1,
+        "successor_transitions": 7
+      },
+      "catalog_case_id": "DUCK-EP-LEGAL",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "DUCK-EP-LEGAL/color-reversed",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 7,
+        "positions": 1,
+        "successor_transitions": 7
+      },
+      "catalog_case_id": "DUCK-EP-LEGAL",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "DUCK-KING-CAPTURE",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 18,
+        "positions": 1,
+        "successor_transitions": 18
+      },
+      "catalog_case_id": "DUCK-KING-CAPTURE",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "DUCK-KING-CAPTURE/color-reversed",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 18,
+        "positions": 1,
+        "successor_transitions": 18
+      },
+      "catalog_case_id": "DUCK-KING-CAPTURE",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "DUCK-CAPTURE-PROMOTION",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 13,
+        "positions": 1,
+        "successor_transitions": 13
+      },
+      "catalog_case_id": "DUCK-CAPTURE-PROMOTION",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "DUCK-CAPTURE-PROMOTION/color-reversed",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 13,
+        "positions": 1,
+        "successor_transitions": 13
+      },
+      "catalog_case_id": "DUCK-CAPTURE-PROMOTION",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "DUCK-KNIGHT-JUMP",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 8,
+        "positions": 1,
+        "successor_transitions": 8
+      },
+      "catalog_case_id": "DUCK-KNIGHT-JUMP",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "DUCK-KNIGHT-JUMP/color-reversed",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 8,
+        "positions": 1,
+        "successor_transitions": 8
+      },
+      "catalog_case_id": "DUCK-KNIGHT-JUMP",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "DUCK-FOWLING",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 0,
+        "positions": 1,
+        "successor_transitions": 0
+      },
+      "catalog_case_id": "DUCK-FOWLING",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "DUCK-FOWLING/color-reversed",
+      "status": "passed",
+      "input_provenance": "hypothetical",
+      "verification_scope": "legal_destination_masks_mobility_capture_and_six_field_FEN_transitions",
+      "counts": {
+        "legal_moves_compared": 0,
+        "positions": 1,
+        "successor_transitions": 0
+      },
+      "catalog_case_id": "DUCK-FOWLING",
+      "catalog_kind": "duck",
+      "catalog_reproduction": "hypothetical"
+    },
+    {
+      "id": "NATIVE-HISTORICAL",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "named production assertions; inspect suite and individual case receipts",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction.",
+      "catalog_case_id": "NATIVE-HISTORICAL",
+      "catalog_kind": "native",
+      "catalog_reproduction": "generalized",
+      "native_suite": "test_historical_physical_journeys",
+      "native_suite_path": "test/test_historical_physical_journeys/",
+      "native_suite_entry": "test/test_historical_physical_journeys/test_main.cpp",
+      "catalog_note": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-ASYNC",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "named production assertions; inspect suite and individual case receipts",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction.",
+      "catalog_case_id": "NATIVE-ASYNC",
+      "catalog_kind": "native",
+      "catalog_reproduction": "generalized",
+      "native_suite": "test_async_engine_ownership",
+      "native_suite_path": "test/test_async_engine_ownership/",
+      "native_suite_entry": "test/test_async_engine_ownership/test_main.cpp",
+      "catalog_note": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-SPECIAL-MOVES",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "named production assertions; inspect suite and individual case receipts",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction.",
+      "catalog_case_id": "NATIVE-SPECIAL-MOVES",
+      "catalog_kind": "native",
+      "catalog_reproduction": "generalized",
+      "native_suite": "test_special_move_virtual_litch_journeys",
+      "native_suite_path": "test/test_special_move_virtual_litch_journeys/",
+      "native_suite_entry": "test/test_special_move_virtual_litch_journeys/test_main.cpp",
+      "catalog_note": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-DRAW",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "named production assertions; inspect suite and individual case receipts",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction.",
+      "catalog_case_id": "NATIVE-DRAW",
+      "catalog_kind": "native",
+      "catalog_reproduction": "generalized",
+      "native_suite": "test_draw_conditions",
+      "native_suite_path": "test/test_draw_conditions/",
+      "native_suite_entry": "test/test_draw_conditions/test_main.cpp",
+      "catalog_note": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-UNDO",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "named production assertions; inspect suite and individual case receipts",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction.",
+      "catalog_case_id": "NATIVE-UNDO",
+      "catalog_kind": "native",
+      "catalog_reproduction": "generalized",
+      "native_suite": "test_undo_suite",
+      "native_suite_path": "test/test_undo_suite/",
+      "native_suite_entry": "test/test_undo_suite/test_main.cpp",
+      "catalog_note": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-RESTORE",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "named production assertions; inspect suite and individual case receipts",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction.",
+      "catalog_case_id": "NATIVE-RESTORE",
+      "catalog_kind": "native",
+      "catalog_reproduction": "generalized",
+      "native_suite": "test_guided_resume",
+      "native_suite_path": "test/test_guided_resume/",
+      "native_suite_entry": "test/test_guided_resume/test_main.cpp",
+      "catalog_note": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-DUCK",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "named production assertions; inspect suite and individual case receipts",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction.",
+      "catalog_case_id": "NATIVE-DUCK",
+      "catalog_kind": "native",
+      "catalog_reproduction": "generalized",
+      "native_suite": "test_duck_coordinator_integration",
+      "native_suite_path": "test/test_duck_coordinator_integration/",
+      "native_suite_entry": "test/test_duck_coordinator_integration/test_main.cpp",
+      "catalog_note": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-HINT-RECOVERY",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "named production assertions; inspect suite and individual case receipts",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction.",
+      "catalog_case_id": "NATIVE-HINT-RECOVERY",
+      "catalog_kind": "native",
+      "catalog_reproduction": "generalized",
+      "native_suite": "test_hint_failure_recovery",
+      "native_suite_path": "test/test_hint_failure_recovery/",
+      "native_suite_entry": "test/test_hint_failure_recovery/test_main.cpp",
+      "catalog_note": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-ATOMIC-CASTLE",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "named production assertions; inspect suite and individual case receipts",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction.",
+      "catalog_case_id": "NATIVE-ATOMIC-CASTLE",
+      "catalog_kind": "native",
+      "catalog_reproduction": "generalized",
+      "native_suite": "test_castling_atomic_observations",
+      "native_suite_path": "test/test_castling_atomic_observations/",
+      "native_suite_entry": "test/test_castling_atomic_observations/test_main.cpp",
+      "catalog_note": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-PROMOTION",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "named production assertions; inspect suite and individual case receipts",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction.",
+      "catalog_case_id": "NATIVE-PROMOTION",
+      "catalog_kind": "native",
+      "catalog_reproduction": "generalized",
+      "native_suite": "test_game_persistence_promotion",
+      "native_suite_path": "test/test_game_persistence_promotion/",
+      "native_suite_entry": "test/test_game_persistence_promotion/test_main.cpp",
+      "catalog_note": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-EP",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "named production assertions; inspect suite and individual case receipts",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction.",
+      "catalog_case_id": "NATIVE-EP",
+      "catalog_kind": "native",
+      "catalog_reproduction": "generalized",
+      "native_suite": "test_mcu_max_en_passant",
+      "native_suite_path": "test/test_mcu_max_en_passant/",
+      "native_suite_entry": "test/test_mcu_max_en_passant/test_main.cpp",
+      "catalog_note": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "NATIVE-SYNC",
+      "status": "passed",
+      "input_provenance": "generalized",
+      "verification_scope": "named production assertions; inspect suite and individual case receipts",
+      "notes": "Related production coverage; passing whole suite does not establish exact historical reproduction.",
+      "catalog_case_id": "NATIVE-SYNC",
+      "catalog_kind": "native",
+      "catalog_reproduction": "generalized",
+      "native_suite": "test_current_game_sync_protocol",
+      "native_suite_path": "test/test_current_game_sync_protocol/",
+      "native_suite_entry": "test/test_current_game_sync_protocol/test_main.cpp",
+      "catalog_note": "Related production coverage; passing whole suite does not establish exact historical reproduction."
+    },
+    {
+      "id": "CLASSIC-CHESSUP-MATE-EP",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 55,
+        "positions": 3
+      },
+      "catalog_case_id": "CLASSIC-CHESSUP-MATE-EP",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact"
+    },
+    {
+      "id": "CLASSIC-CHESSUP-MATE-EP/color-reversed",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 55,
+        "positions": 3
+      },
+      "catalog_case_id": "CLASSIC-CHESSUP-MATE-EP",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact"
+    },
+    {
+      "id": "CLASSIC-SF-INVALID-COUNTER",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "rejected_invalid_inputs": 1
+      },
+      "notes": "Original FEN has EP target but nonzero halfmove clock; strict Classic setup must reject inconsistent metadata. No historical game replay claimed.",
+      "catalog_case_id": "CLASSIC-SF-INVALID-COUNTER",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact",
+      "catalog_note": "Original FEN has EP target but nonzero halfmove clock; strict Classic setup must reject inconsistent metadata. No historical game replay claimed."
+    },
+    {
+      "id": "CLASSIC-SF-INVALID-COUNTER/color-reversed",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "rejected_invalid_inputs": 1
+      },
+      "notes": "Original FEN has EP target but nonzero halfmove clock; strict Classic setup must reject inconsistent metadata. No historical game replay claimed.",
+      "catalog_case_id": "CLASSIC-SF-INVALID-COUNTER",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact",
+      "catalog_note": "Original FEN has EP target but nonzero halfmove clock; strict Classic setup must reject inconsistent metadata. No historical game replay claimed."
+    },
+    {
+      "id": "CLASSIC-BISHOP-CASTLING-RIGHTS",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 67,
+        "positions": 3
+      },
+      "catalog_case_id": "CLASSIC-BISHOP-CASTLING-RIGHTS",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact"
+    },
+    {
+      "id": "CLASSIC-BISHOP-CASTLING-RIGHTS/color-reversed",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 67,
+        "positions": 3
+      },
+      "catalog_case_id": "CLASSIC-BISHOP-CASTLING-RIGHTS",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact"
+    },
+    {
+      "id": "CLASSIC-PINNED-DPAWN",
+      "status": "passed",
+      "input_provenance": "reconstructed",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 680,
+        "positions": 22
+      },
+      "catalog_case_id": "CLASSIC-PINNED-DPAWN",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "reconstructed"
+    },
+    {
+      "id": "CLASSIC-PINNED-DPAWN/color-reversed",
+      "status": "passed",
+      "input_provenance": "reconstructed",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 680,
+        "positions": 22
+      },
+      "catalog_case_id": "CLASSIC-PINNED-DPAWN",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "reconstructed"
+    },
+    {
+      "id": "CLASSIC-CCORE-MISSING-EP",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 219,
+        "positions": 20
+      },
+      "catalog_case_id": "CLASSIC-CCORE-MISSING-EP",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact"
+    },
+    {
+      "id": "CLASSIC-CCORE-MISSING-EP/color-reversed",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal_move_set_check_mate_stalemate_state_parity; reference repetition only",
+      "counts": {
+        "legal_moves_compared": 219,
+        "positions": 20
+      },
+      "catalog_case_id": "CLASSIC-CCORE-MISSING-EP",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact"
+    },
+    {
+      "id": "CLASSIC-TABLEBASE-EP-MOBILITY",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal move set and resulting state parity; no tablebase DTM verification",
+      "counts": {
+        "legal_moves_compared": 44,
+        "positions": 8
+      },
+      "notes": "Exact input legal-move/state replay only. Does not execute foreign tablebase or foreign promoted-marker storage.",
+      "catalog_case_id": "CLASSIC-TABLEBASE-EP-MOBILITY",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact",
+      "catalog_scope": "legal move set and resulting state parity; no tablebase DTM verification",
+      "catalog_note": "Exact input legal-move/state replay only. Does not execute foreign tablebase or foreign promoted-marker storage."
+    },
+    {
+      "id": "CLASSIC-TABLEBASE-EP-MOBILITY/color-reversed",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal move set and resulting state parity; no tablebase DTM verification",
+      "counts": {
+        "legal_moves_compared": 44,
+        "positions": 8
+      },
+      "notes": "Exact input legal-move/state replay only. Does not execute foreign tablebase or foreign promoted-marker storage.",
+      "catalog_case_id": "CLASSIC-TABLEBASE-EP-MOBILITY",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact",
+      "catalog_scope": "legal move set and resulting state parity; no tablebase DTM verification",
+      "catalog_note": "Exact input legal-move/state replay only. Does not execute foreign tablebase or foreign promoted-marker storage."
+    },
+    {
+      "id": "CLASSIC-PROMOTED-ROOK-REPETITION",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal move set and resulting state parity; no tablebase DTM verification",
+      "counts": {
+        "legal_moves_compared": 941,
+        "positions": 40
+      },
+      "notes": "Exact input legal-move/state replay only. Does not execute foreign tablebase or foreign promoted-marker storage.",
+      "catalog_case_id": "CLASSIC-PROMOTED-ROOK-REPETITION",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact",
+      "catalog_scope": "legal move set and resulting state parity; no tablebase DTM verification",
+      "catalog_note": "Exact input legal-move/state replay only. Does not execute foreign tablebase or foreign promoted-marker storage."
+    },
+    {
+      "id": "CLASSIC-PROMOTED-ROOK-REPETITION/color-reversed",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal move set and resulting state parity; no tablebase DTM verification",
+      "counts": {
+        "legal_moves_compared": 941,
+        "positions": 40
+      },
+      "notes": "Exact input legal-move/state replay only. Does not execute foreign tablebase or foreign promoted-marker storage.",
+      "catalog_case_id": "CLASSIC-PROMOTED-ROOK-REPETITION",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact",
+      "catalog_scope": "legal move set and resulting state parity; no tablebase DTM verification",
+      "catalog_note": "Exact input legal-move/state replay only. Does not execute foreign tablebase or foreign promoted-marker storage."
+    },
+    {
+      "id": "CLASSIC-TWO-EP-CAPTURES",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal move set and resulting state parity; no tablebase DTM verification",
+      "counts": {
+        "legal_moves_compared": 36,
+        "positions": 7
+      },
+      "notes": "Exact input legal-move/state replay only. Does not execute foreign tablebase or foreign promoted-marker storage.",
+      "catalog_case_id": "CLASSIC-TWO-EP-CAPTURES",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact",
+      "catalog_scope": "legal move set and resulting state parity; no tablebase DTM verification",
+      "catalog_note": "Exact input legal-move/state replay only. Does not execute foreign tablebase or foreign promoted-marker storage."
+    },
+    {
+      "id": "CLASSIC-TWO-EP-CAPTURES/color-reversed",
+      "status": "passed",
+      "input_provenance": "exact",
+      "verification_scope": "legal move set and resulting state parity; no tablebase DTM verification",
+      "counts": {
+        "legal_moves_compared": 36,
+        "positions": 7
+      },
+      "notes": "Exact input legal-move/state replay only. Does not execute foreign tablebase or foreign promoted-marker storage.",
+      "catalog_case_id": "CLASSIC-TWO-EP-CAPTURES",
+      "catalog_kind": "classic",
+      "catalog_reproduction": "exact",
+      "catalog_scope": "legal move set and resulting state parity; no tablebase DTM verification",
+      "catalog_note": "Exact input legal-move/state replay only. Does not execute foreign tablebase or foreign promoted-marker storage."
+    },
+    {
+      "id": "NATIVE-HISTORICAL-STATE",
+      "status": "passed",
+      "input_provenance": "reconstructed",
+      "verification_scope": "production Hall replay, repetition/material/terminal adjudication, Home counters and fresh-owner snapshot restoration; per-case provenance in source",
+      "catalog_case_id": "NATIVE-HISTORICAL-STATE",
+      "catalog_kind": "native",
+      "catalog_reproduction": "reconstructed",
+      "catalog_scope": "production Hall replay, repetition/material/terminal adjudication, Home counters and fresh-owner snapshot restoration; per-case provenance in source",
+      "native_suite": "test_historical_adjudication",
+      "native_suite_path": "test/test_historical_adjudication/",
+      "native_suite_entry": "test/test_historical_adjudication/test_main.cpp",
+      "catalog_note": null
+    }
+  ],
+  "issues": [
+    {
+      "id": "BOARD-001",
+      "corpus_file": "boards.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "not tested in Litch; primary occupancy-only physical interaction target",
+      "executed_check_ids": [
+        "NATIVE-HISTORICAL"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "BOARD-002",
+      "corpus_file": "boards.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "not tested in Litch; do not present as current product behavior",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_chess_interaction_plans/test_main.cpp",
+          "assertion_or_function": "main() scenarios validate physical relocation/capture/promotion plans against occupancy progress",
+          "relationship": "general recovery / interaction coverage",
+          "limits": "No reproduction of slow-slide ghost moves, delayed notifications, or the reported unrecoverable board error; no physical-board trial."
+        },
+        {
+          "test_path": "test/test_chessboard_hardware_resync/test_main.cpp",
+          "assertion_or_function": "main() checks Resync calls input resync and snapshot, then maps occupied squares",
+          "relationship": "general recovery",
+          "limits": "Stub input only; does not exercise sensor timing, false intermediate occupancy, or real hardware."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "BOARD-003",
+      "corpus_file": "boards.json",
+      "record_kind": "failure_class",
+      "classification": "generalized",
+      "source_record_status": "not tested in Litch; recommend separate generalized timing/order permutations, not count as one historical defect",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_chess_interaction_plans/test_main.cpp",
+          "assertion_or_function": "main() checks required removal, relocation and restoration progress from occupancy masks",
+          "relationship": "general interaction coverage",
+          "limits": "No slow-slide, rapid-capture or off-center sensor trace; occupancy model cannot establish sensor recognition reliability."
+        },
+        {
+          "test_path": "test/test_move_acceptance_gate/test_main.cpp",
+          "assertion_or_function": "main() checks acceptance/rejection of candidate move against current logical state",
+          "relationship": "general recovery",
+          "limits": "No online clock or hardware sensor integration reproduction."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "BOARD-004",
+      "corpus_file": "boards.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "unverified; seek original forum thread posts and controlled reproduction",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_chessboard_hardware_resync/test_main.cpp",
+          "assertion_or_function": "StubBoardInput::TryReadSnapshot and main() occupancy mapping checks",
+          "relationship": "adjacent occupancy coverage",
+          "limits": "Unsupported exact issue: Litch input exposes occupancy, not piece identity, weight, or material recognition; no weighted-piece hardware trial."
+        }
+      ],
+      "historical_scope_status": "unsupported_or_unverified"
+    },
+    {
+      "id": "BOARD-005",
+      "corpus_file": "boards.json",
+      "record_kind": "historical_issue",
+      "classification": "reconstructed",
+      "source_record_status": "not tested in Litch; relevant as recorder-state and synchronization class, not chess engine rule failure",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_game_history_journal/test_main.cpp",
+          "assertion_or_function": "journal record/reload and game-boundary assertions in main()",
+          "relationship": "general history integrity",
+          "limits": "Does not reproduce tournament round workflow, disagreement between Game and History UI tabs, or missing Events entries."
+        },
+        {
+          "test_path": "test/test_current_game_log/test_main.cpp",
+          "assertion_or_function": "current-game log assertions in main()",
+          "relationship": "general move-log coverage",
+          "limits": "No operator UI or tournament workflow reproduction."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "BOARD-006",
+      "corpus_file": "boards.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "unverified; original live game records may now be unavailable",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_move_acceptance_gate/test_main.cpp",
+          "assertion_or_function": "candidate move acceptance checks against current game state",
+          "relationship": "general Classic move validation",
+          "limits": "Unsupported exact issue: Chess.com/DGT LiveChess integration and phantom remote move delivery are absent from Litch; no service-specific API or physical board run."
+        }
+      ],
+      "historical_scope_status": "unsupported_or_unverified"
+    },
+    {
+      "id": "BOARD-007",
+      "corpus_file": "boards.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "unverified; follow up on repository resolution and exact board firmware",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_game_persistence_promotion/test_main.cpp",
+          "assertion_or_function": "promotion persistence assertions in main()",
+          "relationship": "general promotion behavior",
+          "limits": "Does not verify the historical app-versus-board promotion-selection flow or the reporter's expected LED workflow."
+        },
+        {
+          "test_path": "test/test_chess_interaction_cpu_plans/test_main.cpp",
+          "assertion_or_function": "promotion relocation plan assertions in main()",
+          "relationship": "general board interaction coverage",
+          "limits": "No phone/PC UI or physical LED selection trial."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "BOARD-008",
+      "corpus_file": "boards.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "not tested in Litch; relevant integration protocol class",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_current_game_sync_protocol/test_main.cpp",
+          "assertion_or_function": "protocol state synchronization assertions in main()",
+          "relationship": "general state synchronization",
+          "limits": "Unsupported exact issue: Certabo/Lichess API integration and set_board_fen method are absent from Litch."
+        }
+      ],
+      "historical_scope_status": "unsupported_or_unverified"
+    },
+    {
+      "id": "BOARD-009",
+      "corpus_file": "boards.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "unverified; integration fault-injection class, not hardware-rule defect",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_move_acceptance_gate/test_main.cpp",
+          "assertion_or_function": "candidate move acceptance checks",
+          "relationship": "general Classic move validation",
+          "limits": "Chess.com phantom moves, DGT LiveChess, castling/check service integration, and external recovery flow are unsupported by this product build."
+        }
+      ],
+      "historical_scope_status": "unsupported_or_unverified"
+    },
+    {
+      "id": "BOARD-010",
+      "corpus_file": "boards.json",
+      "record_kind": "historical_issue",
+      "classification": "reconstructed",
+      "source_record_status": "not tested in Litch; game lifecycle state class",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_game_history_journal/test_main.cpp",
+          "assertion_or_function": "game-boundary and journal reload assertions in main()",
+          "relationship": "general new-game state/history coverage",
+          "limits": "No Certabo client or rapid successive external game-start workflow; does not validate reported power-supply/piece-recognition symptoms."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "BOARD-011",
+      "corpus_file": "boards.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "unverified; orientation symmetry and invalid setup recovery",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_chessboard_hardware_resync/test_main.cpp",
+          "assertion_or_function": "main() checks logical square mapping with SetFlipSides(false)",
+          "relationship": "adjacent orientation mapping",
+          "limits": "Does not test flipped-side game start, black-at-bottom menus/hints, or invalid setup feedback as reported."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "BOARD-012",
+      "corpus_file": "boards.json",
+      "record_kind": "historical_issue",
+      "classification": "reconstructed",
+      "source_record_status": "not tested in Litch; transferable async lifecycle class",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_move_acceptance_gate/test_main.cpp",
+          "assertion_or_function": "move acceptance/rejection against game state",
+          "relationship": "adjacent move-input core coverage",
+          "limits": "Unsupported exact issue: browser startup ordering, Retro engine capability publication and screen-only first-move UI are not represented by this native test."
+        }
+      ],
+      "historical_scope_status": "unsupported_or_unverified"
+    },
+    {
+      "id": "BOARD-013",
+      "corpus_file": "boards.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "not tested in Litch; split into independent deterministic schedules before regression adoption",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_preack_cpu_undo/test_main.cpp",
+          "assertion_or_function": "pre-acknowledgement CPU move undo and ownership assertions in main()",
+          "relationship": "general stale/undo recovery",
+          "limits": "Covers a related pending CPU move lifecycle, not PicoChess Tutor/engine thread cancellation, DGT event backlog, side-change sequence, or search-mode changes."
+        },
+        {
+          "test_path": "test/test_guided_resume/test_main.cpp",
+          "assertion_or_function": "guided state resume assertions in main()",
+          "relationship": "general state freshness",
+          "limits": "No exact PicoChess asynchronous search or physical DGT reproduction."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "CHESSUP-001",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "exact",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "CLASSIC-NONPAWN-EP",
+        "CLASSIC-NONPAWN-EP/color-reversed",
+        "CLASSIC-EP-CHECK-EVASION",
+        "CLASSIC-EP-CHECK-EVASION/color-reversed",
+        "NATIVE-EP",
+        "CLASSIC-CHESSUP-MATE-EP",
+        "CLASSIC-CHESSUP-MATE-EP/color-reversed"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-002",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "CLASSIC-CASTLE-ATTACKED-ROOK",
+        "CLASSIC-CASTLE-ATTACKED-ROOK/color-reversed"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-003",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "reconstructed",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "CLASSIC-EDITOR-EP",
+        "CLASSIC-EDITOR-EP/color-reversed",
+        "NATIVE-HISTORICAL",
+        "NATIVE-EP"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-004",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-HISTORICAL",
+        "NATIVE-SPECIAL-MOVES",
+        "NATIVE-ATOMIC-CASTLE"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-005",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-HINT-RECOVERY"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-006",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-ASYNC"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-007",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_cpu_check_escape_virtual_litch_journey/test_main.cpp",
+          "assertion_or_function": "virtual journey checks terminal checkmate state and resulting LED presentation",
+          "relationship": "general checkmate terminal coverage",
+          "limits": "Does not reproduce assistance-active historical freeze or certify every animation timing/style."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "CHESSUP-008",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-SPECIAL-MOVES"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-009",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "lib/litch-max/test/test_duck_chess_rules/test_main.cpp",
+          "assertion_or_function": "illegal king-capture moves are rejected by Duck rules assertions",
+          "relationship": "Duck-class illegal move coverage",
+          "limits": "This is a Duck rules case, not the historical Classic editor invalid-position crash. No editor UI/API reproduction."
+        },
+        {
+          "test_path": "test/test_move_acceptance_gate/test_main.cpp",
+          "assertion_or_function": "illegal candidate moves are rejected before acceptance",
+          "relationship": "general Classic move safety",
+          "limits": "Does not establish that arbitrary editor-created positions cannot crash the app; invalid-position editor workflow remains unverified."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "CHESSUP-010",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "exact",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "CLASSIC-CHESSUP-FALSE-DRAW",
+        "CLASSIC-CHESSUP-FALSE-DRAW/color-reversed",
+        "NATIVE-DRAW",
+        "NATIVE-HISTORICAL-STATE"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-011",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-SPECIAL-MOVES",
+        "NATIVE-UNDO"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-012",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-SYNC"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-013",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_mcu_max_en_passant/test_main.cpp",
+          "assertion_or_function": "FEN/en-passant handling assertions in main()",
+          "relationship": "general Classic FEN and en-passant freshness",
+          "limits": "Does not reproduce FEN reload after terminal UI games or every metadata combination from the report."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "CHESSUP-014",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-ASYNC"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-015",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-ASYNC"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-016",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-ASYNC"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-017",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-HISTORICAL"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-018",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-RESTORE",
+        "NATIVE-HISTORICAL-STATE"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-019",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-RESTORE"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-020",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-DRAW",
+        "NATIVE-HISTORICAL-STATE"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-021",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-UNDO",
+        "NATIVE-DUCK"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-022",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "CLASSIC-PROMOTION-CAPTURES",
+        "CLASSIC-PROMOTION-CAPTURES/color-reversed",
+        "NATIVE-DUCK",
+        "NATIVE-PROMOTION"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-023",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "CLASSIC-PROMOTION-CAPTURES",
+        "CLASSIC-PROMOTION-CAPTURES/color-reversed",
+        "NATIVE-PROMOTION"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-024",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_stalemate_detection/test_main.cpp",
+          "assertion_or_function": "main() asserts IsInStalemate and EngineDerivedState.inStalemate for both colors",
+          "relationship": "general Classic stalemate classification",
+          "limits": "Does not exercise Lichess result/status presentation or remote service result mapping."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "CHESSUP-025",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-SYNC"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-026",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-SYNC"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-027",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "reconstructed",
+      "source_record_status": "unverified",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_move_acceptance_gate/test_main.cpp",
+          "assertion_or_function": "current-position candidate move acceptance assertions",
+          "relationship": "adjacent legal move core coverage",
+          "limits": "Unsupported exact issue: custom editor piece arrangement and app freeze after c4 are not exercised; no editor UI regression."
+        }
+      ],
+      "historical_scope_status": "unsupported_or_unverified"
+    },
+    {
+      "id": "CHESSUP-028",
+      "corpus_file": "chessup.json",
+      "record_kind": "negative_control",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_move_acceptance_gate/test_main.cpp",
+          "assertion_or_function": "candidate move adjudication against current logical state",
+          "relationship": "general move acceptance",
+          "limits": "Does not test UI policy for overriding a local AI move; historical report says behavior was intentional."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "CHESSUP-029",
+      "corpus_file": "chessup.json",
+      "record_kind": "negative_control",
+      "classification": "incomplete",
+      "source_record_status": "unverified",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_chessboard_hardware_resync/test_main.cpp",
+          "assertion_or_function": "occupancy snapshot maps each logical square independently",
+          "relationship": "adjacent occupancy coverage",
+          "limits": "No editor drag/drop or piece-straddling UI state; no analog sensor geometry trial."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "CHESSUP-030",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-HINT-RECOVERY"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "CHESSUP-031",
+      "corpus_file": "chessup.json",
+      "record_kind": "negative_control",
+      "classification": "incomplete",
+      "source_record_status": "unverified",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_hint_move_piece_blink_ux/test_main.cpp",
+          "assertion_or_function": "hint move source/destination LED intent assertions in main()",
+          "relationship": "adjacent legal-move feedback",
+          "limits": "Does not verify king-touch feedback for an opposing blocker or establish the reported no-legal-move explanation."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "CHESSUP-032",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "unverified",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_move_acceptance_gate/test_main.cpp",
+          "assertion_or_function": "candidate move acceptance checks",
+          "relationship": "general move input core coverage",
+          "limits": "Unsupported exact issue: remote bot integration and missing first white move are absent from Litch."
+        }
+      ],
+      "historical_scope_status": "unsupported_or_unverified"
+    },
+    {
+      "id": "CHESSUP-033",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "unverified",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_clock_core/test_main.cpp",
+          "assertion_or_function": "clock progression and timeout assertions in main()",
+          "relationship": "general Classic clock behavior",
+          "limits": "Unsupported exact issue: Chess.com online move recognition at low remaining time and network integration are absent."
+        }
+      ],
+      "historical_scope_status": "unsupported_or_unverified"
+    },
+    {
+      "id": "CHESSUP-034",
+      "corpus_file": "chessup.json",
+      "record_kind": "negative_control",
+      "classification": "generalized",
+      "source_record_status": "unverified",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_coach_insight_selection/test_main.cpp",
+          "assertion_or_function": "insight selection/ownership assertions in main()",
+          "relationship": "adjacent assistance ownership coverage",
+          "limits": "Does not test offline Wi-Fi waiting semantics or the specific white-assistance behavior described."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "CHESSUP-035",
+      "corpus_file": "chessup.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "unverified",
+      "executed_check_ids": [
+        "NATIVE-SPECIAL-MOVES"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "LIB-001",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "exact",
+      "source_record_status": "reported_unverified",
+      "executed_check_ids": [
+        "CLASSIC-FEN-EP-CONVENTION",
+        "CLASSIC-FEN-EP-CONVENTION/color-reversed"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "LIB-002",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "exact",
+      "source_record_status": "maintainer_marked_fixed",
+      "executed_check_ids": [
+        "CLASSIC-ILLEGAL-EP-INPUT",
+        "CLASSIC-ILLEGAL-EP-INPUT/color-reversed"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "LIB-003",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "historical_fix_documented_reproduction_unavailable",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_chess_notation/test_main.cpp",
+          "assertion_or_function": "main() assertions cover UCI move parse/format and promotion suffix normalization (e.g. TryParseUciMove e7e8q)",
+          "relationship": "adjacent notation/input coverage",
+          "limits": "No SAN parser exists in this test; chessops parseSan(bxc6) and its king-two-squares castling encoding are unsupported APIs and have no automated proof."
+        }
+      ],
+      "historical_scope_status": "unsupported_or_unverified"
+    },
+    {
+      "id": "LIB-004",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "historical_fix_documented_reproduction_unavailable",
+      "executed_check_ids": [
+        "CLASSIC-CASTLE-THROUGH-CHECK",
+        "CLASSIC-CASTLE-THROUGH-CHECK/color-reversed"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "LIB-005",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "historical_fix_documented_reproduction_unavailable",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "lib/litch-max/test/test_classic_repetition_key/test_main.cpp",
+          "assertion_or_function": "CheckFenAdmission() asserts supported FEN loads and castling metadata survives import/export",
+          "relationship": "general Classic FEN coverage",
+          "limits": "Chess960/X-FEN file-notation castling rights are unsupported by Litch; fixtures do not cover that dialect or black file-right fuzz case."
+        }
+      ],
+      "historical_scope_status": "unsupported_or_unverified"
+    },
+    {
+      "id": "LIB-006",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "historical_fix_documented_reproduction_unavailable",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_mcu_max_en_passant/test_main.cpp",
+          "assertion_or_function": "main() applies e2e4, a7a6, e4e5, d7d5, e5d6 and checks resulting FEN",
+          "relationship": "general Classic en-passant coverage",
+          "limits": "Antichess is unsupported; this does not test Antichess-specific en-passant legality."
+        }
+      ],
+      "historical_scope_status": "unsupported_or_unverified"
+    },
+    {
+      "id": "LIB-007",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "exact",
+      "source_record_status": "exact_report_fix_scope_uncertain",
+      "executed_check_ids": [
+        "CLASSIC-CUSTOM-REPETITION",
+        "CLASSIC-CUSTOM-REPETITION/color-reversed",
+        "NATIVE-DRAW",
+        "NATIVE-HISTORICAL-STATE"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "LIB-008",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "generalized",
+      "source_record_status": "historical_fix_documented_reproduction_unavailable",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "lib/litch-max/test/test_classic_repetition_key/test_main.cpp",
+          "assertion_or_function": "CheckIdentity() and CheckEquivalenceClasses() checks castling rights and moved flags in repetition identity",
+          "relationship": "adjacent history/repetition identity coverage",
+          "limits": "Does not directly exercise python-chess Board.is_irreversible() classification after capturing a rook with castling rights; python-chess API is absent from Litch."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "LIB-009",
+      "corpus_file": "libraries.json",
+      "record_kind": "duplicate_report",
+      "classification": "generalized",
+      "source_record_status": "historical_fix_documented_reproduction_unavailable",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_mcu_max_en_passant/test_main.cpp",
+          "assertion_or_function": "main() applies an en-passant capture and checks the resulting board FEN",
+          "relationship": "general Classic en-passant legality",
+          "limits": "Gaviota PythonTablebase and DTM/best-move probing are absent; no tablebase outcome or best-move selection is tested."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "LIB-010",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "reported_with_partial_fix_reference_current_behavior_unverified",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "lib/litch-max/test/test_classic_repetition_key/test_main.cpp",
+          "assertion_or_function": "CheckFenAdmission() rejects malformed FEN before live mutation and checks state remains byte-identical",
+          "relationship": "general invalid-input safety",
+          "limits": "Does not exercise the reported manually placed back-rank pawn with verbose move generation or prove safety for every semantically invalid FEN."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "LIB-011",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "exact",
+      "source_record_status": "maintainer_fixed_reporter_verified",
+      "executed_check_ids": [
+        "CLASSIC-SAME-COLOR-BISHOPS",
+        "CLASSIC-SAME-COLOR-BISHOPS/color-reversed",
+        "NATIVE-DRAW",
+        "NATIVE-HISTORICAL-STATE"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "LIB-012",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "exact",
+      "source_record_status": "exact_report_proposed_fix_unmerged",
+      "executed_check_ids": [
+        "CLASSIC-EP-EDITOR-BEFORE",
+        "CLASSIC-EP-EDITOR-BEFORE/color-reversed",
+        "CLASSIC-EP-EDITOR-AFTER",
+        "CLASSIC-EP-EDITOR-AFTER/color-reversed"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "LIB-013",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "exact",
+      "source_record_status": "maintainer_fixed_exact_reproduction",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_valid_moves_equivalence/test_main.cpp",
+          "assertion_or_function": "RunOneFen() compares generated valid moves with production legality for its listed Classic FENs",
+          "relationship": "general Classic move legality",
+          "limits": "Racing Kings is unsupported; no Racing Kings no-check/discovered-check rule assertion exists."
+        }
+      ],
+      "historical_scope_status": "unsupported_or_unverified"
+    },
+    {
+      "id": "LIB-014",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "exact",
+      "source_record_status": "reported_exact_ui_only",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_clock_core/test_main.cpp",
+          "assertion_or_function": "clock core progression and display-state assertions in main()",
+          "relationship": "general local clock behavior",
+          "limits": "No spectator mini-game hover UI or asynchronous Lichess clock display; no automated proof for the reported UI drift."
+        }
+      ],
+      "historical_scope_status": "unsupported_or_unverified"
+    },
+    {
+      "id": "LIB-015",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "user_allegation_unverified",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_game_clock_persistence/test_timeout_search.cpp",
+          "assertion_or_function": "timeout/search transition assertions in test source",
+          "relationship": "general local timeout lifecycle",
+          "limits": "No online blitz session, network disconnect/reconnect or service clock reconciliation. Original forum report is unverified and has no Litch-specific reproduction."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "LIB-016",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "exact",
+      "source_record_status": "maintainer_reported_fixed_release_note",
+      "executed_check_ids": [
+        "CLASSIC-TABLEBASE-EP-MOBILITY",
+        "CLASSIC-TABLEBASE-EP-MOBILITY/color-reversed"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "LIB-017",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "exact",
+      "source_record_status": "exact_report_fix_unconfirmed",
+      "executed_check_ids": [
+        "CLASSIC-PROMOTED-ROOK-REPETITION",
+        "CLASSIC-PROMOTED-ROOK-REPETITION/color-reversed"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "LIB-018",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "reported_exact_cause_uncertain",
+      "executed_check_ids": [
+        "CLASSIC-TWO-EP-CAPTURES",
+        "CLASSIC-TWO-EP-CAPTURES/color-reversed"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "LIB-019",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "exact",
+      "source_record_status": "maintainer_acknowledged_fix_unverified",
+      "executed_check_ids": [
+        "CLASSIC-BISHOP-CASTLING-RIGHTS",
+        "CLASSIC-BISHOP-CASTLING-RIGHTS/color-reversed"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "LIB-020",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "fix_claim_unverified",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "lib/litch-max/test/test_classic_repetition_key/test_main.cpp",
+          "assertion_or_function": "CheckFenAdmission() asserts rejected FEN does not mutate live position; identity-key queries preserve state",
+          "relationship": "general query/input state safety",
+          "limits": "No manual put() API or game_over() query exists here; promoted-queen replacement side effect has no exact automated proof."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "LIB-021",
+      "corpus_file": "libraries.json",
+      "record_kind": "historical_issue",
+      "classification": "exact",
+      "source_record_status": "reported_closed_resolution_unspecified",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_game_clock_persistence/test_timeout_search.cpp",
+          "assertion_or_function": "timeout and search persistence assertions in test source",
+          "relationship": "general local timeout persistence",
+          "limits": "Unsupported exact issue: Lichess Board API gameFull payload, started status with zero clock and disconnect/reconnect behavior are absent from Litch."
+        }
+      ],
+      "historical_scope_status": "unsupported_or_unverified"
+    },
+    {
+      "id": "RULE-001",
+      "corpus_file": "rules.json",
+      "record_kind": "historical_issue",
+      "classification": "exact",
+      "source_record_status": "research_only_not_run",
+      "executed_check_ids": [
+        "CLASSIC-EP-HORIZONTAL-PIN",
+        "CLASSIC-EP-HORIZONTAL-PIN/color-reversed",
+        "CLASSIC-SF-PINNED-EP-HISTORY",
+        "CLASSIC-SF-PINNED-EP-HISTORY/color-reversed",
+        "CLASSIC-SF-INVALID-COUNTER",
+        "CLASSIC-SF-INVALID-COUNTER/color-reversed",
+        "NATIVE-HISTORICAL-STATE"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "RULE-002",
+      "corpus_file": "rules.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "research_only_not_run",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "lib/litch-max/test/test_classic_repetition_key/test_main.cpp",
+          "assertion_or_function": "CheckPath() asserts repeated position counts, excludes hypothetical subtree prefix and resets authority for a new request",
+          "relationship": "general Classic search repetition coverage",
+          "limits": "Does not use Stockfish\u2019s exact revision/history or verify its depth-1 mate score; source report omits revision and full adjudication history."
+        },
+        {
+          "test_path": "test/test_draw_conditions/test_main.cpp",
+          "assertion_or_function": "threefold assertions check count==3 and identity fields",
+          "relationship": "general Classic draw coverage",
+          "limits": "Litch local draw detection is not a reproduction of Stockfish search scoring."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "RULE-004",
+      "corpus_file": "rules.json",
+      "record_kind": "reference_position",
+      "classification": "generalized",
+      "source_record_status": "reference_values_not_run_against_Litch",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_valid_moves_equivalence/test_main.cpp",
+          "assertion_or_function": "RunOneFen() compares candidate legal moves with production move generation over listed FEN positions",
+          "relationship": "general Classic adversarial move-generation coverage",
+          "limits": "This historical record is a published aggregate perft reference, not an attributed product defect. No perft reference totals or complete standard Position suite are asserted here."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "RULE-005",
+      "corpus_file": "rules.json",
+      "record_kind": "rules_profile",
+      "classification": "hypothetical",
+      "source_record_status": "research_only_product_adjudication_required",
+      "executed_check_ids": [
+        "DUCK-CASTLE-THROUGH-ATTACK",
+        "DUCK-CASTLE-THROUGH-ATTACK/color-reversed",
+        "DUCK-CASTLE-BLOCKED",
+        "DUCK-CASTLE-BLOCKED/color-reversed",
+        "DUCK-EP-BLOCKED",
+        "DUCK-EP-BLOCKED/color-reversed",
+        "DUCK-EP-LEGAL",
+        "DUCK-EP-LEGAL/color-reversed",
+        "DUCK-KING-CAPTURE",
+        "DUCK-KING-CAPTURE/color-reversed",
+        "DUCK-CAPTURE-PROMOTION",
+        "DUCK-CAPTURE-PROMOTION/color-reversed",
+        "DUCK-KNIGHT-JUMP",
+        "DUCK-KNIGHT-JUMP/color-reversed",
+        "DUCK-FOWLING",
+        "DUCK-FOWLING/color-reversed",
+        "NATIVE-HISTORICAL",
+        "NATIVE-DUCK"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "RULE-006",
+      "corpus_file": "rules.json",
+      "record_kind": "reference_position",
+      "classification": "generalized",
+      "source_record_status": "reference_test_not_run",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "lib/litch-max/test/test_duck_chess_rules/test_main.cpp",
+          "assertion_or_function": "CheckDuckEnPassant() asserts en-passant destination generation, duck blocking, off-destination capture and target clearing",
+          "relationship": "general Duck en-passant legality coverage",
+          "limits": "Does not reproduce the cited Fairy-Stockfish FEN serialization-only case; no claim about that external engine\u2019s serialization is made."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "RULE-007",
+      "corpus_file": "rules.json",
+      "record_kind": "historical_issue",
+      "classification": "reconstructed",
+      "source_record_status": "historical_fix_reported_not_retested",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_kingside_castling_regression/test_main.cpp",
+          "assertion_or_function": "completed castle assertions verify post-castle FEN and one history entry",
+          "relationship": "adjacent Classic castling coverage",
+          "limits": "No assertion covers promoted-rook capture preserving original king-side rights; the reported external engine\u2019s Position 5/perft case has no direct Litch regression proof."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "RULE-008",
+      "corpus_file": "rules.json",
+      "record_kind": "historical_issue",
+      "classification": "reconstructed",
+      "source_record_status": "historical_fix_reported_not_retested",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "test/test_promotion_special_moves/test_main.cpp",
+          "assertion_or_function": "TestCapturePromotion() checks selected promotion piece, capture metadata, and undo restoration",
+          "relationship": "general promotion branch state coverage",
+          "limits": "No transposition-table perft comparison or assertion that underpromotion branches have distinct keys; qperft API/bug is not reproduced."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "RULE-009",
+      "corpus_file": "rules.json",
+      "record_kind": "historical_issue",
+      "classification": "reconstructed",
+      "source_record_status": "historical_report_not_retested",
+      "executed_check_ids": [
+        "CLASSIC-PINNED-DPAWN",
+        "CLASSIC-PINNED-DPAWN/color-reversed"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "RULE-010",
+      "corpus_file": "rules.json",
+      "record_kind": "historical_issue",
+      "classification": "reconstructed",
+      "source_record_status": "historical_fix_reported_not_retested",
+      "executed_check_ids": [
+        "CLASSIC-CCORE-MISSING-EP",
+        "CLASSIC-CCORE-MISSING-EP/color-reversed"
+      ],
+      "related_existing_tests": [],
+      "historical_scope_status": "partial"
+    },
+    {
+      "id": "RULE-011",
+      "corpus_file": "rules.json",
+      "record_kind": "historical_issue",
+      "classification": "incomplete",
+      "source_record_status": "unverified_rule_interpretation",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "lib/litch-max/test/test_classic_repetition_key/test_main.cpp",
+          "assertion_or_function": "CheckIdentity() and CheckEquivalenceClasses() asserts castling rights and side to move participate in Classic repetition identity",
+          "relationship": "general Classic identity coverage",
+          "limits": "Does not settle the disputed interpretation of temporarily unusable but retained opponent castling rights; report remains unresolved."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    },
+    {
+      "id": "RULE-012",
+      "corpus_file": "rules.json",
+      "record_kind": "historical_issue",
+      "classification": "exact",
+      "source_record_status": "historical_fix_reported_not_retested",
+      "executed_check_ids": [],
+      "related_existing_tests": [
+        {
+          "test_path": "lib/litch-max/test/test_classic_repetition_key/test_main.cpp",
+          "assertion_or_function": "CheckIdentity() and CheckEquivalenceClasses() compares repetition identity and position keys across rule-relevant changes; CheckPath() verifies repetition history",
+          "relationship": "general Classic repetition safety",
+          "limits": "The exact Stockfish Zobrist collision cannot be recreated with Litch\u2019s different engine/hash implementation; no forced-collision harness or reproduced checkmate false-draw case."
+        }
+      ],
+      "historical_scope_status": "related_coverage_only"
+    }
+  ],
+  "follow_up_qualification": {
+    "path": "qualification.json",
+    "entry": "follow_up",
+    "scope": "Additional synthetic Classic outcome/dead-position and Duck pending-hint restoration tests. The historical 80-record matrix and its source-bound receipt above are unchanged; these later cases have their own revision, inputs and measured results."
+  }
+}

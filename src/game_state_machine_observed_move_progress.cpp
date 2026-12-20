@@ -38,6 +38,28 @@ void GameStateMachine::ReconcileObservedMoveProgress(
         ? GetKnownNeutralDuckMask(m_chessInteractionModel.acknowledged) : 0ULL;
     const TaggedInteractionState& after = m_chessInteractionModel.phase;
 
+    auto& landing = m_renderState.cpuLanding;
+    if (IsCpuDirectedTransition(after.plan) && after.tag == ChessInteractionPhase::ExecutingPlan &&
+        !after.plan.promotionRequired) {
+        const uint8_t promptAlpha = CpuPromptAlpha(m_cpuExecution.promptElapsed.ElapsedMs());
+        landing.black = m_chessInteractionModel.acknowledged.sideToMoveBlack;
+        for (uint8_t i = 0U; i < after.plan.relocationCount; ++i) {
+            const auto relocation = after.plan.relocations[i];
+            if (relocation.from < 64U && (changedMask & ~occupiedMask & (UINT64_C(1) << relocation.from)) != 0ULL) {
+                landing.liftedSquare = relocation.from;
+                landing.liftAlpha = promptAlpha;
+                landing.sinceLift.Reset();
+            }
+            if (occupiedMask == after.plan.afterOccupiedMask &&
+                (!after.plan.removalRequired || after.plan.progress.removalComplete) &&
+                relocation.to < 64U && (changedMask & occupiedMask & (UINT64_C(1) << relocation.to)) != 0ULL) {
+                landing.square = relocation.to;
+                landing.initialAlpha = promptAlpha;
+                landing.elapsed.Reset();
+            }
+        }
+    }
+
     if (confirmedSettleForObservation &&
         after.tag == ChessInteractionPhase::AwaitingAction) {
         const ChessPositionState projected = ProjectChessPositionAfterPlan(
@@ -65,6 +87,7 @@ void GameStateMachine::ReconcileObservedMoveProgress(
     }
 
     if (ProjectInteractionCorrection()) {
+        landing = {};
         m_settleTimer.Stop();
         m_activeSettleDurationMs = 0U;
         m_humanSettleActive = false;

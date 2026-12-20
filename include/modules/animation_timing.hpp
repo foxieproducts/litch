@@ -11,6 +11,13 @@ struct AnimationContext {
     uint32_t elapsedMs = 0;
 };
 
+// Fixed-point smoothstep with exact endpoints for one-shot presentation cues.
+constexpr uint16_t EaseInOut256(uint32_t elapsedMs, uint16_t durationMs) {
+    if (elapsedMs >= durationMs) return 256U;
+    const uint32_t p = elapsedMs * 256U / durationMs;
+    return static_cast<uint16_t>((p * p * (768U - 2U * p) + 32768U) >> 16U);
+}
+
 enum class PlaybackMode : uint8_t {
     Loop = 0,
     OneShot = 1,

@@ -67,6 +67,7 @@ bool LitchMaxEngine::StartDuckThink(const char* fen,
     m_cancelRequested.store(false, std::memory_order_relaxed);
     m_timeUp.store(false, std::memory_order_relaxed);
     m_lastThinkNodeCount = 0U;
+    m_lastStackLimitedNodes = 0U;
     m_lastStopReason = ThinkStopReason::Unavailable;
     m_thinkElapsed.Reset();
     m_duckLastYieldMs = fxe::Millis();
@@ -115,6 +116,8 @@ ThinkState LitchMaxEngine::PollDuckThinkProgress(
     config.maxNodes = m_lastThinkCfg.maxNodes;
     config.rngSeed = m_lastThinkCfg.rngSeed;
     config.difficulty = m_lastThinkCfg.difficulty;
+    config.duckRepeatedFrom = m_lastThinkCfg.duckRepeatedFrom;
+    config.duckRepeatedTo = m_lastThinkCfg.duckRepeatedTo;
     config.progressObserver = m_lastThinkCfg.continuousAnalysis
         ? ThinkProgressObserver{&LitchMaxEngine::ContinuousProgress, this} : m_lastThinkCfg.progressObserver;
     if (m_lastThinkCfg.continuousAnalysis) {

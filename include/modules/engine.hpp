@@ -5,6 +5,10 @@
 
 #include <litch_max/types.hpp>
 
+namespace litch_max::classic_chess {
+class RepetitionHistory;
+}
+
 namespace modules {
 
 using litch_max::SideToMove;
@@ -40,6 +44,10 @@ struct ThinkOpeningPrefix {
     bool fromCanonicalStart = false;
 };
 
+using ThinkRepetitionHistoryBuilder = bool (*)(
+    const void* context, litch_max::classic_chess::RepetitionHistory& out,
+    size_t maxKeys);
+
 struct ThinkConfig {
     // Difficulty is intentionally engine-defined. Higher means stronger.
     uint8_t difficulty = 0;
@@ -69,7 +77,37 @@ struct ThinkConfig {
     // Enables a reply-aware preliminary Classic root. Its bounded allowance
     // ends when that root completes; later Full work obeys maxNodes.
     uint16_t firstRootNodeReserve = 0U;
+    // Quick Classic CPU time starts at board admission, before Seed ranking.
+    // A separate validity bit preserves the zero and wraparound timestamps.
+    uint32_t cpuRequestAtMs = 0U;
+    bool cpuRequestAtValid = false;
+    bool quickClassicProfile = false;
+    // Quiet move after the most recent matching Duck root, when proven by
+    // retained game history. 64 means unavailable.
+    uint8_t duckRepeatedFrom = 64U;
+    uint8_t duckRepeatedTo = 64U;
+    // Borrowed only while StartThink/StartPonder synchronously snapshots it.
+    // The engine clears this pair from retained request state before worker polling.
+    ThinkRepetitionHistoryBuilder buildRepetitionHistory = nullptr;
+    const void* repetitionHistoryContext = nullptr;
 };
+
+namespace game_history { struct Position; }
+// Borrowed only during coordinator preflight. Search receives the two copied
+// squares in ThinkConfig, never these pointers.
+struct DuckHistoryView {
+    const game_history::Position* positions;
+    const uint8_t* undoFields;
+    const uint8_t* duckFrom;
+    const uint8_t* duckTo;
+    uint16_t count;
+    uint8_t start;
+    uint8_t capacity;
+    uint8_t size;
+    uint8_t duckSquare;
+};
+void FindRepeatedDuckMove(const game_history::Position& current,
+                          const DuckHistoryView& history, ThinkConfig& config);
 
 // One bounded request snapshot. Absolute millis may be zero or wrap; each
 // timestamp has explicit validity and elapsed intervals use unsigned subtraction.
@@ -90,6 +128,7 @@ struct ThinkDiagnostics {
     uint32_t publicationCount = 0U;
     uint32_t completedRootCount = 0U;
     uint32_t finalNodes = 0U;
+    uint32_t finalStackLimitedNodes = 0U;
     ThinkProfile requested{};
     ThinkProfile effective{};
     ThinkCandidate firstPublication{};
@@ -127,6 +166,7 @@ struct ThinkStats {
     uint32_t calculationMs = 0U;
     bool calculationMsValid = false;
     ThinkStopReason stopReason = ThinkStopReason::Unavailable;
+    uint32_t stackLimitedNodes = 0U;
 };
 
 constexpr uint8_t CLASSIC_THINK_CANDIDATE_CAPACITY = 3U;
@@ -154,6 +194,9 @@ struct ClassicThinkCandidate {
 // engine-relative signal, not user-facing evaluation text.
 struct ClassicThinkResult {
     ClassicThinkCandidate candidates[CLASSIC_THINK_CANDIDATE_CAPACITY];
+    // Optional legal, unscored choice for the foreground training opponent.
+    // The ranked result, Hint and Coach always refer to candidates[0].
+    ClassicThinkCandidate noviceChoice{};
     int16_t bestScore = 0;
     uint8_t candidateCount = 0U;
     uint8_t bestMoveFacts = 0U;
@@ -213,6 +256,12 @@ class IEngine {
     virtual bool GetImmediateThinkCandidate(ThinkCandidate& out) {
         out = ThinkCandidate{};
         return false;
+    }
+    virtual bool GetImmediateThinkCandidate(ThinkCandidate& out, uint16_t /*reversibleHalfmoves*/) {
+        return GetImmediateThinkCandidate(out);
+    }
+    virtual bool GetImmediateThinkCandidate(ThinkCandidate& out, const ThinkConfig& config) {
+        return GetImmediateThinkCandidate(out, config.reversibleHalfmoves);
     }
 
     // \brief Starts VS-CPU thinking for the current side-to-move.

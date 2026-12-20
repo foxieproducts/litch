@@ -14,12 +14,6 @@ constexpr unsigned LOW = 0U, HIGH = 1U, INPUT = 1U, INPUT_PULLUP = 2U,
 constexpr unsigned SDA = 3U, SCL = 4U;
 enum esp_reset_reason_t { ESP_RST_POWERON, ESP_RST_DEEPSLEEP };
 #define CONFIG_IDF_TARGET_ESP32S3 1
-#define SOC_PM_SUPPORT_EXT_WAKEUP 1
-#define SOC_GPIO_SUPPORT_DEEPSLEEP_WAKEUP 0
-#define SOC_USB_SERIAL_JTAG_SUPPORTED 0
-#define SOC_ULP_SUPPORTED 1
-#define SOC_TOUCH_SENSOR_NUM 0
-#define SOC_GPIO_PIN_COUNT 49
 #define RTC_DATA_ATTR
 #define ESP_STATIC_ASSERT static_assert
 #include <soc/soc.h>

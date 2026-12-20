@@ -28,7 +28,8 @@ void BleService::Update(const SettingsStore& settings) {
             m_otaRebootGraceArmed = true;
         }
         if (m_otaRebootGraceArmed &&
-            IsBleOtaRebootGraceElapsed(fxe::Millis(), m_otaRebootArmedAtMs)) {
+            IsBleOtaRebootGraceElapsed(fxe::Millis(), m_otaRebootArmedAtMs) &&
+            OtaSuccessFrameReady(m_otaLedFeedback, fxe::Millis(), m_otaFinalizedAtMs)) {
             const uint32_t nowMs = fxe::Millis();
             const uint16_t nativeHandle = m_ownerNativeHandle.load(std::memory_order_acquire);
             if (m_server != nullptr && nativeHandle != ble_internal::INVALID_CONN_HANDLE) {
@@ -45,6 +46,9 @@ void BleService::Update(const SettingsStore& settings) {
                 if (m_ownerNativeHandle.load(std::memory_order_acquire) != ble_internal::INVALID_CONN_HANDLE &&
                     static_cast<uint32_t>(nowMs - m_otaRebootDisconnectAtMs) <
                         BLE_OTA_REBOOT_DISCONNECT_GRACE_MS) return;
+            }
+            if (!m_otaLedFeedback.darkRendered) {
+                logger::Warn("ble: ota LED completion timed out; continuing reboot");
             }
             logger::Warn("ble: ota complete, rebooting");
             if (m_bootGuard != nullptr) {

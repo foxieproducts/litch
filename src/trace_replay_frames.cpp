@@ -41,6 +41,7 @@ FrameHashes ComputeComposedFrameHashes(
         gamePersistence ? &gamePersistence->GetGameClock() : nullptr;
     if (gamePersistence != nullptr) {
         snapshotInputs.authoritativeFen = gamePersistence->GetPresentationFen();
+        snapshotInputs.stagedGuidedPlacement = gamePersistence->GetStagedGuidedPlacement();
         snapshotInputs.clockWinner = gamePersistence->GetClockTerminalWinner();
         snapshotInputs.clockTerminalStartMs =
             gamePersistence->GetClockTerminalStartMs();
@@ -50,6 +51,7 @@ FrameHashes ComputeComposedFrameHashes(
             gamePersistence->GetInitialDuckCandidateSquare();
         snapshotInputs.initialVariantValidationActive =
             gamePersistence->IsInitialVariantValidationPending();
+        snapshotInputs.openingPlacementPending = !gamePersistence->HasCompletedOpeningPlacement();
         snapshotInputs.setupLifecycle = runtime::ClassifySetupLifecycle(
             gamePersistence->GetGameVariant(),
             gamePersistence->GetDuckTurnPhase(),

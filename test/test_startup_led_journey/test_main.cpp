@@ -171,19 +171,21 @@ void EmptyBootFoxToLiveBoardV33(const bool duck = false) {
         board.State().now_ms,board.State().interaction_phase,static_cast<unsigned>(board.EdgeCueIntent().kind),
         board.HintDisplayRequested(),PieceLevel(board.PhysicalFrame(),hardware::BoardRevision::V3_3S3,0U),
         PieceLevel(board.PhysicalFrame(),hardware::BoardRevision::V3_3S3,63U));
-    Check(board.Advance(200U)==VIRTUAL_LITCH_OK &&
+    Check(board.Advance(125U)==VIRTUAL_LITCH_OK &&
               board.EdgeCueIntent().kind != modules::EdgeLedCueKind::SetupComplete &&
               !board.HintDisplayRequested() &&
               PieceLevel(board.PhysicalFrame(),hardware::BoardRevision::V3_3S3,0U)>0U &&
-              PieceLevel(board.PhysicalFrame(),hardware::BoardRevision::V3_3S3,63U)==0U,
-          "pieces enter sequentially after Fox, before setup acknowledgement");
+              PieceLevel(board.PhysicalFrame(),hardware::BoardRevision::V3_3S3,63U)>0U,
+          "both ends of the pieces enter together after Fox, before setup acknowledgement");
+    const auto midpoint = PieceLevel(board.PhysicalFrame(),hardware::BoardRevision::V3_3S3,0U);
     Check((board.SidePrioritySquareMask() & KING_SQUARES) == 0ULL,
-          "Fresh Setup king brackets wait for the sequential piece introduction");
+          "Fresh Setup king brackets wait for the piece introduction");
     std::printf("[BOOT_ORDER_HANDOFF] t=%u phase=%u cue=%u hint=%u first=%u last=%u\n",
         board.State().now_ms,board.State().interaction_phase,static_cast<unsigned>(board.EdgeCueIntent().kind),
         board.HintDisplayRequested(),PieceLevel(board.PhysicalFrame(),hardware::BoardRevision::V3_3S3,0U),
         PieceLevel(board.PhysicalFrame(),hardware::BoardRevision::V3_3S3,63U));
-    Check(board.Advance(250U)==VIRTUAL_LITCH_OK && board.Advance(0U)==VIRTUAL_LITCH_OK &&
+    Check(board.Advance(125U)==VIRTUAL_LITCH_OK && board.Advance(0U)==VIRTUAL_LITCH_OK &&
+              midpoint < PieceLevel(board.PhysicalFrame(),hardware::BoardRevision::V3_3S3,0U) &&
               board.EdgeCueIntent().kind == modules::EdgeLedCueKind::SetupComplete &&
               board.EdgeCueIntent().startMs >= 2100U &&
               board.State().now_ms-board.EdgeCueIntent().startMs<100U,
@@ -193,7 +195,7 @@ void EmptyBootFoxToLiveBoardV33(const bool duck = false) {
     std::printf("[BOOT_KING_HANDOFF] t=%u Hall=opening phase=ready king_brackets=%u next=opening-move\n",
         board.State().now_ms, (board.SidePrioritySquareMask() & KING_SQUARES) == KING_SQUARES);
     Check(board.Litchcraft().IsActive()==savedMode && board.Litchcraft().CanvasGeneration()==artGeneration,"intro does not Enter Litchcraft or mutate artwork");
-    std::printf("[EmptyBootFoxToLiveBoardV33] Hall=complete_initial32 duck=%u mode=%s accepted=1 black=100ms fade=250ms logo=1000ms crossfade=500ms pieces=400ms ready_start=%u current_ma=%u text=%.*s next=normal-mode art_unchanged=1 bypass=SDK/radio/optics\n", duck, savedMode?"Litchcraft":"Play", board.EdgeCueIntent().startMs,full.applied_led_current_ma,static_cast<int>(board.DisplayText().size()),board.DisplayText().data());
+    std::printf("[EmptyBootFoxToLiveBoardV33] Hall=complete_initial32 duck=%u mode=%s accepted=1 black=100ms fade=250ms logo=1000ms crossfade=500ms pieces=250ms ready_start=%u current_ma=%u text=%.*s next=normal-mode art_unchanged=1 bypass=SDK/radio/optics\n", duck, savedMode?"Litchcraft":"Play", board.EdgeCueIntent().startMs,full.applied_led_current_ma,static_cast<int>(board.DisplayText().size()),board.DisplayText().data());
     // A first occupied observation must stay retired even if later emptied.
     board.BeginBootDisplay();
     Check(board.ObserveHallMask(1ULL)==VIRTUAL_LITCH_OK && board.ObserveHallMask(0ULL)==VIRTUAL_LITCH_OK,"occupied/empty scans remain ordinary authoritative input");
@@ -293,9 +295,37 @@ void BootFoxZeroAndResumeV33() {
         }
         const uint64_t observed = moved ? resume.expected ^ (UINT64_C(1) << 28U) : resume.expected;
         board.BeginBootDisplay();
+        const bool checkPieceFade = !moved && !unfinished;
+        if (checkPieceFade) board.BeginStartupPieceAccent();
         board.ObserveBootHallMask(observed);
         normal.ObserveBootHallMask(observed);
-        Check(board.Advance(350U) == VIRTUAL_LITCH_OK && normal.Advance(350U) == VIRTUAL_LITCH_OK,
+        if (checkPieceFade) {
+            Check(board.ObserveHallMask(observed) == VIRTUAL_LITCH_OK &&
+                      normal.ObserveHallMask(observed) == VIRTUAL_LITCH_OK,
+                  "the service handoff publishes the same real Hall observation");
+            const auto revision = hardware::BoardRevision::V3_3S3;
+            std::printf("[BOOT_PIECE_FADE] initial e4=%u a8=%u baseline_e4=%u\n",
+                PieceLevel(board.PhysicalFrame(), revision, 36U), PieceLevel(board.PhysicalFrame(), revision, 0U),
+                PieceLevel(normal.PhysicalFrame(), revision, 36U));
+            Check(PieceLevel(board.PhysicalFrame(), revision, 36U) == 0U &&
+                      PieceLevel(board.PhysicalFrame(), revision, 0U) == 0U,
+                  "restored V3.3 pieces start dark when the live board first appears");
+            Check(board.Advance(125U) == VIRTUAL_LITCH_OK && normal.Advance(125U) == VIRTUAL_LITCH_OK,
+                  "restored board reaches the common fade midpoint");
+            const auto middle = PieceLevel(board.PhysicalFrame(), revision, 36U);
+            const auto full = PieceLevel(normal.PhysicalFrame(), revision, 36U);
+            std::printf("[BOOT_PIECE_FADE] midpoint e4=%u a8=%u baseline_e4=%u\n",
+                middle, PieceLevel(board.PhysicalFrame(), revision, 0U), full);
+            Check(middle > 0U && middle < full && PieceLevel(board.PhysicalFrame(), revision, 0U) > 0U,
+                  "restored pieces at both ends have visible intermediate output");
+            Check(board.Advance(125U) == VIRTUAL_LITCH_OK && normal.Advance(125U) == VIRTUAL_LITCH_OK &&
+                      PieceLevel(board.PhysicalFrame(), revision, 36U) == PieceLevel(normal.PhysicalFrame(), revision, 36U),
+                  "restored pieces reach their normal output at 250ms");
+            std::printf("[BOOT_PIECE_FADE] complete e4=%u baseline_e4=%u\n",
+                PieceLevel(board.PhysicalFrame(), revision, 36U), PieceLevel(normal.PhysicalFrame(), revision, 36U));
+        }
+        const uint32_t remaining = checkPieceFade ? 100U : 350U;
+        Check(board.Advance(remaining) == VIRTUAL_LITCH_OK && normal.Advance(remaining) == VIRTUAL_LITCH_OK,
               "fresh boot observations reach the selected presentation through ordinary rendering");
         Check((board.PhysicalFrame().frame_hash == normal.PhysicalFrame().frame_hash) == !moved,
               "only an exactly matching ongoing game skips the fox and immediately retains live output");
@@ -438,18 +468,24 @@ void AccentPolicyJourney() {
     Check(accent.Update(true, 1ULL, false, true) == 256U &&
               accent.PieceScale256(0U) == 0U,
           "ordinary pieces await the first ambient sample without dimming other layers");
+    Check(accent.Update(true, 1ULL, true, false, true) == 256U && accent.IsArmed(),
+          "hidden boot frames cannot cancel or start the piece introduction");
     fxe::ManualMillis::SetNowMs(1000U);
     Check(accent.Update(true, 1ULL, false, true) == 256U &&
               accent.PieceScale256(0U) == 0U,
-          "missing sensor starts the bounded sequential fade from zero");
-    fxe::ManualMillis::SetNowMs(1400U);
+          "missing sensor starts the bounded common fade from zero");
+    fxe::ManualMillis::SetNowMs(1125U);
+    Check(accent.Update(true, 1ULL, true, true) == 256U &&
+              accent.PieceScale256(0U) == 128U && accent.PieceScale256(63U) == 128U,
+          "all pieces share the eased 125ms midpoint");
+    fxe::ManualMillis::SetNowMs(1250U);
     Check(accent.Update(true, 1ULL, false, true) == 256U &&
               accent.PieceScale256(0U) == 256U && !accent.IsArmed(),
           "piece reaches its normal level and the introduction ends without an over-bright pulse");
     accent.Begin();
     Check(accent.Update(true, 1ULL, true, true) == 256U &&
               accent.PieceScale256(0U) == 0U,
-          "fresh usable sample admits the sequential fade without delay");
+          "fresh usable sample admits the common fade without delay");
     Check(accent.Update(true, 0ULL, true, true) == 256U && !accent.IsArmed(), "piece handling cancels immediately");
     accent.Begin();
     Check(accent.Update(true, 1ULL, true, false) == 256U && !accent.IsArmed(), "required recovery cues cancel instead of dimming");
@@ -514,16 +550,16 @@ void OccupiedAccentJourney(const uint16_t brightnessScale, const bool cancelPick
         const auto& p = physical.pixels[pawn];
         const uint16_t level = static_cast<uint16_t>(p.r + p.g + p.b + p.w);
         if (!cancelPickup && brightnessScale != 8U && step == 2U) {
-            Check(PieceLevel(physical, revision, 0U) >
-                      PieceLevel(physical, revision, 15U),
-                  "piece entrance visibly staggers two same-side pieces");
+            Check(PieceLevel(physical, revision, 0U) > 0U &&
+                      PieceLevel(physical, revision, 15U) > 0U,
+                  "both same-side pieces enter during the common fade");
         }
-        if (!cancelPickup && brightnessScale != 8U && step <= 13U) {
+        if (!cancelPickup && brightnessScale != 8U && step <= 5U) {
             Check(level >= previous, "occupied-piece rise is monotonic");
         }
         previous = level;
         if (step == 0U) { firstLevel = level; }
-        if (step == 13U) { peakLevel = level; }
+        if (step == 5U) { peakLevel = level; }
         Check(physical.applied_led_current_ma <= 1000U, "accent keeps actual emitter current inside strong-source cap");
         std::printf("[STARTUP_PIECES] t=%lu scale=%u pickup=%u pawn=%u current=%u phase=%u next=%s\n",
                     static_cast<unsigned long>(physical.now_ms), brightnessScale, cancelPickup ? 1U : 0U,

@@ -21,6 +21,7 @@ enum class GameWinner : uint8_t {
     None = 0,
     White = 1,
     Black = 2,
+    Draw = 3,
 };
 
 enum class VariantOutcomeReason : uint8_t {
@@ -54,6 +55,8 @@ constexpr bool IsValidVariantOutcome(const VariantOutcome outcome) {
     if (outcome.reason == VariantOutcomeReason::None) {
         return outcome.winner == GameWinner::None;
     }
+    if (outcome.reason == VariantOutcomeReason::Resigned && outcome.winner == GameWinner::Draw)
+        return true; // The enclosing durable variant must be Classic.
     return (outcome.reason == VariantOutcomeReason::KingCaptured ||
             outcome.reason == VariantOutcomeReason::Fowled ||
             outcome.reason == VariantOutcomeReason::Resigned) &&

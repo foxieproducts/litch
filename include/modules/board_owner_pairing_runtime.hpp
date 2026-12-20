@@ -126,8 +126,10 @@ class BoardOwnerPairingRuntime final {
     bool RegisterOwnerConnection(Connection connection,
                                  Controller::ConnectionSecurity security);
     bool OwnerReady(Connection connection) const;
-    WireStatus Status(Connection connection) const;
-    WireStatus Status() const { return Status(Connection{}); }
+    WireStatus Status(Connection connection) const {
+        return DescribeStatus(connection, SameConnection(connection, m_claim));
+    }
+    WireStatus Status() const { return DescribeStatus({}, true); }
     PhysicalPresentation Presentation() const;
     // Physical-end intent uses the existing profile mapper. This converts its
     // logical-bank input once, independently of game orientation/chess side.
@@ -147,6 +149,7 @@ class BoardOwnerPairingRuntime final {
 
   private:
     static bool SameConnection(Connection left, Connection right);
+    WireStatus DescribeStatus(Connection connection, bool includeLastAttempt) const;
     bool PairPrompt() const;
     bool ClearPrompt() const;
     bool AlreadyClear() const;

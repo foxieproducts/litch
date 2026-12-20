@@ -6,6 +6,7 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 
 def main() -> None:
@@ -16,23 +17,21 @@ def main() -> None:
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
-    output = (args.output or root / '.pio' / 'virtual-litch-coaching').resolve()
+    output = (args.output or root / 'build' / 'virtual-litch-coaching').resolve()
     build = output / 'build'
     evidence = output / 'evidence'
     evidence.mkdir(parents=True, exist_ok=True)
-    # pio test delegates to pio run, whose supported job default is read from
-    # PLATFORMIO_RUN_JOBS. The test command itself has no --jobs option.
-    env = dict(os.environ, PLATFORMIO_BUILD_DIR=str(build))
-    env.setdefault('PLATFORMIO_RUN_JOBS', '2')
+    env = dict(os.environ)
+    env.setdefault("CMAKE_BUILD_PARALLEL_LEVEL", "2")
     nice = ['nice', '-n', '15']
     if not args.build_only and not (root / 'app' / '.dart_tool' / 'package_config.json').is_file():
         subprocess.run([*nice, 'flutter', 'pub', 'get'],
                        cwd=root / 'app', env=env, check=True)
     if not args.skip_build:
-        subprocess.run([*nice, 'pio', 'test', '-e', 'native', '-f',
+        subprocess.run([*nice, sys.executable, 'tools/native/run.py', '-f',
                         'test_virtual_litch_app_bridge_manual',
-                        '--without-testing'], cwd=root, env=env, check=True)
-    program = build / 'native' / ('program.exe' if os.name == 'nt' else 'program')
+                        '--build-dir', str(build), '--build-only'], cwd=root, env=env, check=True)
+    program = build / 'bin/test_virtual_litch_app_bridge_manual'
     if not program.is_file():
         parser.error(f'Bridge executable missing: {program}')
     if args.build_only:

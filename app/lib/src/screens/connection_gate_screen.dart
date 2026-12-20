@@ -8,9 +8,13 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../controllers/litchcraft_controller.dart';
+import '../controllers/game_resume_controller.dart';
+import '../widgets/game_resume_scope.dart';
 import '../controllers/litchcraft_library.dart';
 import '../localization/litch_strings.dart';
+import '../models/board_health_status.dart';
 import '../models/home_state_notification.dart';
+import '../models/runtime_health_snapshot.dart';
 import '../widgets/firmware_update_prompt.dart';
 import '../widgets/app_upgrade_notice_prompt.dart';
 import '../services/app_upgrade_notice_service.dart';
@@ -270,16 +274,30 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
   StreamSubscription<String>? _boardNameSub;
   final Map<String, String> _knownBoardNames = <String, String>{};
   final Map<String, String> _knownBoardBluetoothSuffixes = <String, String>{};
+  Map<String, String> _ownedIdentityByAlias = const {};
+  int _ownedIdentityRead = 0;
+  bool _discoveryPreferencesLoaded = false;
+  bool _otaTargetLoaded = false;
   String? _bluetoothSuffixProbe;
   List<LitchBoard> _boards = const <LitchBoard>[];
   Timer? _autoConnectTimer;
   Timer? _scanRetryTimer;
   Timer? _reconnectTimer;
+  Timer? _quietOwnerTimer;
+  ({String id, String identity, int token, int choice})? _quietOwnerTarget;
+  bool _quietOwnerRetried = false;
+  int? _quietOwnerRosterToken;
   bool _manualChoiceRequired = false;
   bool _suppressAutoConnect = false;
   bool _manualDisconnectRequested = false;
   bool _hasConnectedSession = false;
   String? _usableDestinationBoardId;
+  String? _backgroundBoardId;
+  String? _stalledReturnId;
+  OverlayEntry? _coveredBoardAction;
+  _BoardRecoveryRoute? _coveredRecoveryRoute;
+  bool _readingConnectionHelp = false;
+  bool _coveredActionUpdateQueued = false;
   bool _awaitingDestination = false;
   String? _autoConnectTargetId;
   String? _reconnectTargetId;
@@ -300,7 +318,8 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
   int _connectionChoiceGeneration = 0;
   int _connectionEventGeneration = 0;
 
-  bool _noticeStartupReady = false;
+  bool _startupReadyForConnection = false;
+  VoidCallback? _deferredAutomaticConnection;
   bool _isConnecting = false;
   Future<bool>? _connectionRequest;
   bool _restartingConnection = false;
@@ -373,11 +392,42 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
       _bleService.pairingRecovery == null &&
       _bleAvailability == BleAvailability.ready;
 
-  bool get _retainingCraft =>
-      _hasConnectedSession &&
-      _selectedDestination == 0 &&
-      _usableDestinationBoardId != null &&
-      _usableDestinationBoardId == _reconnectTargetId;
+  bool get _updaterOwnsConnection =>
+      _bleService.pendingOtaVerification != null ||
+      (_mainScaffoldKey.currentState?._updateInProgress ?? false);
+
+  // A return belongs to the last usable board. A new selection, an unavailable
+  // radio or the updater starts a different flow, regardless of the open page.
+  String? _usableReturnTarget(String? id) {
+    if (id == null ||
+        id != _usableDestinationBoardId ||
+        (_bleService.isConnected && id != _bleService.connectedId) ||
+        _manualDisconnectRequested ||
+        _discoveryBlocked ||
+        _updaterOwnsConnection) {
+      return null;
+    }
+    return id;
+  }
+
+  String? get _usableReconnectBoardId =>
+      _usableReturnTarget(_reconnectTargetId);
+
+  bool get _restoringBoard =>
+      _backgroundBoardId != null &&
+      _backgroundBoardId == _usableReconnectBoardId &&
+      (!_bleService.isConnected ||
+          !_bleService.productReady ||
+          _awaitingDestination);
+
+  // Only Play needs a current position before the user can act. The local
+  // editors can still change a canvas or command draft while disconnected.
+  bool get _waitingForPosition =>
+      _selectedDestination == 1 && _bleService.latestHomeState == null;
+
+  bool get _hasOfflineEditor =>
+      (_selectedDestination == 0 || _selectedDestination == 4) &&
+      _usableReconnectBoardId != null;
 
   bool get _waitingForBoard =>
       _awaitingDestination &&
@@ -434,7 +484,14 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     }
     _bleAvailability = _bleService.bleAvailability;
     WidgetsBinding.instance.addObserver(this);
-    _boardsSub = _bleService.boardsStream.listen(_onBoardsChanged);
+    _boardsSub = _bleService.boardsStream.listen((boards) {
+      // Native disconnect and discovery use independent streams. Either can
+      // reach the gate first. Only a scan delivered after retirement counts.
+      if (_waitingForSavedOwnerAdvertisement) {
+        _quietOwnerRosterToken = _bleService.connectionSessionToken;
+      }
+      _onBoardsChanged(boards);
+    });
     _availabilitySub = _bleService.availabilityStream.listen(
       _onBleAvailabilityChanged,
     );
@@ -451,7 +508,11 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     );
     _craftController.addListener(_observeDestinationEvidence);
     _pairingStatusSub = _bleService.ownerPairingStatusStream.listen((_) {
-      if (mounted) setState(() {});
+      if (!mounted) {
+        return;
+      }
+      _observeQuietOwner();
+      setState(() {});
     });
     _pairingRecoverySub = _bleService.pairingRecoveryStream.listen((state) {
       if (!mounted) return;
@@ -470,6 +531,16 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
 
   @override
   void dispose() {
+    _removeCoveredBoardAction();
+    final route = _coveredRecoveryRoute;
+    if (route != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (route.isActive && route.navigator?.mounted == true) {
+          route.navigator!.removeRoute(route);
+        }
+      });
+    }
+    _quietOwnerTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     ++_lifecycleGeneration;
     _autoConnectTimer?.cancel();
@@ -548,10 +619,16 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
       // Optional names and Console visibility must not prevent discovery.
     }
     await _refreshKnownBoardIdentities();
+    try {
+      await _bleService.restorePendingOtaVerification();
+      _otaTargetLoaded = true;
+    } catch (_) {
+      // An unreadable pending target cannot authorize switching transport IDs.
+    }
     if (!mounted) return;
 
-    setState(() => _noticeStartupReady = true);
-
+    _lastConnectedBoardId ??= savedBoardId;
+    _discoveryPreferencesLoaded = true;
     // The preference read can finish after a real connection event, or this
     // gate can attach to an already-connected service. Transport owns identity.
     final connectedId = _bleService.connectedId;
@@ -565,23 +642,25 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
       );
       return;
     }
-    _lastConnectedBoardId ??= savedBoardId;
     if (_lastConnectedBoardId != null) {
       _bleService.rememberCompatibleDevice(_lastConnectedBoardId!);
-      setState(() {
-        _selectedBoardId = _lastConnectedBoardId;
-      });
+      if (_connectionChoiceGeneration == 0) {
+        _selectedBoardId ??= _lastConnectedBoardId;
+      }
     }
 
-    _bleService.startScan();
+    if (!_isAppForeground || _idleForLock) return;
+    if (!_isConnecting && !_isIdentifying) _bleService.startScan();
     _startScanRetryTimer();
+    _evaluateDiscoveredBoards();
   }
 
   Future<void> _refreshKnownBoardIdentities() async {
+    final read = ++_ownedIdentityRead;
     final suffixes = <String, String>{};
+    final identities = <String, String>{};
     try {
       final records = await _bleService.rememberedOwnedBoards();
-      final identities = <String, String>{};
       final ambiguousAliases = <String>{};
       for (final entry in records.entries) {
         for (final alias in entry.value.aliases) {
@@ -593,16 +672,17 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
           }
         }
       }
+      identities.removeWhere((alias, _) => ambiguousAliases.contains(alias));
       for (final entry in identities.entries) {
         final suffix = records[entry.value]?.bluetoothSuffix;
-        if (!ambiguousAliases.contains(entry.key) && suffix != null) {
+        if (suffix != null) {
           suffixes[entry.key] = suffix;
         }
       }
     } catch (_) {
       // Missing or damaged saved associations must not invent a board ID.
     }
-    if (!mounted) return;
+    if (!mounted || read != _ownedIdentityRead) return;
     final connectedId = _bleService.connectedId;
     if (_bleService.productReady && connectedId != null) {
       final suffix = _bleService.connectedBluetoothSuffix;
@@ -613,10 +693,13 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
       }
     }
     setState(() {
+      _ownedIdentityByAlias = identities;
       _knownBoardBluetoothSuffixes
         ..clear()
         ..addAll(suffixes);
     });
+    _observeQuietOwner();
+    if (_discoveryPreferencesLoaded) _evaluateDiscoveredBoards();
   }
 
   void _loadConnectedBluetoothSuffix(String deviceId) {
@@ -651,7 +734,15 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
   Future<void> _handleAppBackgrounded() async {
     // Lifecycle callbacks can arrive without a painted frame or scroll event.
     _discoveryRefreshCanceled = true;
+    if (_bleService.isConnected &&
+        _bleService.productReady &&
+        !_waitingForPosition) {
+      _backgroundBoardId = _usableReconnectBoardId;
+    }
     _isAppForeground = false;
+    _quietOwnerRosterToken = null;
+    _quietOwnerTimer?.cancel();
+    _quietOwnerTimer = null;
     _idleForLock = true;
     setState(() {});
     _awaitingFreshDiscovery = true;
@@ -669,7 +760,10 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     _isAppForeground = true;
     _idleForLock = false;
     setState(() {});
-    await _bleService.setAppForegroundActive(true);
+    final resumed = _bleService.setAppForegroundActive(true);
+    // The service may already be waiting on this link's owner receipt.
+    _observeQuietOwner();
+    await resumed;
     await _refreshKnownBoardIdentities();
 
     if (!mounted ||
@@ -680,6 +774,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     }
 
     if (_bleService.isConnected) {
+      if (!_restoringBoard) _backgroundBoardId = null;
       return;
     }
 
@@ -756,10 +851,15 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
         _lastConnectedBoardId = connectedId;
         unawaited(_saveLastConnectedBoardId(connectedId));
       }
+      _observeQuietOwner();
       return;
     }
 
     if (update.connectionState == DeviceConnectionState.disconnected) {
+      if (update.deviceId.isEmpty) {
+        _quietOwnerTimer?.cancel();
+        _quietOwnerTarget = null;
+      }
       final endedTarget = update.deviceId.isNotEmpty
           ? update.deviceId
           : _reconnectTargetId ?? _selectedBoardId;
@@ -777,6 +877,9 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
           _bleService.pendingOtaVerification?.deviceId != endedTarget &&
           !_manualDisconnectRequested;
       final endedBeforeReady = update.deviceId.isNotEmpty && endedDuringSetup;
+      if (setup?.usable == true) {
+        _quietOwnerRetried = false;
+      }
       final pendingSetup = _pendingDestinationBoard;
       _connectionSetup = null;
       _connectedDestinationProbe = null;
@@ -839,7 +942,12 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
           _pendingDestinationBoard = null;
           _isConnecting = false;
         });
-        if (_isAppForeground) unawaited(_bleService.startScan());
+        if (_waitingForSavedOwnerAdvertisement) {
+          _retryDroppedQuietOwner();
+        }
+        if (_isAppForeground && !_isConnecting) {
+          unawaited(_bleService.startScan());
+        }
         return;
       }
 
@@ -910,7 +1018,8 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     // Native Connected is truthful link state, but is not usable setup proof.
     // Recovery's explicitly discovered public-only surface is usable too.
     final capabilities = _bleService.deviceCapabilities(deviceId);
-    if (!_bleService.productReady && !capabilities.recoveryOnly) {
+    if (!_bleService.productReady &&
+        (!capabilities.recoveryOnly || _bleService.verifyingSavedOwner)) {
       return;
     }
     if (_bleService.productReady) _loadConnectedBluetoothSuffix(deviceId);
@@ -927,7 +1036,12 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
         capabilities.recoveryOnly ||
         (capabilities.explicitlyReported && !capabilities.supportsLitchcraft)) {
       _usableDestinationBoardId = deviceId;
-      _awaitingDestination = false;
+      // Shared ownership is ready. Play also needs this link's position.
+      _awaitingDestination =
+          _restoringBoard && !capabilities.recoveryOnly && _waitingForPosition;
+      if (_isAppForeground && !_awaitingDestination) {
+        _backgroundBoardId = null;
+      }
     }
     _connectionSetup = (
       deviceId: deviceId,
@@ -954,13 +1068,21 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     });
   }
 
-  Future<void> _connectToBoard(LitchBoard board) async {
+  Future<void> _connectToBoard(
+    LitchBoard board, {
+    bool automatic = false,
+  }) async {
     if (_bleService.pairingRecovery != null ||
         _isConnecting ||
         (_bleService.isConnected && !_bleService.identifyConnectionActive)) {
       return;
     }
 
+    if (!automatic) {
+      _quietOwnerRetried = false;
+    }
+    _quietOwnerTimer?.cancel();
+    _quietOwnerTarget = null;
     final choiceGeneration = ++_connectionChoiceGeneration;
     _connectionEnd = null;
     _manualChoiceRequired = true;
@@ -971,6 +1093,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     _dismissedOwnerRefusalDeviceId = null;
     _hasConnectedSession = false;
     _usableDestinationBoardId = null;
+    _backgroundBoardId = null;
     _awaitingDestination = true;
     _reconnectTargetId = board.id;
     _reconnectTimer?.cancel();
@@ -995,6 +1118,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
       }
     });
 
+    if (_isIdentifying) _bleService.cancelIdentifyRecovery();
     await _identifyCompletion?.future;
     final bool requestStillValid =
         mounted &&
@@ -1018,19 +1142,9 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
       return;
     }
 
-    final request = _connectionRequest = _bleService.connect(board.id);
-    final token = _bleService.connectionSessionToken;
-    final bool connected = await request;
-
-    if (!mounted ||
-        _manualDisconnectRequested ||
-        choiceGeneration != _connectionChoiceGeneration ||
-        _selectedBoardId != board.id) {
-      return;
-    }
-    final currentToken = _bleService.connectionSessionToken;
-    if (currentToken != token &&
-        (_bleService.isConnected || currentToken != token + 1)) {
+    final attempt = _startBoardConnection(board.id);
+    final connected = await attempt.result;
+    if (!_ownsConnectionResult(board.id, choiceGeneration, attempt.token)) {
       return;
     }
     final live =
@@ -1081,6 +1195,24 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     }
   }
 
+  ({Future<bool> result, int token}) _startBoardConnection(String id) {
+    final result = _connectionRequest = _bleService.connect(id);
+    return (result: result, token: _bleService.connectionSessionToken);
+  }
+
+  bool _ownsConnectionResult(String id, int choice, int token) {
+    if (!mounted ||
+        _manualDisconnectRequested ||
+        choice != _connectionChoiceGeneration ||
+        _selectedBoardId != id) {
+      return false;
+    }
+    // A disconnect retires its token once. A later link owns its own result.
+    final current = _bleService.connectionSessionToken;
+    return current == token ||
+        (!_bleService.isConnected && current == token + 1);
+  }
+
   Future<void> _disconnect({
     bool returnToBoardList = false,
     Future<void>? supportReport,
@@ -1104,6 +1236,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     }
     _hasConnectedSession = false;
     _usableDestinationBoardId = null;
+    _backgroundBoardId = null;
     _awaitingDestination = false;
     _reconnectTimer?.cancel();
     _reconnectTargetId = null;
@@ -1145,8 +1278,42 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     }
   }
 
+  Timer _scheduleAutomaticConnection(Duration delay, VoidCallback attempt) {
+    late final Timer timer;
+    timer = Timer(delay, () {
+      void runIfCurrent() {
+        if (mounted &&
+            (identical(timer, _autoConnectTimer) ||
+                identical(timer, _reconnectTimer))) {
+          attempt();
+        }
+      }
+
+      // Only the first automatic choice waits. Explicit choices, an active
+      // session and firmware-update recovery retain their own connection flow.
+      if (!_startupReadyForConnection &&
+          _connectionChoiceGeneration == 0 &&
+          !_hasConnectedSession &&
+          _bleService.pendingOtaVerification == null) {
+        _deferredAutomaticConnection = runIfCurrent;
+      } else {
+        runIfCurrent();
+      }
+    });
+    return timer;
+  }
+
+  void _allowStartupConnection() {
+    _startupReadyForConnection = true;
+    final attempt = _deferredAutomaticConnection;
+    _deferredAutomaticConnection = null;
+    attempt?.call();
+  }
+
   void _scheduleReconnect() {
-    if (_bleService.pairingRecovery != null ||
+    if (_quietOwnerRetried ||
+        _waitingForSavedOwnerAdvertisement ||
+        _bleService.pairingRecovery != null ||
         _reconnectTargetId == null ||
         !_isAppForeground ||
         _idleForLock ||
@@ -1160,13 +1327,15 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     }
 
     _reconnectTimer?.cancel();
-    _reconnectTimer = Timer(Duration.zero, () {
+    _reconnectTimer = _scheduleAutomaticConnection(Duration.zero, () {
       unawaited(_attemptReconnect());
     });
   }
 
   bool _canRetryWaitingConnection(String? id) {
-    if (id == null ||
+    if (_quietOwnerRetried ||
+        _waitingForSavedOwnerAdvertisement ||
+        id == null ||
         id != _reconnectTargetId ||
         _connectionChoiceGeneration == 0 ||
         !_awaitingDestination ||
@@ -1174,6 +1343,12 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
         _idleForLock ||
         _isIdentifying ||
         _bleService.identifyConnectionActive) {
+      return false;
+    }
+    if (_restoringBoard &&
+        _bleService.isConnected &&
+        _bleService.productReady) {
+      // The destination already owns its readback on this verified link.
       return false;
     }
     final presentation = _connectionPresentation;
@@ -1216,49 +1391,48 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
   }
 
   Future<void> _attemptReconnect({bool retrySelectedBoard = false}) async {
-    final String? targetId = _reconnectTargetId;
-    if (_bleService.pairingRecovery != null ||
+    final selectedId = _reconnectTargetId;
+    if (_quietOwnerRetried ||
+        _waitingForSavedOwnerAdvertisement ||
+        _bleService.pairingRecovery != null ||
         !mounted ||
         !_isAppForeground ||
         _idleForLock ||
-        targetId == null ||
+        selectedId == null ||
         _discoveryBlocked ||
         (!retrySelectedBoard &&
             (_awaitingFreshDiscovery ||
-                !_boards.any((board) => board.id == targetId))) ||
+                _bleService.ownerPairingRefusedDeviceId != null)) ||
+        _isIdentifying ||
+        _bleService.identifyConnectionActive ||
         _manualDisconnectRequested ||
         _bleService.isConnected ||
         _isConnecting) {
       return;
     }
 
+    final targetId = retrySelectedBoard
+        ? selectedId
+        : _visibleReconnectBoard(selectedId)?.id;
+    if (targetId == null) return;
     final choiceGeneration = ++_connectionChoiceGeneration;
     if (!_awaitingDestination) _connectionEnd = null;
     setState(() {
       _discoveryRefreshCanceled = true;
       _isConnecting = true;
+      _reconnectTargetId = targetId;
       _selectedBoardId = targetId;
       _awaitingDestination = true;
       _status = (_DiscoveryStatus.reconnectingBoard, '');
     });
 
-    final request = _connectionRequest = _bleService.connect(targetId);
-    final token = _bleService.connectionSessionToken;
-    final bool connected = await request;
-
-    if (!mounted ||
-        _manualDisconnectRequested ||
-        choiceGeneration != _connectionChoiceGeneration ||
-        _selectedBoardId != targetId) {
-      return;
-    }
-    final currentToken = _bleService.connectionSessionToken;
-    if (currentToken != token &&
-        (_bleService.isConnected || currentToken != token + 1)) {
+    final attempt = _startBoardConnection(targetId);
+    final connected = await attempt.result;
+    if (!_ownsConnectionResult(targetId, choiceGeneration, attempt.token)) {
       return;
     }
 
-    if (connected) {
+    if (connected && _bleService.connectedId == targetId) {
       setState(() {
         _isConnecting = false;
         _status = (_DiscoveryStatus.reconnectedBoard, '');
@@ -1277,6 +1451,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
   }
 
   void _onBoardsChanged(List<LitchBoard> boards) {
+    if (!_isAppForeground || _idleForLock) return;
     // Identify uses a temporary BLE connection. Its internal scan restart
     // publishes an empty list before advertisements return; preserving the
     // current roster avoids making the user's choices disappear mid-action.
@@ -1296,33 +1471,74 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
 
     final bool firstFreshRoster = _awaitingFreshDiscovery;
     _awaitingFreshDiscovery = false;
-    if (_reconnectTargetId != null && !_bleService.isConnected) {
+    if (rosterChanged || firstFreshRoster || _reconnectTargetId != null) {
+      _evaluateDiscoveredBoards();
+    }
+  }
+
+  String? get _preferredDiscoveryId =>
+      _bleService.pendingOtaVerification?.deviceId ?? _lastConnectedBoardId;
+
+  LitchBoard? _visibleReconnectBoard(String targetId) {
+    final exact = _boards.where((board) => board.id == targetId).firstOrNull;
+    // An active board keeps its exact reconnect target even when another
+    // board has an unfinished update. Only ordinary discovery can use aliases.
+    if (exact != null ||
+        !_otaTargetLoaded ||
+        _bleService.pendingOtaVerification != null ||
+        _awaitingDestination ||
+        _suppressAutoConnect ||
+        _bleService.ownerPairingBusy ||
+        _bleService.ownerPairingStatus?.claimPending == true) {
+      return exact;
+    }
+    final identity = _ownedIdentityByAlias[targetId];
+    if (identity == null) return null;
+    return _boards
+        .where((board) => _ownedIdentityByAlias[board.id] == identity)
+        .singleOrNull;
+  }
+
+  void _evaluateDiscoveredBoards() {
+    if (_quietOwnerRetried) {
+      return;
+    }
+    if (_waitingForSavedOwnerAdvertisement) {
+      _retryDroppedQuietOwner();
+      return;
+    }
+    if (!_discoveryPreferencesLoaded ||
+        !_isAppForeground ||
+        _idleForLock ||
+        _discoveryBlocked ||
+        _awaitingFreshDiscovery ||
+        _isIdentifying ||
+        _bleService.identifyConnectionActive ||
+        _manualDisconnectRequested ||
+        _bleService.pairingRecovery != null ||
+        _bleService.ownerPairingRefusedDeviceId != null ||
+        _isConnecting ||
+        _bleService.isConnected) {
+      return;
+    }
+    if (_reconnectTargetId != null) {
       _evaluateBoardsForAutoReconnect();
       return;
     }
 
-    if (!rosterChanged && !firstFreshRoster) {
-      return;
-    }
-
-    if (_isConnecting || _bleService.isConnected) {
-      return;
-    }
-
+    final stableBoards = _boards;
     if (stableBoards.length > 1) {
       _manualChoiceRequired = true;
     }
 
-    final String? rememberedBoardId = _lastConnectedBoardId;
+    final String? rememberedBoardId = _preferredDiscoveryId;
     if (rememberedBoardId != null && !_suppressAutoConnect) {
-      final List<LitchBoard> rememberedBoards = stableBoards
-          .where((LitchBoard board) => board.id == rememberedBoardId)
-          .toList(growable: false);
-      if (rememberedBoards.length == 1) {
+      final rememberedBoard = _visibleReconnectBoard(rememberedBoardId);
+      if (rememberedBoard != null) {
         _manualChoiceRequired = false;
-        if (_autoConnectTargetId != rememberedBoards.first.id) {
-          _autoConnectTargetId = rememberedBoards.first.id;
-          _scheduleAutoConnect(rememberedBoards.first);
+        if (_autoConnectTargetId != rememberedBoard.id) {
+          _autoConnectTargetId = rememberedBoard.id;
+          _scheduleAutoConnect(rememberedBoard);
         }
         setState(() {
           _status = (_DiscoveryStatus.previousBoardFound, '');
@@ -1343,7 +1559,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     if (stableBoards.length == 1 &&
         !_manualChoiceRequired &&
         !_suppressAutoConnect &&
-        _lastConnectedBoardId == null) {
+        rememberedBoardId == null) {
       if (_autoConnectTargetId != stableBoards.first.id) {
         _autoConnectTargetId = stableBoards.first.id;
         _scheduleAutoConnect(stableBoards.first);
@@ -1409,6 +1625,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
 
     setState(() => _bleAvailability = availability);
     if (_discoveryBlocked) {
+      _backgroundBoardId = null;
       ++_connectionEventGeneration;
       _discoveryRefreshCanceled = true;
       _autoConnectTimer?.cancel();
@@ -1513,8 +1730,12 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
         _reconnectTargetId ??
         (_suppressAutoConnect || _manualChoiceRequired
             ? null
-            : _lastConnectedBoardId);
-    if (_bleService.pairingRecovery != null ||
+            : _preferredDiscoveryId);
+    if (!_discoveryPreferencesLoaded ||
+        _isIdentifying ||
+        _bleService.identifyConnectionActive ||
+        _bleService.ownerPairingRefusedDeviceId != null ||
+        _bleService.pairingRecovery != null ||
         !_isAppForeground ||
         _idleForLock ||
         _discoveryBlocked ||
@@ -1527,10 +1748,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
       return;
     }
 
-    final List<LitchBoard> matchingBoards = _boards
-        .where((LitchBoard board) => board.id == targetId)
-        .toList(growable: false);
-    if (matchingBoards.length == 1) {
+    if (_visibleReconnectBoard(targetId) != null) {
       _reconnectTargetId = targetId;
       _scheduleReconnect();
       return;
@@ -1558,10 +1776,11 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     // A prior choice identifies the target; first use still gives discovery
     // time to reveal multiple boards. Queue either path so new state can cancel
     // it before connecting, without adding a grace period for a known target.
-    final Duration delay = board.id == _lastConnectedBoardId
+    final Duration delay = _preferredDiscoveryId != null
         ? Duration.zero
         : const Duration(seconds: 2);
-    _autoConnectTimer = Timer(delay, () {
+    _autoConnectTimer = _scheduleAutomaticConnection(delay, () {
+      final remembered = _preferredDiscoveryId;
       if (mounted &&
           _isAppForeground &&
           !_idleForLock &&
@@ -1572,8 +1791,10 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
           !_isConnecting &&
           !_bleService.isConnected &&
           _boards.any((candidate) => candidate.id == board.id) &&
-          (_lastConnectedBoardId == board.id || _boards.length == 1)) {
-        _connectToBoard(board);
+          (remembered == null
+              ? _boards.length == 1
+              : _visibleReconnectBoard(remembered)?.id == board.id)) {
+        _connectToBoard(board, automatic: true);
       }
     });
   }
@@ -1778,7 +1999,10 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
       await _offlineCraftDeparture;
       await _craftLibrary.ready;
       if (mounted && _selectedDestination == 0 && !_craftController.selected) {
-        await _craftController.enter();
+        await _craftController.enter(
+          game: GameResumeScope.maybeOf(context)?.controller,
+          pageCurrent: () => mounted && _selectedDestination == 0,
+        );
       }
     }
   }
@@ -2037,10 +2261,108 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     await _disconnect();
   }
 
-  Future<void> _retryOwnerConfirmation() async {
+  bool get _canRetrySavedOwner =>
+      _bleService.canVerifySavedOwnerOnFreshLink &&
+      _discoveryPreferencesLoaded &&
+      _isAppForeground &&
+      !_idleForLock &&
+      !_manualDisconnectRequested &&
+      !_isIdentifying &&
+      !_discoveryBlocked &&
+      _otaTargetLoaded &&
+      !_quietOwnerRetried;
+
+  void _observeQuietOwner() {
     final id = _bleService.connectedId;
+    final identity = _bleService.quietSavedOwnerIdentity;
+    final token = _bleService.connectionSessionToken;
+    if (!_canRetrySavedOwner ||
+        !_bleService.isConnected ||
+        identity == null ||
+        id == null ||
+        id != _selectedBoardId ||
+        _ownedIdentityByAlias[id] != identity) {
+      _quietOwnerTimer?.cancel();
+      _quietOwnerTimer = null;
+      // Native retirement clears the old State before the next advertisement.
+      // Preserve only its already-verified target across this one generation.
+      if (_bleService.isConnected &&
+          _bleService.ownerPairingStatus != null &&
+          _quietOwnerTarget?.token == token &&
+          (identity == null ||
+              _quietOwnerTarget?.identity != identity ||
+              _ownedIdentityByAlias[id] != identity)) {
+        _quietOwnerTarget = null;
+      }
+      return;
+    }
+    final target = (
+      id: id,
+      identity: identity,
+      token: token,
+      choice: _connectionChoiceGeneration,
+    );
+    if (_quietOwnerTarget == target && _quietOwnerTimer != null) {
+      return;
+    }
+    _quietOwnerTimer?.cancel();
+    _quietOwnerTarget = target;
+    _quietOwnerTimer = Timer(const Duration(seconds: 5), () {
+      _quietOwnerTimer = null;
+      if (!mounted ||
+          !_canRetrySavedOwner ||
+          _isConnecting ||
+          _quietOwnerTarget != target ||
+          _connectionChoiceGeneration != target.choice ||
+          _bleService.connectionSessionToken != token ||
+          _bleService.connectedId != id ||
+          _selectedBoardId != id ||
+          _bleService.quietSavedOwnerIdentity != identity ||
+          _ownedIdentityByAlias[id] != identity) {
+        return;
+      }
+      _retryVerifiedTarget(id, identity);
+    });
+  }
+
+  bool get _waitingForSavedOwnerAdvertisement {
+    final target = _quietOwnerTarget;
+    return target != null &&
+        _canRetrySavedOwner &&
+        !_bleService.isConnected &&
+        _selectedBoardId == target.id &&
+        _connectionChoiceGeneration == target.choice &&
+        _bleService.connectionSessionToken == target.token + 1 &&
+        _ownedIdentityByAlias[target.id] == target.identity;
+  }
+
+  void _retryDroppedQuietOwner() {
+    final target = _quietOwnerTarget;
+    if (target == null ||
+        _isConnecting ||
+        _quietOwnerRosterToken != target.token + 1 ||
+        _connectionEnd?.nativeDrop != true ||
+        !_boards.any((board) => board.id == target.id)) {
+      return;
+    }
+    _awaitingFreshDiscovery = false;
+    _retryVerifiedTarget(target.id, target.identity);
+  }
+
+  void _retryVerifiedTarget(String id, String identity) {
+    _quietOwnerRetried = true;
+    _quietOwnerTarget = null;
+    unawaited(_retryOwnerConfirmation(savedIdentity: identity, retryId: id));
+  }
+
+  Future<void> _retryOwnerConfirmation({
+    String? savedIdentity,
+    String? retryId,
+  }) async {
+    final id = retryId ?? _bleService.connectedId;
     if (id == null || _isConnecting) return;
-    if (!_bleService.ownerPairingNeedsFreshConnection) {
+    if (savedIdentity == null &&
+        !_bleService.ownerPairingNeedsFreshConnection) {
       await _bleService.ensureProductReady(id, retry: true);
       return;
     }
@@ -2061,19 +2383,12 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
       _discoveryRefreshCanceled = true;
       _isConnecting = true;
     });
-    final retry = _bleService.ensureProductReady(id, retry: true);
+    final retry = savedIdentity == null
+        ? _bleService.ensureProductReady(id, retry: true)
+        : _bleService.verifySavedOwnerOnFreshLink(id, savedIdentity);
     final token = _bleService.connectionSessionToken;
     final ready = await retry;
-    if (!mounted ||
-        choice != _connectionChoiceGeneration ||
-        _selectedBoardId != id) {
-      return;
-    }
-    final currentToken = _bleService.connectionSessionToken;
-    if (currentToken != token &&
-        (_bleService.isConnected || currentToken != token + 1)) {
-      return;
-    }
+    if (!_ownsConnectionResult(id, choice, token)) return;
     setState(() {
       _isConnecting = false;
       if (!ready &&
@@ -2110,7 +2425,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     return _knownBoardNames[id] ?? fallback;
   }
 
-  void _openConnectionHelp(String? targetId) {
+  Widget _connectionHelpPage(String? targetId) {
     final helpTargetId =
         targetId ?? _connectionEnd?.deviceId ?? _selectedBoardId;
     final board =
@@ -2119,15 +2434,35 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
             : null) ??
         _bleService.discoveredBoard(helpTargetId ?? '') ??
         _boards.where((board) => board.id == helpTargetId).firstOrNull;
-    final boardName = board?.name ??
-        (_connectionEnd?.deviceId == helpTargetId ? _connectionEnd?.name : null);
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => BluetoothConnectionHelpScreen(
-          boardName: _connectionBoardName(helpTargetId, boardName),
-          support: _buildSupportButton(helpTargetId),
-        ),
-      ),
+    final boardName =
+        board?.name ??
+        (_connectionEnd?.deviceId == helpTargetId
+            ? _connectionEnd?.name
+            : null);
+    return BluetoothConnectionHelpScreen(
+      boardName: _connectionBoardName(helpTargetId, boardName),
+      support: _buildSupportButton(helpTargetId),
+    );
+  }
+
+  Future<void> _openConnectionHelp(String? targetId) async {
+    _readingConnectionHelp = true;
+    try {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(builder: (_) => _connectionHelpPage(targetId)),
+      );
+    } finally {
+      _readingConnectionHelp = false;
+      if (mounted) _queueCoveredActionUpdate();
+    }
+  }
+
+  Widget _buildConnectionHelpButton(String? targetId) {
+    return TextButton(
+      key: const ValueKey('connection-help'),
+      style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+      onPressed: () => _openConnectionHelp(targetId),
+      child: Text(litchStrings(context).findBoardHelp),
     );
   }
 
@@ -2151,7 +2486,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     );
   }
 
-  Widget _buildPairingGate({String? refusedDeviceId}) {
+  Widget _buildPairingGate({String? refusedDeviceId, bool allowBack = false}) {
     final strings = litchStrings(context);
     final status = _bleService.ownerPairingStatus;
     final state = status?.state;
@@ -2167,6 +2502,13 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     final clearing = state == OwnerPairingSessionState.clearing;
     final clearPrompt = state == OwnerPairingSessionState.clearPrompt;
     final targetId = refusedDeviceId ?? _bleService.connectedId;
+    final token = _bleService.connectionSessionToken;
+    bool ownsPrompt() =>
+        mounted &&
+        token == _bleService.connectionSessionToken &&
+        (refusedDeviceId == null
+            ? targetId == _bleService.connectedId && !_bleService.productReady
+            : refusedDeviceId == _bleService.ownerPairingRefusedDeviceId);
     final support =
         targetId != null &&
             _bleService.isConnected &&
@@ -2190,12 +2532,14 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
             OwnerPairingSessionState.securing ||
             OwnerPairingSessionState.persistingOwner =>
               strings.ownerPairingConfirmed,
-            OwnerPairingSessionState.ownedOther =>
-              foreignOwnerRefused
-                  ? strings.ownerPairingOtherOwner
-                  : busy
-                  ? strings.ownerPairingSecuring
-                  : strings.ownerPairingFailed,
+            OwnerPairingSessionState.ownedOther when foreignOwnerRefused =>
+              strings.ownerPairingOtherOwner,
+            OwnerPairingSessionState.ownedOther when busy =>
+              strings.ownerPairingSecuring,
+            OwnerPairingSessionState.ownedOther
+                when _bleService.ownerPairingNeedsFreshConnection =>
+              strings.ownerPairingWaitingForBoard,
+            OwnerPairingSessionState.ownedOther => strings.ownerPairingFailed,
             OwnerPairingSessionState.clearPrompt =>
               strings.ownerPairingClearPrompt,
             OwnerPairingSessionState.clearing => strings.ownerPairingClearing,
@@ -2208,7 +2552,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
       key: const ValueKey('owner-pairing-gate'),
       appBar: LitchCompactAppBar(
         child: AppBar(
-          automaticallyImplyLeading: false,
+          automaticallyImplyLeading: allowBack,
           title: Text(
             refusedDeviceId != null
                 ? strings.boardDisconnected
@@ -2275,7 +2619,9 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
                       style: FilledButton.styleFrom(
                         minimumSize: const Size(48, 48),
                       ),
-                      onPressed: () => unawaited(_retryOwnerConfirmation()),
+                      onPressed: () {
+                        if (ownsPrompt()) unawaited(_retryOwnerConfirmation());
+                      },
                       child: Text(strings.tryAgain),
                     ),
                     const SizedBox(height: 8),
@@ -2286,6 +2632,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
                       minimumSize: const Size(48, 48),
                     ),
                     onPressed: () {
+                      if (!ownsPrompt()) return;
                       if (refusedDeviceId != null) {
                         setState(() {
                           _dismissedOwnerRefusalDeviceId = refusedDeviceId;
@@ -2299,6 +2646,8 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
                           : strings.disconnectAction,
                     ),
                   ),
+                  if (quietProofUnavailable && refusedDeviceId == null)
+                    _buildConnectionHelpButton(targetId),
                   ?support,
                 ],
               ),
@@ -2335,7 +2684,8 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
         !_manualDisconnectRequested &&
         !_bleService.identifyConnectionActive &&
         _bleService.isConnected &&
-        capabilities.supportsOwnerPairing &&
+        (capabilities.supportsOwnerPairing ||
+            _bleService.verifyingSavedOwner) &&
         !_bleService.productReady &&
         pendingUpdate == null;
     final pairingStatus = _bleService.ownerPairingStatus;
@@ -2349,21 +2699,20 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
             pairingStatus?.state == OwnerPairingSessionState.clearing ||
             pairingStatus?.state == OwnerPairingSessionState.failed ||
             !_bleService.ownerPairingBusy);
-    final refusedDeviceId = _bleService.ownerPairingRefusedDeviceId;
     final quietVerification = pairingBlocked && !showPairingGate;
     final showProgress =
         !_manualDisconnectRequested &&
         !_discoveryBlocked &&
-        (!_retainingCraft || quietVerification) &&
+        (!_hasOfflineEditor || _restoringBoard || quietVerification) &&
         !showPairingGate &&
-        pendingUpdate == null &&
+        !_updaterOwnsConnection &&
         (_isConnecting ||
             _pendingDestinationBoard != null ||
             quietVerification ||
+            _restoringBoard ||
             _waitingForBoard) &&
         _bleService.pairingRecovery == null &&
-        (refusedDeviceId == null ||
-            refusedDeviceId == _dismissedOwnerRefusalDeviceId);
+        _undismissedRefusalId == null;
     return (
       pairingBlocked: pairingBlocked,
       showPairingGate: showPairingGate,
@@ -2375,8 +2724,14 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
   Widget build(BuildContext context) {
     final connectedId = _bleService.connectedId;
     final presentation = _connectionPresentation;
+    // Read the route dependency here so popping back to the board also removes
+    // any recovery action that was shown above a local page.
+    if (ModalRoute.isCurrentOf(context) == false ||
+        _coveredBoardAction != null) {
+      _queueCoveredActionUpdate();
+    }
+    if (!presentation.showProgress) _stalledReturnId = null;
     final noticeReady =
-        _noticeStartupReady &&
         !presentation.pairingBlocked &&
         !presentation.showProgress &&
         !_isConnecting &&
@@ -2409,16 +2764,25 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
         targetId == _reconnectTargetId;
     final milestone = _connectionMilestone(targetId);
     final sessionToken = _bleService.connectionSessionToken;
-    // A usable Craft canvas owns reconnect feedback. Quiet owner verification
-    // keeps the gate's accessible progress and Cancel above locked controls.
+    // Every returning page uses the same milestone timer and recovery actions.
     final gate = Stack(
       fit: StackFit.expand,
       children: [
         content,
-        if (presentation.showProgress)
+        if (presentation.showProgress && (_isAppForeground || !_restoringBoard))
           SafeArea(
             child: _BoardConnectionProgress(
               key: ValueKey(targetId),
+              onStalled: () {
+                if (_restoringBoard && targetId != null) {
+                  _stalledReturnId = targetId;
+                  _queueCoveredActionUpdate();
+                }
+              },
+              deferPanel:
+                  _restoringBoard &&
+                  _connectionEnd == null &&
+                  _status.$1 != _DiscoveryStatus.reconnectFailed,
               status: name.isEmpty
                   ? litchStrings(context).boardConnecting
                   : litchStrings(context).connectingToBoard(name),
@@ -2434,14 +2798,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
               support: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  TextButton(
-                    key: const ValueKey('connection-help'),
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size(48, 48),
-                    ),
-                    onPressed: () => _openConnectionHelp(targetId),
-                    child: Text(litchStrings(context).findBoardHelp),
-                  ),
+                  _buildConnectionHelpButton(targetId),
                   _buildSupportButton(targetId, endJourney: selectedJourney),
                 ],
               ),
@@ -2454,20 +2811,143 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
       service: widget.appUpgradeNoticeService,
       startupReady: noticeReady,
       canPresent: () =>
-          _mainScaffoldKey.currentState?._readyForReleaseNotice ?? true,
+          _mainScaffoldKey.currentState?._readyForReleaseNotice(
+            requireBoard: _bleService.isConnected,
+          ) ??
+          true,
+      canContinueReading: () =>
+          !_connectionPresentation.showPairingGate &&
+          !_isIdentifying &&
+          !_identifyingAll &&
+          (_mainScaffoldKey.currentState?._canKeepReleaseNoticeOpen ?? true),
+      onStartupReadyForConnection: _allowStartupConnection,
       child: gate,
     );
   }
 
-  Widget _buildConnectionContent(
-    BuildContext context, {
-    required bool pairingBlocked,
-    required bool showPairingGate,
-    required bool showProgress,
-  }) {
-    final connectionBlocksInput = showProgress && !_retainingCraft;
+  // Games, Review and other pushed pages sit above the home route. Keep the
+  // route and its local work in place, and offer help there when it is needed.
+  void _queueCoveredActionUpdate() {
+    if (_coveredActionUpdateQueued) return;
+    _coveredActionUpdateQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _coveredActionUpdateQueued = false;
+      if (mounted) _updateCoveredBoardAction();
+    });
+  }
+
+  void _removeCoveredBoardAction() {
+    _coveredBoardAction?.remove();
+    _coveredBoardAction?.dispose();
+    _coveredBoardAction = null;
+  }
+
+  Widget? _pairingAbovePage() =>
+      _terminalPairingScreen(allowBack: true) ??
+      (_connectionPresentation.showPairingGate
+          ? _buildPairingGate(allowBack: true)
+          : null);
+
+  String? get _undismissedRefusalId {
+    final id = _bleService.ownerPairingRefusedDeviceId;
+    return id == _dismissedOwnerRefusalDeviceId ? null : id;
+  }
+
+  bool get _requiresPairingAction =>
+      _bleService.pairingRecovery != null ||
+      _undismissedRefusalId != null ||
+      _connectionPresentation.showPairingGate;
+
+  String? get _coveredRecoveryBoardId => _usableReturnTarget(
+    _bleService.pairingRecovery?.deviceId ??
+        _undismissedRefusalId ??
+        _reconnectTargetId,
+  );
+
+  void _updateCoveredBoardAction() {
+    final id = _coveredRecoveryBoardId;
+    final pairing = id != null && _requiresPairingAction;
+    final stalled = _restoringBoard && id != null && _stalledReturnId == id;
+    final route = _coveredRecoveryRoute;
+    if (route != null && route.isActive) {
+      if (id != route.boardId ||
+          (route.pairing ? !pairing : pairing || !stalled)) {
+        route.navigator?.removeRoute(route);
+      } else if (route.pairing) {
+        route.refresh();
+      }
+    }
+    if (id == null ||
+        !_isAppForeground ||
+        ModalRoute.isCurrentOf(context) != false ||
+        _readingConnectionHelp ||
+        _coveredRecoveryRoute != null ||
+        !(pairing || stalled)) {
+      _removeCoveredBoardAction();
+      return;
+    }
+    if (_coveredBoardAction != null) {
+      _coveredBoardAction!.markNeedsBuild();
+      return;
+    }
+    final entry = OverlayEntry(
+      builder: (overlayContext) {
+        final boardId = _coveredRecoveryBoardId;
+        if (boardId == null) return const SizedBox.shrink();
+        final requiresPairing = _requiresPairingAction;
+        final strings = litchStrings(overlayContext);
+        return SafeArea(
+          minimum: const EdgeInsets.all(12),
+          child: Align(
+            alignment: AlignmentDirectional.bottomEnd,
+            child: FilledButton.tonalIcon(
+              key: const ValueKey('covered-board-connection-action'),
+              icon: const Icon(Icons.bluetooth),
+              label: Text(
+                requiresPairing
+                    ? strings.ownerPairingTitle
+                    : strings.findBoardHelp,
+              ),
+              onPressed: () async {
+                _removeCoveredBoardAction();
+                if (_coveredRecoveryBoardId != boardId) return;
+                final needsPairing = _requiresPairingAction;
+                if (!needsPairing &&
+                    (!_restoringBoard || _stalledReturnId != boardId)) {
+                  return;
+                }
+                final page = _BoardRecoveryRoute(
+                  boardId,
+                  pairing: needsPairing,
+                  builder: (_) {
+                    if (!mounted || _coveredRecoveryBoardId != boardId) {
+                      return const SizedBox.shrink();
+                    }
+                    return needsPairing
+                        ? _pairingAbovePage() ?? const SizedBox.shrink()
+                        : _connectionHelpPage(boardId);
+                  },
+                );
+                _coveredRecoveryRoute = page;
+                await Navigator.of(context).push<void>(page);
+                if (!mounted || _coveredRecoveryRoute != page) return;
+                _coveredRecoveryRoute = null;
+                _queueCoveredActionUpdate();
+              },
+            ),
+          ),
+        );
+      },
+    );
+    _coveredBoardAction = entry;
+    Overlay.of(context, rootOverlay: true).insert(entry);
+  }
+
+  Widget? _terminalPairingScreen({bool allowBack = false}) {
     final pairingRecovery = _bleService.pairingRecovery;
     if (pairingRecovery != null) {
+      bool current() =>
+          mounted && identical(_bleService.pairingRecovery, pairingRecovery);
       return BluetoothPairingRecoveryScreen(
         key: ValueKey('pairing-recovery-${pairingRecovery.deviceId}'),
         state: pairingRecovery,
@@ -2479,10 +2959,22 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
               .firstOrNull,
         ),
         support: _buildSupportButton(pairingRecovery.deviceId),
-        onRepair: _bleService.repairPhonePairing,
-        onRetry: _bleService.retryPairingConnection,
-        onOpenSettings: _bleService.openSystemBluetoothSettings,
+        onRepair: () async =>
+            current() && await _bleService.repairPhonePairing(),
+        onRetry: () async =>
+            current() && await _bleService.retryPairingConnection(),
+        onOpenSettings: () async =>
+            current() && await _bleService.openSystemBluetoothSettings(),
+        onBack: allowBack
+            ? () {
+                final route = _coveredRecoveryRoute;
+                if (route != null && route.isActive) {
+                  route.navigator?.removeRoute(route);
+                }
+              }
+            : null,
         onExit: () => unawaited(() async {
+          if (!current()) return;
           final choice = ++_connectionChoiceGeneration;
           _manualDisconnectRequested = true;
           _hasConnectedSession = false;
@@ -2495,11 +2987,33 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
         }()),
       );
     }
-    final refusedDeviceId = _bleService.ownerPairingRefusedDeviceId;
-    if (refusedDeviceId != null &&
-        refusedDeviceId != _dismissedOwnerRefusalDeviceId) {
-      return _buildPairingGate(refusedDeviceId: refusedDeviceId);
+    final refusedDeviceId = _undismissedRefusalId;
+    if (refusedDeviceId != null) {
+      return _buildPairingGate(
+        refusedDeviceId: refusedDeviceId,
+        allowBack: allowBack,
+      );
     }
+    return null;
+  }
+
+  Widget _buildConnectionContent(
+    BuildContext context, {
+    required bool pairingBlocked,
+    required bool showPairingGate,
+    required bool showProgress,
+  }) {
+    final terminalPairing = _terminalPairingScreen();
+    final pairingBoardId = terminalPairing == null
+        ? null
+        : _coveredRecoveryBoardId;
+    if (terminalPairing != null && pairingBoardId == null) {
+      return terminalPairing;
+    }
+    final pairingVisible = showPairingGate || terminalPairing != null;
+    final connectionBlocksInput =
+        terminalPairing != null ||
+        (showProgress && !(_hasOfflineEditor && !_bleService.isConnected));
     final connectedId = _bleService.connectedId;
     // A firmware update owns its reboot interval and must preserve the update
     // surface. Fresh connections keep discovery visible until current-link
@@ -2513,19 +3027,35 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
             (_selectedBoardId ?? _reconnectTargetId) != null
         ? (_selectedBoardId ?? _reconnectTargetId)
         : null;
-    final String? reconnectingBoardId =
-        _hasConnectedSession &&
-            !_manualDisconnectRequested &&
-            !_discoveryBlocked &&
-            (_selectedDestination != 1 || _pendingDestinationBoard != null)
+    // An early drop can retire the new native session before it is usable.
+    // The previous verified page still belongs to this exact return target.
+    final String? reconnectingBoardId = _restoringBoard
+        ? _usableReconnectBoardId
+        : _hasConnectedSession &&
+              !_manualDisconnectRequested &&
+              !_discoveryBlocked &&
+              (_selectedDestination != 1 || _pendingDestinationBoard != null)
         ? (_reconnectTargetId ?? _selectedBoardId)
+        : null;
+    // Keep the exact mounted updater page through its reboot/reconnect interval
+    // even when discovery becomes unavailable. Pairing and input gates still
+    // control what can happen on the retained shell.
+    final scaffold = _mainScaffoldKey.currentState;
+    final String? updaterPreservedBoardId =
+        scaffold?._updateInProgress == true &&
+            !_manualDisconnectRequested &&
+            terminalPairing == null
+        ? scaffold!.widget.boardId
         : null;
     final String? mainBoardId =
         _bleService.isConnected &&
             !_bleService.identifyConnectionActive &&
             !_manualDisconnectRequested
         ? connectedId
-        : updatingBoardId ?? reconnectingBoardId;
+        : pairingBoardId ??
+              updatingBoardId ??
+              reconnectingBoardId ??
+              updaterPreservedBoardId;
     // The existing shell owns the offline canvas and Console's draft/history.
     // An empty ID supplies no board target; transport uses the connected ID.
     final shellBoardId =
@@ -2556,8 +3086,11 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
         initialPageIndex: _selectedDestination,
         initialCraftModeResolved: !_connectedDestinationNeedsScaffoldSync,
         modeResolving: resolvingConnection,
-        connectionPending: _isConnecting || _pendingDestinationBoard != null,
-        ownerVerificationPending: pairingBlocked,
+        connectionPending:
+            _isConnecting ||
+            _pendingDestinationBoard != null ||
+            _restoringBoard,
+        ownerVerificationPending: pairingBlocked || terminalPairing != null,
         retainDuringReconnect: !_bleService.isConnected,
         onModeResolved: _onScaffoldModeResolved,
         onPageSelected: (index) {
@@ -2601,6 +3134,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
         (!showPairingGate &&
             pendingUpdate == null &&
             _selectedDestination == 1 &&
+            !_restoringBoard &&
             _pendingDestinationBoard != null);
     // Keep discovery in the same keyed slot when the mode owner mounts. Its
     // board choices, saved games and scroll position survive the whole attempt.
@@ -2616,16 +3150,16 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
               child: AbsorbPointer(
                 absorbing: pairingBlocked || connectionBlocksInput,
                 child: TickerMode(
-                  enabled: !showPairingGate && !showDiscovery,
+                  enabled: !pairingVisible && !showDiscovery,
                   child: Offstage(
-                    offstage: showPairingGate || showDiscovery,
+                    offstage: pairingVisible || showDiscovery,
                     child: main,
                   ),
                 ),
               ),
             ),
           ),
-        if (showDiscovery)
+        if (showDiscovery && terminalPairing == null)
           KeyedSubtree(
             key: const ValueKey('connection-discovery-underlay'),
             child: ExcludeFocus(
@@ -2642,7 +3176,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
               ),
             ),
           ),
-        if (showPairingGate) _buildPairingGate(),
+        if (pairingVisible) terminalPairing ?? _buildPairingGate(),
       ],
     );
   }
@@ -3447,6 +3981,8 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
   late final LitchcraftLibrary _craftLibrary;
   late final StreamSubscription<ConnectionStateUpdate> _craftConnection;
   Future<bool>? _craftDeparture;
+  GameResumeController? _resumeOwner;
+  GameResumeBoardState? _craftVisitHold;
   int _navigationIntent = 0;
   bool _craftDepartureRequested = false;
   int _craftReentries = 0;
@@ -3469,7 +4005,17 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
   int _settingsHealthFocusEpoch = 0;
   int _settingsOverviewRequestEpoch = 0;
   final ValueNotifier<bool> _healthAttention = ValueNotifier<bool>(false);
-  bool _updateInProgress = false;
+  StreamSubscription<BoardHealthStatus>? _boardHealthSubscription;
+  final _firmwareActivity = ValueNotifier<bool>(false);
+  final _availableFirmware = ValueNotifier(const FirmwareUpdateAvailability());
+  late final Listenable _boardMenuChanges = Listenable.merge([
+    _healthAttention,
+    _availableFirmware,
+    _firmwareActivity,
+  ]);
+  bool get _updateInProgress => _firmwareActivity.value;
+  FirmwareUpdateAvailability get _firmwareAvailability =>
+      _availableFirmware.value;
   OtaBenchmarkProgress? _otaBenchmarkProgress;
   int _otaBenchmarkInvocation = 0;
   bool _recoveryOnly = false;
@@ -3478,8 +4024,6 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
   Route<void>? _boardMenuRoute;
   FlutterView? _activeView;
   Size? _lastViewPhysicalSize;
-  FirmwareUpdateAvailability _firmwareAvailability =
-      const FirmwareUpdateAvailability();
   final GlobalKey<AppConsoleScreenState> _appConsoleScreenKey =
       GlobalKey<AppConsoleScreenState>();
   final GlobalKey<SettingsScreenState> _settingsScreenKey =
@@ -3507,7 +4051,8 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
     bleService: widget.bleService,
     boardId: widget.boardId,
     notices: _notices,
-    onHealthAttentionChanged: _onHealthAttentionChanged,
+    onHealthAttentionChanged: (attention) =>
+        _refreshBoardHealth(homeAttention: attention),
     gameLibrary: widget.gameLibrary,
     gameLibraryOpener: widget.gameLibraryOpener,
     assignPlayer: widget.assignPlayer,
@@ -3562,6 +4107,7 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
     _craftConnection = widget.bleService.connectionStream.listen(
       _onCraftConnectionChanged,
     );
+    _bindBoardHealth();
     if (widget.initialCraftModeResolved && !_recoveryOnly) {
       _craftConnectionProbe =
           '${widget.boardId}:${widget.bleService.connectionSessionToken}';
@@ -3572,7 +4118,7 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
     if (widget.bleService.pendingOtaVerification != null) {
       if (_recoveryOnly) _firmwareOriginPage = 2;
       _currentIndex = 3;
-      _updateInProgress = true;
+      _firmwareActivity.value = true;
     }
     _coldDestinationPending =
         !widget.initialCraftModeResolved &&
@@ -3592,7 +4138,9 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
     if (_currentIndex == 4) _activateConsoleAfterFrame();
     _loadAppConsolePreference();
     if (!widget.initialCraftModeResolved || _recoveryOnly) {
-      unawaited(_synchronizeConnectedCraftMode());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_synchronizeConnectedCraftMode());
+      });
     }
   }
 
@@ -3600,6 +4148,8 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_craftConnection.cancel());
+    _resumeOwner?.removeListener(_rememberCraftHold);
+    unawaited(_boardHealthSubscription?.cancel());
     _craftController.removeListener(_onCraftAuthorityChanged);
     if (widget.craftController == null) {
       unawaited(
@@ -3611,6 +4161,8 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
     }
     _mainPageController.dispose();
     _healthAttention.dispose();
+    _availableFirmware.dispose();
+    _firmwareActivity.dispose();
     super.dispose();
   }
 
@@ -3623,6 +4175,14 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final resume = GameResumeScope.maybeOf(context)?.controller;
+    if (!identical(_resumeOwner, resume)) {
+      _resumeOwner?.removeListener(_rememberCraftHold);
+      _craftVisitHold = null;
+      _resumeOwner = resume;
+      resume?.addListener(_rememberCraftHold);
+      _rememberCraftHold();
+    }
     final view = _activeView = View.of(context);
     final sizeChanged =
         _lastViewPhysicalSize != null &&
@@ -3684,7 +4244,21 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
     if (route.isActive) navigator.removeRoute(route);
   }
 
+  void _rememberCraftHold() {
+    final state = _resumeOwner?.state;
+    if (!_craftController.selected && !_craftController.boardActive) {
+      _craftVisitHold = null;
+    } else if (state != null &&
+        state.phase == GameResumePhase.craft &&
+        state.requestId != 0 &&
+        state.connectionEpoch != 0 &&
+        state.connectionEpoch == widget.bleService.connectionSessionToken) {
+      _craftVisitHold = state;
+    }
+  }
+
   void _onCraftAuthorityChanged() {
+    _rememberCraftHold();
     if (!mounted ||
         !widget.bleService.isConnected ||
         widget.ownerVerificationPending ||
@@ -3695,6 +4269,11 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
         _recoveryOnly) {
       return;
     }
+    // App-only is an explicit destination for this visit. A held-game return
+    // can publish intermediate or stale board-mode notifications while the
+    // page is changing; neither should move the user away from the local
+    // canvas. Explicit navigation still goes through _selectMainPage.
+    if (_craftController.appOnlyForCurrentVisit) return;
     if (_craftModeSynchronizations > 0) {
       final probe =
           '${widget.bleService.connectedId}:${widget.bleService.connectionSessionToken}';
@@ -3730,6 +4309,7 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
   }
 
   void _showInspectedDestination(bool active) {
+    if (_craftController.appOnlyForCurrentVisit) return;
     final probe =
         '${widget.bleService.connectedId}:${widget.bleService.connectionSessionToken}';
     final leavingPassiveCraft =
@@ -3854,15 +4434,51 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
   Future<bool> _departCraft() async {
     // Persist the local preview independently of the radio's ordered Exit.
     // Repeated tab taps share this transaction and the library's single writer.
-    final saving = _craftLibrary.flush();
     final session = _craftController.sessionId;
-    final board = widget.bleService.connectedId;
+    final service = widget.bleService;
+    final board = service.connectedId;
+    final connectionToken = service.connectionSessionToken;
+    final resume = _resumeOwner;
+    GameResumeBoardState? witnessedHold(GameResumeBoardState? state) {
+      if (state == null ||
+          state.requestId == 0 ||
+          connectionToken == 0 ||
+          state.connectionEpoch != connectionToken) {
+        return null;
+      }
+      return switch (state.phase) {
+        GameResumePhase.craft ||
+        GameResumePhase.reconcile ||
+        GameResumePhase.setup => state,
+        _ => null,
+      };
+    }
+
+    // Keep the actual hold even if the board exits Craft while another
+    // operation is finishing. An old terminal receipt alone cannot identify
+    // an ordinary artwork session opened since that game returned.
+    final departingHold =
+        witnessedHold(_craftVisitHold) ?? witnessedHold(resume?.state);
+    final boardWasActive = _craftController.boardActive;
+    final saving = _craftLibrary.flush();
+    bool isCurrentDeparture() =>
+        mounted &&
+        identical(widget.bleService, service) &&
+        identical(_resumeOwner, resume) &&
+        service.connectedId == board &&
+        service.connectionSessionToken == connectionToken;
+    void requireCurrentDeparture() {
+      if (!isCurrentDeparture()) {
+        throw StateError('Board connection changed during Craft departure.');
+      }
+    }
+
     void showFailure(String message) {
       if (!mounted ||
           !_craftDepartureRequested ||
           _currentIndex == 0 ||
           _craftController.sessionId != session ||
-          widget.bleService.connectedId != board) {
+          !isCurrentDeparture()) {
         return;
       }
       _mainMessengerKey.currentState?.showSnackBar(
@@ -3872,8 +4488,68 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
 
     var exited = false;
     try {
-      await _craftController.leave();
+      requireCurrentDeparture();
+      if (!service.isConnected && departingHold != null) {
+        throw StateError('Board disconnected during Craft departure.');
+      }
+      if (resume != null &&
+          service.isConnected &&
+          (!service.productReady || widget.ownerVerificationPending)) {
+        throw StateError('Board owner status is not ready.');
+      }
+      if (resume != null && service.isConnected) {
+        await resume.waitUntilIdle();
+        requireCurrentDeparture();
+        if (resume.state.phase == GameResumePhase.unknown ||
+            resume.state.connectionEpoch != connectionToken ||
+            (departingHold != null &&
+                departingHold.phase != GameResumePhase.craft)) {
+          await resume.refresh();
+          await resume.waitUntilIdle();
+          requireCurrentDeparture();
+        }
+        if (resume.state.connectionEpoch != connectionToken ||
+            resume.state.phase == GameResumePhase.unknown ||
+            resume.state.phase == GameResumePhase.failed ||
+            (resume.state.phase == GameResumePhase.saving &&
+                departingHold == null) ||
+            resume.state.phase == GameResumePhase.disconnected) {
+          throw StateError('Game return status is not known.');
+        }
+      }
+      final held = departingHold ?? witnessedHold(resume?.state);
+      requireCurrentDeparture();
+      if (held != null && held.requestId != resume?.state.requestId) {
+        throw StateError('Held game changed during Craft departure.');
+      }
+      await _craftController.leave(
+        guidedReturn: resume == null || held == null
+            ? null
+            : () async {
+                final confirmed = await resume.returnFromCraft(
+                  held: held,
+                  stillCurrent: () =>
+                      isCurrentDeparture() &&
+                      service.isConnected &&
+                      service.productReady &&
+                      !widget.ownerVerificationPending,
+                );
+                if (!confirmed) {
+                  throw StateError('Game return is not confirmed.');
+                }
+              },
+      );
+      requireCurrentDeparture();
+      if (boardWasActive && !service.isConnected) {
+        throw StateError('Board disconnected during Craft departure.');
+      }
+      if (resume != null && held == null) {
+        await resume.refresh();
+        await resume.waitUntilIdle();
+        requireCurrentDeparture();
+      }
       exited = true;
+      _craftVisitHold = null;
     } catch (_) {
       // The controller retains ownership/retry intent until Exit is confirmed.
       if (mounted) showFailure(litchStrings(context).craftExitFailed);
@@ -4036,7 +4712,12 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
         }
         // Explicit mode intent outranks passive adoption and rich metadata.
         if (_craftModeSynchronizations > 0 || !_craftController.selected) {
-          await _craftController.enter(draftReady: _craftLibrary.ready);
+          await _craftController.enter(
+            draftReady: _craftLibrary.ready,
+            game: GameResumeScope.maybeOf(context)?.controller,
+            pageCurrent: () =>
+                mounted && _currentIndex == 0 && !_craftDepartureRequested,
+          );
         } else if (_craftController.status == LitchcraftStatus.error) {
           await _craftController.retryConnection();
         } else {
@@ -4091,15 +4772,22 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
       _dismissBoardMenu();
       if (update.deviceId == widget.bleService.connectedId ||
           !widget.bleService.isConnected) {
+        _setHealthAttention(false);
         _retireCraftModeInspection();
         if (mounted) setState(() {});
       }
       return;
     }
+    if (widget.bleService.latestBoardHealth != null) {
+      _refreshBoardHealth();
+    }
     unawaited(_synchronizeConnectedCraftMode());
   }
 
   Future<void> _synchronizeConnectedCraftMode() async {
+    // Capture the scoped owner while this State is mounted. The mode probe
+    // below crosses several native awaits before it needs the game controller.
+    final gameResume = GameResumeScope.maybeOf(context)?.controller;
     final String? deviceId = widget.bleService.connectedId;
     if (!widget.bleService.isConnected ||
         deviceId == null ||
@@ -4178,7 +4866,7 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
       }
       bool boardActive = false;
       try {
-        boardActive = await _craftController.adoptActiveBoard();
+        boardActive = await _craftController.adoptActiveBoard(game: gameResume);
       } catch (_) {
         // Keep the current surface usable when the mode probe cannot complete.
       }
@@ -4234,9 +4922,14 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
           }
         } else if (!boardActive &&
             _currentIndex == 0 &&
-            craftInitiallySelected) {
+            craftInitiallySelected &&
+            !_craftController.appOnlyForCurrentVisit) {
           try {
-            await _craftController.enter();
+            await _craftController.enter(
+              game: gameResume,
+              pageCurrent: () =>
+                  mounted && _currentIndex == 0 && !_craftDepartureRequested,
+            );
           } catch (_) {
             // The controller exposes its repair state on the retained canvas.
           }
@@ -4262,7 +4955,35 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
     }
   }
 
-  void _onHealthAttentionChanged(bool needsAttention) {
+  void _bindBoardHealth() {
+    unawaited(_boardHealthSubscription?.cancel());
+    final service = widget.bleService;
+    _boardHealthSubscription = service.boardHealthStream.listen((_) {
+      if (mounted && identical(service, widget.bleService)) {
+        _refreshBoardHealth();
+      }
+    });
+    _refreshBoardHealth();
+  }
+
+  void _refreshBoardHealth({bool? homeAttention}) {
+    final service = widget.bleService;
+    final connected =
+        service.isConnected && service.connectedId == widget.boardId;
+    final health = connected ? service.latestBoardHealth : null;
+    // A freshly mounted Play page may still be loading. The connected menu
+    // already has the board's own health report, even on a cold Litchcraft start.
+    final attention = health == null
+        ? connected && (homeAttention ?? false)
+        : boardHealthNeedsAttention(
+            RuntimeHealthAvailable(health.runtimeHealth),
+            persistence: health.persistence,
+            sessionOnly: health.sessionOnly,
+          );
+    _setHealthAttention(attention);
+  }
+
+  void _setHealthAttention(bool needsAttention) {
     if (!mounted || _healthAttention.value == needsAttention) return;
     setState(() => _healthAttention.value = needsAttention);
   }
@@ -4390,16 +5111,20 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
     );
   }
 
-  bool get _readyForReleaseNotice =>
-      !widget.connectionPending &&
-      !widget.ownerVerificationPending &&
-      !widget.modeResolving &&
-      !_coldDestinationPending &&
-      _craftModeSynchronizations == 0 &&
+  bool get _canKeepReleaseNoticeOpen =>
       _craftDeparture == null &&
       _craftReentries == 0 &&
       !_updateInProgress &&
-      !_boardMenuOpen &&
+      !_boardMenuOpen;
+
+  bool _readyForReleaseNotice({bool requireBoard = true}) =>
+      _canKeepReleaseNoticeOpen &&
+      (!requireBoard ||
+          (!widget.connectionPending &&
+              !widget.ownerVerificationPending &&
+              !widget.modeResolving &&
+              !_coldDestinationPending)) &&
+      _craftModeSynchronizations == 0 &&
       (_currentIndex != 2 ||
           _settingsScreenKey.currentState?.interactionBusy == false);
 
@@ -4407,7 +5132,7 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
     if (!mounted || availability == _firmwareAvailability) {
       return;
     }
-    setState(() => _firmwareAvailability = availability);
+    setState(() => _availableFirmware.value = availability);
   }
 
   void _onUpdateActivityChanged(bool active) {
@@ -4419,7 +5144,7 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
       _appConsoleScreenKey.currentState?.deactivateConsole();
     }
     setState(() {
-      _updateInProgress = active;
+      _firmwareActivity.value = active;
       if (active) {
         _otaBenchmarkProgress = null;
         _firmwarePage = _buildFirmwarePage();
@@ -4555,41 +5280,39 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
                       context: dialogContext,
                       removeLeft: true,
                       removeRight: true,
-                      child: ValueListenableBuilder<bool>(
-                        valueListenable: _healthAttention,
-                        builder: (context, needsAttention, _) =>
-                            _ConnectedBoardSheet(
-                              bleService: widget.bleService,
-                              boardId: widget.boardId,
-                              boardName: widget.boards
-                                  .where(
-                                    (LitchBoard board) =>
-                                        board.id == widget.boardId,
-                                  )
-                                  .map((LitchBoard board) => board.name)
-                                  .firstOrNull,
-                              healthNeedsAttention: needsAttention,
-                              updateAvailable:
-                                  _firmwareAvailability.updateAvailable,
-                              installedVersion:
-                                  _firmwareAvailability.installedVersion,
-                              latestVersion:
-                                  _firmwareAvailability.latestVersion,
-                              updateInProgress: _updateInProgress,
-                              onShowHealth: () {
-                                Navigator.of(dialogContext).pop();
-                                _showBoardHealth();
-                              },
-                              onShowFirmware: () {
-                                Navigator.of(dialogContext).pop();
-                                _showFirmwareTab();
-                              },
-                              onDisconnect: () {
-                                _boardMenuOpen = false;
-                                Navigator.of(dialogContext).pop();
-                                unawaited(widget.onDisconnect());
-                              },
-                            ),
+                      child: ListenableBuilder(
+                        listenable: _boardMenuChanges,
+                        builder: (context, _) => _ConnectedBoardSheet(
+                          bleService: widget.bleService,
+                          boardId: widget.boardId,
+                          boardName: widget.boards
+                              .where(
+                                (LitchBoard board) =>
+                                    board.id == widget.boardId,
+                              )
+                              .map((LitchBoard board) => board.name)
+                              .firstOrNull,
+                          healthNeedsAttention: _healthAttention.value,
+                          updateAvailable:
+                              _firmwareAvailability.updateAvailable,
+                          installedVersion:
+                              _firmwareAvailability.installedVersion,
+                          latestVersion: _firmwareAvailability.latestVersion,
+                          updateInProgress: _updateInProgress,
+                          onShowHealth: () {
+                            Navigator.of(dialogContext).pop();
+                            _showBoardHealth();
+                          },
+                          onShowFirmware: () {
+                            Navigator.of(dialogContext).pop();
+                            _showFirmwareTab();
+                          },
+                          onDisconnect: () {
+                            _boardMenuOpen = false;
+                            Navigator.of(dialogContext).pop();
+                            unawaited(widget.onDisconnect());
+                          },
+                        ),
                       ),
                     ),
                   ),
@@ -4652,8 +5375,8 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
         ++_otaBenchmarkInvocation;
         _otaBenchmarkProgress = null;
         _firmwareOriginPage = null;
-        _updateInProgress = false;
-        _firmwareAvailability = const FirmwareUpdateAvailability();
+        _firmwareActivity.value = false;
+        _availableFirmware.value = const FirmwareUpdateAvailability();
         _recoveryOnly = widget.bleService
             .deviceCapabilities(widget.boardId)
             .recoveryOnly;
@@ -4662,8 +5385,9 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
             !widget.initialCraftModeResolved && _currentIndex == 1;
         _homeMounted = _currentIndex == 1 && !_coldDestinationPending;
         _craftModeResolvedProbe = null;
+        _healthAttention.value = false;
+        _bindBoardHealth();
       }
-      _healthAttention.value = false;
       _homePage = _buildHomePage();
       _settingsPage = _buildSettingsPage();
       _firmwareRefreshEpoch += 1;
@@ -4722,6 +5446,12 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
         Theme.of(context).appBarTheme.titleTextStyle ??
         Theme.of(context).textTheme.titleLarge!;
     final double statusWidth = _mainStatusWidth(context);
+    final bool connected = widget.bleService.isConnected;
+    final bool connecting =
+        widget.connectionPending || widget.ownerVerificationPending;
+    final showStatusAction =
+        !_recoveryOnly &&
+        (!showingFirmware || (connecting && !_updateInProgress));
     // Keep the existing horizontal hierarchy; let translated/scaled text use
     // the height it actually needs instead of clipping or reducing font size.
     final double titleHeight = showingFirmware || _recoveryOnly
@@ -4731,15 +5461,10 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
                 ? litchStrings(context).boardUpdateTitle
                 : litchStrings(context).setupTab,
             titleStyle,
-            screenWidth -
-                88 -
-                (widget.ownerVerificationPending ? statusWidth : 0),
+            screenWidth - 88 - (showStatusAction ? statusWidth : 0),
             maxLines: 3,
           )
         : 0;
-    final bool connected = widget.bleService.isConnected;
-    final bool connecting =
-        widget.connectionPending || widget.ownerVerificationPending;
     // Connection health is independent of background document reconciliation.
     final String boardStatusLabel = connecting
         ? litchStrings(context).boardConnecting
@@ -4771,7 +5496,7 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
     final double toolbarHeight = <double>[
       _mainToolbarHeight(context),
       titleHeight,
-      if (!showingFirmware || widget.ownerVerificationPending) statusHeight,
+      if (showStatusAction) statusHeight,
     ].reduce((a, b) => a > b ? a : b);
     final MediaQueryData media = MediaQuery.of(context);
     final Size usableSize = Size(
@@ -5046,11 +5771,8 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
                       maxLines: 3,
                       style: titleStyle,
                     ),
-                    actions:
-                        _recoveryOnly ||
-                            showingFirmware && !widget.ownerVerificationPending
-                        ? null
-                        : <Widget>[
+                    actions: showStatusAction
+                        ? <Widget>[
                             Padding(
                               padding: const EdgeInsets.only(right: 12),
                               child: SizedBox(
@@ -5073,7 +5795,8 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
                                       ),
                               ),
                             ),
-                          ],
+                          ]
+                        : null,
                   ),
                 ),
           body: Stack(
@@ -5134,6 +5857,8 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
                                 landscapeHeader: craftHeader,
                                 landscapeFooter: craftFooter,
                                 landscapeFooterHeight: craftFooterHeight,
+                                onReturnToPlay: () =>
+                                    unawaited(_selectMainPage(1)),
                               ),
                             ),
                             _RetainedMainPage(
@@ -5202,7 +5927,7 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
       eligible:
           connected &&
           widget.bleService.productReady &&
-          _readyForReleaseNotice &&
+          _readyForReleaseNotice() &&
           _firmwareAvailability.boardId == widget.bleService.connectedId &&
           _firmwareAvailability.connectionToken ==
               widget.bleService.connectionSessionToken,
@@ -5216,9 +5941,23 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
   }
 }
 
+class _BoardRecoveryRoute extends MaterialPageRoute<void> {
+  _BoardRecoveryRoute(
+    this.boardId, {
+    required this.pairing,
+    required super.builder,
+  });
+  final String boardId;
+  final bool pairing;
+
+  void refresh() => changedExternalState();
+}
+
 class _BoardConnectionProgress extends StatefulWidget {
   const _BoardConnectionProgress({
     super.key,
+    required this.deferPanel,
+    required this.onStalled,
     required this.status,
     required this.hint,
     required this.retryEnabled,
@@ -5228,6 +5967,8 @@ class _BoardConnectionProgress extends StatefulWidget {
     required this.onRetry,
     required this.support,
   });
+  final bool deferPanel;
+  final VoidCallback onStalled;
   final String status;
   final String? hint;
   final bool retryEnabled;
@@ -5246,18 +5987,20 @@ class _BoardConnectionProgressState extends State<_BoardConnectionProgress> {
   static const _stallInterval = Duration(seconds: 3);
   bool _prolonged = false;
   bool _retryPending = false;
-  late final Timer _supportTimer;
+  late Timer _supportTimer;
   Timer? _retryTimer;
 
   @override
   void initState() {
     super.initState();
-    _supportTimer = Timer(
-      _stallInterval,
-      () => setState(() => _prolonged = true),
-    );
+    _supportTimer = _startSupportTimer();
     _scheduleRetry();
   }
+
+  Timer _startSupportTimer() => Timer(_stallInterval, () {
+    setState(() => _prolonged = true);
+    widget.onStalled();
+  });
 
   @override
   void didUpdateWidget(_BoardConnectionProgress oldWidget) {
@@ -5266,6 +6009,10 @@ class _BoardConnectionProgressState extends State<_BoardConnectionProgress> {
         widget.milestone.index > oldWidget.milestone.index ||
         (widget.sessionToken != oldWidget.sessionToken &&
             widget.milestone != _ConnectionMilestone.waiting);
+    if (advanced && widget.deferPanel && !_prolonged) {
+      _supportTimer.cancel();
+      _supportTimer = _startSupportTimer();
+    }
     if (advanced || widget.retryEnabled != oldWidget.retryEnabled) {
       _scheduleRetry();
     }
@@ -5297,6 +6044,14 @@ class _BoardConnectionProgressState extends State<_BoardConnectionProgress> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
+      if (widget.deferPanel && !_prolonged) {
+        // The retained page's header shows progress during a brief return.
+        return Semantics(
+          liveRegion: true,
+          label: widget.status,
+          child: const SizedBox.shrink(),
+        );
+      }
       final colors = Theme.of(context).colorScheme;
       final compact =
           bounds.maxWidth > 480 && bounds.maxWidth > bounds.maxHeight;
@@ -7195,7 +7950,7 @@ class _BoardStatusLabel extends StatelessWidget {
       child: ConstrainedBox(
         constraints: BoxConstraints(
           minHeight: 48,
-          maxWidth: MediaQuery.sizeOf(context).width - 84,
+          maxWidth: math.max(0.0, MediaQuery.sizeOf(context).width - 84),
         ),
         child: Align(
           alignment: AlignmentDirectional.centerEnd,

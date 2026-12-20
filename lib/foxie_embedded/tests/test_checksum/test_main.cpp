@@ -18,7 +18,14 @@ int main() {
     const std::array<uint8_t, 9U> standard{{'1','2','3','4','5','6','7','8','9'}};
     Check(fxe::Crc32(standard.data(), standard.size()) == 0xcbf43926U,
           "CRC-32 matches its standard known vector");
+    constexpr uint32_t customSeed = 0x13572468U;
+    Check(fxe::UpdateCrc32(customSeed, nullptr, 0U) == customSeed &&
+              fxe::Crc32(standard.data(), 0U, customSeed) == customSeed,
+          "empty inputs preserve the caller's state");
     for (size_t split = 0U; split <= standard.size(); ++split) {
+        const uint32_t partial = fxe::UpdateCrc32(0xffffffffU, standard.data(), split);
+        Check(~fxe::UpdateCrc32(partial, standard.data() + split, standard.size() - split) == 0xcbf43926U,
+              "raw transfer CRC chains correctly across every split");
         const uint32_t left = split == 0U ? 0U : fxe::Crc32(standard.data(), split);
         const uint32_t right = split == standard.size() ? 0U :
             fxe::Crc32(standard.data() + split, standard.size() - split);

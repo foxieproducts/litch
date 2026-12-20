@@ -89,11 +89,9 @@ void BleSettings::Configure(const SettingsStore* settings,
     m_droppedEvents = droppedEvents;
     m_lastNotifiedRevision = (settings != nullptr) ? settings->GetRevision() : 0;
     m_pendingChangedIndices = 0U;
-    for (size_t i = 0; i < SNAPSHOT_CAPACITY; ++i) {
-        m_snapshot[i] = SnapshotEntry{};
-    }
+    m_snapshotUsed = 0U;
     if (settings != nullptr) {
-        BuildInitialSnapshot(*settings);
+        ScanSnapshot(*settings, SnapshotPass::Initialize);
     }
 }
 

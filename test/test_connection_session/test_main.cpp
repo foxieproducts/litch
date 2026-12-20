@@ -6,6 +6,7 @@
 #include "foxie_embedded/checksum.hpp"
 #include "foxie_embedded/millis.hpp"
 #include "modules/button_state_wire_codec.hpp"
+#include "modules/connected_hint_protocol.hpp"
 #include "modules/connection_session.hpp"
 #include "modules/physical_input_state_wire_codec.hpp"
 #include "modules/settings_state_wire_codec.hpp"
@@ -1203,8 +1204,22 @@ void FullStateCapacityRetainsStoreAuthority() {
                   46U, occupiedState.data(), occupiedState.size()) &&
               session.PublishState(modules::settings_state_wire::LIVE_PALETTE_STATE_CODE,
                   47U, occupiedState.data(), occupiedState.size()) &&
-              !session.PublishState(47U, 48U, occupiedState.data(), occupiedState.size()),
-          "all thirty-three keys including live palette fit; a thirty-fourth key is refused");
+              session.PublishState(47U, 48U, occupiedState.data(), occupiedState.size()) &&
+              session.PublishState(modules::connected_hint_wire::CAPABILITY_STATE_CODE,
+                  1U, occupiedState.data(), occupiedState.size()),
+          "existing thirty-five keys including connected engine capability fit");
+    Check(session.PublishState(modules::connected_hint_wire::ACCEPTANCE_STATE_CODE,
+              49U, liveAuthority.data(), liveAuthority.size()),
+          "connected engine acceptance fits beside existing State keys");
+    Check(session.PublishState(modules::connected_hint_wire::PROGRESSIVE_CAPABILITY_STATE_CODE,
+              1U, occupiedState.data(), occupiedState.size()),
+          "progressive engine capability occupies the thirty-seventh retained key");
+    Check(!session.PublishState(51U, 1U, occupiedState.data(), occupiedState.size()),
+          "a thirty-eighth independent State key is refused");
+    Check(session.PublishState(
+              modules::ConnectionSession::LITCHCRAFT_STORE_AUTHORITY_STATE_CODE,
+              50U, liveAuthority.data(), liveAuthority.size()),
+          "full capacity still permits authoritative updates to a retained key");
 }
 
 
@@ -1665,6 +1680,86 @@ void RestrictedOrderedReceiptsRemainLiveWithoutProductDigests() {
     }
 }
 
+void BulkTimeoutFollowsCumulativeProgress() {
+    using Session = modules::ConnectionSession;
+    constexpr uint32_t start = UINT32_MAX - 100U;
+    constexpr uint32_t retry = Session::REVERSE_OBJECT_RECOVERY_MS;
+    fxe::ManualMillis::SetNowMs(start);
+    StateReplayFixture fixture;
+    auto& session = fixture.session;
+    const uint32_t token = session.ReverseObjectStreamToken();
+    const uint8_t body[] = {1U};
+    std::array<uint8_t, Session::REVERSE_OBJECT_PACKET_BYTES> bytes{};
+    for (uint32_t seq = 1U; seq <= 5U; ++seq) {
+        const bool bulk = seq < 5U;
+        Check(session.PublishReverseObject(0x40U, seq, body, sizeof body, bulk),
+              "bulk and interactive receipts share the reverse window");
+        Check(TakeObjectReceipt(session, fixture.generation, bytes).header.sequence == seq,
+              "an available grant sends each new receipt immediately");
+    }
+    auto progress = [&](uint32_t through, uint16_t ahead = 0U) {
+        std::array<uint8_t, 10U> fields{};
+        fxe::WriteU32LE(through, fields.data());
+        fxe::WriteU32LE(through + Session::REVERSE_OBJECT_CAPACITY, fields.data() + 4U);
+        fxe::WriteU16LE(ahead, fields.data() + 8U);
+        const auto packet = Encode({{wire::Kind::Control, uint8_t(wire::Control::Progress),
+                                     token, through}, {fields.data(), fields.size()}});
+        Check(session.Ingress(fixture.generation, packet.bytes.data(), packet.size) ==
+                  Session::Result::Ok, "reverse receipt advances or repeats its cursor");
+    };
+    size_t size = 0U;
+    fxe::ManualMillis::SetNowMs(start + 60U);
+    progress(1U);
+    fxe::ManualMillis::SetNowMs(start + retry);
+    session.Update(fixture.generation);
+    Check(TakeObjectReceipt(session, fixture.generation, bytes).header.sequence == 5U,
+          "interactive recovery keeps its deadline while queued bulk drains");
+    Check(!session.PeekOutput(fixture.generation, bytes.data(), bytes.size(), size),
+          "an advancing bulk stream does not replay older queued packets");
+
+    fxe::ManualMillis::SetNowMs(start + 60U + retry - 1U);
+    progress(1U);
+    session.Update(fixture.generation);
+    Check(!session.PeekOutput(fixture.generation, bytes.data(), bytes.size(), size),
+          "the new bulk head has a complete feedback interval across clock wrap");
+    fxe::ManualMillis::SetNowMs(start + 60U + retry);
+    session.Update(fixture.generation);
+    Check(TakeObjectReceipt(session, fixture.generation, bytes).header.sequence == 2U,
+          "a stalled head retries even after an unchanged progress message");
+    Check(!session.PeekOutput(fixture.generation, bytes.data(), bytes.size(), size),
+          "a stalled head does not trigger the whole window");
+
+    progress(2U, 2U); // Sequence 4 arrived ahead of missing sequence 3.
+    Check(TakeObjectReceipt(session, fixture.generation, bytes).header.sequence == 3U,
+          "positive evidence of a missing bulk packet still repairs it immediately");
+    fixture.Query(token, 4U);
+    Check(TakeObjectReceipt(session, fixture.generation, bytes).header.sequence == 4U,
+          "a peer can still request an exact retained bulk receipt");
+    progress(5U);
+    Check(!session.PeekOutput(fixture.generation, bytes.data(), bytes.size(), size),
+          "a cumulative receipt releases the complete mixed window");
+    fxe::ManualMillis::SetNowMs(1U);
+}
+
+void ConnectedEngineCapabilityRemainsProtected() {
+    StateReplayFixture fixture;
+    const uint8_t capability[]{1U};
+    Check(fixture.session.PublishState(48U, 1U, capability, sizeof capability),
+          "additive engine capability enters the existing State stream");
+    fixture.session.SetProductAccess(false);
+    std::array<uint8_t, 512U> bytes{};
+    size_t size = 0U;
+    Check(!fixture.session.PeekOutput(fixture.generation, bytes.data(), bytes.size(), size),
+          "engine capability is not a public pairing exception");
+    fixture.session.SetProductAccess(true);
+    wire::PacketView packet;
+    Check(fixture.session.PeekOutput(fixture.generation, bytes.data(), bytes.size(), size) &&
+              wire::Codec::Decode({bytes.data(), size}, packet) == wire::Error::None &&
+              packet.header.kind == wire::Kind::State && packet.header.code == 48U &&
+              packet.header.sequence == 1U && packet.body.Size() == 1U && packet.body[0U] == 1U,
+          "current product owner receives versioned capability without new transport identity bits");
+}
+
 } // namespace
 
 int main() {
@@ -1677,6 +1772,8 @@ int main() {
     RestrictedPairingReplayAndRevocationFenceQueuedOutput();
     PublicSupportAllowlistAndPrivateRevocation();
     RestrictedOrderedReceiptsRemainLiveWithoutProductDigests();
+    BulkTimeoutFollowsCumulativeProgress();
+    ConnectedEngineCapabilityRemainsProtected();
     FullStateCapacityRetainsStoreAuthority();
     OpenPressureDoesNotLeakStream();
     GracefulCloseWaitsForCompleteEvidenceAndReplays();

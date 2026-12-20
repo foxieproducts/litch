@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include <esp_attr.h>
+#include <esp_idf_version.h>
 #include <soc/usb_struct.h>
 #include <tusb.h>
 #include <device/dcd.h>
@@ -95,10 +96,18 @@ extern "C" void __wrap_dcd_edpt_clear_stall(const uint8_t rhport, const uint8_t 
     __real_dcd_edpt_clear_stall(rhport, epAddr);
 }
 
+#if ESP_IDF_VERSION_MAJOR >= 6
+extern "C" bool __real_dcd_edpt_xfer(uint8_t, uint8_t, uint8_t*, uint16_t, bool);
+extern "C" bool __wrap_dcd_edpt_xfer(
+    const uint8_t rhport, const uint8_t epAddr, uint8_t* buffer, const uint16_t length,
+    const bool inIsr) {
+    const bool accepted = __real_dcd_edpt_xfer(rhport, epAddr, buffer, length, inIsr);
+#else
 extern "C" bool __real_dcd_edpt_xfer(uint8_t, uint8_t, uint8_t*, uint16_t);
 extern "C" bool __wrap_dcd_edpt_xfer(
     const uint8_t rhport, const uint8_t epAddr, uint8_t* buffer, const uint16_t length) {
     const bool accepted = __real_dcd_edpt_xfer(rhport, epAddr, buffer, length);
+#endif
     if (rhport == 0U && epAddr == 0x84U) {
         g_usbProbeInArmLength.store(length, std::memory_order_relaxed);
         (accepted ? g_usbProbeInArmed : g_usbProbeInRejected)
@@ -107,12 +116,22 @@ extern "C" bool __wrap_dcd_edpt_xfer(
     return accepted;
 }
 
+#if ESP_IDF_VERSION_MAJOR >= 6
+extern "C" bool __real_dcd_init(uint8_t, const tusb_rhport_init_t*);
+extern "C" bool __wrap_dcd_init(const uint8_t rhport, const tusb_rhport_init_t* init) {
+    RecordUsbTaskMarker(0xF8U);
+    const bool initialized = __real_dcd_init(rhport, init);
+    RecordUsbTaskMarker(0xF9U);
+    return initialized;
+}
+#else
 extern "C" void __real_dcd_init(uint8_t);
 extern "C" void __wrap_dcd_init(const uint8_t rhport) {
     RecordUsbTaskMarker(0xF8U);
     __real_dcd_init(rhport);
     RecordUsbTaskMarker(0xF9U);
 }
+#endif
 
 extern "C" void __real_dcd_connect(uint8_t);
 extern "C" void __wrap_dcd_connect(const uint8_t rhport) {

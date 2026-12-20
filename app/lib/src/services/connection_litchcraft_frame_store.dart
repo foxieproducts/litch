@@ -67,10 +67,9 @@ LitchcraftFrameStoreClient createConnectionLitchcraftFrameStoreClient({
   }) async {
     if (packets.isEmpty) return;
     var completedMessages = 0;
-    // Store packets are sized to one Object on ATT244 links; smaller links
-    // may still fragment. Fill the negotiated 54-Object admission window
-    // based on the actual fragment count. Keep each aggregate atomic so a
-    // control producer can still preempt between bounded windows.
+    // Group complete Store messages by their actual Object fragment count.
+    // The session submits each group against the receiver's current credits.
+    // A control producer can preempt between groups.
     var objects = <ConnectionSessionObject>[];
     var messageEnds = <int>[];
     // Every Store batch retains its existing request header; no payload enters

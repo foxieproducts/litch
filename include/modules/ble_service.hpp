@@ -34,7 +34,11 @@
 #include "modules/support_snapshot.hpp"
 
 #if defined(LITCH_BLE) && defined(LITCH_HW_VARIANT_S3)
+#ifdef CONFIG_NIMBLE_CPP_IDF
+#include <nimble/nimble_npl.h>
+#else
 #include <nimble/nimble/include/nimble/nimble_npl.h>
+#endif
 #endif
 
 #if defined(LITCH_BLE)
@@ -85,7 +89,7 @@ class BleService {
     using SettingsMutationCallback = BleSettingsMutationCallback;
     using RuntimeHealthRecheckCallback = bool (*)(void* context);
     using ConnectionGameHistoryIngressCallback = bool (*)(
-        void*, const uint8_t*, size_t, uint32_t, bool);
+        void*, const uint8_t*, size_t, uint32_t, bool, uint8_t);
     using ConnectionGameHistoryPeekCallback = bool (*)(
         void*, uint8_t*, size_t, size_t&, uint32_t&, uint32_t);
     using ConnectionGameHistoryAcceptCallback = void (*)(
@@ -93,7 +97,8 @@ class BleService {
 #if defined(LITCH_BLE_OTA)
     using LitchcraftFrameIngressCallback = void (*)(
         void*, BleOtaChunkQueue&,
-        litchcraft_frame_store::StoreProjection, uint32_t, uint16_t);
+        litchcraft_frame_store::StoreProjection, uint32_t ownerEpoch,
+        uint16_t snapshotResponseMaximum);
     using LitchcraftFrameResponsePeekCallback = bool (*)(
         void*, uint8_t*, size_t, size_t&);
     using LitchcraftFrameResponseAcceptCallback = void (*)(void*);
@@ -136,12 +141,7 @@ class BleService {
     // Recovery starts only the existing updater transport, without loading or
     // exposing domain settings. Leaving recovery requires an ordinary restart.
     void BeginRecovery();
-    void SetLitchcraftCoordinator(GamePersistenceCoordinator* game) {
-#if defined(LITCH_BLE)
-        if (m_recoveryOnly) return;
-#endif
-        m_litchcraftGame = game;
-    }
+    void SetLitchcraftCoordinator(GamePersistenceCoordinator* game);
     void SetLitchcraftRuntimeEligible(bool eligible) { m_litchcraftEligible=eligible; }
     void SetConnectionSessionBootNonce(uint64_t bootNonce) {
         m_connectionSessionBootNonce = bootNonce;
@@ -340,8 +340,16 @@ class BleService {
     [[nodiscard]] uint16_t GetMtu() const;
     [[nodiscard]] uint8_t GetConnectionCount() const;
     [[nodiscard]] bool IsOtaInProgress() const;
+    [[nodiscard]] uint32_t OtaReceivedForCrashSample() const {
+#if defined(LITCH_BLE_OTA)
+        return m_otaBytesReceived;
+#else
+        return 0U;
+#endif
+    }
     [[nodiscard]] uint8_t GetOtaProgressPercent() const;
     [[nodiscard]] OtaLedPresentation GetOtaLedPresentation() const;
+    void ObserveOtaLedReceipt(OtaLedPhase phase, uint32_t generation, uint32_t completedAtMs);
     [[nodiscard]] bool IsBulkTransferActive() const;
     [[nodiscard]] const char* GetDeviceName() const;
     [[nodiscard]] const char* GetPeerAddress() const;
@@ -404,6 +412,9 @@ class BleService {
     void OnLitchcraftSubscription(uint16_t value);
     void OnConnectionSessionWrite(const uint8_t* data, size_t len);
     void OnConnectionSessionSubscription(uint16_t value);
+    bool SupportsNoSettlingReadback() const {
+        return m_noSettlingStreamToken != 0U && m_noSettlingStreamToken == m_connectionSession.StreamToken();
+    }
     bool PublishConnectionState(uint8_t code, uint32_t revision,
                                 const uint8_t* data, size_t len);
     void PublishConnectionPhysicalInputState(uint64_t occupancy);
@@ -460,7 +471,7 @@ class BleService {
     bool OwnerProductAccess() const;
     void RevokeOwnerAdmission();
     bool InitOwnerPairingNative();
-    void ObserveOwnerNativePeer(uint16_t connHandle);
+    void ObserveOwnerNativePeer(uint16_t connHandle, bool atNativeConnect = false);
     bool StartOwnerNativeSecurity(uint16_t connHandle, int* nativeResult = nullptr);
     bool OwnerNativePairingCandidate(uint16_t connHandle) const;
     uint32_t NativePairingLeaseToken(uint16_t connHandle) const;
@@ -478,6 +489,9 @@ class BleService {
     void BeginQueues();
     void UpdateLitchcraftNotifications();
     void UpdateConnectionSessionNotifications();
+    void ResetConnectedHintProvider();
+    bool ConnectedHintProviderCurrent() const;
+    void UpdateConnectedHintOutput();
     void UpdateFastConnectionPreference();
     void DrainConnectionSessionCommands(uint32_t connectionEpoch);
     bool RetryPendingConnectionObject();
@@ -489,6 +503,7 @@ class BleService {
                                   uint32_t connectionEpoch);
     ObjectAdmission HandleConnectionSupportObject(const ConnectionSession::ObjectCommand& object, uint32_t connectionEpoch);
     void UpdateConnectionSupportOutput();
+    ObjectAdmission HandleConnectionGuidedResumeObject(const ConnectionSession::ObjectCommand& object, uint32_t epoch);
     ObjectAdmission HandleConnectionGameHistoryObject(
         const ConnectionSession::ObjectCommand& object,
         uint32_t connectionEpoch);
@@ -517,7 +532,7 @@ class BleService {
     bool UpdateConnectionFrameStoreOutput();
 #endif
     void UpdateConnectionLitchcraftOutput();
-    void UpdateConnectionGameHistoryOutput();
+    bool UpdateConnectionGameHistoryOutput();
     bool CompleteConnectionSessionCommand(
         uint32_t streamToken, uint32_t sequence, uint8_t opcode,
         const uint8_t* body, size_t bodySize,
@@ -588,7 +603,8 @@ class BleService {
     void RejectOtaBeginCandidate(uint32_t sessionEpoch);
     void AbortOtaTransfer(bool stopIdentify,
                           bool invalidateQueuedData,
-                          uint32_t ownedSessionEpoch = 0U);
+                          uint32_t ownedSessionEpoch = 0U,
+                          bool disconnected = false);
     void LogOtaWriteMetrics(const char* status) const;
 #endif
     void EnqueueConsoleInputBytes(const char* data, size_t len);
@@ -709,6 +725,8 @@ class BleService {
     std::atomic<uint32_t> m_ownerRejectedEpoch{0U};
     std::atomic<uint32_t> m_ownerForeignEpoch{0U};
     std::atomic<bool> m_ownerNativeFault{false};
+    enum class UnboundFailure : uint8_t { None, Observed, CheckingLinks };
+    std::atomic<UnboundFailure> m_ownerUnboundSecurityFailure{UnboundFailure::None};
     std::atomic<bool> m_ownerQuiescing{false};
     uint32_t m_ownerStartedSecurityToken = 0U;
     uint32_t m_ownerQuietSecurityEpoch = 0U;
@@ -733,6 +751,10 @@ class BleService {
     bool m_otaInProgress = false;
     bool m_otaSimulationMode = false;
     bool m_otaPendingReboot = false;
+    OtaLedReconnectContinuity m_otaLedReconnect{};
+    OtaLedFeedback m_otaLedFeedback{};
+    uint32_t m_otaLedGeneration = 0U;
+    uint32_t m_otaFinalizedAtMs = 0U;
     uint32_t m_otaRebootArmedAtMs = 0U;
     bool m_otaRebootGraceArmed = false;
     uint32_t m_otaRebootDisconnectAtMs = 0U;
@@ -858,6 +880,7 @@ class BleService {
 
     GamePersistenceCoordinator* m_litchcraftGame=nullptr;
     ConnectionSession m_connectionSession;
+    uint32_t m_noSettlingStreamToken = 0U;
     LinkObservation m_linkObservation{};
 #if defined(LITCH_BLE_OTA)
     ConnectionObjectBenchmark m_objectBenchmark;
@@ -904,12 +927,17 @@ class BleService {
     uint32_t m_connectionSupportEpoch = 0U;
     uint32_t m_connectionSupportRevision = 0U;
     uint8_t m_connectionSupportCode = 0U;
+    uint32_t m_connectedHintProviderEpoch = 0U;
+    uint32_t m_connectedHintProviderToken = 0U;
+    std::array<uint8_t, 85U> m_connectionResumeInput{};
+    uint8_t m_connectionResumeWritten=0;
     std::array<uint8_t, 20U> m_connectionGameHistoryInput{};
     uint8_t m_connectionGameHistoryExpected = 0U;
     uint8_t m_connectionGameHistoryWritten = 0U;
     uint32_t m_connectionGameHistoryOutputToken = 0U;
     uint16_t m_connectionGameHistoryOutputSize = 0U;
     uint16_t m_connectionGameHistoryOutputOffset = 0U;
+    bool m_preferGameHistoryOutput = false;
     std::array<uint8_t, 10U> m_connectionSessionLitchcraftState{};
     uint32_t m_connectionSessionLitchcraftStateRevision = 0U;
     uint32_t m_connectionSessionLitchcraftStatePublishedAtMs = 0U;

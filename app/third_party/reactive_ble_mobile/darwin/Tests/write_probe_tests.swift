@@ -11,8 +11,10 @@ private final class WriteFixture {
     let central: Central
     var completions = [String]()
 
-    init(onConnectionChange: @escaping (ConnectionChange) -> Void = { _ in }) throws {
+    init(diagnostics: ConnectionDiagnostics? = nil,
+         onConnectionChange: @escaping (ConnectionChange) -> Void = { _ in }) throws {
         central = Central(
+            diagnostics: diagnostics,
             onStateChange: { _, _ in },
             onDiscovery: { _, _, _, _ in },
             onConnectionChange: { _, _, change in onConnectionChange(change) },
@@ -54,6 +56,26 @@ private final class WriteFixture {
 }
 
 final class CharacteristicWriteProbeTests: XCTestCase {
+    func testDisconnectDiagnosticsDistinguishNumericCodesAcrossDomains() throws {
+        let domains: [String?] = [CBErrorDomain, CBATTErrorDomain, "private-domain", nil]
+        for domain in domains {
+            let diagnostics = ConnectionDiagnostics()
+            let fixture = try WriteFixture(diagnostics: diagnostics)
+            defer { fixture.central.dispose() }
+            let manager = try XCTUnwrap(CBCentralManager.last)
+            let error = domain.map { NSError(domain: $0, code: 7) }
+            manager.delegate!.centralManager(manager, didDisconnectPeripheral: fixture.peripheral, error: error)
+            let events = diagnostics.snapshot(for: fixture.peripheral.identifier)
+            let event = try XCTUnwrap(events.last { $0["phase"] as? String == "did_disconnect" })
+            XCTAssertEqual(event["has_error"] as? Bool, domain != nil)
+            XCTAssertEqual(event["error_code"] as? Int, domain == nil ? 0 : 7)
+            XCTAssertEqual(event["is_cb_error"] as? Bool, domain == CBErrorDomain)
+            XCTAssertEqual(event["is_att_error"] as? Bool, domain == CBATTErrorDomain)
+            let data = try JSONSerialization.data(withJSONObject: event)
+            XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("private-domain"))
+        }
+    }
+
     func testInitialDiscoveryPreservesFinalErrorAndHealthyCompletion() throws {
         let missingPairing = NSError(domain: "CBErrorDomain", code: 14)
         let earlierFailure = NSError(domain: "CBATTErrorDomain", code: 5)
@@ -379,7 +401,7 @@ struct CharacteristicWriteProbeTestRunner {
     static func main() {
         let suite = CharacteristicWriteProbeTests.defaultTestSuite
         suite.run()
-        guard let result = suite.testRun, result.executionCount == 16, result.hasSucceeded else {
+        guard let result = suite.testRun, result.executionCount == 17, result.hasSucceeded else {
             exit(1)
         }
     }

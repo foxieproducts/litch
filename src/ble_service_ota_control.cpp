@@ -324,6 +324,12 @@ void BleService::HandleOtaControlPacket(const char* const data,
             ClampBleOtaWindowBytes(
                 requestedWindowBytes, m_otaNegotiatedChunkBytes);
 
+        OtaResumeOffer resume;
+        if (!simulatedBegin && !m_recoveryOnly && sharedIngress && m_connectionSession.IsActivated() &&
+            GetOtaMaxChunkBytes() > 20U && doc["r"].is<const char*>()) {
+            const char* offer = doc["r"].as<const char*>();
+            if (offer) (void)ParseOtaResumeOffer(offer, resume);
+        }
         const BleOtaTransactionResult beginResult = m_otaTransaction.Begin(
             BleOtaBeginRequest{
                 size,
@@ -331,6 +337,7 @@ void BleService::HandleOtaControlPacket(const char* const data,
                 sessionEpoch,
                 fxe::Millis(),
                 m_otaStrictProfileArmed,
+                resume,
             },
             GetOtaTransactionOps());
         if (beginResult != BleOtaTransactionResult::Accepted) {
@@ -353,8 +360,12 @@ void BleService::HandleOtaControlPacket(const char* const data,
             return;
         }
         m_otaExpectedSize = m_otaTransaction.ExpectedSize();
-        m_otaBytesReceived = 0U;
-        m_otaProgressPercent = 0U;
+        m_otaBytesReceived = m_otaTransaction.ReceivedSize();
+        m_otaProgressPercent = static_cast<uint8_t>(
+            m_otaExpectedSize == 0U ? 0U :
+            (m_otaBytesReceived * 100U) / m_otaExpectedSize);
+        m_otaLedReconnect.ConfirmBegin(
+            m_otaTransaction.ResumeAccepted(), m_otaProgressPercent, fxe::Millis());
         m_otaLastDisplayedPercent = 255U;
         m_otaLastLoggedStep = 255U;
         m_otaInProgress = true;
@@ -430,6 +441,10 @@ void BleService::HandleOtaControlPacket(const char* const data,
         const bool simulatedTransfer = m_otaSimulationMode;
         m_otaInProgress = false;
         m_otaSimulationMode = false;
+        m_otaLedReconnect.Reset();
+        m_otaLedFeedback.Reset();
+        if (!simulatedTransfer) ++m_otaLedGeneration;
+        m_otaFinalizedAtMs = fxe::Millis();
         m_otaPendingReboot = !simulatedTransfer;
         m_otaProgressPercent = 100U;
         if (!m_otaPendingReboot) {

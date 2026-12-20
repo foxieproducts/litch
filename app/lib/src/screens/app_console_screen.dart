@@ -15,6 +15,12 @@ import '../widgets/console_welcome.dart';
 import '../widgets/home_notice_presenter.dart';
 import '../widgets/litch_workspace_geometry.dart';
 
+typedef _ConsoleSession = ({
+  LitchBleService service,
+  String boardId,
+  int token,
+});
+
 class AppConsoleScreen extends StatefulWidget {
   const AppConsoleScreen({
     super.key,
@@ -46,7 +52,7 @@ class AppConsoleScreenState extends State<AppConsoleScreen>
   static const double _autoScrollThreshold = 40;
   (int, String)? _lastConsoleUpdate;
   bool _selectingOutput = false;
-  (LitchBleService, String, int)? _traceCommandSession;
+  _ConsoleSession? _traceCommandSession;
   bool? _traceCommandTargetEnabled;
   static const _foregroundKey = 'console_foreground_rgb';
   static const _backgroundKey = 'console_background_rgb';
@@ -65,7 +71,7 @@ class AppConsoleScreenState extends State<AppConsoleScreen>
   Color _timestamp = const ConsoleAppearance().timestamp;
   String _fontFamily = 'monospace';
   bool _showTimestamps = false;
-  (LitchBleService, String, int)? _traceFailedSession;
+  _ConsoleSession? _traceFailedSession;
   bool _active = false;
   FlutterView? _activeView;
   bool? _keyboardPreferred;
@@ -175,7 +181,7 @@ class AppConsoleScreenState extends State<AppConsoleScreen>
     return _fontFamily == 'sans-serif' ? null : _fontFamily;
   }
 
-  Future<void> _showAppearance() async {
+  Future<void> _showAppearance(_ConsoleSession openedSession) async {
     await _appearanceReady;
     if (!mounted) return;
     final result = await showModalBottomSheet<ConsoleAppearance>(
@@ -185,28 +191,28 @@ class AppConsoleScreenState extends State<AppConsoleScreen>
       builder: (_) => StatefulBuilder(
         builder: (context, refresh) {
           _refreshAppearance = refresh;
-          return StreamBuilder<ConnectionStateUpdate>(
-            stream: widget.bleService.connectionStream,
-            builder: (context, connection) => StreamBuilder<bool>(
-              stream: widget.bleService.consoleTraceOutputStream,
-              initialData: widget.bleService.consoleTraceOutputEnabled,
+          return _withConsoleReadiness(
+            (context, session, unavailable) => StreamBuilder<bool>(
+              stream: session.service.consoleTraceOutputStream,
+              initialData: session.service.consoleTraceOutputEnabled,
               builder: (context, trace) {
                 final strings = litchStrings(context);
-                final enabled = trace.data ?? false;
-                final status = !_connectedToBoard
-                    ? connection.data?.connectionState ==
-                              DeviceConnectionState.connecting
-                          ? strings.boardConnecting
-                          : strings.boardDisconnected
-                    : _traceCommandInFlight
-                    ? _traceCommandTargetEnabled == true
-                          ? strings.consoleTraceEnabling
-                          : strings.consoleTraceDisabling
-                    : _traceFailedSession == _consoleSession
-                    ? strings.consoleTraceFailed
-                    : enabled
-                    ? strings.consoleTraceEnabled
-                    : strings.consoleTraceDisabled;
+                final enabled = unavailable == null && trace.data == true;
+                final pending = _traceCommandSession == session;
+                final String status;
+                if (unavailable != null) {
+                  status = unavailable;
+                } else if (pending) {
+                  status = _traceCommandTargetEnabled == true
+                      ? strings.consoleTraceEnabling
+                      : strings.consoleTraceDisabling;
+                } else if (_traceFailedSession == session) {
+                  status = strings.consoleTraceFailed;
+                } else {
+                  status = enabled
+                      ? strings.consoleTraceEnabled
+                      : strings.consoleTraceDisabled;
+                }
                 return ConsoleAppearanceSheet(
                   initial: ConsoleAppearance(
                     foreground: _foreground,
@@ -217,13 +223,17 @@ class AppConsoleScreenState extends State<AppConsoleScreen>
                   ),
                   traceOutputEnabled: enabled,
                   traceOutputStatus: status,
-                  onTraceOutputChanged:
-                      !_connectedToBoard || _traceCommandInFlight
+                  onTraceOutputChanged: unavailable != null || pending
                       ? null
-                      : _setTraceOutputEnabled,
+                      : (value) {
+                          if (context.mounted) {
+                            unawaited(_setTraceOutputEnabled(session, value));
+                          }
+                        },
                 );
               },
             ),
+            pinnedSession: openedSession,
           );
         },
       ),
@@ -321,8 +331,16 @@ class AppConsoleScreenState extends State<AppConsoleScreen>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.boardId != widget.boardId) {
       _inputController.clear();
+    }
+    if (oldWidget.boardId != widget.boardId ||
+        oldWidget.bleService != widget.bleService) {
       _traceCommandSession = null;
       _traceCommandTargetEnabled = null;
+      if (_refreshAppearance != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _refreshAppearance?.call(() {});
+        });
+      }
     }
   }
 
@@ -437,30 +455,34 @@ class AppConsoleScreenState extends State<AppConsoleScreen>
     unawaited(_showPreparedKeyboard());
   }
 
-  (LitchBleService, String, int) get _consoleSession => (
-    widget.bleService,
-    widget.boardId,
-    widget.bleService.connectionSessionToken,
+  _ConsoleSession get _consoleSession => (
+    service: widget.bleService,
+    boardId: widget.boardId,
+    token: widget.bleService.connectionSessionToken,
   );
 
-  bool get _traceCommandInFlight => _traceCommandSession == _consoleSession;
+  bool _canSend(_ConsoleSession session) =>
+      mounted &&
+      session == _consoleSession &&
+      session.service.connectedId == session.boardId &&
+      session.service.productReady;
 
-  bool get _connectedToBoard =>
-      widget.bleService.isConnected &&
-      widget.bleService.connectedId == widget.boardId;
-
-  Future<void> _sendLineFromInput() async {
-    if (!_connectedToBoard) return;
-    final session = _consoleSession;
+  Future<void> _sendLineFromInput(_ConsoleSession session) async {
+    if (!_canSend(session)) return;
+    _inputController.clearComposing();
     final String rawInput = _inputController.text;
-    final String targetId = widget.boardId;
-    final bool sent = await widget.bleService.sendConsoleLine(
-      targetId,
+    final bool sent = await session.service.sendConsoleLine(
+      session.boardId,
       rawInput,
     );
-    if (sent && mounted && session == _consoleSession) {
+    if (!_canSend(session)) return;
+    if (sent) {
       // A delayed send must not erase the next command being drafted.
       if (_inputController.text == rawInput) _inputController.clear();
+    }
+    // A rejected command stays in the field. Reveal the recovery instruction
+    // only on the Console that originated this send.
+    if (sent || _active || _inputFocusNode.hasFocus) {
       scrollConsoleToBottom(force: true);
     }
   }
@@ -551,21 +573,22 @@ class AppConsoleScreenState extends State<AppConsoleScreen>
     );
   }
 
-  Future<void> _setTraceOutputEnabled(bool enabled) async {
-    if (_traceCommandInFlight || !_connectedToBoard) {
+  Future<void> _setTraceOutputEnabled(
+    _ConsoleSession session,
+    bool enabled,
+  ) async {
+    if (!_canSend(session) || _traceCommandSession == session) {
       return;
     }
 
-    final session = _consoleSession;
     setState(() {
       _traceFailedSession = null;
       _traceCommandSession = session;
       _traceCommandTargetEnabled = enabled;
     });
     _refreshAppearance?.call(() {});
-    final String targetId = widget.boardId;
-    final bool sent = await widget.bleService.setConsoleTraceOutputEnabled(
-      targetId,
+    final bool sent = await session.service.setConsoleTraceOutputEnabled(
+      session.boardId,
       enabled,
     );
     if (!mounted || _traceCommandSession != session) {
@@ -574,13 +597,10 @@ class AppConsoleScreenState extends State<AppConsoleScreen>
     setState(() {
       _traceCommandSession = null;
       _traceCommandTargetEnabled = null;
-      if (!sent && session == _consoleSession) _traceFailedSession = session;
+      if (!sent && _canSend(session)) _traceFailedSession = session;
     });
     _refreshAppearance?.call(() {});
-    if (!sent &&
-        _refreshAppearance == null &&
-        session == _consoleSession &&
-        _connectedToBoard) {
+    if (!sent && _refreshAppearance == null && _canSend(session)) {
       _notices.showNotice(
         context,
         SnackBar(content: Text(litchStrings(context).consoleTraceFailed)),
@@ -588,22 +608,44 @@ class AppConsoleScreenState extends State<AppConsoleScreen>
     }
   }
 
-  @override
-  Widget build(BuildContext context) => StreamBuilder<ConnectionStateUpdate>(
-    stream: widget.bleService.connectionStream,
-    builder: (context, snapshot) {
-      final connected = _connectedToBoard;
-      final connecting =
-          snapshot.data?.deviceId == widget.boardId &&
-          snapshot.data?.connectionState == DeviceConnectionState.connecting;
-      return _buildConsole(context, connected, connecting);
-    },
-  );
+  Widget _withConsoleReadiness(
+    Widget Function(BuildContext, _ConsoleSession, String?) builder, {
+    _ConsoleSession? pinnedSession,
+  }) {
+    final service = pinnedSession?.service ?? widget.bleService;
+    return StreamBuilder<ConnectionStateUpdate>(
+      stream: service.connectionStream,
+      builder: (context, link) => StreamBuilder<bool>(
+        stream: service.productReadinessStream,
+        builder: (context, _) {
+          final session = pinnedSession ?? _consoleSession;
+          if (_canSend(session)) return builder(context, session, null);
+          final attached =
+              service.isConnected && service.connectedId == session.boardId;
+          final attaching =
+              link.data?.deviceId == session.boardId &&
+              link.data?.connectionState == DeviceConnectionState.connecting;
+          final connecting =
+              mounted && session == _consoleSession && (attached || attaching);
+          final strings = litchStrings(context);
+          return builder(
+            context,
+            session,
+            connecting ? strings.boardConnecting : strings.boardDisconnected,
+          );
+        },
+      ),
+    );
+  }
 
-  Widget _buildConsole(BuildContext context, bool connected, bool connecting) {
-    final connectionLabel = connecting
-        ? litchStrings(context).boardConnecting
-        : litchStrings(context).boardDisconnected;
+  @override
+  Widget build(BuildContext context) => _withConsoleReadiness(_buildConsole);
+
+  Widget _buildConsole(
+    BuildContext context,
+    _ConsoleSession session,
+    String? unavailable,
+  ) {
     final media = MediaQuery.of(context);
     final systemInsets = media.viewPadding;
     final safe = LitchWorkspaceGeometry.isTabletWindow(media.size)
@@ -718,7 +760,7 @@ class AppConsoleScreenState extends State<AppConsoleScreen>
                       color: _foreground,
                       iconSize: 20,
                       icon: const Icon(Icons.settings_outlined),
-                      onPressed: _showAppearance,
+                      onPressed: () => _showAppearance(session),
                     ),
                   ),
                 ),
@@ -726,7 +768,7 @@ class AppConsoleScreenState extends State<AppConsoleScreen>
             ),
           ),
           Divider(height: 1, color: _foreground.withValues(alpha: .35)),
-          if (!connected)
+          if (unavailable != null)
             Semantics(
               liveRegion: true,
               child: Padding(
@@ -739,7 +781,7 @@ class AppConsoleScreenState extends State<AppConsoleScreen>
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    connectionLabel,
+                    unavailable,
                     key: const ValueKey('console-connection-status'),
                     style: TextStyle(color: _foreground),
                   ),
@@ -780,7 +822,7 @@ class AppConsoleScreenState extends State<AppConsoleScreen>
                     smartDashesType: SmartDashesType.disabled,
                     smartQuotesType: SmartQuotesType.disabled,
                     keyboardType: TextInputType.visiblePassword,
-                    textInputAction: connected
+                    textInputAction: unavailable == null
                         ? TextInputAction.send
                         : TextInputAction.unspecified,
                     onTap: _showKeyboardFromInput,
@@ -791,8 +833,9 @@ class AppConsoleScreenState extends State<AppConsoleScreen>
                     // Flutter restarts native input after onSubmitted, even
                     // when focus stays here. Completion alone keeps it open.
                     onEditingComplete: () {
-                      _inputController.clearComposing();
-                      unawaited(_sendLineFromInput());
+                      if (unavailable == null) {
+                        unawaited(_sendLineFromInput(session));
+                      }
                     },
                     style: TextStyle(
                       color: _foreground,

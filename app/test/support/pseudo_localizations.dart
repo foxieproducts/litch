@@ -11,6 +11,8 @@ String _expand(String value) => '[[$value${'.' * (value.length * .4).ceil()}]]';
 class PseudoLocalizations extends AppLocalizationsEn {
   PseudoLocalizations() : super('en_XA');
   @override
+  String get moveCalculatedOnDevice => _expand(super.moveCalculatedOnDevice);
+  @override
   String get craftSurpriseTitle => _expand(super.craftSurpriseTitle);
   @override
   String get craftSurpriseBody => _expand(super.craftSurpriseBody);
@@ -88,6 +90,26 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String get boardOffline => _expand(super.boardOffline);
   @override
   String get updateAvailable => _expand(super.updateAvailable);
+  @override
+  String get firmwareUpdateLater => _expand(super.firmwareUpdateLater);
+  @override
+  String get dontShowReleaseNoticeAgain => _expand(super.dontShowReleaseNoticeAgain);
+  @override
+  String get appNoticePreference => _expand(super.appNoticePreference);
+  @override
+  String get firmwareNoticePreference => _expand(super.firmwareNoticePreference);
+  @override
+  String firmwareReadyToInstall(String installedVersion) => _expand(super.firmwareReadyToInstall(installedVersion));
+  @override
+  String get releaseNoticePreferenceFailed => _expand(super.releaseNoticePreferenceFailed);
+  @override
+  String appUpdateNotesTitle(String version) => _expand(super.appUpdateNotesTitle(version));
+  @override
+  String get releaseNotesContinue => _expand(super.releaseNotesContinue);
+  @override
+  String get reviewFirmwareUpdate => _expand(super.reviewFirmwareUpdate);
+  @override
+  String boardFirmwareAvailable(String version) => _expand(super.boardFirmwareAvailable(version));
   @override
   String get connectedBoardOptions => _expand(super.connectedBoardOptions);
   @override
@@ -300,6 +322,8 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String get afterTwoSeconds => _expand(super.afterTwoSeconds);
   @override
   String get afterFiveSeconds => _expand(super.afterFiveSeconds);
+  @override
+  String get noSettling => _expand(super.noSettling);
   @override
   String get confirmWithCircle => _expand(super.confirmWithCircle);
   @override
@@ -903,6 +927,10 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String connectFailedBoard(String name) => _expand(super.connectFailedBoard(name));
   @override
+  String get savedEncryptionKeyMissingHelp => _expand(super.savedEncryptionKeyMissingHelp);
+  @override
+  String get freshPairingDidNotFinish => _expand(super.freshPairingDidNotFinish);
+  @override
   String get connectionEndedBeforeReady => _expand(super.connectionEndedBeforeReady);
   @override
   String get disconnectedChoose => _expand(super.disconnectedChoose);
@@ -948,6 +976,8 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String get identifyUnavailable => _expand(super.identifyUnavailable);
   @override
   String get findBoardHelp => _expand(super.findBoardHelp);
+  @override
+  String get connectionHelpBasics => _expand(super.connectionHelpBasics);
   @override
   String get identifyAction => _expand(super.identifyAction);
   @override
@@ -1180,6 +1210,8 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String get provenanceUnverifiedTitle => _expand(super.provenanceUnverifiedTitle);
   @override
   String get provenanceUnverifiedHelp => _expand(super.provenanceUnverifiedHelp);
+  @override
+  String provenanceUnverifiedVersionHelp(String version) => _expand(super.provenanceUnverifiedVersionHelp(version));
   @override
   String get provenanceOfficialTitle => _expand(super.provenanceOfficialTitle);
   @override
@@ -2055,6 +2087,16 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String get craftAnimate => _expand(super.craftAnimate);
   @override
+  String get craftJumpToSection => _expand(super.craftJumpToSection);
+  @override
+  String get craftOpenTools => _expand(super.craftOpenTools);
+  @override
+  String get craftCloseTools => _expand(super.craftCloseTools);
+  @override
+  String get craftDockLeft => _expand(super.craftDockLeft);
+  @override
+  String get craftDockRight => _expand(super.craftDockRight);
+  @override
   String get craftFramesTab => _expand(super.craftFramesTab);
   @override
   String get craftExactFrameTiming => _expand(super.craftExactFrameTiming);
@@ -2337,6 +2379,8 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String get ownerPairingSecuring => _expand(super.ownerPairingSecuring);
   @override
+  String get ownerPairingWaitingForBoard => _expand(super.ownerPairingWaitingForBoard);
+  @override
   String get ownerPairingConfirmed => _expand(super.ownerPairingConfirmed);
   @override
   String get ownerPairingOtherOwner => _expand(super.ownerPairingOtherOwner);
@@ -2350,6 +2394,12 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String get ownerPairingClearPrompt => _expand(super.ownerPairingClearPrompt);
   @override
   String get pairingRecoveryTitle => _expand(super.pairingRecoveryTitle);
+  @override
+  String get ownerVerificationRecoveryRetryFailed => _expand(super.ownerVerificationRecoveryRetryFailed);
+  @override
+  String get ownerVerificationRecoveryHelp => _expand(super.ownerVerificationRecoveryHelp);
+  @override
+  String get ownerVerificationRecoverySteps => _expand(super.ownerVerificationRecoverySteps);
   @override
   String get pairingRecoveryHelp => _expand(super.pairingRecoveryHelp);
   @override
@@ -2415,10 +2465,6 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String get bootDisplayHelp => _expand(super.bootDisplayHelp);
   @override
-  String get hintPlayable => _expand(super.hintPlayable);
-  @override
-  String get hintStillAnalysing => _expand(super.hintStillAnalysing);
-  @override
   String hintUpdated(String previous, String current) => _expand(super.hintUpdated(previous, current));
   @override
   String hintMoveCoordinates(String from, String to) => _expand(super.hintMoveCoordinates(from, to));
@@ -2444,6 +2490,70 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String get boardUpdateTestComplete => _expand(super.boardUpdateTestComplete);
   @override
   String get connectionTestFailed => _expand(super.connectionTestFailed);
+  @override
+  String get resumePosition => _expand(super.resumePosition);
+  @override
+  String get resumeSetupTitle => _expand(super.resumeSetupTitle);
+  @override
+  String get resumeIntro => _expand(super.resumeIntro);
+  @override
+  String get resumeConnect => _expand(super.resumeConnect);
+  @override
+  String get resumeUnavailable => _expand(super.resumeUnavailable);
+  @override
+  String get resumePrepare => _expand(super.resumePrepare);
+  @override
+  String get resumeReplaceTitle => _expand(super.resumeReplaceTitle);
+  @override
+  String get resumeReplaceBody => _expand(super.resumeReplaceBody);
+  @override
+  String get resumeArrange => _expand(super.resumeArrange);
+  @override
+  String get resumeIdentityCheck => _expand(super.resumeIdentityCheck);
+  @override
+  String get resumeStart => _expand(super.resumeStart);
+  @override
+  String get resumeCancelSetup => _expand(super.resumeCancelSetup);
+  @override
+  String get resumeReturnSetup => _expand(super.resumeReturnSetup);
+  @override
+  String get resumeChecking => _expand(super.resumeChecking);
+  @override
+  String get resumeUncertain => _expand(super.resumeUncertain);
+  @override
+  String get resumeSuspended => _expand(super.resumeSuspended);
+  @override
+  String get resumeStarted => _expand(super.resumeStarted);
+  @override
+  String get resumeCancelled => _expand(super.resumeCancelled);
+  @override
+  String get resumeRefresh => _expand(super.resumeRefresh);
+  @override
+  String get resumeOtherSetup => _expand(super.resumeOtherSetup);
+  @override
+  String get resumeOccupancyReady => _expand(super.resumeOccupancyReady);
+  @override
+  String get resumeOccupancyWaiting => _expand(super.resumeOccupancyWaiting);
+  @override
+  String get resumePasteFen => _expand(super.resumePasteFen);
+  @override
+  String get resumeNewHistory => _expand(super.resumeNewHistory);
+  @override
+  String get resumePreviousGame => _expand(super.resumePreviousGame);
+  @override
+  String get resumeActionRefused => _expand(super.resumeActionRefused);
+  @override
+  String get resumeCraftPause => _expand(super.resumeCraftPause);
+  @override
+  String get resumeCraftPauseBody => _expand(super.resumeCraftPauseBody);
+  @override
+  String get resumeFenHistory => _expand(super.resumeFenHistory);
+  @override
+  String get resumeFenReplaceBody => _expand(super.resumeFenReplaceBody);
+  @override
+  String get resumeFenIntro => _expand(super.resumeFenIntro);
+  @override
+  String get resumeReviewOriginal => _expand(super.resumeReviewOriginal);
 }
 
 class PseudoLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

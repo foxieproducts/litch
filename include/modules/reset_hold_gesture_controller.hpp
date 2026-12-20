@@ -18,10 +18,12 @@ enum class ResetHoldActionType : uint8_t {
 struct ResetHoldAction {
     ResetHoldActionType type = ResetHoldActionType::None;
     UiOwner owner = UiOwner::None;
+    uint32_t holdMs = 2000U;
 };
 
 struct ResetHoldGestureControllerConfig {
-    uint32_t holdMs = 2000;
+    static constexpr uint32_t DEFAULT_HOLD_MS = 2000U;
+    uint32_t holdMs = DEFAULT_HOLD_MS;
     uint32_t chordWindowMs = 750;
 };
 
@@ -42,6 +44,15 @@ class ResetHoldGestureController final {
     bool HandleButtonEvent(const ButtonEvent& event,
                            ResetHoldAction& outAction,
                            const uint32_t eventTimeMs) {
+        return HandleButtonEvent(event, outAction, eventTimeMs, 0U);
+    }
+
+    // holdMsOverride is captured only when this event completes the chord.
+    // Zero preserves the configured ordinary hold duration.
+    bool HandleButtonEvent(const ButtonEvent& event,
+                           ResetHoldAction& outAction,
+                           const uint32_t eventTimeMs,
+                           const uint32_t holdMsOverride) {
         outAction = ResetHoldAction{};
 
         if (!IsXButton(event.button) && !IsOButton(event.button)) {
@@ -78,8 +89,11 @@ class ResetHoldGestureController final {
                 return false;
             }
             state.holdElapsed = fxe::ElapsedTime(eventTimeMs);
+            state.holdMs = holdMsOverride == 0U
+                ? m_config.holdMs : holdMsOverride;
             outAction.type = ResetHoldActionType::StartHold;
             outAction.owner = owner;
+            outAction.holdMs = state.holdMs;
             return true;
         }
 
@@ -87,6 +101,7 @@ class ResetHoldGestureController final {
             state.holdElapsed = fxe::ElapsedTime();
             outAction.type = ResetHoldActionType::CancelHold;
             outAction.owner = owner;
+            outAction.holdMs = state.holdMs;
             return true;
         }
 
@@ -119,6 +134,7 @@ class ResetHoldGestureController final {
         bool chordEligible = false;
         uint32_t firstPressedAtMs = 0U;
         fxe::ElapsedTime holdElapsed;
+        uint32_t holdMs = ResetHoldGestureControllerConfig::DEFAULT_HOLD_MS;
     };
 
     static ChordState& StateForOwner(const UiOwner owner,
@@ -162,13 +178,14 @@ class ResetHoldGestureController final {
 
         if (!state.holdElapsed.Started() ||
             throughMs - state.holdElapsed.StartMs() >= 0x80000000U ||
-            throughMs - state.holdElapsed.StartMs() < m_config.holdMs) {
+            throughMs - state.holdElapsed.StartMs() < state.holdMs) {
             return false;
         }
 
         state.holdFired = true;
         outAction.type = ResetHoldActionType::TriggerReset;
         outAction.owner = owner;
+        outAction.holdMs = state.holdMs;
         return true;
     }
 

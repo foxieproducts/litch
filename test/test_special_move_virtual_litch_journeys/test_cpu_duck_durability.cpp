@@ -211,7 +211,7 @@ struct CpuTurn {
 };
 
 bool PrepareCpuTurn(runtime::VirtualLitchSession& session, CpuTurn& turn,
-                    const char* run) {
+                    const char* run, const bool instant = false) {
     if (!Check(session.Reset() == VIRTUAL_LITCH_OK &&
                    Set(session, 300U, "VS_CPU_LEVEL", "0") &&
                    Set(session, 301U, "TIMER", "0") &&
@@ -245,7 +245,8 @@ bool PrepareCpuTurn(runtime::VirtualLitchSession& session, CpuTurn& turn,
         return false;
     }
     turn.beforeCpuOccupancy = turn.occupancy;
-    if (!Check(Set(session, 310U, "VS_CPU_PLAYER", "1") &&
+    if (!Check((!instant || Set(session, 309U, "MOVE_CONFIRM", "\"no_settling\"")) &&
+                   Set(session, 310U, "VS_CPU_PLAYER", "1") &&
                    Set(session, 311U, "VS_CPU_LEVEL", "1"),
                run, "canonical settings enable the logical White CPU independent of board mapping")) {
         return false;
@@ -271,8 +272,11 @@ bool PrepareCpuTurn(runtime::VirtualLitchSession& session, CpuTurn& turn,
         return false;
     }
     Checkpoint(session, run, "cpu-chess-selected", "move-the-selected-CPU-chess-piece");
+    const uint32_t placementTime = session.State().now_ms;
     if (!Check(Move(session, turn.occupancy, turn.chessFrom, turn.chessTo) &&
-                   Pump(session, turn.occupancy, 2600U) && ReadHome(session, home) &&
+                   (instant ? session.State().now_ms == placementTime :
+                              Pump(session, turn.occupancy, 2600U)) &&
+                   HasHistory(session, 2U) && ReadHome(session, home) &&
                    std::strcmp(home["a"] | "", "duck") == 0 &&
                    turn.beforeCpuFen.Equals(home["fen"] | ""),
                run, "CPU chess physical acknowledgement stages a Duck turn without committing FEN")) {
@@ -420,6 +424,29 @@ void RunStagedCpuReboot(const RebootExit exit) {
     Checkpoint(session, run, "human-decision-restored", "choose-a-human-Black-move");
 }
 
+void RunInstantCpuDuckTurn() {
+    constexpr const char* run = "instant CPU Duck";
+    virtual_litch_config config{};
+    virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_S3;
+    test_support::BoundedHintSession sessionFixture(config);
+    auto& session = sessionFixture.session;
+    CpuTurn turn;
+    if (!PrepareCpuTurn(session, turn, run, true)) return;
+
+    const uint32_t beforePlacement = session.State().now_ms;
+    turn.occupancy &= ~(UINT64_C(1) << DUCK_A5);
+    Check(Observe(session, turn.occupancy) && HasHistory(session, 2U) &&
+              SameFixedPlan(session, turn, 'c'), run,
+          "lifting the Duck keeps both the CPU target and the preceding history");
+    turn.occupancy |= UINT64_C(1) << turn.duckTo;
+    Check(Observe(session, turn.occupancy) && HasHistory(session, 3U) &&
+              session.State().now_ms == beforePlacement &&
+              session.DuckSquare() == turn.duckTo &&
+              session.State().expected_occupied_mask == turn.occupancy,
+          run, "placing the directed Duck commits exactly one complete turn without a dwell");
+}
+
 void RunCpuSettingBeforeDuckLift(const char* key, const char* value) {
     virtual_litch_config config{};
     virtual_litch_default_config(&config);
@@ -556,6 +583,7 @@ int RunCpuDuckDurabilityVirtualLitchJourneys() {
     const int before = g_failures;
     RunStagedCpuReboot(RebootExit::Commit);
     RunStagedCpuReboot(RebootExit::Undo);
+    RunInstantCpuDuckTurn();
     RunCpuSettingBeforeDuckLift("VS_CPU_LEVEL", "2");
     RunCpuSettingBeforeDuckLift("VS_CPU_PLAYER", "2");
     TestPreparationFailurePreservesPriorGame();

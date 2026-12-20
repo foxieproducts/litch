@@ -67,6 +67,56 @@ void main() {
     if (await root.exists()) await root.delete(recursive: true);
   });
 
+  for (final (winner, fen) in [
+    (GameWinner.white, '8/8/8/8/8/8/8/4K3 b - - 0 42'),
+    (GameWinner.black, '4k3/8/8/8/8/8/8/8 w - - 0 42'),
+  ]) {
+    test('a verified captured-king Duck root is durably archived for $winner', () async {
+      final records = _terminalDuckRoot(fen, winner);
+      final accepted = await _offer(receiveStore, _boardIdentity, records);
+      expect(accepted.archiveAcknowledgement?.fingerprint,
+          _digest(_segment(records).bytes).fingerprint);
+      final reopened = GameLibraryRepository(
+        GameLibraryStore(Directory('${root.path}/library')),
+      );
+      addTearDown(reopened.close);
+      final archive = (await reopened.load()).games.single;
+      expect(archive.status, GameArchiveStatus.completed);
+      expect(archive.outcome, GameOutcome.kingCaptured);
+      expect(archive.winner, winner);
+      expect(archive.positions.single.ply, 0);
+      expect(archive.positions.single.fen, fen);
+      expect(archive.positions.single.duckSquare, 24);
+      expect(archive.transitions, isEmpty);
+      final replay = await _offer(receiveStore, _boardIdentity, records);
+      expect(replay.archive?.winner, winner);
+      expect(replay.complete, isTrue);
+    });
+  }
+
+  test('a captured-king Duck root requires a verified line and one winning king', () async {
+    const white = '8/8/8/8/8/8/8/4K3 b - - 0 42';
+    await expectLater(
+      importer.importRecords(_terminalDuckRoot(white, GameWinner.white),
+          observedAt: DateTime.utc(2026, 12, 6)),
+      throwsFormatException,
+    );
+    for (final records in [
+      _terminalDuckRoot(white, GameWinner.black),
+      _terminalDuckRoot('4k3/8/8/8/8/8/8/4K3 b - - 0 42', GameWinner.white),
+      _terminalDuckRoot('8/8/8/8/8/8/8/8 b - - 0 42', GameWinner.white),
+      _terminalDuckRoot('8/8/8/8/8/8/8/3KK3 b - - 0 42', GameWinner.white),
+      _terminalDuckRoot(white, GameWinner.white, ply: 3),
+      _terminalDuckRoot(white, GameWinner.white, revision: 2),
+    ]) {
+      await expectLater(
+        () => _offer(receiveStore, _boardIdentity, records),
+        throwsFormatException,
+      );
+    }
+    expect((await repository.load()).games, isEmpty);
+  });
+
   test(
     'same-board identity replacement leaves only that board current game active after reload',
     () async {
@@ -829,6 +879,29 @@ class _ReceiptFailureStore extends GameLibraryStore {
     }
   }
 }
+
+List<GameHistoryRecord> _terminalDuckRoot(
+  String fen,
+  GameWinner winner, {
+  int ply = 0,
+  int revision = 1,
+}) => [
+  GameHistoryLineBaseRecord(
+    outboxSequence: 1,
+    boardGameId: _gameId,
+    lineRevision: revision,
+    variant: GameVariant.duck,
+    position: ArchivedPosition(ply: ply, fen: fen, duckSquare: 24),
+  ),
+  GameHistorySealRecord(
+    outboxSequence: 2,
+    boardGameId: _gameId,
+    lineRevision: revision,
+    status: GameArchiveStatus.completed,
+    outcome: GameOutcome.kingCaptured,
+    winner: winner,
+  ),
+];
 
 List<GameHistoryRecord> _playedLine(String id, {bool completed = false}) => [
   GameHistoryLineBaseRecord(

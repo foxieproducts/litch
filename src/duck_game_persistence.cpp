@@ -89,7 +89,7 @@ bool IsDurableStateValid(const DuckGameDurableState& state) {
                  state.outcome.reason == VariantOutcomeReason::Resigned)) &&
                !state.pendingChessMoveValid;
     }
-    if (!IsValidDuckSquare(state.duckSquare)) {
+    if (state.outcome.winner == GameWinner::Draw || !IsValidDuckSquare(state.duckSquare)) {
         return false;
     }
     if (state.pendingChessMoveValid) {

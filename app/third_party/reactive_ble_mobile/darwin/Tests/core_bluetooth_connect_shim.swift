@@ -1,6 +1,8 @@
 // Test-only SDK identifiers, scalar state, graph references and API counts.
 // No task guards, registry selection, callbacks, timers or admission behavior.
 @_exported import Foundation
+public let CBErrorDomain = "CBErrorDomain"
+public let CBATTErrorDomain = "CBATTErrorDomain"
 public enum CBManagerState: Int { case unknown = 0, poweredOn = 5 }
 public enum CBPeripheralState: Int { case disconnected, connecting, connected, disconnecting }
 public enum CBCharacteristicWriteType { case withResponse, withoutResponse }

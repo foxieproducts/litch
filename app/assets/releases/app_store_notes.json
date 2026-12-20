@@ -2,6 +2,17 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.0.6",
+      "build_number": "56",
+      "locale": "en-US",
+      "notes": "• When connected to LITCH, the app can accelerate hint and computer move calculation.\n• In separate tests, Classic Level 11 rated about 500 Elo points higher than the original, with up to 11 seconds per move.\n• Start from a saved move or a Classic FEN.\n• Use Litchcraft without moving your chess pieces.\n• Choose how quickly moves settle and how long you have to take one back.\n• Firmware updates show elapsed time and can resume if Bluetooth drops.\n\nUpdate to firmware 1.0.6 for all features.",
+      "source": {
+        "kind": "draft_app_release_text",
+        "status": "pending_owner_review",
+        "intended_stores": ["app_store", "google_play"]
+      }
+    },
+    {
       "version": "1.0.4",
       "build_number": "55",
       "locale": "en-US",

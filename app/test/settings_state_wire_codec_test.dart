@@ -46,6 +46,30 @@ void main() {
     expect(SettingsStateWireCodec.tryDecode(current), isNull);
   });
 
+  test('No settling appends one choice to the existing MOVE_CONFIRM index', () {
+    final data = fixture();
+    expect(SettingsStateWireCodec.requestNoSettlingReadback, [3, 6]);
+    const modes = [
+      'settle_2s',
+      'settle_5s',
+      'press_circle_to_confirm',
+      'no_settling',
+    ];
+    for (var i = 0; i < modes.length; ++i) {
+      data[16] = i;
+      expect(
+        SettingsStateWireCodec.tryDecode(data)?.values['MOVE_CONFIRM'],
+        modes[i],
+      );
+      expect(
+        SettingsStateWireCodec.tryEncodeMutation('MOVE_CONFIRM', modes[i]),
+        [2, 6, i, 0],
+      );
+    }
+    data[16] = 4;
+    expect(SettingsStateWireCodec.tryDecode(data), isNull);
+  });
+
   test('additive assistance preserves deployed Settings bytes and indices', () {
     expect(fixture().length, 84);
     expect(SettingsStateWireCodec.visibleKeys.length, 39);

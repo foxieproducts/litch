@@ -2697,7 +2697,6 @@ void TestSecondPhysicalUndoCancelsPendingCorrectionOnPress() {
               session.State().interaction_phase == static_cast<uint8_t>(
                                                        runtime::ChessInteractionPhase::Idle) &&
               session.State().side_to_move_black != 0U &&
-              StatusIsTurnIndicatorForOwner(session.SemanticFrame(), true) &&
               !StatusIsFullRedFault(session.SemanticFrame()),
           "second physical X applies Cancel Undo on press without release delay and restores calm play");
     const uint16_t cancelRequestId = outcome.requestId;
@@ -2708,6 +2707,11 @@ void TestSecondPhysicalUndoCancelsPendingCorrectionOnPress() {
               session.TryGetLastBoardControlOutcome(outcome) &&
               outcome.requestId == cancelRequestId,
           "release after press-owned Cancel Undo is consumed without a duplicate action");
+    Check(session.Advance(280U) == VIRTUAL_LITCH_OK &&
+              StatusIsTurnIndicatorForOwner(session.SemanticFrame(), true) &&
+              session.State().side_to_move_black != 0U &&
+              session.State().expected_occupied_mask == e2e4Occupancy,
+          "Cancel Undo leaves only the active P2 end lit after the turn handoff");
 
     std::printf(
         "[UNDO_CANCEL_JOURNEY] input=e2-e4; X tap; X press | "
@@ -2811,13 +2815,13 @@ void TestProductionSetupJourneyPlayback() {
     Check(applyNewGame(700U),
           "New Game completes through the real coordinator");
     Check(session.Advance(modules::CORRECTION_STRONG_MS) == VIRTUAL_LITCH_OK,
-          "persistent New Game leftovers reach strong correction timing");
+          "hold New Game leftovers beyond the gameplay correction threshold");
     Check(session.State().physical_occupied_mask ==
                   OBSERVED_PRIOR_GAME_OCCUPANCY &&
               session.State().expected_occupied_mask == INITIAL_OCCUPANCY,
           "New Game preserves the observed board while resetting its target");
-    Check(StatusIsFullRedFault(session.SemanticFrame()),
-          "New Game leftover removal keeps the established correction ring");
+    Check(StatusIsTurnIndicatorForOwner(session.SemanticFrame(), false),
+          "New Game keeps the active player Turn indicator while leftovers remain");
     Check(ColorEnergy(BoardLed(
               session.SemanticFrame(), E2,
               hardware::SquareLedSlot::Piece)) == 0U &&
@@ -2828,12 +2832,12 @@ void TestProductionSetupJourneyPlayback() {
                         BoardLed(session.SemanticFrame(), E2,
                                  hardware::SquareLedSlot::Square2)),
           "New Game keeps missing home-square guidance and black empty centers while leftovers remain");
-    Check(!SameColor(
-              BoardLed(session.SemanticFrame(), OBSERVED_EXTRA,
-                       hardware::SquareLedSlot::Square0),
-              BoardLed(session.SemanticFrame(), OBSERVED_EXTRA,
-                       hardware::SquareLedSlot::Square2)),
-          "New Game guides each leftover piece for removal");
+    const auto extraRail = BoardLed(session.SemanticFrame(), OBSERVED_EXTRA,
+                                    hardware::SquareLedSlot::Square0);
+    Check(extraRail.r > extraRail.g && extraRail.g > 0U && extraRail.b == 0U &&
+              SameColor(extraRail, BoardLed(session.SemanticFrame(), OBSERVED_EXTRA,
+                                            hardware::SquareLedSlot::Square2)),
+          "New Game guides removal with two amber rails around each leftover");
     PrintJourneyCheckpoint(
         session, "New Game leftover-piece stage",
         "observe prior-game occupancy; request New Game",
@@ -3342,11 +3346,19 @@ void TestProductionSetupJourneyPlayback() {
           "e2-e4 remains Settling through 1999 ms");
     const uint64_t e2e4Occupancy =
         (INITIAL_OCCUPANCY & ~(1ULL << E2)) | (1ULL << E4);
-    Check(session.Advance(1U) == VIRTUAL_LITCH_OK && readyFor(true) &&
+    // The legal side changes at settle. The previous end fades out afterwards.
+    Check(session.Advance(1U) == VIRTUAL_LITCH_OK &&
+              session.State().interaction_phase == static_cast<uint8_t>(
+                                                       runtime::ChessInteractionPhase::Idle) &&
+              session.State().correction_mask == 0ULL &&
+              DedicatedStatusTopologyMatches(session) &&
+              !StatusIsFullRedFault(session.SemanticFrame()) &&
               session.State().physical_occupied_mask == e2e4Occupancy &&
               session.State().expected_occupied_mask == e2e4Occupancy &&
               session.State().side_to_move_black != 0U,
           "e2-e4 becomes P2 Play Ready at 2000 ms");
+    Check(session.Advance(280U) == VIRTUAL_LITCH_OK && readyFor(true),
+          "e2-e4 leaves only the P2 turn indicator after the 280 ms handoff");
     const virtual_litch_semantic_frame p2ReadySemantic =
         session.SemanticFrame();
     const virtual_litch_physical_frame p2ReadyPhysical =
@@ -3450,7 +3462,7 @@ void TestDuckBeforeAndAfterSetupPresentationJourney() {
                            hardware::SquareLedSlot::Square0),
                   BoardLed(session.SemanticFrame(), EXTRA_D5,
                            hardware::SquareLedSlot::Piece)),
-          "second extra before 200 ms leaves only that second square in rainbow correction");
+          "second extra before 200 ms guides removal while the provisional Duck stays yellow");
     Check(session.DispatchSensorDelta(EXTRA_D5, false) ==
                   VIRTUAL_LITCH_OK &&
               !session.BoardOverlayActive() &&
@@ -3677,6 +3689,10 @@ void TestRuntimeHealthJourneyPlayback() {
               clock->IsRunning() && !clock->IsPaused() &&
               clock->GetActiveSide() == runtime::ClockSide::Black,
           "healthy clock waits for and then starts after the first settled move");
+    Check(session.Advance(280U) == VIRTUAL_LITCH_OK &&
+              clock != nullptr && clock->IsRunning() && !clock->IsPaused() &&
+              clock->GetActiveSide() == runtime::ClockSide::Black,
+          "Black's clock continues while the perimeter completes its handoff");
     const runtime::ClockSide initialClockSide =
         clock == nullptr ? runtime::ClockSide::White
                          : clock->GetActiveSide();
@@ -3865,9 +3881,9 @@ void TestRuntimeHealthJourneyPlayback() {
               StatusIsTurnIndicatorForOwner(
                   session.SemanticFrame(), true) &&
               LitStatusPixelCount(session.SemanticFrame()) > 2U &&
-              LitDedicatedPhysicalStatusPixelCount(session) ==
-                  LitStatusPixelCount(session.SemanticFrame()) &&
-              DedicatedStatusTopologyMatches(session),
+              PhysicalHasUsbSideYellowHealthMarker(session.PhysicalFrame()) &&
+              LitDedicatedPhysicalStatusPixelMask(session) ==
+                  (LitStatusPixelMask(session.SemanticFrame()) | (UINT32_C(1) << 27U)),
           "bounded recovery reveals the still-valid degraded cause and cue");
     PrintRuntimeHealthCheckpoint(
         session, "stabilized recovery", "fresh stable scans for 100 ms",
@@ -4842,8 +4858,8 @@ void TestRawBoardRotateQuickSettingJourney() {
                 modules::quick_settings_items::CPU_DIFFICULTY &&
             unrotatedMenuMask != 0ULL &&
             unrotatedMenuMask != RotateSquareMask180(unrotatedMenuMask) &&
-            rotatedMenuMask == RotateSquareMask180(unrotatedMenuMask),
-        "BOARD_ROTATE alone rotates the same Quick Setup value 180 degrees",
+            rotatedMenuMask == unrotatedMenuMask,
+        "open Quick Setup keeps the same physical glyph after BOARD_ROTATE",
         session);
 
     Check(tap(runtime::VirtualLitchPhysicalButton::X) &&
@@ -4905,22 +4921,21 @@ void TestRawBoardRotateQuickSettingJourney() {
               tapFromP2(runtime::VirtualLitchPhysicalButton::Up) &&
               session.FirstPlayerIsP2() && session.BoardRotate(),
           "combined quadrant swaps player ends while literal rotation remains enabled");
-    Check(tap(runtime::VirtualLitchPhysicalButton::Left) &&
-              tap(runtime::VirtualLitchPhysicalButton::Left) &&
+    Check(tapFromP2(runtime::VirtualLitchPhysicalButton::Left) &&
+              tapFromP2(runtime::VirtualLitchPhysicalButton::Left) &&
               session.QuickSettingsSelectedIndex() ==
                   modules::quick_settings_items::CPU_DIFFICULTY,
-          "end assignment remaps logical P1 controls without remapping board squares");
+          "the same physical bank can return to CPU difficulty after swapping player ends");
     const uint64_t combinedMenuMask =
         HighIntensityPhysicalBoardSquareMask(session.PhysicalFrame());
     CheckRawJourney(
-        rotateOnlyMenuMask == rotatedMenuMask &&
-            combinedMenuMask == unrotatedMenuMask &&
-            rotateOnlyMenuMask == RotateSquareMask180(combinedMenuMask),
-        "all player-end and literal-rotation quadrants keep the menu upright for its physical control-bank user",
+        rotateOnlyMenuMask == RotateSquareMask180(unrotatedMenuMask) &&
+            combinedMenuMask == rotateOnlyMenuMask,
+        "the opposite bank opens an upright menu and keeps it upright through a player-end change",
         session);
-    Check(tap(runtime::VirtualLitchPhysicalButton::X) &&
+    Check(tapFromP2(runtime::VirtualLitchPhysicalButton::X) &&
               !session.QuickSettingsActive(),
-          "combined quadrant closes Quick Setup from P1's remapped physical controls");
+          "the opening physical bank can close Quick Setup after swapping player ends");
 }
 
 void TestAppBoardRotateMutationStartsKingQueenJourney() {
@@ -5889,7 +5904,7 @@ void TestImmediateNextPlayerPickupAcrossSettleJourney() {
             coalesced.State().correction_mask == 0ULL &&
             coalesced.State().human_illegal_mask == 0ULL &&
             coalesced.UndoHistoryMoveCount() == 1U &&
-            LitStatusPixelCount(coalesced.SemanticFrame()) == 0U &&
+            StatusIsTurnIndicatorForOwner(coalesced.SemanticFrame(), false) &&
             !StatusIsFullRedFault(coalesced.SemanticFrame()) &&
             ColorEnergy(BoardLed(
                 coalesced.SemanticFrame(), E7,
@@ -5917,6 +5932,13 @@ void TestImmediateNextPlayerPickupAcrossSettleJourney() {
                 coalesced.SemanticFrame(), E5,
                 hardware::SquareLedSlot::Square2)) != 0U,
         "the coalesced e7 pickup guides e6/e5 after the outward reveal",
+        coalesced);
+    CheckRawJourney(
+        coalesced.Advance(130U) == VIRTUAL_LITCH_OK &&
+            coalesced.State().selected_square == E7 &&
+            coalesced.UndoHistoryMoveCount() == 1U &&
+            StatusIsTurnIndicatorForOwner(coalesced.SemanticFrame(), true),
+        "the coalesced pickup hands the perimeter from P1 to P2 over 280 ms",
         coalesced);
     PrintRawFrame(coalesced,
                   "coalesced e2-e4 completion and legal e7 pickup",
@@ -6056,9 +6078,14 @@ void TestImmediateNextPlayerPickupAcrossSettleJourney() {
                 runtime::ChessInteractionPhase::Idle) &&
             afterglow.State().correction_mask == 0ULL &&
             afterglow.UndoHistoryMoveCount() == 1U &&
-            StatusIsTurnIndicatorForOwner(
-                afterglow.SemanticFrame(), true),
+            !StatusIsFullRedFault(afterglow.SemanticFrame()),
         "a wrong-side pickup corrects and recovers without recommit",
+        afterglow);
+    CheckRawJourney(
+        afterglow.Advance(180U) == VIRTUAL_LITCH_OK &&
+            StatusIsTurnIndicatorForOwner(afterglow.SemanticFrame(), true) &&
+            afterglow.UndoHistoryMoveCount() == 1U,
+        "P2 turn guidance returns after the correction fade",
         afterglow);
     PrintRawFrame(afterglow,
                   "wrong-side d2 pickup recovered",
@@ -6269,9 +6296,12 @@ void TestRawPromotionBoardFirstJourney() {
             session.State().side_to_move_black != 0U &&
             session.State().interaction_phase == static_cast<uint8_t>(
                 runtime::ChessInteractionPhase::Idle) &&
-            StatusIsTurnIndicatorForOwner(session.SemanticFrame(), true),
+            !StatusIsFullRedFault(session.SemanticFrame()),
         "occupied-board Circle confirms the underpromotion without opening Litchcraft",
         session);
+    CheckRawJourney(session.Advance(280U) == VIRTUAL_LITCH_OK &&
+                        StatusIsTurnIndicatorForOwner(session.SemanticFrame(), true),
+                    "confirmed underpromotion finishes the handoff to P2", session);
     std::printf(
         "[PROMOTION_BOARD_JOURNEY] input=X cancel; b8-b7 recovery; b7-b8; "
         "c2 correction/recovery; Up ignored; X hold blocked; wait 60s; "
@@ -6458,8 +6488,12 @@ void TestRawPromotionCorrectionConfirmJourney(const uint8_t missingSquare,
                         session.State().expected_occupied_mask == completedPhysical &&
                         session.State().side_to_move_black != 0U &&
                         clock->GetActiveSide() == runtime::ClockSide::Black &&
-                        StatusIsTurnIndicatorForOwner(session.SemanticFrame(), true),
+                        !StatusIsFullRedFault(session.SemanticFrame()),
                     "only a fresh visible O commits exactly the selected Knight and hands off", session);
+    CheckRawJourney(session.Advance(280U) == VIRTUAL_LITCH_OK &&
+                        StatusIsTurnIndicatorForOwner(session.SemanticFrame(), true) &&
+                        session.UndoHistoryMoveCount() == history + 1U,
+                    "the restored Knight choice hands off to P2 without a second commit", session);
     checkpoint("fresh O after restoration", "Black may make the next legal move");
 }
 

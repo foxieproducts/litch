@@ -38,6 +38,7 @@ add_executable(litch_uci
   ${CMAKE_CURRENT_LIST_DIR}/../../src/litch_max_engine_uci_move.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../../src/progress_watchdog.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../../src/progress_watchdog_platform.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/../../src/crash_record.cpp
 )
 
 target_include_directories(litch_uci PRIVATE
@@ -47,3 +48,31 @@ target_include_directories(litch_uci PRIVATE
 )
 
 target_link_libraries(litch_uci PRIVATE litch_max::litch_max Threads::Threads)
+
+option(LITCH_CLASSIC_NNUE "Use the production NNUE backend for Classic" OFF)
+option(LITCH_CLASSIC_RUST_SEARCH "Use the C++ port of ESP32 Rust Chess for iterative Classic search" OFF)
+option(LITCH_CLASSIC_MATE_THREAT "Verify immediate mate threats near the Rust search root" OFF)
+option(LITCH_CLASSIC_SEARCH_1_1 "Guide NNUE conversion in queen/rook against bare king" OFF)
+option(LITCH_CLASSIC_REVERSE_FUTILITY "Test shallow reverse futility in NNUE scout searches" OFF)
+option(LITCH_CLASSIC_QUICK_LEVELS "Use the experimental quick Classic CPU levels" OFF)
+set(LITCH_CLASSIC_LEVEL11_MS 60000 CACHE STRING "Classic level 11 wall target (30000 or 60000 ms)")
+target_compile_definitions(litch_uci PRIVATE
+  LITCH_CLASSIC_NNUE=$<BOOL:${LITCH_CLASSIC_NNUE}>
+  LITCH_CLASSIC_RUST_SEARCH=$<BOOL:${LITCH_CLASSIC_RUST_SEARCH}>
+  LITCH_CLASSIC_MATE_THREAT=$<BOOL:${LITCH_CLASSIC_MATE_THREAT}>
+  LITCH_CLASSIC_SEARCH_1_1=$<BOOL:${LITCH_CLASSIC_SEARCH_1_1}>
+  LITCH_CLASSIC_REVERSE_FUTILITY=$<BOOL:${LITCH_CLASSIC_REVERSE_FUTILITY}>
+  LITCH_CLASSIC_QUICK_LEVELS=$<BOOL:${LITCH_CLASSIC_QUICK_LEVELS}>
+  LITCH_CLASSIC_LEVEL11_MS=${LITCH_CLASSIC_LEVEL11_MS})
+
+option(LITCH_HINT_SAMPLE_PLAYER "Use go nodes to replay a cold five-second Classic Hint at measured S3 work" OFF)
+if(LITCH_HINT_SAMPLE_PLAYER)
+  target_sources(litch_uci PRIVATE hint_work_player.cpp)
+  target_compile_definitions(litch_uci PRIVATE LITCH_HINT_SAMPLE_PLAYER=1)
+endif()
+
+option(LITCH_DUCK_COACH_DRIVER "Build the persistent offline Duck Coach driver" OFF)
+if(LITCH_DUCK_COACH_DRIVER)
+  target_sources(litch_uci PRIVATE duck_coach_driver.cpp)
+  target_compile_definitions(litch_uci PRIVATE LITCH_DUCK_COACH_DRIVER=1)
+endif()

@@ -355,10 +355,18 @@ void BleService::OnConnected(const uint16_t connHandle,
     if (!enqueued) {
         m_droppedEvents.fetch_add(1, std::memory_order_acq_rel);
     }
-    ObserveOwnerNativePeer(connHandle);
+    ObserveOwnerNativePeer(connHandle, true);
 }
 
 void BleService::OnDisconnected(uint16_t connHandle, int reason) {
+    // NimBLE removes this link before delivering its disconnect callback.
+    // Only a confirmed empty host link list retires an unattributed failure.
+    auto failure = UnboundFailure::Observed;
+    if (m_ownerUnboundSecurityFailure.compare_exchange_strong(failure, UnboundFailure::CheckingLinks)) {
+        const auto after = OwnerNativeLinksQuiescent() ? UnboundFailure::None : UnboundFailure::Observed;
+        failure = UnboundFailure::CheckingLinks;
+        m_ownerUnboundSecurityFailure.compare_exchange_strong(failure, after);
+    }
     if (connHandle != m_ownerNativeHandle.load(std::memory_order_acquire)) return;
     OnDisconnected(reason);
 }

@@ -24,13 +24,13 @@ struct QuickSettingsDirectEntryContext {
     bool quickSettingsOverlayActive = false;
     bool textOverlayActive = false;
     bool placementActive = false;
-    bool kingQueenSwapActive = false;
     bool undoPromptActive = false;
     bool promotionActive = false;
 };
 
 constexpr bool IsQuickSettingsDirectEntryAllowed(
     const QuickSettingsDirectEntryContext& context) {
+    // Placement and king/queen swaps use the pieces, leaving X available.
     return !context.wakeInputSuppressed &&
            !context.hardwareTestActive &&
            !context.ampTestActive &&
@@ -38,9 +38,6 @@ constexpr bool IsQuickSettingsDirectEntryAllowed(
            !context.menuOverlayActive &&
            !context.quickSettingsOverlayActive &&
            !context.textOverlayActive &&
-           // Ordinary setup must retain access to brightness before pieces
-           // are placed; dedicated correction/modal owners remain guarded.
-           !context.kingQueenSwapActive &&
            !context.undoPromptActive &&
            !context.promotionActive;
 }
@@ -75,6 +72,10 @@ ClassifyQuickSettingsBlockedFeedback(ControlMutationReason reason);
 
 void ShowQuickSettingsSelection(
     const QuickSettingsOrchestrationContext& context);
+
+void ReorientOpenQuickSettings(
+    const SettingsStore& settings, uint8_t physicalEnd, UiOwner& owner,
+    MenuLevelOverlay& overlay);
 
 void RefreshQuickSettingsCpuDifficulty(
     const SettingsStore& settings, MenuLevelOverlay& overlay,

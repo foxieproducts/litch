@@ -30,7 +30,7 @@ class CurrentGameSyncRuntime final {
         return m_configured.load(std::memory_order_acquire);
     }
     bool Admit(const uint8_t* bytes, size_t size, uint32_t connectionEpoch,
-               bool otaBusy);
+               bool otaBusy, uint8_t replyFrameBytes = modules::game_history::MIN_ATT_PAYLOAD_BYTES);
     bool Peek(uint8_t* out, size_t capacity, size_t& outSize,
               uint32_t& token, uint32_t connectionEpoch);
     void Accept(uint32_t token, uint32_t connectionEpoch);
@@ -59,6 +59,8 @@ class CurrentGameSyncRuntime final {
     struct DurableAuthority {
         modules::game_history::GameId gameId{};
         uint64_t lineRevision = 0U;
+        uint32_t generation = 0U;
+        uint32_t byteLength = 0U;
         uint16_t currentPly = 0U;
         bool present = false;
         bool archiveRequired = false;
@@ -67,8 +69,6 @@ class CurrentGameSyncRuntime final {
     DurableAuthority m_authority{};
     uint32_t m_lineStateRevision = 1U;
 
-    static constexpr size_t FRAME_BYTES =
-        modules::game_history::MIN_ATT_PAYLOAD_BYTES;
     enum SlotState : uint8_t { Free = 0U, Writing = 1U, Ready = 2U,
                                Accepted = 3U };
 
@@ -76,17 +76,21 @@ class CurrentGameSyncRuntime final {
     CurrentGameLogService& m_log;
     fxe::SettingsStore& m_settings;
     modules::current_game_sync::CurrentGameSyncSource m_source;
-    modules::current_game_sync::CurrentGameSyncTransfer m_transfer;
-    std::array<uint8_t, FRAME_BYTES> m_input{};
+    modules::current_game_sync::EmbeddedCurrentGameSyncTransfer m_transfer;
+    std::array<uint8_t, modules::game_history::MIN_ATT_PAYLOAD_BYTES> m_input{};
     uint8_t m_inputSize = 0U;
+    uint8_t m_inputReplyFrameBytes = modules::game_history::MIN_ATT_PAYLOAD_BYTES;
     uint32_t m_inputEpoch = 0U;
     bool m_inputOtaBusy = false;
     std::atomic<uint8_t> m_inputState{Free};
-    std::array<uint8_t, FRAME_BYTES> m_output{};
+    std::array<uint8_t, modules::current_game_sync::EMBEDDED_FRAME_BYTES> m_output{};
     uint8_t m_outputSize = 0U;
     uint32_t m_outputToken = 0U;
     uint32_t m_outputEpoch = 0U;
     std::atomic<uint8_t> m_outputState{Free};
+    // Main-loop owner. The first admitted request fixes this epoch's reverse
+    // frame budget, even if a peer opens its reverse stream late.
+    uint32_t m_admittedEpoch = 0U;
     uint32_t m_activeEpoch = 0U;
     std::atomic<bool> m_configured{false};
 };

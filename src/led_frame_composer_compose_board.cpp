@@ -13,6 +13,13 @@ namespace internal {
 
 namespace {
 
+constexpr uint16_t PIECE_BRIGHTER_SCALE256 = 304U;
+constexpr uint16_t MINIMUM_ORDINARY_PIECE_SCALE256 = 22U;
+
+Rgb StationaryDuckColor(const bool minimumBrightness) {
+    return minimumBrightness ? ScaleRgbSaturating(RGB_YELLOW, 26U) : RGB_YELLOW;
+}
+
 modules::LitchMaxEngine::PieceSide SideForFenPiece(const char piece) {
     if (piece >= 'A' && piece <= 'Z') {
         return modules::LitchMaxEngine::PieceSide::White;
@@ -66,16 +73,54 @@ bool TryGetPendingDuckChessPieceSide(
 
 } // namespace
 
+LitchMaxEngine::PieceSide OccupiedChessPieceSide(
+    const runtime::InteractionModelSnapshot& snapshot, const uint64_t occupancy,
+    const uint8_t square, const uint64_t earlyDuckLanding) {
+    using Side = LitchMaxEngine::PieceSide;
+    if (snapshot.interaction.stagedGuidedPlacement) {
+        // The staged position is independent of any move held in the saved game.
+        return SideForFenPiece(snapshot.board.enginePieces[square]);
+    }
+    Side side = Side::None;
+    if (TryGetPendingDuckChessPieceSide(snapshot, square, side) ||
+        TryGetPlacedRelocationDestinationSide(snapshot, occupancy & ~earlyDuckLanding, square, side)) {
+        return side;
+    }
+    side = SideForFenPiece(snapshot.board.enginePieces[square]);
+    if (side == Side::None) {
+        (void)TryInferTransitionPieceSide(snapshot, occupancy, square, side);
+    }
+    return side;
+}
+
+namespace {
+void PaintBoardSquare(BoardSquareLeds& leds, const BoardSquarePromptState& prompt,
+                      Rgb square, Rgb piece, bool useAlternate, Rgb alternate, uint8_t rank) {
+    if (prompt.useMismatchRainbow) {
+        leds = prompt.mismatchRainbowLeds;
+        SetPiecePair(leds, prompt.mismatchRainbowLeds.top);
+        return;
+    }
+    ApplyToBoardSquare(leds, BoardLedSlots::SquarePair, square);
+    if (useAlternate) {
+        ((rank & 1U) == 0U ? leds.right : leds.left) = alternate;
+    }
+    SetPiecePair(leds, piece);
+}
+} // namespace
+
 uint64_t ComposeBoard(const ComposeContext& ctx,
                       modules::BoardLedFrame& outLedFrame,
                       std::array<modules::Rgb, 64>& outGridFrame) {
     const auto& in = *ctx.in;
     const auto& snapshot = ctx.Snapshot();
     const BoardComposeRuntime boardRuntime = BuildBoardComposeRuntime(ctx);
+    const auto& interaction = snapshot.interaction;
+    const bool placementOnly = ctx.setupPlacementOwnsBoard;
     runtime::DirectedPhysicalPrompt undoPrompt;
     const bool duckUndo = snapshot.interaction.duckUndoRelocationPending &&
         snapshot.interaction.taggedState.tag == runtime::ChessInteractionPhase::DuckRelocation;
-    const bool dimDirectedUndo =
+    const bool dimDirectedUndo = !placementOnly &&
         ((ctx.undoMoverPhase && ctx.renderIntent.centerTextOverlayVisible) ||
          (duckUndo && !ctx.renderIntent.menuForegroundVisible && !ctx.renderIntent.HasCelebration())) &&
         !ctx.invalidBoard.IsActive() && ctx.humanIllegalMask == 0ULL &&
@@ -122,14 +167,18 @@ uint64_t ComposeBoard(const ComposeContext& ctx,
     const auto& duckInteraction = snapshot.interaction.taggedState;
     uint64_t renderedDuckMask = 0ULL;
     uint64_t earlyDuckLanding = 0ULL;
-    if (snapshot.game.variant == modules::GameVariant::Duck &&
-        modules::IsValidDuckSquare(snapshot.game.duckSquare)) {
+    if (interaction.stagedGuidedPlacement) {
+        if (IsValidDuckSquare(interaction.stagedDuckSquare)) {
+            renderedDuckMask = UINT64_C(1) << interaction.stagedDuckSquare;
+        }
+    } else if (snapshot.game.variant == modules::GameVariant::Duck &&
+               modules::IsValidDuckSquare(snapshot.game.duckSquare)) {
         renderedDuckMask = 1ULL << snapshot.game.duckSquare;
         if (duckInteraction.plan.kind == runtime::PhysicalTransitionKind::DuckRelocation &&
             duckInteraction.plan.progress.relocationsPlacedMask != 0U &&
             duckInteraction.plan.moveTo < 64U) {
             renderedDuckMask = 1ULL << duckInteraction.plan.moveTo;
-        } else if (!gameOverCelebration && !ctx.invalidBoard.IsActive() &&
+        } else if (!placementOnly && !gameOverCelebration && !ctx.invalidBoard.IsActive() &&
                    ctx.humanIllegalMask == 0ULL) {
             earlyDuckLanding = ctx.physicalOcc64 &
                 ~runtime::ProjectHumanChessOccupancy(
@@ -154,13 +203,13 @@ uint64_t ComposeBoard(const ComposeContext& ctx,
         const bool isDuckPiece =
             occupied && (renderedDuckMask & (1ULL << logicalSq)) != 0ULL;
 
-        const bool isIllegalSquare = !gameOverCelebration &&
+        const bool isIllegalSquare = !placementOnly && !gameOverCelebration &&
                                      ctx.correctionFeedback == modules::CorrectionFeedback::Strong &&
                                      (((ctx.humanIllegalMask | ctx.cpuIllegalMask) >> logicalSq) & 1ULL) != 0ULL;
         const bool isCpuTentativeCorrectionSquare =
             !gameOverCelebration &&
             ((ctx.cpuTentativeCorrectionMask >> logicalSq) & 1ULL) != 0ULL;
-        const bool isCaptureReturnSquare = !gameOverCelebration &&
+        const bool isCaptureReturnSquare = !placementOnly && !gameOverCelebration &&
                                            ((ctx.captureReturnMask >> logicalSq) & 1ULL) != 0ULL;
         // The classified invalid-board cue owns its squares. Generic illegal
         // blackout must not create a second, competing animation there.
@@ -185,39 +234,16 @@ uint64_t ComposeBoard(const ComposeContext& ctx,
             finalSquare = opponentVacancy ? PieceRgbForOwner(ctx, expectedOpponentOwner)
                                          : modules::RGB_YELLOW;
         }
-
         modules::Rgb pieceRgb = modules::RGB_BLACK;
         if (!forceOff && occupied) {
             modules::UiOwner cancelUndoOwner = modules::UiOwner::None;
-            if (TryGetCancelUndoReappliedOwner(logicalSq, cancelUndoOwner)) {
+            if (!placementOnly && TryGetCancelUndoReappliedOwner(logicalSq, cancelUndoOwner)) {
                 pieceRgb = PieceRgbForOwner(ctx, cancelUndoOwner);
             } else if (snapshot.board.enginePiecesValid) {
-                modules::LitchMaxEngine::PieceSide side =
-                    modules::LitchMaxEngine::PieceSide::None;
-                const bool pendingDuckSide =
-                    TryGetPendingDuckChessPieceSide(
-                        snapshot, logicalSq, side);
-                const bool placedRelocationSide =
-                    !pendingDuckSide && TryGetPlacedRelocationDestinationSide(
-                                            snapshot,
-                                            ctx.physicalOcc64 & ~earlyDuckLanding,
-                                            logicalSq,
-                                            side);
-                if (!pendingDuckSide && !placedRelocationSide) {
-                    side = SideForFenPiece(
-                        snapshot.board.enginePieces[logicalSq]);
-                }
-                if (side == modules::LitchMaxEngine::PieceSide::None) {
-                    (void)TryInferTransitionPieceSide(snapshot, ctx.physicalOcc64, logicalSq, side);
-                }
-
-                if (side == modules::LitchMaxEngine::PieceSide::White) {
-                    pieceRgb = PieceRgbForPieceSide(ctx, modules::LitchMaxEngine::PieceSide::White);
-                } else if (side == modules::LitchMaxEngine::PieceSide::Black) {
-                    pieceRgb = PieceRgbForPieceSide(ctx, modules::LitchMaxEngine::PieceSide::Black);
-                } else {
-                    pieceRgb = finalSquare;
-                }
+                const auto side = OccupiedChessPieceSide(
+                    snapshot, placementOnly ? ctx.expectedOcc64 : ctx.physicalOcc64, logicalSq, earlyDuckLanding);
+                pieceRgb = side == LitchMaxEngine::PieceSide::None
+                    ? finalSquare : PieceRgbForPieceSide(ctx, side);
             } else {
                 const uint64_t bit = (1ULL << logicalSq);
                 if ((ctx.expectedMoverOcc64 & bit) != 0ULL) {
@@ -235,20 +261,29 @@ uint64_t ComposeBoard(const ComposeContext& ctx,
             // correction and directed-move prompts below retain their colors.
             // With the existing304/256 piece and320/256 frame gains, this maps
             // the largest ordinary channels to code1 at global8/256.
-            constexpr uint16_t MINIMUM_ORDINARY_PIECE_SCALE256 = 22U;
             pieceRgb = ScaleRgbSaturating(pieceRgb, MINIMUM_ORDINARY_PIECE_SCALE256);
         }
-
         BoardSquarePromptState promptState;
         ApplyFreshSetupPresentation(ctx,
                                     boardRuntime,
                                     forceOff,
                                     occupied,
-                                    isDuckPiece,
+                                    (renderedDuckMask & (UINT64_C(1) << logicalSq)) != 0ULL,
                                     logicalSq,
                                     finalSquare,
                                     pieceRgb,
                                     promptState);
+
+        if (placementOnly) {
+            const auto piece = isDuckPiece ? StationaryDuckColor(ctx.minimumBrightness)
+                                          : ScaleRgbSaturating(pieceRgb, PIECE_BRIGHTER_SCALE256);
+            const bool alternate = !dark && finalSquare.r == squareRgb.r &&
+                finalSquare.g == squareRgb.g && finalSquare.b == squareRgb.b;
+            PaintBoardSquare(boardFrame[physicalSq], promptState, finalSquare, piece, alternate,
+                             ctx.alternateLightSquareRgb, r);
+            if (!occupied) SetPiecePair(boardFrame[physicalSq], RGB_BLACK);
+            continue;
+        }
 
         ApplyLastMovePulse(ctx, boardRuntime, forceOff, occupied, logicalSq, finalSquare, pieceRgb);
 
@@ -269,8 +304,6 @@ uint64_t ComposeBoard(const ComposeContext& ctx,
         }
 
         {
-            static constexpr uint16_t PIECE_BRIGHTER_SCALE256 = 304; // ~1.19 in Q8.8
-
             ApplyThreatOverlays(ctx, boardRuntime, forceOff, logicalSq, finalSquare, pieceRgb);
 
             ApplyDirectedMovePrompt(ctx, boardRuntime, forceOff, occupied, logicalSq, finalSquare, pieceRgb);
@@ -340,9 +373,7 @@ uint64_t ComposeBoard(const ComposeContext& ctx,
                     adjustedFinalPiece = ScaleRgbSaturating(
                         modules::RGB_YELLOW, pulseScale);
                 } else {
-                    adjustedFinalPiece = ctx.minimumBrightness
-                        ? ScaleRgbSaturating(modules::RGB_YELLOW, 26U)
-                        : modules::RGB_YELLOW;
+                    adjustedFinalPiece = StationaryDuckColor(ctx.minimumBrightness);
                 }
             }
 
@@ -370,30 +401,11 @@ uint64_t ComposeBoard(const ComposeContext& ctx,
             }
 
             modules::BoardSquareLeds& ledSlots = boardFrame[physicalSq];
-            if (promptState.useMismatchRainbow) {
-                modules::ApplyToBoardSquare(ledSlots,
-                                            modules::BoardLedSlots::Left,
-                                            promptState.mismatchRainbowLeds.left);
-                modules::ApplyToBoardSquare(ledSlots,
-                                            modules::BoardLedSlots::PiecePair,
-                                            promptState.mismatchRainbowLeds.top);
-                modules::ApplyToBoardSquare(ledSlots,
-                                            modules::BoardLedSlots::Right,
-                                            promptState.mismatchRainbowLeds.right);
-            } else {
-                modules::ApplyToBoardSquare(ledSlots,
-                                            modules::BoardLedSlots::SquarePair,
-                                            adjustedFinalSquare);
-                if (!dark && !forceOff && !dimDirectedUndo &&
-                    adjustedFinalSquare.r == squareRgb.r && adjustedFinalSquare.g == squareRgb.g &&
-                    adjustedFinalSquare.b == squareRgb.b) {
-                    auto& alternate = (r & 1U) == 0U ? ledSlots.right : ledSlots.left;
-                    alternate = ctx.alternateLightSquareRgb;
-                }
-                modules::ApplyToBoardSquare(ledSlots,
-                                            modules::BoardLedSlots::PiecePair,
-                                            adjustedFinalPiece);
-            }
+            const bool alternate = !dark && !forceOff && !dimDirectedUndo &&
+                adjustedFinalSquare.r == squareRgb.r && adjustedFinalSquare.g == squareRgb.g &&
+                adjustedFinalSquare.b == squareRgb.b;
+            PaintBoardSquare(ledSlots, promptState, adjustedFinalSquare, adjustedFinalPiece,
+                             alternate, ctx.alternateLightSquareRgb, r);
             ApplyKingQueenSwapPairShuttle(
                 ctx, logicalSq, occupied, ledSlots);
 
@@ -405,9 +417,32 @@ uint64_t ComposeBoard(const ComposeContext& ctx,
         }
     }
 
-    ApplyDirectedMoveLanding(ctx, outLedFrame);
-    ApplyPlacementEmitterEffects(ctx, outLedFrame);
-    const uint64_t brightTaps = ApplyPhysicalRemovalBrackets(ctx, outLedFrame);
+    uint64_t brightTaps = 0ULL;
+    if (!placementOnly) {
+        ApplyDirectedMoveLanding(ctx, outLedFrame);
+        ApplyPlacementEmitterEffects(ctx, outLedFrame);
+        brightTaps = ApplyPhysicalRemovalBrackets(ctx, outLedFrame);
+    }
+    if (ctx.newGameGuidance.active) {
+        // Setup guidance is intentionally the final square-layer projection:
+        // correction and placement prompts are composed above, and otherwise
+        // can make the two sides of this instruction indistinguishable.
+        constexpr uint16_t HOME_SQUARE_SCALE256 = 176U;
+        constexpr uint8_t MISSING_SQUARE_GREEN_ALPHA = 208U;
+        for (uint8_t square = 0U; square < 64U; ++square) {
+            const uint64_t bit = UINT64_C(1) << square;
+            if ((ctx.newGameGuidance.extraStartingSquares & bit) != 0ULL) {
+                outLedFrame[square].left = ScaleRgbSaturating(
+                    outLedFrame[square].left, HOME_SQUARE_SCALE256);
+                outLedFrame[square].right = ScaleRgbSaturating(
+                    outLedFrame[square].right, HOME_SQUARE_SCALE256);
+            } else if ((ctx.newGameGuidance.missingMiddleSquares & bit) != 0ULL) {
+                ApplyToBoardSquare(outLedFrame[square], BoardLedSlots::SquarePair,
+                    modules::RGB_GREEN, MISSING_SQUARE_GREEN_ALPHA,
+                    modules::animation::BlendMode::Replace);
+            }
+        }
+    }
     for (uint8_t square = 0U; square < 64U; ++square) {
         outGridFrame[square] = modules::RepresentativeSquareColor(boardFrame[square]);
     }

@@ -23,8 +23,11 @@ void ProjectControlFeedbackSetting(void* context, const char* canonicalKey) {
         sys.stateMachine.CancelHintRefinement();
     }
     if (key != "BOARD_ROTATE" && key != "GAME_FIRST_PLAYER") return;
+    modules::ReorientOpenQuickSettings(sys.settings, sys.quickSettingsOverlayPhysicalEnd,
+                                      sys.quickSettingsOverlayOwner, sys.menuOverlay);
     sys.controlFeedback.Reset();
     sys.gamePersistence.Litchcraft().CancelEntryHold();
+    sys.gamePersistence.EndPhysicalResetHold();
     sys.hintButtonController.Reset();
     sys.resetHoldController.Reset();
     sys.quickSettingsOverlayController.Reset();

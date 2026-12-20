@@ -1,13 +1,7 @@
 .venv/
-.pio/
-.pioenvs/
-.piolibdeps/
 __pycache__/
 *.py[cod]
-.vscode/*
-!.vscode/
-!.vscode/tasks.json
-!.vscode/settings.json
+.vscode/
 .DS_Store
 logs/
 **/*.log

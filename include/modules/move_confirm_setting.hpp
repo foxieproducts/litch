@@ -13,6 +13,7 @@ static constexpr const char* KEY_MOVE_CONFIRM = "MOVE_CONFIRM";
 static constexpr const char* VALUE_SETTLE_2S = "settle_2s";
 static constexpr const char* VALUE_SETTLE_5S = "settle_5s";
 static constexpr const char* VALUE_PRESS_CIRCLE_TO_CONFIRM = "press_circle_to_confirm";
+static constexpr const char* VALUE_NO_SETTLING = "no_settling";
 
 static constexpr const char* DEFAULT_VALUE = VALUE_SETTLE_2S;
 
@@ -32,6 +33,9 @@ inline MoveConfirmPolicy ParseMoveConfirmPolicy(const char* value) {
 
     if (std::strcmp(value, VALUE_PRESS_CIRCLE_TO_CONFIRM) == 0) {
         return MoveConfirmPolicy{2000U, true};
+    }
+    if (std::strcmp(value, VALUE_NO_SETTLING) == 0) {
+        return MoveConfirmPolicy{0U, false};
     }
 
     // Unknown values fall back to default behavior.

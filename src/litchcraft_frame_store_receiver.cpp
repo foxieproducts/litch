@@ -16,13 +16,11 @@ constexpr uint8_t INSPECT = 1U;
 constexpr size_t HEADER_BYTES = 9U;
 constexpr size_t BEGIN_BYTES = 53U;
 constexpr size_t CURSOR_BYTES = 13U;
-// The shared session owns packet sizing. Leave room for its envelope and the
-// current reverse Object begin header so a read receipt takes one Object slot.
-constexpr size_t SNAPSHOT_RESPONSE_BYTES =
-    ConnectionSession::REVERSE_OBJECT_PACKET_BYTES -
-    connection_session_codec::HEADER_BYTES - 4U;
-static_assert(SNAPSHOT_RESPONSE_BYTES > 60U &&
-              SNAPSHOT_RESPONSE_BYTES <= STORE_RESPONSE_MAX_BYTES);
+constexpr size_t SAVED_SNAPSHOT_HEADER_BYTES = 60U;
+static_assert(SNAPSHOT_RESPONSE_MIN_BYTES > SAVED_SNAPSHOT_HEADER_BYTES);
+static_assert(STORE_RESPONSE_MAX_BYTES + connection_session_codec::HEADER_BYTES +
+              ConnectionSession::LITCHCRAFT_FRAGMENT_BEGIN_BYTES <=
+              ConnectionSession::REVERSE_OBJECT_PACKET_BYTES);
 
 void Put16(uint8_t* const out, const uint16_t value) {
     fxe::WriteU16LE(value, out);
@@ -39,17 +37,42 @@ bool ValidProjection(const StoreProjection& projection) {
 
 } // namespace
 
-void StoreReceiver::SetSnapshotPacketMaximum(const uint16_t packetMaximum) {
+uint16_t SnapshotResponseMaximum(const uint16_t packetMaximum,
+                                 const uint16_t reverseBodyMaximum,
+                                 const uint8_t reverseCapacity) {
     if (packetMaximum < connection_session_codec::MIN_PACKET_BYTES ||
         packetMaximum > ConnectionSession::REVERSE_OBJECT_PACKET_BYTES) {
-        return;
+        return 0U;
     }
-    // A minimum-MTU link needs small complete receipts so its six-second
-    // application deadline does not span dozens of reverse fragments.
-    m_snapshotResponseMaximum = static_cast<uint16_t>(std::min<size_t>(
-        SNAPSHOT_RESPONSE_BYTES,
-        std::max<size_t>(100U, packetMaximum -
-            connection_session_codec::HEADER_BYTES - 4U)));
+
+    const size_t offeredBody = packetMaximum - connection_session_codec::HEADER_BYTES;
+    const size_t body = reverseBodyMaximum == 0U ? offeredBody
+        : std::min<size_t>(offeredBody, reverseBodyMaximum);
+    // Preserve the short receipt used by minimum-MTU clients. Its fragments
+    // can cross a credit window because each Object is acknowledged separately.
+    if (body <= SNAPSHOT_RESPONSE_MIN_BYTES +
+                ConnectionSession::LITCHCRAFT_FRAGMENT_BEGIN_BYTES) {
+        return SNAPSHOT_RESPONSE_MIN_BYTES;
+    }
+    const size_t first = body - ConnectionSession::LITCHCRAFT_FRAGMENT_BEGIN_BYTES;
+    const size_t continuation =
+        body - ConnectionSession::LITCHCRAFT_FRAGMENT_CONTINUATION_BYTES;
+    size_t best = std::min(STORE_RESPONSE_MAX_BYTES, first);
+    size_t bestFragments = 1U;
+    // A saved header is smaller than a live header. Every improvement in saved
+    // body bytes per notification also improves the live case. Prefer fewer
+    // fragments on ties and bound the delay before the client sees a receipt.
+    const size_t slots = std::min<size_t>(3U, reverseCapacity);
+    for (size_t count = 2U; count <= slots; ++count) {
+        const size_t size = std::min(STORE_RESPONSE_MAX_BYTES,
+                                     first + (count - 1U) * continuation);
+        if ((size - SAVED_SNAPSHOT_HEADER_BYTES) * bestFragments >
+            (best - SAVED_SNAPSHOT_HEADER_BYTES) * count) {
+            best = size;
+            bestFragments = count;
+        }
+    }
+    return static_cast<uint16_t>(best);
 }
 
 Status StoreReceiver::Recover(StoreProjection projection,
@@ -164,7 +187,7 @@ void StoreReceiver::ContinueRead(const uint32_t ownerEpoch,
     } else {
         SnapshotChunk(m_readRequest, m_readGeneration, m_readCursor,
                       m_readFrameIndex, result);
-        AdvanceRead(result, 60U);
+        AdvanceRead(result, SAVED_SNAPSHOT_HEADER_BYTES);
     }
 }
 
@@ -258,7 +281,7 @@ void StoreReceiver::SnapshotChunk(
     const uint16_t request, const uint32_t expectedGeneration,
     const uint32_t cursor, const uint16_t frameIndex,
     StoreIngressResult& result) const {
-    constexpr size_t HEADER_BYTES = 60U;
+    constexpr size_t HEADER_BYTES = SAVED_SNAPSHOT_HEADER_BYTES;
     result.handled = true;
     result.responseReady = true;
     auto& response = result.response;

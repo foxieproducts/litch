@@ -1,4 +1,5 @@
 #include "modules/litch_max_engine.hpp"
+#include "modules/classic_search_config.hpp"
 namespace modules {
 bool LitchMaxEngine::StartBenchmark(const uint8_t caseId, const ThinkConfig& config) {
     const auto* item = GetEngineBenchmarkCase(caseId);
@@ -9,7 +10,9 @@ bool LitchMaxEngine::StartBenchmark(const uint8_t caseId, const ThinkConfig& con
     m_lastThinkCfg.reversibleHalfmoves = item->reversibleHalfmoves;
     m_lastThinkCfg.openingPrefix = {};
     ThinkCandidate seed;
-    if (litch_max::classic_chess::FindImmediateCandidate(m_benchmarkRoot, seed)) {
+    if (config.quickClassicProfile) m_thinkElapsed.Reset();
+    if (m_searchWorkspace.FindImmediateCandidate(m_benchmarkRoot, seed,
+            ClassicEvaluationConfig(m_lastThinkCfg.reversibleHalfmoves))) {
         m_lastThinkCfg.candidateObserver.Publish(seed);
     }
     m_thinkMode = ThinkMode::Benchmark;
@@ -18,7 +21,8 @@ bool LitchMaxEngine::StartBenchmark(const uint8_t caseId, const ThinkConfig& con
     m_timeUp.store(false, std::memory_order_relaxed);
     m_lastStopReason = ThinkStopReason::Unavailable;
     m_lastThinkNodeCount = 0U;
-    m_thinkElapsed.Reset();
+    m_lastStackLimitedNodes = 0U;
+    if (!config.quickClassicProfile) m_thinkElapsed.Reset();
     return true;
 }
 } // namespace modules

@@ -83,7 +83,7 @@ bool GamePersistenceCoordinator::PollDuckSearch(
             nodeCount = stats.nodeCount;
             if (stats.calculationMsValid) elapsedMs = stats.calculationMs;
         }
-        ThinkWorker().RecordSynchronousResult(state, nodeCount, statsValid);
+        ThinkWorker().RecordSynchronousResult(state, nodeCount, statsValid, stats.stackLimitedNodes);
     }
     RefreshThinkDiagnostics();
     const bool wasCpu = m_vsCpuThinking;
@@ -195,6 +195,13 @@ bool GamePersistenceCoordinator::ApplyCompletedDuckSearchResult(
     DispatchInteractionAdapterResult(
         runtime::AppEventType::SearchResult, "search", true);
     if (!wasCpu) {
+        if (HasAcceptedConnectedHint()) {
+            // The local background search has completed. Preserve the accepted
+            // compound guidance and retire this position's analysis attempt.
+            m_hintCompletedDifficulty = m_hintThinkDifficulty;
+            ResetHintRetry();
+            return true;
+        }
         if (!HasCachedHintForCurrentPosition()) return false;
         ResetHintRetry();
         ThinkCandidate completed;
@@ -283,7 +290,8 @@ bool GamePersistenceCoordinator::StartDuckSearchIfReady(
         return false;
     }
     const bool shouldStart = stableIdle && !cancelAllThinkingThisTick &&
-                             (isCpuTurn ? m_stateMachine.ConsumeCpuIdleTimeoutFired() : true);
+                             (!isCpuTurn || m_stateMachine.ConsumeCpuIdleTimeoutFired() ||
+                              ConnectedCpuFallbackDue(vsCpuLevel));
     if (!shouldStart) {
         return false;
     }
@@ -301,6 +309,11 @@ bool GamePersistenceCoordinator::StartDuckSearchIfReady(
         ? MakeCpuThinkConfig(vsCpuLevel)
         : MakeHintThinkConfig();
     if (isCpuTurn) {
+        RetirePriorCpuReceipt();
+        if (BeginConnectedHint(2U, config, static_cast<uint8_t>(vsCpuLevel))) {
+            m_stateMachine.SetCpuThinkingActive(true);
+            return true;
+        }
         BeginThinkDiagnostics(config, ThinkRequestKind::Cpu);
         config.candidateObserver = ThinkWorker().PrepareCandidateObserver();
         if (UsesAsyncThinkWorker()) config.progressObserver = ThinkWorker().PrepareProgressObserver();
@@ -406,6 +419,13 @@ bool GamePersistenceCoordinator::UpdateDuckSearch(
         m_stateMachine.CancelQueuedCpuMove();
         ClearPendingCpuMoveSelection();
     }
+    if (stableIdle && !cancelAllThinkingThisTick) OfferConnectedSearchIfReady(isCpuTurn, vsCpuLevel);
+    if (m_connectedManualHintPending) {
+        m_connectedManualHintPending = false;
+        if (!isCpuTurn && !cancelAllThinkingThisTick)
+            (void)BeginConnectedHint(1U, MakeHintThinkConfig(), 11U);
+    }
+    if (DeferLocalSearch()) return true;
     if (m_vsCpuThinking || m_hintThinking) {
         return PollDuckSearch(stableIdle);
     }

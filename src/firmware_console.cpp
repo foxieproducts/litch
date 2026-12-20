@@ -1,3 +1,4 @@
+#include "runtime/crash_record.hpp"
 #ifdef ARDUINO
 
 #include <Arduino.h>
@@ -328,6 +329,16 @@ void EnsureConsoleInitialized() {
             runtime::GetProgressSnapshot(), sys.settings.GetSaveCount(),
             sys.settings.GetErrorCount(), sys.bootStorageError);
         modules::WriteSupportIncident(*consolePtr, line);
+        runtime::crash_record::Evidence crash{};
+        if (runtime::crash_record::Previous(crash)) {
+            consolePtr->PrintLn(
+                "prior_crash: flags=%u core=%u category=%u cause=%lu pc=%08lx return_pc=%08lx sample_ms=%lu heap=%lu min_heap=%lu stack_bytes=%lu ota_rx=%lu",
+                unsigned(crash.flags), unsigned(crash.core), unsigned(crash.category),
+                static_cast<unsigned long>(crash.cause), static_cast<unsigned long>(crash.pc),
+                static_cast<unsigned long>(crash.returnPc), static_cast<unsigned long>(crash.uptimeMs),
+                static_cast<unsigned long>(crash.freeHeap), static_cast<unsigned long>(crash.minHeap),
+                static_cast<unsigned long>(crash.stackBytes), static_cast<unsigned long>(crash.otaReceived));
+        }
         const auto& boot = firmware::PlatformBootTiming();
         consolePtr->PrintLn(
             "boot_platform: clock=firmware_ms unobserved=%lu app_main=%lu usb_begin=%lu usb_end=%lu arduino_begin=%lu arduino_end=%lu setup=%lu watchdog_end=%lu",

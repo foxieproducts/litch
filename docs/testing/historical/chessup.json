@@ -1,0 +1,1759 @@
+{
+  "schema_version": 1,
+  "research_date": "2026-12-03",
+  "scope": "ChessUp historical public reports and release notes; historical reports are not claims about current firmware.",
+  "sources": [
+    {
+      "id": "CHESSUP-S01",
+      "url": "https://community.playchessup.com/t/ai-cheater-king-in-check-and-it-ignored-it/3034",
+      "title": "AI CHEATER\u2014King in check and it ignored it",
+      "date": "2025-03-25",
+      "access_status": "directly_read",
+      "notes": "Developer posts 11 and 15 contain root-cause explanation and related historical observations. Photos not transcribed."
+    },
+    {
+      "id": "CHESSUP-S02",
+      "url": "https://community.playchessup.com/t/en-passant-glitch-board-editor/3335",
+      "title": "En Passant glitch board editor",
+      "date": "2025-05-16",
+      "access_status": "directly_read",
+      "notes": "Exact setup in post 4; intermittent result in post 5; developer responses in posts 6\u20137."
+    },
+    {
+      "id": "CHESSUP-S03",
+      "url": "https://community.playchessup.com/t/bot-bugs-and-castling-bugs/3295",
+      "title": "Bot bugs and Castling bugs",
+      "date": "2025-05-08",
+      "access_status": "directly_read",
+      "notes": "Castling symptom has hardware and interaction-order ambiguity; no confirmed software root cause."
+    },
+    {
+      "id": "CHESSUP-S04",
+      "url": "https://community.playchessup.com/t/messed-up-piece-recognition-legal-move-indicators-after-upgrade-to-1-5-0/2020",
+      "title": "Messed up piece recognition/legal move indicators after upgrade to 1.5.0",
+      "date": "2025-01-04",
+      "access_status": "directly_read",
+      "notes": ""
+    },
+    {
+      "id": "CHESSUP-S05",
+      "url": "https://playchessup.com/pages/chessup-2-firmware-release-log",
+      "title": "ChessUp 2 Firmware Release Notes",
+      "date": null,
+      "access_status": "directly_read",
+      "notes": "Manufacturer rolling release log. Release-specific dates are attached to issues; entries do not generally identify original report IDs."
+    },
+    {
+      "id": "CHESSUP-S06",
+      "url": "https://playchessup.com/pages/firmware-log",
+      "title": "ChessUp 1 Firmware Release Notes",
+      "date": null,
+      "access_status": "directly_read",
+      "notes": "Manufacturer rolling log; some early versions have no date."
+    },
+    {
+      "id": "CHESSUP-S07",
+      "url": "https://community.playchessup.com/t/frozen-at-checkmate/761",
+      "title": "Frozen at checkmate",
+      "date": "2024-11-17",
+      "access_status": "directly_read",
+      "notes": "Multiple reporters; assistance-settings evidence; no full position in text."
+    },
+    {
+      "id": "CHESSUP-S08",
+      "url": "https://community.playchessup.com/t/board-stuck-need-help/4224",
+      "title": "Board stuck need help",
+      "date": "2026-02-16",
+      "access_status": "directly_read",
+      "notes": ""
+    },
+    {
+      "id": "CHESSUP-S09",
+      "url": "https://community.playchessup.com/t/illegal-position-crash-triggers/1261",
+      "title": "Illegal Position Crash Triggers",
+      "date": "2024-12-21",
+      "access_status": "directly_read",
+      "notes": ""
+    },
+    {
+      "id": "CHESSUP-S10",
+      "url": "https://community.playchessup.com/t/ai-draws-the-game-when-there-is-still-moves-to-be-played/377",
+      "title": "AI draws the game when there is still moves to be played",
+      "date": "2023-09-19",
+      "access_status": "directly_read",
+      "notes": "Full LAN-style movetext supplied; source mistakenly labels move 12 as 2. Copied move facts preserve that typo. Independent replay required."
+    },
+    {
+      "id": "CHESSUP-S11",
+      "url": "https://community.playchessup.com/t/board-editor-bug/1737",
+      "title": "Board editor bug",
+      "date": "2024-12-28",
+      "access_status": "directly_read",
+      "notes": ""
+    },
+    {
+      "id": "CHESSUP-S12",
+      "url": "https://apps.apple.com/us/app/chessup/id1588782312?platform=iphone&see-all=reviews",
+      "title": "ChessUp App Store reviews",
+      "date": null,
+      "access_status": "directly_read",
+      "notes": "Dynamic review page; July 5 2022 review is explicitly dated. Later September 9 review omits year and is not dated by inference."
+    },
+    {
+      "id": "CHESSUP-S13",
+      "url": "https://community.playchessup.com/t/issues-with-2-player-game/3864",
+      "title": "Issues with 2 player game",
+      "date": "2025-09-21",
+      "access_status": "directly_read",
+      "notes": "Includes a documented expected feedback behavior; not all reported symptoms were confirmed bugs."
+    },
+    {
+      "id": "CHESSUP-S14",
+      "url": "https://community.playchessup.com/t/chess-com-bots-problems/971",
+      "title": "Chess.com BOTS problems",
+      "date": "2024-12-13",
+      "access_status": "directly_read",
+      "notes": "Editor-swapped bishop/knight reproduction is a separate report in post 4, dated December 14."
+    },
+    {
+      "id": "CHESSUP-S15",
+      "url": "https://community.playchessup.com/t/bug-report-game-history-missing-on-chessup-android-app-v3-0-9/3921",
+      "title": "Bug Report\u2014Game History Missing on ChessUp Android App (v3.0.9)",
+      "date": "2025-10-15",
+      "access_status": "directly_read",
+      "notes": ""
+    },
+    {
+      "id": "CHESSUP-S16",
+      "url": "https://community.playchessup.com/t/chessup-2-firmware-release-notes/3872",
+      "title": "ChessUp 2 Firmware Release Notes forum discussion",
+      "date": "2025-09-27",
+      "access_status": "directly_read",
+      "notes": ""
+    },
+    {
+      "id": "CHESSUP-S17",
+      "url": "https://community.playchessup.com/t/incorrect-piece-placement-vrs-bots-not-recognized/2766",
+      "title": "Incorrect piece placement vrs bots not recognized",
+      "date": "2025-02-21",
+      "access_status": "directly_read",
+      "notes": "Developer confirms intentional local-AI override behavior, distinguished from online bots."
+    },
+    {
+      "id": "CHESSUP-S18",
+      "url": "https://community.playchessup.com/t/do-you-see-this-behaviour-on-board-editor-one-physical-piece-lights-two-squares/2264",
+      "title": "One physical piece lights two squares",
+      "date": "2025-01-12",
+      "access_status": "directly_read",
+      "notes": "Physical boundary observation; not evidence of committed-position corruption."
+    },
+    {
+      "id": "CHESSUP-S19",
+      "url": "https://community.playchessup.com/t/promotion-error-and-two-player-assistance-error/1702",
+      "title": "Promotion error. And two player assistance error",
+      "date": "2024-12-27",
+      "access_status": "directly_read",
+      "notes": ""
+    },
+    {
+      "id": "CHESSUP-S20",
+      "url": "https://community.playchessup.com/t/assistance-stopped-working-mid-game/1348",
+      "title": "Assistance stopped working mid-game",
+      "date": "2024-12-24",
+      "access_status": "directly_read",
+      "notes": ""
+    },
+    {
+      "id": "CHESSUP-S21",
+      "url": "https://handbook.fide.com/chapter/e012023",
+      "title": "FIDE Laws of Chess effective 1 January 2023",
+      "date": "2023-01-01",
+      "access_status": "indexed_primary_excerpt",
+      "notes": "Indexed primary text inspected for Articles 3, 5, 9. Direct open returned internal error; no claim of complete handbook review."
+    },
+    {
+      "id": "CHESSUP-S22",
+      "url": "https://community.playchessup.com/t/chess-com-bot-not-showing-first-move-as-white/3083",
+      "title": "Chess.com bot not showing first move as white",
+      "date": "2025-04-02",
+      "access_status": "indexed_primary_excerpt",
+      "notes": ""
+    },
+    {
+      "id": "CHESSUP-S23",
+      "url": "https://community.playchessup.com/t/board-stops-counting-moves-with-low-time-on-clock/3988",
+      "title": "Board stops counting moves with low time on clock",
+      "date": "2025-11-14",
+      "access_status": "indexed_primary_excerpt",
+      "notes": "No move trace; hardware explanation suggested, not demonstrated."
+    },
+    {
+      "id": "CHESSUP-S24",
+      "url": "https://www.reddit.com/r/Chesscom/comments/1hkmq60",
+      "title": "Lesson learned. Won\u2019t play rated games anytime soon.",
+      "date": null,
+      "access_status": "indexed_primary_excerpt",
+      "notes": "Independent report of online board/server divergence. Date from indexed thread discussion; exact initial post date not directly verified."
+    },
+    {
+      "id": "CHESSUP-S25",
+      "url": "https://community.playchessup.com/t/chessup2-white-lights-bug/2984",
+      "title": "Chessup2 white lights bug?",
+      "date": "2025-03-16",
+      "access_status": "indexed_primary_excerpt",
+      "notes": "Documented intentional waiting feedback without Wi-Fi; useful negative control, not confirmed software defect."
+    },
+    {
+      "id": "CHESSUP-S26",
+      "url": "https://community.playchessup.com/t/bug-board-did-not-recognize-mate-in-two-player-mode/1975",
+      "title": "Bug: Board did not recognize mate in two player mode",
+      "date": "2025-01-03",
+      "access_status": "directly_read",
+      "notes": "Exact FEN and final h7h5 confirmed in thread. Merged with CHESSUP-001 as same non-pawn en-passant check-relief family; separate historical report retained."
+    }
+  ],
+  "issues": [
+    {
+      "id": "CHESSUP-001",
+      "source_ids": [
+        "CHESSUP-S01",
+        "CHESSUP-S26"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2025-01-03",
+      "description": "Non-pawn move to the en-passant target incorrectly relieved check.",
+      "categories": [
+        "rules/en-passant",
+        "rules/check"
+      ],
+      "classification": "exact",
+      "reproduction": {
+        "fen": "1r2r1k1/2p2p1p/2p2qp1/p1bp4/4n1KP/3Q2PB/PPP2P2/R1B2R2 b - - 0 1",
+        "moves": [
+          "h7h5"
+        ],
+        "attempted_illegal_moves": [
+          "c1h6"
+        ],
+        "physical_sequence": null,
+        "timing": null,
+        "notes": "January source explicitly reports Bxh6; c1h6 coordinate conversion follows the only bishop able to reach h6 in supplied FEN. March report describes h2h4 then c8h3 with full board only in photos."
+      },
+      "expected": "After h7h5, White is checkmated. c1h6 is illegal because White king g4 remains attacked by black pawn h5.",
+      "observed": "Non-pawn move to the en-passant target incorrectly relieved check.",
+      "acknowledgement": "January8 developer discussed bishop en-passant fix; March26 developer identified non-pawn check-relief bug and promised next release. 3.2.0 lists three EP fixes without report-level linkage.",
+      "correctness_sources": [
+        {
+          "source_id": "CHESSUP-S21",
+          "articles": [
+            "3.7.3.1",
+            "3.7.3.2",
+            "3.9.2"
+          ]
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [
+        {
+          "test": "test/test_mcu_max_en_passant/test_main.cpp",
+          "relationship": "candidate relevant suite; specific reproduction not checked"
+        }
+      ],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "report_instances": [
+        {
+          "source_id": "CHESSUP-S26",
+          "date": "2025-01-03",
+          "kind": "original-user-report",
+          "reproduction": "exact FEN with h7h5"
+        },
+        {
+          "source_id": "CHESSUP-S01",
+          "date": "2025-03-25",
+          "kind": "original-user-report",
+          "reproduction": "different reported position; detailed developer root cause"
+        }
+      ],
+      "adjudication": {
+        "method": "FIDE movement rules plus direct geometry; independent-library execution remains to be done",
+        "reasoning": "h5 pawn checks g4; king exits f3/f4/f5/g5 are controlled by Qf6, h5 by Pg6, while g3/h3/h4 contain White pieces. A pawn check cannot be interposed; no White piece can capture h5 while preserving the king. Bc1-h6 neither captures checking pawn nor changes its attack."
+      },
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-002",
+      "source_ids": [
+        "CHESSUP-S01"
+      ],
+      "product": "ChessUp; generation unspecified",
+      "affected_version": null,
+      "report_date": "2025-03-26",
+      "description": "Developer recalled castling being permitted with an unmoved but captured rook.",
+      "categories": [
+        "rules/castling",
+        "state/castling-rights"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Castling requires the eligible rook to exist on its original square.",
+      "observed": "Developer recalled castling being permitted with an unmoved but captured rook.",
+      "acknowledgement": "Developer retrospective: roughly 18 months earlier; original report and affected version not located.",
+      "correctness_sources": [
+        {
+          "source_id": "CHESSUP-S21",
+          "articles": [
+            "3.8.2"
+          ]
+        }
+      ],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "original_report_date_precision": "unknown; retrospective only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-003",
+      "source_ids": [
+        "CHESSUP-S02",
+        "CHESSUP-S05"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": "3.3.0 reported",
+      "report_date": "2025-05-16",
+      "description": "Lifting a rejected first-turn en-passant attempt could reboot the board.",
+      "categories": [
+        "rules/phantom-en-passant",
+        "interaction/illegal-recovery",
+        "state/editor"
+      ],
+      "classification": "reconstructed",
+      "reproduction": {
+        "fen": null,
+        "moves": [
+          "f4g3 (illegal attempted move)"
+        ],
+        "physical_sequence": [
+          "Blank Board Editor: white king e1, black king e8, black pawn f4, white pawn g4.",
+          "Select black to move and two-player; start.",
+          "Move black pawn f4 to g3; await purple rejection.",
+          "Lift pawn from g3."
+        ],
+        "timing": null,
+        "notes": "No earlier pawn move; FEN counters/castling/EP fields were not supplied. Second attempt did not reproduce."
+      },
+      "expected": "Without a preceding double push, reject the capture and recover without changing committed state or rebooting.",
+      "observed": "Lifting a rejected first-turn en-passant attempt could reboot the board.",
+      "acknowledgement": "May 19 developer promised fix; 3.3.5 on May 20 documents black-first-move editor EP fix (matching, not explicitly cross-linked).",
+      "correctness_sources": [
+        {
+          "source_id": "CHESSUP-S21",
+          "articles": [
+            "3.7.3.2"
+          ]
+        },
+        {
+          "kind": "invariant",
+          "statement": "Rejected move and correction must not crash or alter the committed game."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [
+        "CHESSUP-001"
+      ],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-004",
+      "source_ids": [
+        "CHESSUP-S03"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": "3.3.3 mentioned by reporter; official chronological linkage uncertain",
+      "report_date": "2025-05-08",
+      "description": "Simultaneous king/rook handling during castling reportedly froze play.",
+      "categories": [
+        "interaction/castling",
+        "interaction/simultaneous-events",
+        "hardware/recognition"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": [
+          "Lift/move king and rook concurrently while castling.",
+          "Reported stall: king displaced two squares, rook still at origin.",
+          "King-first sequential handling reportedly succeeded."
+        ],
+        "timing": null
+      },
+      "expected": "Either complete a unique legal castling interpretation or show corrective guidance while preserving the game.",
+      "observed": "Simultaneous king/rook handling during castling reportedly froze play.",
+      "acknowledgement": "Support advised one piece at a time and suspected faulty white king; software root cause unconfirmed.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [
+        {
+          "test": "test/test_castling_atomic_observations/test_main.cpp",
+          "relationship": "candidate suite"
+        },
+        {
+          "test": "test/test_castling_coalesced_continuations/test_main.cpp",
+          "relationship": "candidate suite"
+        }
+      ],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": null,
+      "hardware_ambiguity": true,
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-005",
+      "source_ids": [
+        "CHESSUP-S04"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": "1.5.0",
+      "report_date": "2025-01-04",
+      "description": "Gameplay showed pawn destinations shaped like knight moves despite correct editor recognition.",
+      "categories": [
+        "hints/piece-type",
+        "state/editor-to-game",
+        "interaction/recognition"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": [
+          "Update to 1.5.0.",
+          "Confirm editor recognizes all pieces.",
+          "Launch gameplay and inspect hints."
+        ],
+        "timing": null,
+        "notes": "No exact game setup; second reporter mentions pawns/knights and g1/a6."
+      },
+      "expected": "Hint destinations must be legal for the logical piece at the selected square and current position.",
+      "observed": "Gameplay showed pawn destinations shaped like knight moves despite correct editor recognition.",
+      "acknowledgement": "January 7 developer agreed to investigate multiple reports; no fix linked.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": null,
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-006",
+      "source_ids": [
+        "CHESSUP-S01",
+        "CHESSUP-S12"
+      ],
+      "product": "ChessUp family",
+      "affected_version": null,
+      "report_date": "2025-03-26",
+      "description": "Rapid consecutive AI turns were attributed to thread timing.",
+      "categories": [
+        "async/duplicate-cpu-move",
+        "async/turn-ownership"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null,
+        "notes": "Independent July 5 2022 App Store review reports AI capture followed by another move before human turn."
+      },
+      "expected": "Only one move may commit per active turn; duplicate/stale results must be ignored.",
+      "observed": "Rapid consecutive AI turns were attributed to thread timing.",
+      "acknowledgement": "Developer acknowledged general thread-timing failure class; no timing trace/fix identified.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-007",
+      "source_ids": [
+        "CHESSUP-S07"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": "0.5.5",
+      "report_date": "2024-11-17",
+      "description": "Checkmate with assistance active could freeze without terminal animation.",
+      "categories": [
+        "terminal/checkmate",
+        "async/hints",
+        "lighting/terminal"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": [
+          "Two-player queen mate; initial report mentioned two queens."
+        ],
+        "timing": null,
+        "configuration": "Reported white assistance 6 / black 1; another user reproduced with white1 / black4,5,6. Later wider combinations reported."
+      },
+      "expected": "Terminal classification must finish once, cancel assistance, and render coherent terminal feedback.",
+      "observed": "Checkmate with assistance active could freeze without terminal animation.",
+      "acknowledgement": "November 21 developer associated bug with active AI assistance; no explicit fix linked.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [
+        {
+          "test": "test/test_checkmate_animation_pipeline/test_main.cpp",
+          "relationship": "candidate suite"
+        }
+      ],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-008",
+      "source_ids": [
+        "CHESSUP-S08"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2026-02-16",
+      "description": "Incomplete AI castling lacked repeated rook guidance; save/resume appeared to advance AI again.",
+      "categories": [
+        "interaction/castling",
+        "lighting/correction",
+        "state/restoration",
+        "async/duplicate-cpu-move"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": [
+          "Built-in AI castles; execute king portion.",
+          "Leave rook at origin; touch pieces.",
+          "Reporter saved/resumed stuck game and saw another AI turn."
+        ],
+        "timing": null,
+        "configuration": "AI5; move-light help none; evaluation/move feedback on; E4 Best move/hint limit off."
+      },
+      "expected": "Pending rook placement must remain visible and durable; restoration must not grant a second turn.",
+      "observed": "Incomplete AI castling lacked repeated rook guidance; save/resume appeared to advance AI again.",
+      "acknowledgement": "February 17 developer identified missing repeated rook flash. Save/resume duplicate-turn claim not independently resolved.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [
+        "CHESSUP-004",
+        "CHESSUP-006"
+      ],
+      "coverage": [
+        {
+          "test": "test/test_castling_led_ux/test_main.cpp",
+          "relationship": "candidate suite"
+        },
+        {
+          "test": "test/data/traces/15_castling_rook_prompt_reload.jsonl",
+          "relationship": "candidate trace"
+        }
+      ],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-009",
+      "source_ids": [
+        "CHESSUP-S09",
+        "CHESSUP-S11"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2024-12-21",
+      "description": "Invalid editor positions allowed king capture and could crash.",
+      "categories": [
+        "state/invalid-position",
+        "rules/king-capture",
+        "state/editor",
+        "variant/classic-duck-boundary"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": [
+          "Set invalid position with side to move able to capture opposing king.",
+          "White rook captures black king or black queen captures white king.",
+          "Related recipe: mate-in-one, play mate, choose mated side, attempt opposing-king capture."
+        ],
+        "timing": null
+      },
+      "expected": "Validate Classic initialization or safely reject king capture; Duck king capture needs distinct terminal handling.",
+      "observed": "Invalid editor positions allowed king capture and could crash.",
+      "acknowledgement": "Board-editor bug thread acknowledges illegal-position handling gaps; claimed future version is not treated as released fix.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-010",
+      "source_ids": [
+        "CHESSUP-S10",
+        "CHESSUP-S06"
+      ],
+      "product": "ChessUp 1",
+      "affected_version": "1.8.1",
+      "report_date": "2023-09-19",
+      "description": "An acknowledged false repetition draw ended a recorded 53-move game.",
+      "categories": [
+        "rules/repetition",
+        "state/history",
+        "terminal/draw"
+      ],
+      "classification": "exact",
+      "reproduction": {
+        "fen": "startpos",
+        "moves": null,
+        "pgn_movetext": "1. d2d3 d7d6 2. Bc1f4 Ng8f6 3. f2f3 g7g6 4. g2g4 Bf8g7 5. e2e4 e7e5 6. Bf4e3 O-O 7. Ng1e2 Rf8e8 8. a2a4 c7c6 9. b2b4 Bc8d7 10. c2c4 Nb8a6 11. Qd1b3 c6c5 2. b4b5 Na6b4 13. h2h4 Qd8a5 14. Ke1d1 a7a6 15. g4g5 Nf6h5 16. b5xa6 Ra8xa6 17. Bf1h3 Bd7c6 18. Nb1a3 Bc6xa4 19. Na3c2 Ba4xb3 20. Ra1xa5 Ra6xa5 21. Be3xc5 Ra5a1+ 22. Ne2c1 Bb3xc2+ 23. Kd1d2 d6xc5 24. Bh3d7 Re8d8 25. Bd7h3 Nh5f4 26. Bh3g4 Rd8xd3+ 27. Nc1xd3 Ra1xh1 28. Nd3xb4 c5xb4 29. Kd2xc2 Rh1a1 30. Bg4d7 Ra1a3 31. Bd7g4 b4b3+ 32. Kc2c3 Nf4e2+ 33. Kc3d2 Ne2d4 34. c4c5 Bg7f8 35. f3f4 e5xf4 36. Bg4c8 Bf8xc5 37. Bc8xb7 Nd4f3+ 38. Kd2c3 Bc5d4+ 39. Kc3b4 Bd4b2 40. Bb7c6 Nf3d4 41. Bc6d7 Ra3a7 42. Bd7g4 Ra7b7+ 43. Kb4a5 Bb2c3+ 44. Ka5a6 Rb7e7 45. Ka6b6 Re7xe4 46. Kb6a7 b3b2 47. Bg4f5 Re4e7+ 48. Ka7b6 Nd4xf5 49. Kb6c6 Re7e6+ 50. Kc6c7 Bc3a5+ 51. Kc7d7 b2b1q 52. Kd7c8 Re6e8+ 53. Kc8d7 Re8e6 1/2-1/2",
+        "physical_sequence": null,
+        "timing": null,
+        "notes": "Original source numbers move12 as2. LAN tokens retained. AI white/user black; serialized player names wrong. Expected final non-draw still requires independent replay."
+      },
+      "expected": "Replay history and establish repetition identity independently before asserting terminal result.",
+      "observed": "An acknowledged false repetition draw ended a recorded 53-move game.",
+      "acknowledgement": "Developer found/fixed bug September 21. Version1.9.0 on November22 lists repetition fix; linkage plausible, not explicitly cross-referenced.",
+      "correctness_sources": [
+        {
+          "source_id": "CHESSUP-S21",
+          "articles": [
+            "9.2.3"
+          ]
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [
+        {
+          "test": "lib/litch-max/test/test_classic_repetition_key/test_main.cpp",
+          "relationship": "candidate suite; exact game not yet replayed"
+        }
+      ],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-011",
+      "source_ids": [
+        "CHESSUP-S06"
+      ],
+      "product": "ChessUp 1",
+      "affected_version": null,
+      "report_date": "2024-06-28",
+      "description": "Castling undo caused illegal AI moves.",
+      "categories": [
+        "state/undo-castling",
+        "async/stale-search"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Undo must restore pieces, rights, turn and search revision.",
+      "observed": "Castling undo caused illegal AI moves.",
+      "acknowledgement": "Manufacturer lists fix in 1.9.3.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "fixed_version": "1.9.3",
+      "report_kind": "release-note-only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-012",
+      "source_ids": [
+        "CHESSUP-S06"
+      ],
+      "product": "ChessUp 1",
+      "affected_version": null,
+      "report_date": "2024-06-28",
+      "description": "Repeated app moves froze the board.",
+      "categories": [
+        "protocol/duplicate-message",
+        "async/idempotency"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Replayed command must be idempotent or rejected without state change.",
+      "observed": "Repeated app moves froze the board.",
+      "acknowledgement": "Manufacturer lists fix in 1.9.3.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "fixed_version": "1.9.3",
+      "report_kind": "release-note-only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-013",
+      "source_ids": [
+        "CHESSUP-S06"
+      ],
+      "product": "ChessUp 1",
+      "affected_version": null,
+      "report_date": "2024-06-28",
+      "description": "FEN loading failed after terminal games or with en-passant metadata.",
+      "categories": [
+        "state/fen",
+        "rules/en-passant",
+        "terminal/reset"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Loading a valid position must reset terminal state and preserve explicit history fields.",
+      "observed": "FEN loading failed after terminal games or with en-passant metadata.",
+      "acknowledgement": "Manufacturer lists fix in 1.9.3.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "fixed_version": "1.9.3",
+      "report_kind": "release-note-only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-014",
+      "source_ids": [
+        "CHESSUP-S06"
+      ],
+      "product": "ChessUp 1",
+      "affected_version": null,
+      "report_date": "2024-06-28",
+      "description": "Undoing built-in AI move could stall its next move.",
+      "categories": [
+        "state/undo",
+        "async/cpu-scheduling"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Undo must cancel obsolete work and schedule exactly one eligible replacement search.",
+      "observed": "Undoing built-in AI move could stall its next move.",
+      "acknowledgement": "Manufacturer lists fix in 1.9.3.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "fixed_version": "1.9.3",
+      "report_kind": "release-note-only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-015",
+      "source_ids": [
+        "CHESSUP-S06"
+      ],
+      "product": "ChessUp 1",
+      "affected_version": null,
+      "report_date": null,
+      "description": "AI playing white could move after the game ended.",
+      "categories": [
+        "terminal/cancellation",
+        "async/cpu-scheduling"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "A terminal game must not accept a new search result or schedule another move.",
+      "observed": "AI playing white could move after the game ended.",
+      "acknowledgement": "Manufacturer lists fix in 1.6.3.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "fixed_version": "1.6.3",
+      "report_kind": "release-note-only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-016",
+      "source_ids": [
+        "CHESSUP-S06"
+      ],
+      "product": "ChessUp 1",
+      "affected_version": null,
+      "report_date": null,
+      "description": "Touching AI piece during phone-AI search froze play.",
+      "categories": [
+        "interaction/unrelated-touch",
+        "async/search"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Unrelated physical observations during search must preserve liveness and ownership.",
+      "observed": "Touching AI piece during phone-AI search froze play.",
+      "acknowledgement": "Manufacturer lists fix in 1.6.2.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "fixed_version": "1.6.2",
+      "report_kind": "release-note-only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-017",
+      "source_ids": [
+        "CHESSUP-S06"
+      ],
+      "product": "ChessUp 1",
+      "affected_version": null,
+      "report_date": "2023-08-04",
+      "description": "Pushing a captured piece onto an adjacent square could stop play.",
+      "categories": [
+        "interaction/capture",
+        "interaction/adjacent-square"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": [
+          "During capture, push captured piece from destination onto neighboring square before removing it."
+        ],
+        "timing": null,
+        "notes": "Exact position and sensor timing not supplied by manufacturer."
+      },
+      "expected": "Capture orderings must reconcile with exactly one committed move.",
+      "observed": "Pushing a captured piece onto an adjacent square could stop play.",
+      "acknowledgement": "Manufacturer lists fix in 1.8.1.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "fixed_version": "1.8.1",
+      "report_kind": "release-note-only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-018",
+      "source_ids": [
+        "CHESSUP-S06"
+      ],
+      "product": "ChessUp 1",
+      "affected_version": null,
+      "report_date": "2023-08-04",
+      "description": "Undo corrupted saved games.",
+      "categories": [
+        "state/undo",
+        "state/persistence"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Persisted restore after undo must reproduce committed history and position.",
+      "observed": "Undo corrupted saved games.",
+      "acknowledgement": "Manufacturer lists fix in 1.8.1.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "fixed_version": "1.8.1",
+      "report_kind": "release-note-only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-019",
+      "source_ids": [
+        "CHESSUP-S05"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2025-03-11",
+      "description": "Returning pieces to initial layout reset an active game.",
+      "categories": [
+        "state/position-identity",
+        "state/history"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Piece arrangement alone must not erase history, clocks or castling rights.",
+      "observed": "Returning pieces to initial layout reset an active game.",
+      "acknowledgement": "Manufacturer lists fix in 3.1.0.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "fixed_version": "3.1.0",
+      "report_kind": "release-note-only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-020",
+      "source_ids": [
+        "CHESSUP-S05"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2025-04-15",
+      "description": "Editor games mishandled the fifty-move rule.",
+      "categories": [
+        "rules/fifty-move",
+        "state/counters"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Apply configured draw policy using correct reversible-ply counter.",
+      "observed": "Editor games mishandled the fifty-move rule.",
+      "acknowledgement": "Manufacturer lists fix in 3.2.0.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "fixed_version": "3.2.0",
+      "report_kind": "release-note-only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-021",
+      "source_ids": [
+        "CHESSUP-S05"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2025-04-15",
+      "description": "First-move undo failed in editor and OTB games.",
+      "categories": [
+        "state/undo",
+        "state/editor"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Undo at the history boundary must restore initial game state safely.",
+      "observed": "First-move undo failed in editor and OTB games.",
+      "acknowledgement": "Manufacturer lists fix in 3.2.0.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "fixed_version": "3.2.0",
+      "report_kind": "release-note-only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-022",
+      "source_ids": [
+        "CHESSUP-S05"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2025-07-30",
+      "description": "Promotion popup survived undo in local AI games.",
+      "categories": [
+        "state/undo-promotion",
+        "ui/stale-overlay"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Cancel obsolete promotion UI when undo invalidates its position.",
+      "observed": "Promotion popup survived undo in local AI games.",
+      "acknowledgement": "Manufacturer lists fix in 4.0.0.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "fixed_version": "4.0.0",
+      "report_kind": "release-note-only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-023",
+      "source_ids": [
+        "CHESSUP-S05"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2025-07-30",
+      "description": "Opponent promoted black knight could hang online play.",
+      "categories": [
+        "rules/promotion",
+        "protocol/piece-identity"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Promotion identity must remain correct on subsequent moves across transport and UI.",
+      "observed": "Opponent promoted black knight could hang online play.",
+      "acknowledgement": "Manufacturer lists fix in 4.0.0.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "fixed_version": "4.0.0",
+      "report_kind": "release-note-only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-024",
+      "source_ids": [
+        "CHESSUP-S05"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2025-08-07",
+      "description": "Lichess stalemate displayed win/loss.",
+      "categories": [
+        "terminal/stalemate",
+        "protocol/result"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Transport terminal result must agree with rules and display draw for stalemate.",
+      "observed": "Lichess stalemate displayed win/loss.",
+      "acknowledgement": "Manufacturer lists fix in 4.0.2.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "fixed_version": "4.0.2",
+      "report_kind": "release-note-only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-025",
+      "source_ids": [
+        "CHESSUP-S15"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": "Android3.0.8(97)/3.0.9(101); board4.2.1",
+      "report_date": "2025-10-15",
+      "description": "Android history disappeared while iPad history remained visible.",
+      "categories": [
+        "state/history-sync",
+        "protocol/import",
+        "state/undo"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "A malformed or unsupported game must not erase or hide unrelated stored games.",
+      "observed": "Android history disappeared while iPad history remained visible.",
+      "acknowledgement": "Developer linked parsing of undos/unsupported moves; reporter confirmed Android3.1.1(103) fixed visibility October27.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-026",
+      "source_ids": [
+        "CHESSUP-S16",
+        "CHESSUP-S05"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2025-09-26",
+      "description": "Lichess castling-message change required compatibility fix.",
+      "categories": [
+        "protocol/castling",
+        "protocol/compatibility"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Decode current remote castling representation consistently and reject unsupported forms safely.",
+      "observed": "Lichess castling-message change required compatibility fix.",
+      "acknowledgement": "4.1.8 release fix; developer September29 explains changed Lichess encoding.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "fixed_version": "4.1.8",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-027",
+      "source_ids": [
+        "CHESSUP-S14"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2024-12-14",
+      "description": "Editor with swapped bishops/knights froze after c4.",
+      "categories": [
+        "state/editor",
+        "engine/opening-book",
+        "hints/piece-type"
+      ],
+      "classification": "reconstructed",
+      "reproduction": {
+        "fen": null,
+        "moves": [
+          "c2c4"
+        ],
+        "physical_sequence": [
+          "From initial layout exchange bishops with neighboring knights for both colors.",
+          "Start editor game; play c4.",
+          "g8 bishop square lit and menu froze."
+        ],
+        "timing": null,
+        "notes": "Reporter calls this Chess960 experimentation; castling rights not specified. Do not assert Chess960 support or opening-book root cause."
+      },
+      "expected": "Editor piece types must control move generation and opening-book applicability.",
+      "observed": "Editor with swapped bishops/knights froze after c4.",
+      "acknowledgement": "Developer requested bug report December31; no verified fix.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "medium",
+      "related_issues": [
+        "CHESSUP-005"
+      ],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": null,
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-028",
+      "source_ids": [
+        "CHESSUP-S17"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2025-02-21",
+      "description": "Users reported ability to override local AI moves; developer confirmed intentional behavior.",
+      "categories": [
+        "configuration/cpu-override",
+        "interaction/player-ownership"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Judge local AI override against declared product policy; keep online ownership rules distinct.",
+      "observed": "Users reported ability to override local AI moves; developer confirmed intentional behavior.",
+      "acknowledgement": "Developer confirmed deliberate design February21 and July30.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": false,
+      "disposition": "intentional-behavior-negative-control",
+      "record_kind": "negative_control",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-029",
+      "source_ids": [
+        "CHESSUP-S18"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2025-01-12",
+      "description": "A piece straddling squares could register on two editor squares.",
+      "categories": [
+        "hardware/sensor-boundary",
+        "interaction/ambiguous-occupancy"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": [
+          "Place one rook or knight across adjacent square boundary; b7/c7 particularly reported."
+        ],
+        "timing": null
+      },
+      "expected": "Ambiguous sensor input must remain recoverable and must not silently corrupt a committed game.",
+      "observed": "A piece straddling squares could register on two editor squares.",
+      "acknowledgement": "Developer January13 explained expected radio overlap; no committed-position corruption demonstrated.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": false,
+      "disposition": "sensor-boundary-negative-control",
+      "physical_hardware_window_required": true,
+      "record_kind": "negative_control",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-030",
+      "source_ids": [
+        "CHESSUP-S20"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": "1.4.0",
+      "report_date": "2024-12-24",
+      "description": "Assistance stopped showing evaluations during an OTB game.",
+      "categories": [
+        "hints/liveness",
+        "async/search",
+        "lighting/hint-status"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": "After approximately10 moves",
+        "configuration": "White intermediate assistance; black none; two-player OTB."
+      },
+      "expected": "Pending or unavailable hints need accurate feedback and must not remain stale indefinitely.",
+      "observed": "Assistance stopped showing evaluations during an OTB game.",
+      "acknowledgement": "Developer acknowledged investigation and rejected low-battery explanation.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-031",
+      "source_ids": [
+        "CHESSUP-S13"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2025-09-21",
+      "description": "King touch lit an opposing blocker; developer explained intended no-legal-move feedback.",
+      "categories": [
+        "lighting/meaning",
+        "hints/no-legal-move"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Distinguish attack/blocker indication from illegal move suggestions.",
+      "observed": "King touch lit an opposing blocker; developer explained intended no-legal-move feedback.",
+      "acknowledgement": "Developer explanation September29, confirmation October2.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": false,
+      "disposition": "intentional-behavior-negative-control",
+      "record_kind": "negative_control",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-032",
+      "source_ids": [
+        "CHESSUP-S22"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2025-04-02",
+      "description": "Remote bot playing white sometimes supplied no first move.",
+      "categories": [
+        "protocol/game-start",
+        "async/cpu-scheduling"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Remote-start failure needs explicit recovery and no phantom turn advancement.",
+      "observed": "Remote bot playing white sometimes supplied no first move.",
+      "acknowledgement": "Developer attributed to external bot-site change; fixed April3 with reporter confirmation.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": true,
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-033",
+      "source_ids": [
+        "CHESSUP-S23"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2025-11-14",
+      "description": "Online move recognition reportedly stopped under thirty seconds remaining.",
+      "categories": [
+        "timing/clock",
+        "interaction/rapid-play",
+        "protocol/liveness"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": "Less than30 seconds in15|10 Chess.com game using app"
+      },
+      "expected": "Clock pressure must not disable valid move acceptance or hide connection failure.",
+      "observed": "Online move recognition reportedly stopped under thirty seconds remaining.",
+      "acknowledgement": "Developer requested game link and asked whether faulty white king was involved; no confirmed root cause.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "low",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": null,
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-034",
+      "source_ids": [
+        "CHESSUP-S25"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2025-03-16",
+      "description": "Assistance remained white without Wi-Fi; developer documented this as waiting behavior.",
+      "categories": [
+        "hints/offline",
+        "lighting/hint-status"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Litch standalone hints should obey their own availability contract and communicate pending/error states.",
+      "observed": "Assistance remained white without Wi-Fi; developer documented this as waiting behavior.",
+      "acknowledgement": "Developer documented March17/April14 that this assistance required Wi-Fi.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": false,
+      "disposition": "intentional-behavior-negative-control",
+      "record_kind": "negative_control",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "CHESSUP-035",
+      "source_ids": [
+        "CHESSUP-S19"
+      ],
+      "product": "ChessUp 2",
+      "affected_version": null,
+      "report_date": "2024-12-27",
+      "description": "Correcting wrong physical promotion piece during app play stalled the turn.",
+      "categories": [
+        "interaction/promotion",
+        "state/undo",
+        "protocol/sync"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": [
+          "dxc8=R (reported opponent promotion)"
+        ],
+        "physical_sequence": [
+          "Place queen instead of intended rook.",
+          "Attempt takeback and replace with rook."
+        ],
+        "timing": "Reporter lost on time while unable to continue."
+      },
+      "expected": "Promotion mismatch correction must preserve selected type, turn ownership and recoverable clocks.",
+      "observed": "Correcting wrong physical promotion piece during app play stalled the turn.",
+      "acknowledgement": "Developer noted app-mediated ChessUp2 play was partially supported; no confirmed fix.",
+      "correctness_sources": [
+        {
+          "kind": "invariant",
+          "statement": "Committed logical state, physical reconciliation and asynchronous feedback must refer to the same game revision; rejected inputs must preserve recoverable state."
+        }
+      ],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified",
+      "historical_defect_confirmed": null,
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    }
+  ],
+  "search_log": [
+    {
+      "query": "site.community.playchessup.com en passant bug castling rook captured; ChessUp2 en passant reboot freeze castling bug",
+      "result": "Located original EP and castling seed threads, manufacturer log, terminal freeze.",
+      "boundary": "Public indexed forum; images not transcribed."
+    },
+    {
+      "query": "site.community.playchessup.com wrong piece editor moves; duplicate moves; two moves AI; captured rook castling",
+      "result": "Returned wrong-category results initially; broadened wording and followed release links.",
+      "boundary": "No inference from search failure."
+    },
+    {
+      "query": "Chessup duplicate moves; two moves in a row; wrong piece moves; king knight moves",
+      "result": "Located App Store 2022 consecutive-AI review and ChessUp1 firmware history.",
+      "boundary": "Dynamic App Store reviews can change; date unknown for separate September9 review."
+    },
+    {
+      "query": "Chessup moves twice bug; Chessup double move; suggesting bishop; knight rook moves bug",
+      "result": "Original developer timing admission found in EP thread; no exact timing trace.",
+      "boundary": "Timing seed remains generalized."
+    },
+    {
+      "query": "ChessUp incorrect moves; pieces misidentified hint; bishop lights bug editor; rook moves",
+      "result": "Located editor swapped bishops/knights c4 freeze and unrelated results.",
+      "boundary": "No exact historic FEN or castling rights."
+    },
+    {
+      "query": "site.community.playchessup.com moves identified; moves recognizes editor; strange moves; incorrect piece",
+      "result": "Located intentional CPU override, castling wire compatibility and expected blocker feedback.",
+      "boundary": "Negative controls kept separate from confirmed defects."
+    },
+    {
+      "query": "Chessup wrong piece suggestions board editor recognition; suggesting illegal moves bishop knight; hints illegal",
+      "result": "Located exact wrong-piece seed topic2020, after1.5.0 upgrade.",
+      "boundary": "No deterministic full-position reproduction."
+    },
+    {
+      "query": "Follow original threads and ChessUp1/2 firmware histories; independent EP, castling, duplicate-AI terminology",
+      "result": "New queries increasingly returned already-found threads and generic chess advice; followed strongest additional sources.",
+      "boundary": "Not exhaustive: private support tickets, inaccessible attachments, deleted posts, nonindexed communities, video-only evidence, and later software behavior remain outside validated scope."
+    },
+    {
+      "query": "Cross-research follow-up from electronic-board partition: original mate-not-recognized topic1975",
+      "result": "Found exact January FEN for the same non-pawn en-passant check-relief class. Luna directly read and verified; merged provenance intoCHESSUP-001 rather than inflating unique issues.",
+      "boundary": "Original board firmware unspecified; independent library replay assigned separately."
+    },
+    {
+      "query": "site.community.playchessup.com castling rook 2023; castle captured; site.playchessup.com castling 1.8; ChessUp en passant 1.5.0",
+      "result": "Returned existing developer retrospective and release logs; no original captured-rook report or additional deterministic timing reproduction. Clarified captured-piece-pushed-adjacent interaction in1.8.1 note.",
+      "boundary": "Captured-unmoved-rook lead remains corroborated retrospective, not original reproduction."
+    }
+  ],
+  "counting_notes": [
+    "Issue classification describes available reproduction provenance, not test execution.",
+    "Release-note-only rows are historical failure classes without original customer reproduction.",
+    "Intentional-behavior negative controls must be excluded from confirmed defect counts.",
+    "Source count excludes repeated locale copies and unrelated search hits.",
+    "Coverage entries are candidate mappings only; no execution was performed by this research agent.",
+    "No original full FEN was invented. Startpos and move history inCHESSUP-010 are explicit history; other test FENs must be labeled reconstructed.",
+    "CHESSUP-001 merges two original customer reports; count its two report instances but one unique failure class."
+  ],
+  "researched_on": "2026-12-03"
+}

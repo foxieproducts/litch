@@ -24,11 +24,13 @@ RenderIntent BuildRenderIntent(const RenderIntentInputs& inputs) {
     const bool orthodoxOutcomeEnabled =
         snapshot.game.variant != modules::GameVariant::Duck;
     if (snapshot.game.clockWinner != modules::GameWinner::None) {
-        intent.celebration = CelebrationIntent::ClockVictory;
+        intent.celebration = snapshot.game.clockWinner == modules::GameWinner::Draw
+            ? CelebrationIntent::Draw : CelebrationIntent::ClockVictory;
         intent.celebrationElapsedMs = static_cast<uint32_t>(
             snapshot.system.nowMs - snapshot.game.clockTerminalStartMs);
     } else if (snapshot.game.variantOutcome.IsTerminal()) {
-        intent.celebration = CelebrationIntent::VariantVictory;
+        intent.celebration = snapshot.game.variantOutcome.winner == modules::GameWinner::Draw
+            ? CelebrationIntent::Draw : CelebrationIntent::VariantVictory;
         intent.celebrationElapsedMs = static_cast<uint32_t>(
             snapshot.system.nowMs - snapshot.game.variantTerminalStartMs);
     } else if (orthodoxOutcomeEnabled && snapshot.game.inCheckmate) {
@@ -47,7 +49,7 @@ RenderIntent BuildRenderIntent(const RenderIntentInputs& inputs) {
 
     // Explicit Quick Setup owns presentation until exit; the terminal result
     // and its episode clock remain authoritative in the immutable snapshot.
-    if (snapshot.render.quickSettingsOverlayActive) {
+    if (snapshot.render.quickSettingsOverlayActive || snapshot.interaction.guidedSetupActive) {
         intent.celebration = CelebrationIntent::None;
     }
 
@@ -64,15 +66,16 @@ RenderIntent BuildRenderIntent(const RenderIntentInputs& inputs) {
     const bool menuRequested = inputs.menuVisualActive || inputs.menuRequested ||
                                snapshot.render.menuOverlayActive ||
                                snapshot.render.quickSettingsOverlayActive;
-    intent.menuForegroundVisible = !fatalGameOver && menuRequested;
+    intent.menuForegroundVisible = (!snapshot.interaction.guidedSetupActive || inputs.systemMenu) &&
+                                   !fatalGameOver && menuRequested;
     intent.menuBackgroundDimVisible = intent.menuForegroundVisible;
 
-    intent.centerTextOverlayRequested = snapshot.render.textOverlayActive || phaseHasCenterOverlay;
+    intent.centerTextOverlayRequested = !snapshot.interaction.guidedSetupActive && (snapshot.render.textOverlayActive || phaseHasCenterOverlay);
     intent.centerTextOverlayVisible = !fatalGameOver &&
                                       intent.centerTextOverlayRequested &&
                                       !intent.menuForegroundVisible;
 
-    intent.hintPromptRequested = snapshot.render.hintDisplayRequested;
+    intent.hintPromptRequested = !snapshot.interaction.guidedSetupActive && snapshot.render.hintDisplayRequested;
     const runtime::TaggedInteractionState& interaction =
         snapshot.interaction.taggedState;
     const bool humanDuckRelocation =

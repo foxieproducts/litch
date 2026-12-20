@@ -1,0 +1,531 @@
+diff --git a/include/modules/game_persistence_coordinator.hpp b/include/modules/game_persistence_coordinator.hpp
+index 03cafb8..482076e 100644
+--- a/include/modules/game_persistence_coordinator.hpp
++++ b/include/modules/game_persistence_coordinator.hpp
+@@ -384,7 +384,7 @@ class GamePersistenceCoordinator final {
+     bool IsBenchmarkActive() const { return m_benchmarkActive; }
+     bool StartBenchmark(uint8_t caseId, uint8_t level);
+ #if defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
+-    bool StartBenchmark(uint8_t caseId, uint8_t level, bool fixedLevel11Work);
++    bool StartBenchmark(uint8_t caseId, uint8_t level, bool fixedLevel11Work, uint8_t shortMode=0U);
+ #endif
+     void StopBenchmark();
+     bool TryGetBenchmarkStatus(EngineBenchmarkStatus& out) const;
+diff --git a/include/modules/litch_max_engine.hpp b/include/modules/litch_max_engine.hpp
+index 856895b..0666ba0 100644
+--- a/include/modules/litch_max_engine.hpp
++++ b/include/modules/litch_max_engine.hpp
+@@ -84,6 +84,7 @@ class LitchMaxEngine final : public IEngine {
+         Duck,
+         Benchmark,
+         Ponder,
++        ShortFixture,
+     };
+     litch_max::ClassicGame m_game;
+     bool m_thinking = false;
+diff --git a/platformio.ini b/platformio.ini
+index f672fe3..66e7946 100644
+--- a/platformio.ini
++++ b/platformio.ini
+@@ -233,6 +233,7 @@ extends = env:litch-esp32s3-rust
+ build_flags =
+   ${env:litch-esp32s3-rust.build_flags}
+   -D LITCH_CLASSIC_MATE_THREAT=1
++  -D LITCH_S3_CALIBRATION=1
+ 
+ [env:litch-esp32s3-rust-mate-30]
+ extends = env:litch-esp32s3-rust-mate
+diff --git a/src/async_think_worker.cpp b/src/async_think_worker.cpp
+index d49c917..44c93e8 100644
+--- a/src/async_think_worker.cpp
++++ b/src/async_think_worker.cpp
+@@ -13,6 +13,7 @@
+ #endif
+ #endif
+ 
++#include "short_hint_probe.hpp"
+ namespace modules {
+ 
+ namespace {
+@@ -139,6 +140,7 @@ void AsyncThinkWorker::RecordCompletedRoot(void* context, const ThinkCandidate&
+     *depth = candidate.completedDepth;
+     ++self.m_diagnostics.completedRootCount;
+     self.m_diagnostics.lastCompletedRoot = candidate;
++    if (self.m_diagnostics.requestId==shortprobe::record.request) shortprobe::Completed(candidate);
+     if (candidate.rootKind == ThinkRootKind::ClassicFull && !self.m_diagnostics.firstFullRootValid) {
+         self.m_diagnostics.firstFullRootValid = true;
+         self.m_diagnostics.firstFullRootAtMs = fxe::Millis();
+@@ -229,6 +231,7 @@ void AsyncThinkWorker::PublishCandidate(void* context,
+         self.m_diagnostics.firstPublication = candidate;
+     }
+     self.m_diagnostics.latestPublication = candidate;
++    if (self.m_diagnostics.requestId==shortprobe::record.request) shortprobe::Published(candidate);
+     if (newPublication) ++self.m_diagnostics.publicationCount;
+     self.PublishDiagnostics();
+ }
+diff --git a/src/game_console_benchmark.cpp b/src/game_console_benchmark.cpp
+index bf1341d..393c694 100644
+--- a/src/game_console_benchmark.cpp
++++ b/src/game_console_benchmark.cpp
+@@ -1,4 +1,5 @@
+ #include "modules/game_console_commands.hpp"
++#include "short_hint_probe.hpp"
+ #include "modules/classic_search_config.hpp"
+ #include "modules/game_persistence_coordinator.hpp"
+ #if defined(ARDUINO) && defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
+@@ -12,6 +13,10 @@
+ #if defined(LITCH_S3_PIE_STRESS) && LITCH_S3_PIE_STRESS
+ #include "s3_pie_stress.hpp"
+ #endif
++#if defined(ARDUINO) && defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
++#include <atomic>
++namespace modules { extern std::atomic<bool> gS3RampHoldAutomaticHint; }
++#endif
+ namespace modules {
+ namespace {
+ #if defined(LITCH_MAX_ENABLE_S3_PIE) && LITCH_MAX_ENABLE_S3_PIE
+@@ -52,6 +57,13 @@ bool GameBenchmarkCommand(GameConsoleCommandContext& ctx, const Console::Args& a
+     if (args.overflow) return false;
+     auto& console = *ctx.console;
+     auto& coordinator = *ctx.gamePersistence;
++#if defined(ARDUINO) && defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
++    if (args.Equals(2, "resumehint") && !args.Has(3)) {
++        gS3RampHoldAutomaticHint.store(false, std::memory_order_relaxed);
++        console.PrintLn("bench: automatic Hint released for this boot");
++        return true;
++    }
++#endif
+ #if defined(LITCH_S3_PIE_STRESS) && LITCH_S3_PIE_STRESS
+     if (args.Equals(2, "pie") && !args.Has(3)) {
+         const bool started = s3_pie_stress::Start();
+@@ -60,6 +72,30 @@ bool GameBenchmarkCommand(GameConsoleCommandContext& ctx, const Console::Args& a
+     }
+ #endif
+ #if defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
++    if (args.Equals(2,"shortstatus") && !args.Has(3)) {
++        // The worker is the sole writer of the scored snapshots, and the
++        // coordinator owns consumed. Read worker fields only once quiescent.
++        if (coordinator.IsEngineLaneActive()) {console.PrintLn("short: busy=1");return true;}
++        const auto& r=shortprobe::record;
++        console.PrintLn("short: mode=%u case=%u request=%lu started=%lu clock=%u legal=%u before_nodes=%lu before_ms=%lu after_nodes=%lu after_ms=%lu",
++            unsigned(r.mode),unsigned(r.caseId),(unsigned long)r.request,(unsigned long)r.started,unsigned(r.clock),unsigned(r.count),
++            (unsigned long)r.beforeNodes,(unsigned long)r.beforeMs,(unsigned long)r.afterNodes,(unsigned long)r.afterMs);
++        console.PrintLn("short: played_move=%s",r.played.Empty()?"unavailable":r.played.CStr());
++        const auto write=[&](const char* label,const shortprobe::Mark& mark){
++            const auto& value=mark.value;UciMove uci;
++            if(value.IsAvailable()) (void)litch_max::TryFormatUciMove(value.fromSquare,value.toSquare,value.promotion,uci);
++            console.PrintLn("short: %s move=%s age_ms=%lu kind=%u source=%u depth=%u score_valid=%u score=%ld completed_nodes=%lu replay=%u",
++                label,uci.Empty()?"unavailable":uci.CStr(),(unsigned long)mark.age,unsigned(value.rootKind),unsigned(value.source),unsigned(value.completedDepth),
++                unsigned(value.scoreValid),(long)value.score,(unsigned long)value.completedNodes,unsigned(value.replayed));
++        };
++        write("first",r.first);write("completed",r.root);write("published",r.publication);write("consumed",r.consumed);
++        return true;
++    }
++    if ((args.Equals(2,"hint5") || args.Equals(2,"cpu9")) && args.Has(3) && !args.Has(4)) {
++        uint8_t id=0;
++        const bool ok=ParseBounded(args,3U,ENGINE_BENCHMARK_CASE_COUNT,id) && coordinator.StartBenchmark(id,11U,false,args.Equals(2,"hint5")?1U:2U);
++        console.PrintLn(ok?"short: started compute-only":"short: rejected");return ok;
++    }
+     if (args.Equals(2, "fixed") && args.Has(3) && !args.Has(4)) {
+         uint8_t caseId = 0U;
+         const bool accepted = ParseBounded(args, 3U, ENGINE_BENCHMARK_CASE_COUNT, caseId) &&
+diff --git a/src/game_persistence_coordinator_benchmark.cpp b/src/game_persistence_coordinator_benchmark.cpp
+index 9794c20..cb8ac12 100644
+--- a/src/game_persistence_coordinator_benchmark.cpp
++++ b/src/game_persistence_coordinator_benchmark.cpp
+@@ -1,8 +1,10 @@
+ #include "modules/game_persistence_coordinator.hpp"
+ #include "modules/vs_cpu_difficulty.hpp"
++#include "modules/game_persistence_coordinator_vs_cpu_internal.hpp"
+ #if defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
+ #include "modules/vs_cpu_turn.hpp"
+ #endif
++#include "short_hint_probe.hpp"
+ namespace modules {
+ bool GamePersistenceCoordinator::IsEngineLaneActive() const {
+     return m_benchmarkActive || m_ponderThinking || (UsesAsyncThinkWorker() && ThinkWorker().IsActive());
+@@ -56,7 +58,7 @@ bool GamePersistenceCoordinator::StartBenchmark(const uint8_t caseId, const uint
+     return StartBenchmark(caseId, level, false);
+ }
+ bool GamePersistenceCoordinator::StartBenchmark(const uint8_t caseId, const uint8_t level,
+-                                               const bool fixedLevel11Work) {
++                                               const bool fixedLevel11Work, const uint8_t shortMode) {
+     if (fixedLevel11Work && level != 11U) return false;
+ #endif
+     if (GetEngineBenchmarkCase(caseId) == nullptr || level < 1U || level > 11U ||
+@@ -69,6 +71,12 @@ bool GamePersistenceCoordinator::StartBenchmark(const uint8_t caseId, const uint
+ #if defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
+     if (fixedLevel11Work) config.maxNodes = 65536U;
+ #endif
++    shortprobe::record={};
++    if (shortMode) {
++        config=MakeThinkConfigForVsCpuLevel(11U,shortMode==1U ? 1U : 5U);
++        if (shortMode==1U) {config.continuousAnalysis=true;config.minimumCalculationMs=500U;config.maxNodes=0U;config.maxDepth=0U;config.maxThinkMs=90000U;}
++        else config.maxThinkMs=9000U;
++    }
+     config.reversibleHalfmoves = GetEngineBenchmarkCase(caseId)->reversibleHalfmoves;
+     m_diagnosticRequestId = m_diagnosticRequestId == UINT32_MAX ? 1U : m_diagnosticRequestId + 1U;
+     m_benchmarkStatus = {};
+@@ -77,7 +85,16 @@ bool GamePersistenceCoordinator::StartBenchmark(const uint8_t caseId, const uint
+     const auto& root = GetEngineBenchmarkCase(caseId)->root;
+     ThinkWorker().PrepareDiagnostics(m_diagnosticRequestId, ThinkRequestKind::Benchmark,
+         config, root.side == MCUMAX_BOARD_WHITE ? SideToMove::White : SideToMove::Black, false, 255U);
+-    config.progressObserver = ThinkWorker().PrepareProgressObserver();
++    ThinkDiagnostics admission{};
++    if (shortMode) {
++        if (!ThinkWorker().TryGetDiagnostics(admission)) return false;
++        shortprobe::record.mode=shortMode==1U?shortprobe::Mode::Hint5:shortprobe::Mode::Cpu9;
++        shortprobe::record.started=admission.requestAtMs;shortprobe::record.request=admission.requestId;
++        shortprobe::record.clock=config.reversibleHalfmoves;shortprobe::record.caseId=caseId;
++        if (!shortprobe::PrepareRoot(*GetEngineBenchmarkCase(caseId))) return false;
++        if (shortMode==2U) {config.cpuRequestAtValid=true;config.cpuRequestAtMs=admission.requestAtMs;}
++    }
++    config.progressObserver = ThinkWorker().PrepareProgressObserver(config.continuousAnalysis);
+     config.candidateObserver = ThinkWorker().PrepareCandidateObserver();
+     if (!m_engine.StartBenchmark(caseId, config)) {
+         ThinkWorker().RecordStartFailure();
+@@ -121,6 +138,13 @@ bool GamePersistenceCoordinator::UpdateBenchmark() {
+     if (!m_benchmarkActive) return false;
+     if (!IsBenchmarkAdmissionStable()) StopBenchmark();
+     RefreshThinkDiagnostics();
++    if (shortprobe::record.mode==shortprobe::Mode::Hint5 && !m_benchmarkStatus.cancelRequested && shortprobe::Age()<=5000U) {
++        const auto& current=m_benchmarkStatus.diagnostics;
++        ThinkCandidate received{};
++        if (ThinkWorker().TryGetPublishedCandidate(received) && current.requestId==shortprobe::record.request &&
++            current.latestPublication.fromSquare==received.fromSquare && current.latestPublication.toSquare==received.toSquare &&
++            shortprobe::IsLegal(received)) shortprobe::Consumed(current.latestPublication);
++    }
+     if (ThinkWorker().IsActive()) return true;
+     // Final publication is diagnostic only, copied after all shared cleanup.
+     RefreshThinkDiagnostics();
+@@ -129,6 +153,12 @@ bool GamePersistenceCoordinator::UpdateBenchmark() {
+         uint32_t elapsed = 0U, nodes = 0U;
+         UciMove best;
+         (void)ThinkWorker().GetResult(progress, best, elapsed, nodes);
++        if (shortprobe::record.mode==shortprobe::Mode::Cpu9) {
++            litch_max::ParsedUciMove parsed;
++            shortprobe::validatingSelection=true;
++            (void)game_persistence_vs_cpu_internal::TryChooseClassicCpuMove(m_engine,best,parsed,shortprobe::record.played,true);
++            shortprobe::validatingSelection=false;
++        }
+         m_benchmarkStatus.finalMove = best;
+         m_benchmarkStatus.finalMoveValid = !best.Empty();
+     }
+diff --git a/src/game_persistence_coordinator_live_hints.cpp b/src/game_persistence_coordinator_live_hints.cpp
+index 8dc3e14..eaa65cf 100644
+--- a/src/game_persistence_coordinator_live_hints.cpp
++++ b/src/game_persistence_coordinator_live_hints.cpp
+@@ -3,6 +3,7 @@
+ #include "logger.hpp"
+ #include <litch_max/chess_notation.hpp>
+ 
++#include "short_hint_probe.hpp"
+ namespace modules {
+ 
+ void GamePersistenceCoordinator::ConsumeLiveHintCandidate() {
+@@ -48,6 +49,13 @@ void GamePersistenceCoordinator::ConsumeLiveHintCandidate() {
+     if (CanPublishHint(candidate.fromSquare, candidate.toSquare)) {
+         m_stateMachine.SetHintMoveSquares(candidate.fromSquare, candidate.toSquare);
+         RecordAcceptedHintDiagnostic();
++        if (shortprobe::record.mode==shortprobe::Mode::Live && shortprobe::Age()<=5000U) {
++            ThinkDiagnostics current{};
++            if (ThinkWorker().TryGetDiagnostics(current) && current.requestId==shortprobe::record.request &&
++                current.latestPublication.fromSquare==candidate.fromSquare && current.latestPublication.toSquare==candidate.toSquare) {
++                shortprobe::Consumed(current.latestPublication);
++            }
++        }
+     } else if (!m_stateMachine.IsHintDisplayRequested()) {
+         // A newer global result can use another source. Retain that result,
+         // but do not let the first request reveal a superseded hidden target.
+diff --git a/src/game_persistence_coordinator_thinking.cpp b/src/game_persistence_coordinator_thinking.cpp
+index dba3c32..5c7118a 100644
+--- a/src/game_persistence_coordinator_thinking.cpp
++++ b/src/game_persistence_coordinator_thinking.cpp
+@@ -4,6 +4,7 @@
+ #include "modules/initial_fen.hpp"
+ #include "modules/vs_cpu_difficulty.hpp"
+ 
++#include "short_hint_probe.hpp"
+ namespace modules {
+ namespace {
+ 
+@@ -257,6 +258,9 @@ void GamePersistenceCoordinator::BeginHintSearch(ThinkConfig& config) {
+         m_hintInitialWindow.Reset();
+     }
+     BeginThinkDiagnostics(config, ThinkRequestKind::Hint);
++    shortprobe::record={}; shortprobe::record.mode=shortprobe::Mode::Live;
++    shortprobe::record.request=m_hintDiagnostics.requestId;shortprobe::record.started=m_hintDiagnostics.requestAtMs;
++    shortprobe::record.clock=config.reversibleHalfmoves;
+     m_hintSearchElapsed.Reset();
+     m_hintThinkDifficulty = config.difficulty;
+     m_hintThinkAutomatic = m_coachingHintActive;
+diff --git a/src/game_persistence_coordinator_update_hints.cpp b/src/game_persistence_coordinator_update_hints.cpp
+index 95d9386..cba00e7 100644
+--- a/src/game_persistence_coordinator_update_hints.cpp
++++ b/src/game_persistence_coordinator_update_hints.cpp
+@@ -12,6 +12,10 @@
+ #include "modules/vs_cpu_turn.hpp"
+ #include "trace/trace_recorder.hpp"
+ 
++#if defined(ARDUINO) && defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
++#include <atomic>
++namespace modules { std::atomic<bool> gS3RampHoldAutomaticHint{true}; }
++#endif
+ namespace modules {
+ 
+ namespace {
+@@ -63,6 +67,14 @@ bool GamePersistenceCoordinator::UpdateHints(const uint32_t vsCpuLevel,
+                                              const bool firstPlayerIsP2,
+                                              const bool cpuPlayerIsP2,
+                                              const bool cancelAllThinkingThisTick) {
++#if defined(ARDUINO) && defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
++    // First C2 stack qualification on a restored human turn. The console
++    // can release this one-way RAM latch after the bounded ramp passed.
++    if (gS3RampHoldAutomaticHint.load(std::memory_order_relaxed)) {
++        m_hintPendingStart = false;
++        return false;
++    }
++#endif
+     // One background search refines the actual best move throughout the
+     // position's analysis window, retaining each completed candidate.
+     // Initial-position analysis is useful only after the physical setup has
+diff --git a/src/litch_max_engine.cpp b/src/litch_max_engine.cpp
+index 4aab729..2067ae5 100644
+--- a/src/litch_max_engine.cpp
++++ b/src/litch_max_engine.cpp
+@@ -12,7 +12,9 @@
+ #include "logger.hpp"
+ #include <litch_max/fen_constants.hpp>
+ #include "modules/vs_cpu_difficulty.hpp"
++#include "modules/classic_search_config.hpp"
+ 
++#include "short_hint_probe.hpp"
+ namespace modules {
+ 
+ namespace {
+@@ -72,6 +74,7 @@ void LitchMaxEngine::PublishContinuousCandidate() {
+ 
+ void LitchMaxEngine::ContinuousProgress(void* userdata, const uint32_t nodes) {
+     auto& self = *static_cast<LitchMaxEngine*>(userdata);
++    shortprobe::Progress(nodes);
+     self.m_lastThinkCfg.progressObserver.Publish(nodes);
+     self.PublishContinuousCandidate();
+ }
+@@ -120,6 +123,12 @@ bool LitchMaxEngine::IsInStalemate(const SideToMove side) const { return m_game.
+ bool LitchMaxEngine::GetLegalDestinationsMask(const uint8_t fromSquare, uint64_t& outDestMask64) {
+     outDestMask64 = 0ULL;
+     if (m_thinking) return false;
++    if (shortprobe::validatingSelection) {
++        if (fromSquare>=64U) return false;
++        const auto& r=shortprobe::record;
++        for (uint8_t i=0;i<r.count;++i) if ((r.legal[i]>>6U)==fromSquare) outDestMask64 |= UINT64_C(1)<<(r.legal[i]&63U);
++        return true;
++    }
+     return m_game.GetLegalDestinationsMask(fromSquare, outDestMask64);
+ }
+ 
+@@ -128,12 +137,14 @@ bool LitchMaxEngine::StartThink(const ThinkConfig& cfg) {
+         return false;
+     }
+ 
+-    if (m_continuousAnalysisDuckSquare < 64U) {
++    const auto* fixture=shortprobe::preparing;
++    if (fixture || m_continuousAnalysisDuckSquare < 64U) {
+         ClearContinuousAnalysis();
+     }
+     if (cfg.continuousAnalysis) {
+         char fen[litch_max::FEN_BUFFER_CAPACITY] = {};
+-        if (!GetFen(fen, sizeof(fen))) {
++        if (fixture) std::snprintf(fen,sizeof(fen),"%s",fixture->fen);
++        else if (!GetFen(fen, sizeof(fen))) {
+             return false;
+         }
+         if (!m_continuousAnalysisFen.Equals(fen)) {
+@@ -145,7 +156,7 @@ bool LitchMaxEngine::StartThink(const ThinkConfig& cfg) {
+     }
+ 
+     const uint32_t desiredSeed = NormalizeHashSeed(cfg.rngSeed);
+-    if (desiredSeed != m_hashSeed) {
++    if (!fixture && desiredSeed != m_hashSeed) {
+         char fen[litch_max::FEN_BUFFER_CAPACITY];
+         std::memset(fen, 0, sizeof(fen));
+         const bool hadFen = GetFen(fen, sizeof(fen));
+@@ -157,9 +168,20 @@ bool LitchMaxEngine::StartThink(const ThinkConfig& cfg) {
+             m_game.Reset(m_hashSeed);
+         }
+     }
+-    m_game.PrepareSearch();
+-
+-    (void)GetImmediateThinkCandidate(m_initialCandidate, cfg.reversibleHalfmoves);
++    if (fixture) {
++        m_benchmarkRoot=fixture->root;
++        m_initialCandidate={};
++        // Ordinary CPU PrepareImmediateDecision also ranks the isolated root
++        // before StartThink repeats that lookup. Hint preflight accepts no Seed.
++        if (!cfg.continuousAnalysis) {
++            ThinkCandidate preflight{};
++            (void)m_searchWorkspace.FindImmediateCandidate(m_benchmarkRoot,preflight,ClassicEvaluationConfig(cfg.reversibleHalfmoves));
++        }
++        (void)m_searchWorkspace.FindImmediateCandidate(m_benchmarkRoot,m_initialCandidate,ClassicEvaluationConfig(cfg.reversibleHalfmoves));
++    } else {
++        m_game.PrepareSearch();
++        (void)GetImmediateThinkCandidate(m_initialCandidate, cfg.reversibleHalfmoves);
++    }
+     if (!cfg.continuousAnalysis && cfg.completedRootFloor.IsAvailable() &&
+         cfg.completedRootFloor.source == ThinkCandidateSource::Search &&
+         cfg.completedRootFloor.scoreValid) m_initialCandidate = cfg.completedRootFloor;
+@@ -167,7 +189,7 @@ bool LitchMaxEngine::StartThink(const ThinkConfig& cfg) {
+         m_continuousCandidate = m_initialCandidate;
+     }
+     m_thinking = true;
+-    m_thinkMode = ThinkMode::Classic;
++    m_thinkMode = fixture ? ThinkMode::ShortFixture : ThinkMode::Classic;
+     m_cancelRequested.store(false, std::memory_order_relaxed);
+     m_timeUp.store(false, std::memory_order_relaxed);
+     m_lastThinkNodeCount = 0;
+diff --git a/src/litch_max_engine_benchmark.cpp b/src/litch_max_engine_benchmark.cpp
+index c4ede78..80d3d70 100644
+--- a/src/litch_max_engine_benchmark.cpp
++++ b/src/litch_max_engine_benchmark.cpp
+@@ -1,8 +1,15 @@
+ #include "modules/litch_max_engine.hpp"
+ #include "modules/classic_search_config.hpp"
++#include "short_hint_probe.hpp"
+ namespace modules {
+ bool LitchMaxEngine::StartBenchmark(const uint8_t caseId, const ThinkConfig& config) {
+     const auto* item = GetEngineBenchmarkCase(caseId);
++    if (item && (shortprobe::record.mode==shortprobe::Mode::Hint5 || shortprobe::record.mode==shortprobe::Mode::Cpu9)) {
++        shortprobe::preparing=item;
++        const bool ok=StartThink(config);
++        shortprobe::preparing=nullptr;
++        return ok;
++    }
+     if (m_thinking || item == nullptr || config.continuousAnalysis ||
+         config.difficulty < 1U || config.difficulty > 11U) return false;
+     m_benchmarkRoot = item->root;
+diff --git a/src/litch_max_engine_classic.cpp b/src/litch_max_engine_classic.cpp
+index 61f81e4..2ee5de0 100644
+--- a/src/litch_max_engine_classic.cpp
++++ b/src/litch_max_engine_classic.cpp
+@@ -13,6 +13,7 @@
+ #include "runtime/progress_watchdog.hpp"
+ #include "modules/litch_max_search_policy.hpp"
+ 
++#include "short_hint_probe.hpp"
+ namespace modules {
+ namespace {
+ constexpr uint32_t PONDER_MAX_THINK_MS = 60000U;
+@@ -154,6 +155,9 @@ bool LitchMaxEngine::ClassicSearchStopped(void* userdata) {
+     runtime::FeedProgressWatchdog();
+     auto& self = *static_cast<LitchMaxEngine*>(userdata);
+     self.PublishContinuousCandidate();
++    if (shortprobe::record.mode==shortprobe::Mode::Hint5 && self.m_thinkMode==ThinkMode::ShortFixture && shortprobe::Age()>=5200U) {
++        self.m_cancelRequested.store(true,std::memory_order_relaxed);
++    }
+     return self.m_cancelRequested.load(std::memory_order_relaxed) || self.IsThinkTimeUp();
+ }
+ 
+@@ -196,7 +200,7 @@ ThinkState LitchMaxEngine::PollClassicThinkProgress(uint8_t& outProgressPercent,
+     }
+     mcumax_position root{};
+     const bool benchmark = m_thinkMode == ThinkMode::Benchmark;
+-    const bool fixedRoot = benchmark || m_thinkMode == ThinkMode::Ponder;
++    const bool fixedRoot = benchmark || m_thinkMode == ThinkMode::Ponder || m_thinkMode == ThinkMode::ShortFixture;
+     if (fixedRoot) root = m_benchmarkRoot;
+     if (!fixedRoot && !m_game.Import(root)) {
+         m_thinking = false;
+@@ -303,7 +307,7 @@ ThinkState LitchMaxEngine::PollClassicThinkProgress(uint8_t& outProgressPercent,
+     m_lastClassicThinkResult.preliminaryOnly = useRetained
+         ? retained.rootKind == ThinkRootKind::ClassicPreliminary : result.preliminaryOnly;
+     m_lastClassicThinkResult.bestMoveFacts = MoveFacts(root, move);
+-    if (m_lastThinkCfg.quickClassicProfile && m_thinkMode == ThinkMode::Classic &&
++    if (m_lastThinkCfg.quickClassicProfile && (m_thinkMode == ThinkMode::Classic || m_thinkMode == ThinkMode::ShortFixture) &&
+         !m_lastThinkCfg.continuousAnalysis && m_lastClassicThinkResult.source == ThinkCandidateSource::Search) {
+         m_lastClassicThinkResult.noviceChoice = SampleNoviceMove(root, m_lastThinkCfg);
+     }
+diff --git a/src/short_hint_probe.cpp b/src/short_hint_probe.cpp
+new file mode 100644
+index 0000000..6eef161
+--- /dev/null
++++ b/src/short_hint_probe.cpp
+@@ -0,0 +1,25 @@
++#include "short_hint_probe.hpp"
++#include <litch_max/chess_notation.hpp>
++namespace modules::shortprobe {
++Record record;
++bool validatingSelection=false;
++const EngineBenchmarkCase* preparing=nullptr;
++bool PrepareRoot(const EngineBenchmarkCase& item) {
++    mcumax_position root=item.root;
++    mcumax_position_iterator iterator{};
++    mcumax_position_iterator_init(&iterator);
++    mcumax_position_move move{};
++    while (mcumax_position_iterator_next_legal(&root,&iterator,&move)) {
++        if (record.count>=64U) return false;
++        const uint8_t from=(move.from>>4U)*8U+(move.from&7U),to=(move.to>>4U)*8U+(move.to&7U);
++        record.legal[record.count++]=static_cast<uint16_t>((from<<6U)|to);
++    }
++    return record.count!=0U;
++}
++bool IsLegal(const ThinkCandidate& c) {
++    if (c.fromSquare>=64U || c.toSquare>=64U) return false;
++    const uint16_t key=static_cast<uint16_t>((c.fromSquare<<6U)|c.toSquare);
++    for (uint8_t i=0;i<record.count;++i) if (record.legal[i]==key) return true;
++    return false;
++}
++}
+diff --git a/src/short_hint_probe.hpp b/src/short_hint_probe.hpp
+new file mode 100644
+index 0000000..9548c77
+--- /dev/null
++++ b/src/short_hint_probe.hpp
+@@ -0,0 +1,49 @@
++#pragma once
++#include "modules/engine.hpp"
++#include "modules/engine_benchmark.hpp"
++#include "foxie_embedded/millis.hpp"
++namespace modules::shortprobe {
++enum class Mode : uint8_t { None, Live, Hint5, Cpu9 };
++struct Mark { ThinkCandidate value{}; uint32_t age = 0; };
++struct Record {
++    Mode mode = Mode::None;
++    uint8_t caseId = 0;
++    uint16_t clock = UINT16_MAX;
++    uint32_t request = 0, started = 0, beforeNodes = 0, beforeMs = 0, afterNodes = 0, afterMs = 0;
++    Mark first{}, root{}, publication{}, consumed{};
++    uint16_t legal[64]{};
++    uint8_t count = 0;
++    UciMove played{};
++};
++extern Record record;
++extern bool validatingSelection;
++// Applies solely during synchronous preparation on the caller core. The worker
++// has an independent root in LitchMaxEngine before this pointer is cleared.
++extern const EngineBenchmarkCase* preparing;
++inline uint32_t Age() { return fxe::Millis() - record.started; }
++inline bool Hint() { return record.mode == Mode::Live || record.mode == Mode::Hint5; }
++inline void MarkAt(Mark& slot,const ThinkCandidate& value,uint32_t age) { slot.value=value;slot.age=age; }
++inline void Progress(uint32_t n) {
++    if (!Hint()) return;
++    const uint32_t age=Age();
++    if (age<=5000U) { record.beforeNodes=n;record.beforeMs=age; }
++    else if (record.afterMs==0U) { record.afterNodes=n;record.afterMs=age; }
++}
++inline void Published(const ThinkCandidate& c) {
++    if (!Hint()) return;
++    const uint32_t age=Age();
++    if (age>5000U || !c.IsAvailable()) return;
++    if (!record.first.value.IsAvailable()) MarkAt(record.first,c,age);
++    MarkAt(record.publication,c,age);
++}
++inline void Completed(const ThinkCandidate& c) {
++    if (Hint()) { const uint32_t age=Age();if (age<=5000U && c.scoreValid && !c.replayed) MarkAt(record.root,c,age); }
++}
++inline void Consumed(const ThinkCandidate& c) {
++    if (!Hint()) return;
++    const uint32_t age=Age();
++    if (age<=5000U && c.IsAvailable() && c.scoreValid && c.source!=ThinkCandidateSource::Seed) MarkAt(record.consumed,c,age);
++}
++bool PrepareRoot(const EngineBenchmarkCase& item);
++bool IsLegal(const ThinkCandidate& candidate);
++}

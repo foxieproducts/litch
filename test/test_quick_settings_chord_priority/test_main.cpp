@@ -418,6 +418,50 @@ void CheckResetChordUsesBoundedHumanStagger() {
     (void)controller.HandleButtonEvent(oRelease, action, 5002U);
 }
 
+void CheckGuidedResetUsesCapturedOneSecondHold() {
+    modules::ResetHoldGestureController controller(
+        modules::ResetHoldGestureControllerConfig{2000U, 750U});
+    modules::ResetHoldAction action;
+    const auto xPress = MakeEvent(modules::UserButton::P1X,
+        fxe::Button::Event::Press, modules::UiOwner::P1);
+    const auto oPress = MakeEvent(modules::UserButton::P1O,
+        fxe::Button::Event::Press, modules::UiOwner::P1);
+    const auto xRelease = MakeEvent(modules::UserButton::P1X,
+        fxe::Button::Event::Release, modules::UiOwner::P1);
+    const auto oRelease = MakeEvent(modules::UserButton::P1O,
+        fxe::Button::Event::Release, modules::UiOwner::P1);
+
+    Check(!controller.HandleButtonEvent(xPress, action, 100U, 1000U),
+          "single guided X press remains available to its normal action");
+    Check(controller.HandleButtonEvent(oPress, action, 200U, 1000U) &&
+              action.type == modules::ResetHoldActionType::StartHold &&
+              action.holdMs == 1000U,
+          "eligible same-end guided chord captures one-second duration");
+    Check(!controller.Tick(action, 1199U),
+          "guided reset cannot fire before its captured threshold");
+    Check(controller.Tick(action, 1200U) &&
+              action.type == modules::ResetHoldActionType::TriggerReset &&
+              action.holdMs == 1000U,
+          "guided reset fires at one second from completed chord");
+    (void)controller.HandleButtonEvent(xRelease, action, 1201U);
+    (void)controller.HandleButtonEvent(oRelease, action, 1202U);
+
+    Check(!controller.HandleButtonEvent(xPress, action, 2000U, 1000U) &&
+              controller.HandleButtonEvent(oPress, action, 2100U, 1000U),
+          "second guided chord begins after full release");
+    Check(controller.HandleButtonEvent(xRelease, action, 2600U) &&
+              action.type == modules::ResetHoldActionType::CancelHold,
+          "guided reset release before threshold cancels the fill and action");
+    (void)controller.HandleButtonEvent(oRelease, action, 2601U);
+    Check(!controller.Tick(action, 4000U),
+          "released guided chord cannot trigger later or retrigger");
+
+    Check(!controller.HandleButtonEvent(xPress, action, 5000U) &&
+              controller.HandleButtonEvent(oPress, action, 5100U) &&
+              action.holdMs == 2000U,
+          "ordinary chord still captures the full two-second duration");
+}
+
 void CheckDirectEntryContexts() {
     modules::QuickSettingsDirectEntryContext context;
     Check(modules::IsQuickSettingsDirectEntryAllowed(context),
@@ -453,9 +497,6 @@ void CheckDirectEntryContexts() {
     context.placementActive = true;
     Check(modules::IsQuickSettingsDirectEntryAllowed(context),
           "ordinary placement permits brightness access before pieces are placed");
-    context = {};
-    context.kingQueenSwapActive = true;
-    CheckBlocked(context, "king-queen swap blocks X-hold Quick Setup entry");
     context = {};
     context.undoPromptActive = true;
     CheckBlocked(context, "undo prompt blocks X-hold Quick Setup entry");
@@ -814,6 +855,7 @@ int main() {
     CheckImmediateSidePressAndVerticalGuard();
     CheckResetRequiresFullReleaseBeforeRetrigger();
     CheckResetChordUsesBoundedHumanStagger();
+    CheckGuidedResetUsesCapturedOneSecondHold();
 
     if (g_failures == 0) {
         std::puts("[BUTTON_HOLD_PRIORITY] ok");

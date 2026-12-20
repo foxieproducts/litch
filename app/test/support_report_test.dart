@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,11 +12,13 @@ import 'package:litch_mobile/src/models/support_board_collection.dart';
 import 'package:litch_mobile/src/models/support_diagnostics.dart';
 import 'package:litch_mobile/src/models/support_phone_diagnostics.dart';
 import 'package:litch_mobile/src/models/support_report.dart';
+import 'package:litch_mobile/src/models/support_snapshot.dart';
 import 'package:litch_mobile/src/screens/support_report_screen.dart';
 import 'package:litch_mobile/src/theme/litch_theme.dart';
 
 import 'health_render_capture.dart';
 import 'localization_test_support.dart';
+import 'support/support_session_board.dart';
 
 SupportIncident incident({
   int reset = 6,
@@ -51,6 +54,7 @@ SupportIncident incident({
 SupportReportDraft incidentDraft(
   SupportIncident? value, {
   bool maximum = false,
+  SupportCrashEvidence? earlierUpdateCrash,
   Map<SupportQueryField, SupportQueryOutcome>? outcomes,
 }) {
   final String text = maximum ? 'fixture'.padRight(10000, 'x') : 'fixture';
@@ -64,6 +68,7 @@ SupportReportDraft incidentDraft(
     board: SupportBoardInfo(
       connected: value != null,
       incident: value,
+      earlierUpdateCrash: earlierUpdateCrash,
       firmwareVersion:
           outcomes == null ||
               outcomes[SupportQueryField.firmwareVersion] ==
@@ -167,6 +172,128 @@ SupportReportDraft incidentDraft(
 
 void main() {
   test(
+    'private crash evidence is bounded, validated and reported as clues',
+    () {
+      const request = 0xd1000001;
+      final legacy = SupportSessionBoard().incidentBytes(request);
+      final bytes = Uint8List(180)..setAll(0, legacy);
+      ByteData.sublistView(bytes).setUint32(6, 4, Endian.little);
+      final ext = Uint8List.sublistView(bytes, 136);
+      final d = ByteData.sublistView(ext);
+      ext.setAll(0, <int>[1, 0x5f, 1, 4]);
+      for (final (offset, value) in <(int, int)>[
+        (4, 28),
+        (8, 0x42001234),
+        (12, 0x40371234),
+        (16, 123),
+        (20, 456),
+        (24, 321),
+        (28, 789),
+        (32, 656205),
+      ]) {
+        d.setUint32(offset, value, Endian.little);
+      }
+      ext.setAll(36, <int>[1, 2, 3, 4, 5, 6, 7, 8]);
+      final incident = decodeSupportIncident(bytes, request);
+      final body = incidentDraft(incident).body;
+      expect(body, contains('previous_boot_crash: available; clues only'));
+      expect(body, contains('crash_core: 1'));
+      expect(body, contains('crash_pc: 0x42001234'));
+      expect(body, contains('crash_return_pc: 0x40371234'));
+      expect(body, contains('crash_firmware_elf_id: 0102030405060708'));
+      expect(body, contains('crash_ota_received_bytes: 656205'));
+      expect(body, isNot(contains('out of memory')));
+      final earlier = incidentDraft(
+        decodeSupportIncident(legacy, request),
+        earlierUpdateCrash: incident.crash,
+      ).body;
+      expect(earlier, contains('earlier_update_crash: available; clues only'));
+      expect(earlier, contains('earlier_update_crash_pc: 0x42001234'));
+      expect(earlier, isNot(contains('previous_boot_crash:')));
+      final current = incidentDraft(
+        incident,
+        earlierUpdateCrash: incident.crash,
+      ).body;
+      expect(current, contains('previous_boot_crash:'));
+      expect(current, isNot(contains('earlier_update_crash:')));
+      expect(decodeSupportIncident(legacy, request).crash, isNull);
+      final unrequested = Uint8List.fromList(bytes);
+      ByteData.sublistView(unrequested).setUint32(2, 1, Endian.little);
+      expect(
+        () => decodeSupportIncident(unrequested, 1),
+        throwsFormatException,
+      );
+      expect(
+        () => decodeSupportIncident(bytes, request + 1),
+        throwsFormatException,
+      );
+      for (final (offset, value) in <(int, int)>[
+        (0, 2),
+        (1, 0xdf),
+        (2, 2),
+        (8, 0xff), // The low byte is still within executable memory.
+        (11, 0x3f), // Outside executable memory.
+      ]) {
+        final malformed = Uint8List.fromList(bytes);
+        malformed[136 + offset] = value;
+        if (offset == 8) {
+          expect(decodeSupportIncident(malformed, request).crash, isNotNull);
+        } else {
+          expect(
+            () => decodeSupportIncident(malformed, request),
+            throwsFormatException,
+          );
+        }
+      }
+      for (final (reason, name) in <(int, String)>[
+        (0x100, 'assertion'),
+        (0x101, 'FreeRTOS stack overflow'),
+        (0x102, 'stack smashing protection'),
+        (0x103, 'allocation failure'),
+        (0x104, 'explicit abort'),
+      ]) {
+        final classified = Uint8List.fromList(bytes);
+        final extension = Uint8List.sublistView(classified, 136)
+          ..fillRange(0, 44, 0);
+        final hasCaller = reason == 0x100 || reason == 0x104;
+        extension.setAll(0, <int>[1, hasCaller ? 0xe2 : 0xe0, 1, 3]);
+        final data = ByteData.sublistView(extension)
+          ..setUint32(4, reason, Endian.little)
+          ..setUint32(8, hasCaller ? 0x42001234 : 0, Endian.little);
+        extension[36] = 1;
+        final report = incidentDraft(
+          decodeSupportIncident(classified, request),
+        ).body;
+        expect(report, contains('crash_sdk_reason: $name'));
+        expect(report, isNot(contains('crash_xtensa_exception_cause:')));
+        data.setUint32(4, 0x105, Endian.little);
+        expect(
+          () => decodeSupportIncident(classified, request),
+          throwsFormatException,
+        );
+      }
+      final cache = Uint8List.fromList(bytes);
+      final cacheExt = Uint8List.sublistView(cache, 136)..fillRange(0, 44, 0);
+      cacheExt.setAll(0, <int>[1, 0xc0, 0, 4]);
+      final cacheData = ByteData.sublistView(cacheExt)
+        ..setUint32(4, 7, Endian.little);
+      cacheExt[36] = 1;
+      expect(
+        incidentDraft(decodeSupportIncident(cache, request)).body,
+        contains('crash_sdk_reason: cache error (7)'),
+      );
+      cacheData.setUint32(4, 6, Endian.little);
+      expect(
+        () => decodeSupportIncident(cache, request),
+        throwsFormatException,
+      );
+      cacheExt[2] = 1;
+      cacheExt[3] = 1;
+      expect(decodeSupportIncident(cache, request).crash, isNotNull);
+    },
+  );
+
+  test(
     'localized support preserves serialized diagnostics and existing body bound',
     () {
       for (final maximum in <bool>[false, true]) {
@@ -223,8 +350,7 @@ void main() {
               outcomes: const <SupportQueryField, SupportQueryOutcome>{
                 SupportQueryField.incident: SupportQueryOutcome.available,
                 SupportQueryField.firmwareDigest: SupportQueryOutcome.timedOut,
-                SupportQueryField.capabilities:
-                    SupportQueryOutcome.unavailable,
+                SupportQueryField.capabilities: SupportQueryOutcome.unavailable,
                 SupportQueryField.runtimeHealth:
                     SupportQueryOutcome.unavailable,
                 SupportQueryField.firmwareVersion:

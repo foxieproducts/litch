@@ -17,10 +17,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
 from tools.dev import ota_trial, rom_flash  # noqa: E402
-from tools.dev.tool_requirements import resolve_esptool_argv  # noqa: E402
+from tools.dev.tool_requirements import ESPTOOL_INSTALL_REMEDIATION, resolve_esptool_argv  # noqa: E402
 
 
-DEFAULT_BUILD_DIR = REPO_ROOT / ".pio/build/litch-esp32s3"
 DEFAULT_OUTPUT = REPO_ROOT / "build/factory/litch-esp32s3-factory.bin"
 PARTITION_TABLE_OFFSET = 0x8000
 OTA_DATA_OFFSET = 0xE000
@@ -46,7 +45,7 @@ def validate_partitions(data: bytes) -> None:
     if data != expected:
         raise rom_flash.RomFlashError(
             "partitions.bin does not match the current 8 MiB S3 factory layout; "
-            "rebuild with pio run -e litch-esp32s3"
+            "rebuild the native S3 firmware"
         )
 
 
@@ -71,7 +70,7 @@ def prepare_factory_image(build_dir: Path, output: Path) -> str:
     esptool = resolve_esptool_argv()
     if esptool is None:
         raise rom_flash.RomFlashError(
-            "esptool is unavailable; install esptool >=4.9,<6 into this Python"
+            f"esptool is unavailable; {ESPTOOL_INSTALL_REMEDIATION}"
         )
     dialect = rom_flash.parse_esptool_dialect(run_esptool((*esptool, "version")))
 
@@ -79,15 +78,15 @@ def prepare_factory_image(build_dir: Path, output: Path) -> str:
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".factory-image-", dir=output.parent) as directory:
         staging = Path(directory)
-        for name, limit in (
-            ("bootloader.bin", PARTITION_TABLE_OFFSET),
-            ("partitions.bin", rom_flash.PARTITION_TABLE_BINARY_BYTES),
-            ("firmware.bin", ota_trial.OTA_SLOT_SIZE),
+        for relative, name, limit in (
+            ("bootloader/bootloader.bin", "bootloader.bin", PARTITION_TABLE_OFFSET),
+            ("partition_table/partition-table.bin", "partitions.bin", rom_flash.PARTITION_TABLE_BINARY_BYTES),
+            ("litch_esp32s3.bin", "firmware.bin", ota_trial.OTA_SLOT_SIZE),
         ):
-            source = build_dir / name
+            source = build_dir / relative
             if not source.is_file():
                 raise rom_flash.RomFlashError(
-                    f"missing build input: {source}; run pio run -e litch-esp32s3 first"
+                    f"missing build input: {source}; build the native S3 firmware first"
                 )
             if not 0 < source.stat().st_size <= limit:
                 raise rom_flash.RomFlashError(f"invalid size for {source}: maximum {limit} bytes")
@@ -95,8 +94,7 @@ def prepare_factory_image(build_dir: Path, output: Path) -> str:
 
         bootloader = staging / "bootloader.bin"
         rom_flash.inspect_firmware_image(bootloader)
-        # This is the same header used by tools/dev/rom_flash.py. Do not force
-        # QIO from platformio.ini: the Arduino S3 loader requires DIO here.
+        # Match the DIO ROM bootloader header used by tools/dev/rom_flash.py.
         if bootloader.read_bytes()[2:4] != bytes((2, 0x3F)):
             raise rom_flash.RomFlashError("bootloader must use the DIO / 80 MHz / 8 MiB header")
         partitions = staging / "partitions.bin"
@@ -151,12 +149,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Export a complete ESP32-S3 factory .bin for JLCPCB from an existing "
-            "PlatformIO build. Programming address: 0x0. No device access."
+            "ESP-IDF 6 build. Programming address: 0x0. No device access."
         ),
     )
     parser.add_argument(
-        "--build-dir", type=Path, default=DEFAULT_BUILD_DIR,
-        help="directory containing the finished S3 build (default: .pio/build/litch-esp32s3)",
+        "--build-dir", type=Path, required=True,
+        help="ESP-IDF build directory containing litch_esp32s3.bin",
     )
     parser.add_argument(
         "--output", type=Path, default=DEFAULT_OUTPUT,

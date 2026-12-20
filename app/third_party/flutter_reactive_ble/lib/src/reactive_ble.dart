@@ -596,7 +596,7 @@ class Characteristic {
   /// Subscribes to updates from the characteristic specified.
   ///
   /// This stream terminates automatically when the device is disconnected.
-  Stream<List<int>> subscribe() {
+  Stream<List<int>> subscribe({void Function()? onReady}) {
     _assertValidity();
 
     final isDisconnected = _lib.connectedDeviceStream
@@ -617,6 +617,7 @@ class Characteristic {
               deviceId: service.deviceId,
             ),
             isDisconnected,
+            onReady: onReady,
           ),
         );
   }

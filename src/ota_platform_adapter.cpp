@@ -23,10 +23,9 @@ namespace {
 constexpr uint16_t ESP32S3_IMAGE_CHIP_ID = 9U;
 constexpr uint32_t FLASH_ACQUIRE_TIMEOUT_MS = 5000U;
 
-bool AcquireFlash(hardware::RmtFlashArbiter& arbiter) {
+bool AcquireFlash(hardware::RmtFlashArbiter& arbiter,
+                  const TickType_t timeout = pdMS_TO_TICKS(FLASH_ACQUIRE_TIMEOUT_MS)) {
     const TickType_t started = xTaskGetTickCount();
-    const TickType_t timeout =
-        pdMS_TO_TICKS(FLASH_ACQUIRE_TIMEOUT_MS);
     arbiter.RequestFlash();
     while (!arbiter.TryBeginRequestedFlash()) {
         if (static_cast<TickType_t>(xTaskGetTickCount() - started) >= timeout) {
@@ -52,7 +51,9 @@ class Esp32S3OtaPlatformAdapter final : public modules::OtaPlatformAdapter {
                          &UpdateWrite,
                          &TargetCanBeActivated,
                          &UpdateEnd,
-                         &UpdateAbort}) {}
+                         &UpdateAbort,
+                         &ReadTarget,
+                         &ResumeBegin}) {}
 
     modules::OtaPlatformAdapter& Adapter() { return *this; }
 
@@ -62,6 +63,37 @@ class Esp32S3OtaPlatformAdapter final : public modules::OtaPlatformAdapter {
         m_admission.attempt = attempt == 0U ? 1U : attempt;
         ota_evidence_internal::RecordAdmission(m_admission);
         const bool begun = m_transaction.Begin(expectedSize);
+        if (begun) {
+            m_admission.source = m_source.running;
+            m_admission.target = m_target;
+            m_admission.sourceSequence = m_source.selectedSequence;
+            m_admission.expectedSequence = m_expectedSequence;
+        }
+        PublishAdmission(begun ? modules::OtaAdmissionPhase::Receiving
+                               : modules::OtaAdmissionPhase::Failed);
+        return begun;
+    }
+
+    bool Resume(const uint32_t expectedSize, const modules::OtaResumeOffer& offer,
+                uint32_t& crcState) override {
+        return ResumeWithScratch(expectedSize, offer, crcState, nullptr, 0U);
+    }
+
+    bool ResumeWithScratch(const uint32_t expectedSize,
+                           const modules::OtaResumeOffer& offer,
+                           uint32_t& crcState,
+                           uint8_t* const scratch,
+                           const size_t scratchBytes) override {
+        const uint32_t attempt = m_admission.attempt + 1U;
+        m_admission = {};
+        m_admission.attempt = attempt == 0U ? 1U : attempt;
+        ota_evidence_internal::RecordAdmission(m_admission);
+        // Source verification is fresh even after a panic has discarded all
+        // RAM. The prefix budget starts after that existing verifier returns.
+        m_resumeInProgress = true;
+        const bool begun = m_transaction.ResumeWithScratch(
+            expectedSize, offer, crcState, scratch, scratchBytes);
+        m_resumeInProgress = false;
         if (begun) {
             m_admission.source = m_source.running;
             m_admission.target = m_target;
@@ -123,7 +155,15 @@ class Esp32S3OtaPlatformAdapter final : public modules::OtaPlatformAdapter {
     }
 
     static bool Acquire(void* const context) {
-        if (AcquireFlash(Self(context).m_arbiter)) return true;
+        auto& self = Self(context);
+        TickType_t timeout = pdMS_TO_TICKS(FLASH_ACQUIRE_TIMEOUT_MS);
+        if (self.m_resumeInProgress) {
+            const TickType_t budget = pdMS_TO_TICKS(2500U);
+            const TickType_t elapsed = static_cast<TickType_t>(xTaskGetTickCount() - self.m_resumeStarted);
+            if (elapsed >= budget) return false;
+            timeout = budget - elapsed;
+        }
+        if (AcquireFlash(self.m_arbiter, timeout)) return true;
         ota_evidence_internal::InvalidateSnapshot();
         return false;
     }
@@ -142,6 +182,9 @@ class Esp32S3OtaPlatformAdapter final : public modules::OtaPlatformAdapter {
     static bool RunningImageCanBeReplaced(void* context) {
         auto& self = Self(context);
         self.m_sourceVerified = VerifyEsp32OtaUpdateSource(self.m_source);
+        if (self.m_sourceVerified && self.m_resumeInProgress) {
+            self.m_resumeStarted = xTaskGetTickCount();
+        }
         return self.m_sourceVerified;
     }
 
@@ -183,13 +226,66 @@ class Esp32S3OtaPlatformAdapter final : public modules::OtaPlatformAdapter {
         return true;
     }
 
-    static bool UpdateBegin(void*, const uint32_t expectedSize) {
+    static bool IsCurrentTarget(Esp32S3OtaPlatformAdapter& self,
+                                const modules::OtaPostBootSlotIdentity& identity,
+                                const esp_partition_t*& target) {
+        target = esp_ota_get_next_update_partition(nullptr);
+        const auto* running = esp_ota_get_running_partition();
+        return target && running && target->type == ESP_PARTITION_TYPE_APP &&
+               running->type == ESP_PARTITION_TYPE_APP &&
+               target->address == identity.address && target->subtype == identity.subtype &&
+               identity.address == self.m_target.address &&
+               identity.subtype == self.m_target.subtype && target->address != running->address &&
+               !target->encrypted && target->erase_size == modules::OTA_RESUME_ALIGNMENT &&
+               target->address % modules::OTA_RESUME_ALIGNMENT == 0U &&
+               target->size % modules::OTA_RESUME_ALIGNMENT == 0U &&
+               modules::IsRollbackPreservingOtaRoute(running->subtype, target->subtype);
+    }
+
+    static bool ReadTarget(void* context, const modules::OtaPostBootSlotIdentity& identity,
+                           const uint32_t offset, uint8_t* out, const size_t len, const bool raw) {
+        auto& self = Self(context);
+        const esp_partition_t* target = nullptr;
+        if (!self.m_sourceVerified || !IsCurrentTarget(self, identity, target) ||
+            !out || offset > target->size || len > target->size - offset) return false;
+        return (raw ? esp_partition_read_raw(target, offset, out, len)
+                    : esp_partition_read(target, offset, out, len)) == ESP_OK;
+    }
+
+    static bool ResumeBegin(void* context, const modules::OtaPostBootSlotIdentity& identity,
+                            const modules::OtaResumeOffer& offer) {
+        auto& self = Self(context);
+        const esp_partition_t* target = nullptr;
+        modules::OtaPostBootSnapshot fresh;
+        uint8_t erased[modules::OTA_RESUME_HEADER_BYTES];
+        if (!self.m_sourceVerified || !IsCurrentTarget(self, identity, target) ||
+            offer.offset > target->size || !self.ReadObservedSnapshot(fresh) ||
+            !modules::OtaPostBootSnapshotsMatch(self.m_source, fresh) ||
+            esp_partition_read_raw(target, 0U, erased, sizeof(erased)) != ESP_OK) return false;
+        for (uint8_t byte : erased) if (byte != 0xFFU) return false;
+        if (esp_ota_resume(target, OTA_WITH_SEQUENTIAL_WRITES, offer.offset,
+                           &self.m_resumeHandle) != ESP_OK) return false;
+        self.m_resumeHeader = offer.header;
+        self.m_resumed = true;
+        self.m_resumeHandleOpen = true;
+        return true;
+    }
+
+    static bool UpdateBegin(void* context, const uint32_t expectedSize) {
+        auto& self = Self(context);
+        self.m_resumed = false;
+        self.m_resumeHandleOpen = false;
         return ::Update.begin(expectedSize);
     }
 
-    static size_t UpdateWrite(void*,
+    static size_t UpdateWrite(void* context,
                               const uint8_t* const data,
                               const size_t len) {
+        auto& self = Self(context);
+        if (self.m_resumed) {
+            return self.m_resumeHandleOpen &&
+                   esp_ota_write(self.m_resumeHandle, data, len) == ESP_OK ? len : 0U;
+        }
         return ::Update.write(const_cast<uint8_t*>(data), len);
     }
 
@@ -213,7 +309,15 @@ class Esp32S3OtaPlatformAdapter final : public modules::OtaPlatformAdapter {
         self.m_publishSnapshot = true;
         self.m_snapshotAvailable = false;
         self.m_observedStamp = ota_evidence_internal::CaptureStamp();
-        if (!::Update.end(false) || ::Update.hasError()) return false;
+        if (self.m_resumed) {
+            const esp_partition_t* target = nullptr;
+            if (!self.m_resumeHandleOpen || !IsCurrentTarget(self, self.m_target, target) ||
+                esp_partition_write(target, 0U, self.m_resumeHeader.data(),
+                                    self.m_resumeHeader.size()) != ESP_OK) return false;
+            const auto result = esp_ota_end(self.m_resumeHandle);
+            self.m_resumeHandleOpen = false;
+            if (result != ESP_OK || esp_ota_set_boot_partition(target) != ESP_OK) return false;
+        } else if (!::Update.end(false) || ::Update.hasError()) return false;
         modules::OtaPostBootSnapshot selected;
         if (!self.ReadObservedSnapshot(selected) ||
             selected.selected.address != self.m_target.address ||
@@ -233,8 +337,15 @@ class Esp32S3OtaPlatformAdapter final : public modules::OtaPlatformAdapter {
     }
 
     static void UpdateAbort(void* context) {
-        ::Update.abort();
-        Self(context).m_sourceVerified = false;
+        auto& self = Self(context);
+        if (self.m_resumed) {
+            if (self.m_resumeHandleOpen) (void)esp_ota_abort(self.m_resumeHandle);
+        } else {
+            ::Update.abort();
+        }
+        self.m_resumeHandleOpen = false;
+        self.m_resumed = false;
+        self.m_sourceVerified = false;
     }
 
     hardware::RmtFlashArbiter& m_arbiter;
@@ -245,6 +356,12 @@ class Esp32S3OtaPlatformAdapter final : public modules::OtaPlatformAdapter {
     modules::OtaAdmissionEvidence m_admission{};
     ota_evidence_internal::SnapshotStamp m_observedStamp{};
     uint32_t m_expectedSequence = 0U;
+    esp_ota_handle_t m_resumeHandle = 0U;
+    std::array<uint8_t, modules::OTA_RESUME_HEADER_BYTES> m_resumeHeader{};
+    TickType_t m_resumeStarted = 0U;
+    bool m_resumeInProgress = false;
+    bool m_resumed = false;
+    bool m_resumeHandleOpen = false;
     bool m_sourceVerified = false;
     bool m_publishSnapshot = false;
     bool m_snapshotAvailable = false;

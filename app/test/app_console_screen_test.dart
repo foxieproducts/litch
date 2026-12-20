@@ -6,7 +6,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
 import 'package:litch_mobile/l10n/generated/app_localizations.dart';
+import 'package:litch_mobile/src/constants/ble_protocol.dart';
+import 'package:litch_mobile/src/models/litch_device_capabilities.dart';
 import 'package:litch_mobile/src/screens/app_console_screen.dart';
 import 'package:litch_mobile/src/services/connection_session_codec.dart';
 import 'package:litch_mobile/src/services/litch_ble_service.dart';
@@ -18,10 +21,30 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _ConsoleBle extends ConsoleSessionBoard {
   _ConsoleBle() : super(<String>[]);
 
+  final List<StreamController<List<int>>> consoleStreams =
+      <StreamController<List<int>>>[];
   bool rejectCommands = false;
   Completer<void>? deferredReceipt;
   int? _terminalSequence;
   int _session = 0;
+
+  @override
+  Stream<List<int>> subscribeToCharacteristic(QualifiedCharacteristic c) {
+    if (c.characteristicId != BleProtocol.consoleStreamCharacteristic) {
+      return super.subscribeToCharacteristic(c);
+    }
+    final stream = StreamController<List<int>>(
+      sync: true,
+      onCancel: () async {},
+    );
+    consoleStreams.add(stream);
+    return stream.stream;
+  }
+
+  void failConsoleStream() =>
+      consoleStreams.last.addError(StateError('Console notifications ended'));
+
+  void emitConsolePacket(List<int> packet) => consoleStreams.last.add(packet);
 
   @override
   int orderedRejection(ConnectionSessionPacket packet) {
@@ -47,9 +70,11 @@ class _ConsoleBle extends ConsoleSessionBoard {
         (code == ConnectionSessionControl.checkpoint ||
             code == ConnectionSessionControl.outcome)) {
       final session = _session;
-      unawaited(gate.future.then((_) {
-        if (session == _session) super.control(code, token, sequence, body);
-      }));
+      unawaited(
+        gate.future.then((_) {
+          if (session == _session) super.control(code, token, sequence, body);
+        }),
+      );
       return;
     }
     super.control(code, token, sequence, body);
@@ -534,6 +559,204 @@ void main() {
       expect(fakeBle.commands, ['amptest\n', '\n', 'help\n', 'status\n']);
       expect(tester.takeException(), isNull);
       await service.disconnect();
+    },
+  );
+
+  testWidgets(
+    'help stays drafted while Console notifications recover without replay',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final fakeBle = _ConsoleBle();
+      final service = LitchBleService(
+        pendingOtaStore: MemoryOtaTargetStore(),
+        ble: fakeBle,
+      );
+      addTearDown(() => disposeBoard(service, fakeBle));
+      await openConsoleTestSession(tester, service, 'board-1');
+      service.debugStartConsoleMirror('board-1');
+      expect(fakeBle.consoleStreams, hasLength(1));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AppConsoleScreen(bleService: service, boardId: 'board-1'),
+          ),
+        ),
+      );
+      final input = find.byKey(const ValueKey('console-command-input'));
+
+      Future<void> submitHelp() async {
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+
+      Future<void> pumpRecoveryTurn() async {
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.runAsync(() async {});
+      }
+
+      await tester.enterText(input, 'help');
+      await submitHelp();
+      expect(fakeBle.commands, <String>['help\n']);
+      expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+      fakeBle.emitConsolePacket(utf8.encode('0.001 [FW] help response\n'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('help response', findRichText: true),
+        findsOneWidget,
+      );
+
+      fakeBle.failConsoleStream();
+      await tester.pump();
+      await tester.runAsync(() async {});
+      expect(service.isConnected, isTrue);
+      expect(service.productReady, isTrue);
+
+      await tester.enterText(input, 'help');
+      await submitHelp();
+      expect(
+        fakeBle.commands,
+        <String>['help\n'],
+        reason: 'A command must not reach the board without its reply stream',
+      );
+      expect(tester.widget<TextField>(input).controller!.text, 'help');
+      expect(
+        find.textContaining(
+          'Console reconnecting. Command not sent.',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+
+      for (
+        var turn = 0;
+        turn < 100 && fakeBle.consoleStreams.length < 2;
+        ++turn
+      ) {
+        await pumpRecoveryTurn();
+      }
+      expect(fakeBle.consoleStreams, hasLength(2));
+      expect(fakeBle.commands, <String>['help\n']);
+      await submitHelp();
+      expect(fakeBle.commands, <String>['help\n', 'help\n']);
+      expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+      fakeBle.emitConsolePacket(
+        utf8.encode('0.002 [FW] recovered help response\n'),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('recovered help response', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          'Console ready. Send your command again.',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      final disconnecting = tester.runAsync(service.disconnect);
+      for (final stream in fakeBle.consoleStreams) {
+        if (!stream.isClosed) {
+          await stream.close();
+        }
+      }
+      await disconnecting;
+    },
+  );
+
+  testWidgets(
+    'queued help is not sent after Console recovery changes its generation',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final fakeBle = _ConsoleBle()..deferredReceipt = Completer<void>();
+      final service = LitchBleService(
+        pendingOtaStore: MemoryOtaTargetStore(),
+        ble: fakeBle,
+      );
+      addTearDown(() => disposeBoard(service, fakeBle));
+      await openConsoleTestSession(tester, service, 'board-1');
+      service.debugStartConsoleMirror('board-1');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AppConsoleScreen(bleService: service, boardId: 'board-1'),
+          ),
+        ),
+      );
+      final input = find.byKey(const ValueKey('console-command-input'));
+
+      final admitted = service.sendConsoleLine('board-1', 'status');
+      for (var turn = 0; turn < 40 && fakeBle.commands.isEmpty; ++turn) {
+        await tester.pump(const Duration(milliseconds: 5));
+        await tester.runAsync(() async {});
+      }
+      expect(fakeBle.commands, <String>['status\n']);
+
+      await tester.enterText(input, 'help');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pump();
+      await tester.runAsync(() async {});
+      expect(
+        fakeBle.commands,
+        <String>['status\n'],
+        reason: 'help is queued behind the already-admitted status command',
+      );
+
+      fakeBle.failConsoleStream();
+      await tester.pump();
+      await tester.runAsync(() async {});
+      for (
+        var turn = 0;
+        turn < 100 && fakeBle.consoleStreams.length < 2;
+        ++turn
+      ) {
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.runAsync(() async {});
+      }
+      expect(fakeBle.consoleStreams, hasLength(2));
+
+      fakeBle.deferredReceipt!.complete();
+      fakeBle.deferredReceipt = null;
+      expect(await admitted, isTrue);
+      for (var turn = 0; turn < 20; ++turn) {
+        await tester.pump();
+        await tester.runAsync(() async {});
+      }
+      expect(
+        fakeBle.commands,
+        <String>['status\n'],
+        reason: 'queued help must not cross the retired bridge generation',
+      );
+      expect(tester.widget<TextField>(input).controller!.text, 'help');
+      expect(
+        find.textContaining(
+          'Console reconnected. Command not sent.',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pump();
+      await tester.runAsync(() async {});
+      expect(fakeBle.commands, <String>['status\n', 'help\n']);
+      expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+      fakeBle.emitConsolePacket(
+        utf8.encode('0.003 [FW] explicit resend response\n'),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('explicit resend response', findRichText: true),
+        findsOneWidget,
+      );
+
+      final disconnecting = tester.runAsync(service.disconnect);
+      for (final stream in fakeBle.consoleStreams) {
+        if (!stream.isClosed) await stream.close();
+      }
+      await disconnecting;
     },
   );
 
@@ -1295,6 +1518,12 @@ void main() {
     expect(tester.takeException(), isNull);
 
     final oldWrite = fakeBle.deferredReceipt!;
+    final cancel = find.byKey(const ValueKey('console-appearance-cancel'));
+    await tester.ensureVisible(cancel);
+    await tester.tap(cancel);
+    await tester.pumpAndSettle();
+    expect(toggle, findsNothing);
+
     await openConsoleTestSession(tester, service, 'board-2');
     await pumpConsole(
       tester,
@@ -1302,11 +1531,11 @@ void main() {
       boardId: 'board-2',
       textScaler: const TextScaler.linear(2),
     );
+    expect(toggle, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('console-appearance-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Off for this session'), findsOneWidget);
     fakeBle.deferredReceipt = Completer<void>();
-    if (toggle.evaluate().isEmpty) {
-      await tester.tap(find.byKey(const ValueKey('console-appearance-button')));
-      await tester.pumpAndSettle();
-    }
     await tester.tap(toggle);
     await tester.pump();
     expect(fakeBle.commands, ['debug trace\n', 'debug trace\n']);
@@ -1331,16 +1560,25 @@ void main() {
 
     // The real service retires an outstanding write on disconnect. A new
     // connection to the same board must not inherit that pending UI owner.
+    await tester.ensureVisible(cancel);
+    await tester.tap(cancel);
+    await tester.pumpAndSettle();
     fakeBle.deferredReceipt = Completer<void>();
-    if (toggle.evaluate().isEmpty) {
-      await tester.tap(find.byKey(const ValueKey('console-appearance-button')));
-      await tester.pumpAndSettle();
-    }
+    await tester.tap(find.byKey(const ValueKey('console-appearance-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('On for this session'), findsOneWidget);
     await tester.tap(toggle);
     await tester.pump();
     final retiredWrite = fakeBle.deferredReceipt!;
+    await tester.ensureVisible(cancel);
+    await tester.tap(cancel);
+    await tester.pumpAndSettle();
     await openConsoleTestSession(tester, service, 'board-2');
     await pumpConsole(tester, service, boardId: 'board-2');
+    expect(toggle, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('console-appearance-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Off for this session'), findsOneWidget);
     await tester.pump();
     expect(tester.widget<SwitchListTile>(toggle).onChanged, isNotNull);
     expect(
@@ -1352,9 +1590,137 @@ void main() {
     retiredWrite.complete();
     await tester.pump();
     expect(tester.widget<SwitchListTile>(toggle).onChanged, isNotNull);
+    expect(find.text('Off for this session'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await service.disconnect();
   });
+
+  testWidgets(
+    'offline draft and local appearance survive a genuine legacy V1 session reconnect',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final fakeBle = _ConsoleBle();
+      final service = LitchBleService(
+        pendingOtaStore: MemoryOtaTargetStore(),
+        ble: fakeBle,
+      );
+      addTearDown(() => disposeBoard(service, fakeBle));
+      const boardId = 'legacy-v1-board';
+      await openConsoleTestSession(
+        tester,
+        service,
+        boardId,
+        hardwareRevision: LitchHardwareRevision.v1,
+      );
+      expect(service.deviceCapabilities(boardId).supportsConsole, isTrue);
+      await pumpConsole(tester, service, boardId: boardId);
+
+      final input = find.byKey(const ValueKey('console-command-input'));
+      await tester.enterText(input, 'help');
+      tester.widget<TextField>(input).focusNode!.unfocus();
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('console-appearance-button')));
+      await tester.pumpAndSettle();
+      final foreground = find.byKey(const ValueKey('console-foreground-color'));
+      await tester.ensureVisible(foreground);
+      await tester.tap(foreground);
+      await tester.pumpAndSettle();
+      final hex = find.byKey(const ValueKey('console-color-hex'));
+      await tester.ensureVisible(hex);
+      await tester.enterText(hex, '#FEDCBA');
+      await tester.pump();
+      final apply = find.byKey(const ValueKey('console-appearance-apply'));
+      await tester.ensureVisible(apply);
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+
+      final preferences = await SharedPreferences.getInstance();
+      expect(preferences.getInt('console_foreground_rgb'), 0xfffedcba);
+      service.debugAppendConsolePacket(
+        utf8.encode('0.000 [FW] legacy session before reconnect\n'),
+      );
+      await tester.pumpAndSettle();
+      final beforeLine = find.byWidgetPredicate(
+        (widget) =>
+            widget is Text &&
+            (widget.data?.contains('legacy session before reconnect') ?? false),
+      );
+      expect(beforeLine, findsOneWidget);
+      expect(
+        tester.widget<Text>(beforeLine).style!.color,
+        const Color(0xfffedcba),
+      );
+
+      await service.disconnect();
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(input).controller!.text, 'help');
+      expect(
+        tester.widget<TextField>(input).textInputAction,
+        TextInputAction.unspecified,
+      );
+      expect(fakeBle.commands, isEmpty);
+
+      await openConsoleTestSession(
+        tester,
+        service,
+        boardId,
+        hardwareRevision: LitchHardwareRevision.v1,
+      );
+      await pumpConsole(tester, service, boardId: boardId);
+      expect(
+        service.deviceCapabilities(boardId).hardwareRevision,
+        LitchHardwareRevision.v1,
+      );
+      expect(service.deviceCapabilities(boardId).supportsConsole, isTrue);
+      expect(tester.widget<TextField>(input).controller!.text, 'help');
+      expect(
+        tester.widget<TextField>(input).textInputAction,
+        TextInputAction.send,
+      );
+
+      service.debugAppendConsolePacket(
+        utf8.encode('0.000 [FW] legacy session after reconnect\n'),
+      );
+      await tester.pumpAndSettle();
+      final afterLine = find.byWidgetPredicate(
+        (widget) =>
+            widget is Text &&
+            (widget.data?.contains('legacy session after reconnect') ?? false),
+      );
+      expect(afterLine, findsOneWidget);
+      expect(
+        tester.widget<Text>(afterLine).style!.color,
+        const Color(0xfffedcba),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('console-appearance-button')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(foreground);
+      await tester.tap(foreground);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(hex);
+      expect(tester.widget<TextField>(hex).controller!.text, '#FEDCBA');
+      final cancel = find.byKey(const ValueKey('console-appearance-cancel'));
+      await tester.ensureVisible(cancel);
+      await tester.tap(cancel);
+      await tester.pumpAndSettle();
+
+      await tester.tap(input);
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      expect(fakeBle.commands, ['help\n']);
+      expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+      expect(tester.takeException(), isNull);
+      await service.disconnect();
+    },
+  );
 
   testWidgets(
     'terminal appearance and keyboard choice persist for the session',

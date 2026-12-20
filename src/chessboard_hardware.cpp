@@ -2,27 +2,9 @@
 
 #include "foxie_embedded/millis.hpp"
 #include "runtime/interaction_domain_types.hpp"
+#include "runtime/square_mapping.hpp"
 
 namespace hardware {
-
-namespace {
-
-uint64_t MapOccupancyMask(const uint64_t rawMask,
-                          const bool flipSides) {
-    uint64_t logicalMask = 0;
-    for (uint8_t rawSquare = 0; rawSquare < 64U; ++rawSquare) {
-        const uint64_t rawSquareMask = (1ULL << rawSquare);
-        if ((rawMask & rawSquareMask) == 0ULL) {
-            continue;
-        }
-
-        const uint8_t logicalSquare = runtime::MapSquareIndex(rawSquare, flipSides);
-        logicalMask |= (1ULL << logicalSquare);
-    }
-    return logicalMask;
-}
-
-} // namespace
 
 void ChessboardHardware::QueuePendingSensorChanges() {
     modules::SquareDelta delta;
@@ -58,9 +40,6 @@ void ChessboardHardware::DispatchQueuedSensorChanges(runtime::InteractionDispatc
         dispatcher.DispatchSensorChange(sensorEvent);
         ++m_sensorChangeCount;
 
-        // Invariant: update previous occupancy only after dispatch.
-        m_previousOccupancy[sensorEvent.logicalSquare] = sensorEvent.nowOccupied;
-
         const uint64_t mask = (1ULL << sensorEvent.logicalSquare);
         const uint64_t rawMask = (1ULL << sensorEvent.rawSquare);
         if (sensorEvent.nowOccupied) {
@@ -77,7 +56,10 @@ modules::BoardScanAttemptResult ChessboardHardware::CaptureScanAttempt() {
     if (!m_boardInput.SupportsAtomicObservations()) {
         return {};
     }
-    return m_boardInput.CaptureScanAttempt();
+    if (MoveConfirmationScanDue()) m_boardInput.RequestFreshScan();
+    const auto attempt = m_boardInput.CaptureScanAttempt();
+    if (attempt.status == modules::BoardScanAttemptStatus::Failed) m_confirmationSince = {};
+    return attempt;
 }
 
 bool ChessboardHardware::AcceptAndDispatchScan(
@@ -94,11 +76,21 @@ bool ChessboardHardware::AcceptAndDispatchScan(
     }
 
     const uint64_t rawChangedMask = result.rawOccupiedMask ^ m_rawOcc64;
-    const uint64_t occupiedMask = MapOccupancyMask(
+    if (mode == ObservationDispatchMode::DebouncedMoves && rawChangedMask != 0U) {
+        if (!m_confirmationSince.Started() || m_confirmationRaw != result.rawOccupiedMask) {
+            m_confirmationRaw = result.rawOccupiedMask;
+            m_confirmationSince.Reset();
+            return false;
+        }
+        if (!MoveConfirmationScanDue()) return false;
+    } else {
+        m_confirmationSince = {};
+    }
+    const uint64_t occupiedMask = runtime::MapSquareMask(
         result.rawOccupiedMask, m_flipSides);
     const uint64_t changedMask = occupiedMask ^ m_occ64;
     if (changedMask == 0ULL &&
-        mode == ObservationDispatchMode::ChangedOnly) {
+        mode != ObservationDispatchMode::Always) {
         return false;
     }
 
@@ -117,6 +109,7 @@ bool ChessboardHardware::AcceptAndDispatchScan(
     if (eventSequence == 0U) {
         return false;
     }
+    m_confirmationSince = {};
     m_observationSequence = observationSequence;
 
 #ifdef LITCH_TRACE
@@ -138,14 +131,7 @@ bool ChessboardHardware::AcceptAndDispatchScan(
     }
 #endif
 
-    for (uint8_t square = 0; square < 64U; ++square) {
-        const uint64_t squareMask = (1ULL << square);
-        if ((changedMask & squareMask) == 0ULL) {
-            continue;
-        }
-        m_previousOccupancy[square] = (occupiedMask & squareMask) != 0ULL;
-        ++m_sensorChangeCount;
-    }
+    m_sensorChangeCount += static_cast<uint32_t>(__builtin_popcountll(changedMask));
     m_rawOcc64 = result.rawOccupiedMask;
     m_occ64 = occupiedMask;
     return true;
@@ -162,7 +148,9 @@ void ChessboardHardware::PollAndDispatch(runtime::InteractionDispatcher& dispatc
         (void)AcceptAndDispatchScan(
             result,
             dispatcher,
-            ObservationDispatchMode::ChangedOnly
+            !dispatcher.GetStateMachine().IsPlacementModeActive() &&
+                    dispatcher.GetStateMachine().UsesInstantMoveConfirmation()
+                ? ObservationDispatchMode::DebouncedMoves : ObservationDispatchMode::ChangedOnly
 #ifdef LITCH_TRACE
             ,
             recorder

@@ -1,6 +1,7 @@
 import '../models/board_health_status.dart';
 import '../models/board_storage_recovery.dart';
 import '../models/current_game_line_state.dart';
+import '../models/phone_move_receipt.dart';
 import '../models/board_physical_input_state.dart';
 import '../models/board_switch_state.dart';
 import '../models/settings_state_wire_codec.dart';
@@ -35,6 +36,9 @@ import '../models/support_snapshot.dart';
 import '../models/support_phone_diagnostics.dart';
 import 'app_trace_recorder.dart';
 import 'connection_session.dart';
+import 'connected_engine_codec.dart';
+import 'connected_engine_provider.dart';
+import 'connected_engine_responder.dart';
 import 'connection_identify_codec.dart';
 import 'owner_pairing_session.dart';
 import 'connection_session_codec.dart';
@@ -170,9 +174,14 @@ enum _SettingsEnumerationAuthority { confirmed, exhausted, sessionChanged }
 enum LitchSettingsReadAuthority { unknown, confirmed, unavailable }
 
 class _SettingsEnumerationResult {
-  const _SettingsEnumerationResult(this.settings, this.authority);
+  const _SettingsEnumerationResult(
+    this.settings,
+    this.authority, {
+    this.cacheDescriptors = true,
+  });
   final List<LitchSetting> settings;
   final _SettingsEnumerationAuthority authority;
+  final bool cacheDescriptors;
 }
 
 class _SettingReadObservation {
@@ -232,7 +241,9 @@ class LitchBleService {
     FirmwareProvenanceVerifier firmwareProvenanceVerifier =
         const HttpFirmwareProvenanceVerifier(),
     DateTime Function()? scanClock,
+    ConnectedEngineProvider? connectedEngineProvider,
   }) : _scanNow = scanClock ?? _monotonicScanClock(),
+       _connectedEngineProvider = connectedEngineProvider,
        _ble = ble ?? FlutterReactiveBle(),
        _firmwareProvenanceVerifier = firmwareProvenanceVerifier,
        _permissionGateway = permissionGateway,
@@ -290,6 +301,17 @@ class LitchBleService {
   static const Duration orderedOperationTimeout = Duration(seconds: 30);
 
   final FirmwareProvenanceVerifier _firmwareProvenanceVerifier;
+  final ConnectedEngineProvider? _connectedEngineProvider;
+  ConnectedEngineResponder? _connectedEngineResponder;
+  ConnectionSession? _connectedEngineSession;
+  ConnectionSession? _connectedEngineSupportedSession;
+  ConnectionSession? _progressiveEngineSession;
+  final ValueNotifier<PhoneMoveReceipt?> _phoneMoveReceipt = ValueNotifier(
+    null,
+  );
+  int? _phoneMoveReceiptRevision;
+  ValueListenable<PhoneMoveReceipt?> get phoneMoveReceipt => _phoneMoveReceipt;
+  StreamSubscription<ConnectionSessionPacket>? _connectedEngineSubscription;
 
   static const Duration _permissionLogCooldown = Duration(seconds: 30);
   static const Duration _supportPermissionTimeout = Duration(seconds: 3);
@@ -658,6 +680,10 @@ class LitchBleService {
   StreamSubscription<OtaStatusEvent>? _otaStatusSub;
   StreamSubscription<ConnectionSessionPacket>? _otaSharedStatusSub;
   Timer? _consoleRetryTimer;
+  // A late native disable can silence a new listener on the same board.
+  final Map<String, Future<void>> _consoleRetirementsByDevice = {};
+  bool _consoleEnabling = false;
+  bool _consoleRetryNoticePending = false;
 
   final StreamController<List<LitchBoard>> _boardsController =
       StreamController<List<LitchBoard>>.broadcast();
@@ -681,6 +707,18 @@ class LitchBleService {
   CurrentGameLineState? _latestCurrentGameLine;
   Stream<CurrentGameLineState> get currentGameLineStream =>
       _currentGameLineController.stream;
+  final StreamController<void> _firstPlayerPaletteController =
+      StreamController<void>.broadcast(sync: true);
+  Stream<void> get firstPlayerPaletteStream =>
+      _firstPlayerPaletteController.stream;
+
+  /// Both optional archive-appearance publishers were genuinely observed in
+  /// this owner-ready connection; reset with the shared session caches.
+  bool get hasCurrentGameAppearancePublishers =>
+      productReady &&
+      _latestCurrentGameLine?.present == true &&
+      _connectionPlayerPalette != null;
+
   int get connectionSessionToken => _connectionGeneration;
 
   final StreamController<BoardStorageRecoverySnapshot>
@@ -895,7 +933,7 @@ class LitchBleService {
     final capabilities = cached.explicitlyReported
         ? cached
         : await (discovery ?? fetchDeviceCapabilities(deviceId: deviceId));
-    if (capabilities.supportsOwnerPairing &&
+    if ((capabilities.supportsOwnerPairing || verifyingSavedOwner) &&
         !await ensureProductReady(deviceId)) {
       throw const OwnerPairingNotReady();
     }
@@ -906,6 +944,8 @@ class LitchBleService {
   StreamSubscription<OwnerPairingSessionStatus>? _ownerPairingSubscription;
   Future<bool>? _productPreparation;
   bool _productPreparationFailed = false;
+  String? _verificationOwnerIdentity;
+  bool get verifyingSavedOwner => _verificationOwnerIdentity != null;
   static const int _maximumOwnerClaimIntents = 64;
   final Set<String> _ownerClaimRetryRequiredBoards = {};
   @visibleForTesting
@@ -914,6 +954,7 @@ class LitchBleService {
   bool _publishedProductReady = false;
   void _publishProductReadiness(bool ready, {bool force = false}) {
     _persistConsoleSnapshot();
+    _syncConnectedEngine(productIsReady: ready);
     if (_productReadinessController.isClosed ||
         (!force && _publishedProductReady == ready)) {
       return;
@@ -949,7 +990,8 @@ class LitchBleService {
     final capabilities = deviceCapabilities(id);
     return capabilities.supportsConnectionSession &&
         _activeConnectionSession?.isActivated == true &&
-        (!capabilities.supportsOwnerPairing ||
+        ((!capabilities.supportsOwnerPairing &&
+                _verificationOwnerIdentity == null) ||
             _ownerPairingSession?.ready == true);
   }
 
@@ -973,6 +1015,10 @@ class LitchBleService {
   }
 
   String? get durableBoardIdentity => _ownerPairingSession?.durableIdentity;
+  String? get quietSavedOwnerIdentity =>
+      _ownerPairingSession?.quietSavedOwner == true
+      ? durableBoardIdentity
+      : null;
   bool get ownerPairingClaimLimitReached {
     final pairing = _ownerPairingSession;
     final identity = pairing?.durableIdentity ?? connectedId;
@@ -989,8 +1035,14 @@ class LitchBleService {
     if (productReady && connectedId == deviceId) return Future.value(true);
     final current = _productPreparation;
     if (current != null) return current;
-    if (retry && connectedId == deviceId && ownerPairingNeedsFreshConnection) {
-      return _retryQuietOwnerConnection(deviceId);
+    if (retry &&
+        connectedId == deviceId &&
+        (ownerPairingNeedsFreshConnection ||
+            _verificationOwnerIdentity != null)) {
+      return _retryQuietOwnerConnection(
+        deviceId,
+        expectedIdentity: _verificationOwnerIdentity,
+      );
     }
     if (_productPreparationFailed &&
         !retry &&
@@ -1016,6 +1068,9 @@ class LitchBleService {
         final session = await openConnectionSession(deviceId);
         if (!owns() || session == null) return false;
         if (!capabilities.supportsOwnerPairing) {
+          if (_verificationOwnerIdentity != null) {
+            return false;
+          }
           _productReadinessPending = false;
           _publishProductReadiness(true);
           return true;
@@ -1036,6 +1091,7 @@ class LitchBleService {
           }
           pairing = OwnerPairingSession(
             session,
+            expectedOwnerIdentity: _verificationOwnerIdentity,
             readinessTimeout: _ownerPairingReadinessTimeout,
           );
           _ownerPairingSession = pairing;
@@ -1121,6 +1177,9 @@ class LitchBleService {
         if (!owns()) return false;
         if (!pairing.ready) {
           if (status.canBegin) {
+            if (pairing.verifyingSavedOwner) {
+              return false;
+            }
             // Automatic reconnect is not permission for another OS prompt.
             // Consume this intent before sending so late delivery cannot rearm it.
             final claimIdentity = pairing.durableIdentity ?? deviceId;
@@ -1184,10 +1243,52 @@ class LitchBleService {
     });
   }
 
-  Future<bool> _retryQuietOwnerConnection(String deviceId) async {
+  bool get canVerifySavedOwnerOnFreshLink =>
+      defaultTargetPlatform == TargetPlatform.iOS && _canRenewVerifiedOwner;
+
+  bool get _canRenewVerifiedOwner =>
+      !_disposed &&
+      _isAppForeground &&
+      !identifyConnectionActive &&
+      _pairingRecovery == null &&
+      !_otaUploadActive &&
+      pendingOtaVerification == null &&
+      !otaVerificationStorageUnavailable &&
+      _ownerPairingRefusal == null;
+
+  /// Reconnects to the exact saved alias selected by the connection gate.
+  /// The new session can only verify its pinned owner identity.
+  Future<bool> verifySavedOwnerOnFreshLink(String deviceId, String identity) {
+    if (!canVerifySavedOwnerOnFreshLink ||
+        _connectAttemptInProgress ||
+        (isConnected &&
+            (connectedId != deviceId || quietSavedOwnerIdentity != identity))) {
+      return Future.value(false);
+    }
+    _trace(
+      'ble.saved_owner_verification_retry',
+      fields: {
+        'generation': _connectionGeneration,
+        'reason': isConnected ? 'neutral_deadline' : 'rediscovered_after_drop',
+      },
+    );
+    return _retryQuietOwnerConnection(deviceId, expectedIdentity: identity);
+  }
+
+  Future<bool> _retryQuietOwnerConnection(
+    String deviceId, {
+    String? expectedIdentity,
+    bool firmwareRetry = false,
+  }) async {
     // The ordinary connect owner retires logical authority synchronously and
     // waits for native/GATT cleanup before admitting the same chosen board.
-    final connecting = connect(deviceId);
+    final connecting = expectedIdentity == null
+        ? connect(deviceId)
+        : _connect(
+            deviceId,
+            verifyOwnerIdentity: expectedIdentity,
+            firmwareRetry: firmwareRetry,
+          );
     final generation = _connectionGeneration;
     if (!await connecting ||
         generation != _connectionGeneration ||
@@ -1196,6 +1297,113 @@ class LitchBleService {
       return false;
     }
     return ensureProductReady(deviceId);
+  }
+
+  /// Renew only the same authorized owner for a new, separately gated attempt.
+  /// An existing connection owner is allowed to finish before any renewal.
+  Future<bool> prepareFirmwareRetryConnection({
+    required String deviceId,
+    required String ownerIdentity,
+    required bool Function() isCurrent,
+    int? previousConnectionToken,
+    String? previousBootNonce,
+  }) async {
+    final elapsed = Stopwatch()..start();
+    bool allowed() =>
+        _canRenewVerifiedOwner &&
+        isCurrent() &&
+        (!isConnected || connectedId == deviceId);
+    while (allowed() && elapsed.elapsed < const Duration(seconds: 25)) {
+      if (productReady &&
+          connectedId == deviceId &&
+          durableBoardIdentity == ownerIdentity &&
+          ownerIdentity.isNotEmpty &&
+          connectionSessionToken != previousConnectionToken) {
+        final generation = connectionSessionToken;
+        try {
+          final remaining = const Duration(seconds: 25) - elapsed.elapsed;
+          if (remaining <= Duration.zero) return false;
+          final channel = await _ensureOtaControlChannel(
+            deviceId,
+          ).timeout(remaining);
+          final readRemaining = const Duration(seconds: 25) - elapsed.elapsed;
+          if (readRemaining <= Duration.zero) return false;
+          final proof = await _readOtaAttemptProofFromChannel(
+            deviceId,
+            channel,
+          ).timeout(readRemaining);
+          if (!allowed()) return false;
+          if (generation != connectionSessionToken ||
+              !productReady ||
+              durableBoardIdentity != ownerIdentity) {
+            continue;
+          }
+          if (proof != null) {
+            if (!proof.hasCoherentSelection || proof.runningState != 2) {
+              return false;
+            }
+            if (proof.runtimeAccepted) {
+              if (previousBootNonce != null &&
+                  previousBootNonce != proof.bootNonce &&
+                  proof.admission.phase == 0) {
+                await _captureEarlierUpdateCrash(
+                  deviceId,
+                  ownerIdentity,
+                  generation,
+                  proof.bootNonce,
+                  allowed,
+                );
+              }
+              return allowed() &&
+                  productReady &&
+                  connectedId == deviceId &&
+                  durableBoardIdentity == ownerIdentity &&
+                  generation == connectionSessionToken;
+            }
+          }
+        } on TimeoutException {
+          return false;
+        } on StateError {
+          if (generation == connectionSessionToken) return false;
+        }
+        // A fresh authorized link may precede runtime acceptance or a usable
+        // proof after a crash. These reads never count as flash attempts.
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        continue;
+      }
+      if (_connectAttemptInProgress || _productPreparation != null) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        continue;
+      }
+      if (ownerIdentity.isEmpty ||
+          (isConnected &&
+              durableBoardIdentity != null &&
+              durableBoardIdentity != ownerIdentity)) {
+        return false;
+      }
+      final remaining = const Duration(seconds: 25) - elapsed.elapsed;
+      if (remaining <= Duration.zero) return false;
+      try {
+        final ready = await _retryQuietOwnerConnection(
+          deviceId,
+          expectedIdentity: ownerIdentity,
+          firmwareRetry: true,
+        ).timeout(remaining);
+        if (ready &&
+            allowed() &&
+            productReady &&
+            connectedId == deviceId &&
+            durableBoardIdentity == ownerIdentity) {
+          continue;
+        }
+      } on TimeoutException {
+        return false;
+      }
+      // The board may still be rebooting. Connection failures do not count
+      // as flash attempts, and this wait never starts an upload.
+      if (allowed()) await Future<void>.delayed(const Duration(seconds: 2));
+    }
+    return false;
   }
 
   Future<void> _startOwnerPhoneBond(
@@ -1256,6 +1464,8 @@ class LitchBleService {
       }
     }
     if (!owns()) return false;
+    pairing.finishSavedOwnerVerification();
+    _verificationOwnerIdentity = null;
     _ownerClaimRetryRequiredBoards.remove(pairing.durableIdentity ?? deviceId);
     _productReadinessPending = false;
     _publishProductReadiness(true);
@@ -1690,7 +1900,9 @@ class LitchBleService {
         // ends. A fresh Hello on that link cannot activate a second session.
         // Reuse the connection owner's existing physical reconnect path so
         // every domain observes one new generation and old callbacks are fenced.
-        if (!isConnected ||
+        if (identifyConnectionActive ||
+            verifyingSavedOwner ||
+            !isConnected ||
             connectedId != deviceId ||
             !await connect(deviceId)) {
           return null;
@@ -1711,6 +1923,9 @@ class LitchBleService {
           ? known
           : await fetchDeviceCapabilities(deviceId: deviceId);
       if (!capabilities.supportsConnectionSession ||
+          (_verificationOwnerIdentity != null &&
+              (!capabilities.supportsOwnerPairing ||
+                  capabilities.recoveryOnly)) ||
           generation != _connectionGeneration ||
           !isConnected ||
           connectedId != deviceId) {
@@ -1720,9 +1935,13 @@ class LitchBleService {
       final nonce =
           (random.nextInt(0x7fffffff) << 32) | random.nextInt(0xffffffff);
       var notificationFailed = false;
-      late final ConnectionSession session;
-      session = ConnectionSession(
-        packets: connectionSessionPackets(deviceId).transform(
+      Stream<List<int>> notifications() {
+        if (generation != _connectionGeneration ||
+            !isConnected ||
+            connectedId != deviceId) {
+          throw StateError('Connection changed during session subscription');
+        }
+        return connectionSessionPackets(deviceId).transform(
           StreamTransformer<List<int>, List<int>>.fromHandlers(
             handleError: (error, stack, sink) {
               notificationFailed = true;
@@ -1733,7 +1952,20 @@ class LitchBleService {
               sink.close();
             },
           ),
-        ),
+        );
+      }
+
+      late final ConnectionSession session;
+      session = ConnectionSession(
+        packets: notifications(),
+        reopenNotifications: () {
+          final packets = notifications();
+          _trace(
+            'ble.session_hello_notifications_retry',
+            fields: {'generation': generation},
+          );
+          return packets;
+        },
         send: (packet) => writeConnectionSessionPacket(deviceId, packet),
         sendBatch: (packets) =>
             writeConnectionSessionPackets(deviceId, packets),
@@ -1781,6 +2013,9 @@ class LitchBleService {
           }
         },
         onRetired: (fields) {
+          if (identical(session, _connectedEngineSession)) {
+            _retireConnectedEngine();
+          }
           _trace(
             'ble.connection_session_retired',
             fields: <String, Object?>{'generation': generation, ...fields},
@@ -1805,9 +2040,29 @@ class LitchBleService {
           _pushAppLog(line.length <= 512 ? line : line.substring(0, 512));
         },
       );
-      final stateSubscription = session.states.listen(
-        _captureConnectionSessionState,
-      );
+      final stateSubscription = session.states.listen((packet) {
+        if (generation != _connectionGeneration ||
+            !identical(session, _activeConnectionSession)) {
+          return;
+        }
+        final progressive =
+            packet.code == ConnectedEngineCodec.progressiveCapabilityStateCode;
+        if (progressive ||
+            packet.code == ConnectedEngineCodec.capabilityStateCode) {
+          // Absence is the compatibility signal. Old firmware routes unknown
+          // Ordered opcodes through legacy control paths with side effects, so
+          // never probe it. This retained State is scoped to this exact owner.
+          if (packet.sequence == 1 &&
+              packet.body.length == 1 &&
+              packet.body[0] == (progressive ? 2 : 1)) {
+            _connectedEngineSupportedSession = session;
+            if (progressive) _progressiveEngineSession = session;
+            _syncConnectedEngine();
+          }
+          return;
+        }
+        _captureConnectionSessionState(packet);
+      });
       // Even partial activation may leave a frozen transcript on the board.
       // Retain its owner so a later open must cross the native reconnect barrier.
       _activeConnectionSession = session;
@@ -1821,6 +2076,9 @@ class LitchBleService {
               ? 'session_notification'
               : 'session_activation',
           error: error,
+          awaitingReply: !notificationFailed && error is TimeoutException
+              ? session.pendingActivationReply
+              : null,
         );
         await stateSubscription.cancel();
         await session.dispose();
@@ -1836,6 +2094,7 @@ class LitchBleService {
       await _connectionSessionStateSubscription?.cancel();
       _connectionSessionStateSubscription = stateSubscription;
       _activeConnectionSession = session;
+      _syncConnectedEngine();
       _pushAppLog(
         'BLE shared session active: packet_max=${session.selectedPacketMaximum} '
         'object_body=${session.objectMaximumBody} '
@@ -1873,17 +2132,24 @@ class LitchBleService {
     int generation, {
     required String stage,
     required Object error,
+    String? awaitingReply,
   }) {
     if (generation != _connectionGeneration ||
         !isConnected ||
         connectedId != deviceId ||
         _repairingGattInventory ||
-        (identifyConnectionActive && stage != 'session_activation')) {
+        identifyConnectionActive) {
+      // A discovery Identify owns its native cleanup and scan restart.
+      // Publishing a product disconnect would discard the discovery result.
       return;
     }
     _trace(
       'ble.connection_preparation_failed',
-      fields: {'generation': generation, 'stage': stage},
+      fields: {
+        'generation': generation,
+        'stage': stage,
+        'awaiting_reply': ?awaitingReply,
+      },
     );
     _pushAppLog('BLE connection preparation failed during $stage: $error');
     // Fresh GATT inventory cannot repair notification ownership or a frozen
@@ -1899,7 +2165,8 @@ class LitchBleService {
     try {
       final capabilities = await fetchDeviceCapabilities(deviceId: deviceId);
       if (generation != _connectionGeneration) return;
-      if (!identifyConnectionActive &&
+      if (!verifyingSavedOwner &&
+          !identifyConnectionActive &&
           capabilities.supportsIdentify &&
           !capabilities.supportsOwnerPairing) {
         unawaited(_stopIdentify(deviceId));
@@ -2264,6 +2531,74 @@ class LitchBleService {
   int get supportUserActionsOmitted =>
       _appTrace.supportActions?.userActions.omitted ?? 0;
   int _supportRequest = 0;
+  ({String owner, SupportCrashEvidence crash})? _earlierUpdateCrash;
+  Timer? _earlierUpdateCrashExpiry;
+
+  SupportCrashEvidence? get earlierUpdateCrashForCurrentOwner =>
+      productReady &&
+          durableBoardIdentity != null &&
+          _earlierUpdateCrash?.owner == durableBoardIdentity
+      ? _earlierUpdateCrash?.crash
+      : null;
+
+  // A reboot can erase the board's previous-boot record on the next clean
+  // restart. Read once, only during the same-owner interrupted-update retry.
+  Future<void> _captureEarlierUpdateCrash(
+    String deviceId,
+    String owner,
+    int generation,
+    String bootNonce,
+    bool Function() retryCurrent,
+  ) async {
+    final session = _activeConnectionSession;
+    bool current() =>
+        retryCurrent() &&
+        !_otaUploadActive &&
+        productReady &&
+        connectedId == deviceId &&
+        durableBoardIdentity == owner &&
+        generation == _connectionGeneration &&
+        session?.isActivated == true &&
+        identical(session, _activeConnectionSession) &&
+        _sessionBootNonce(session!) == bootNonce;
+    if (_supportCollection != null || !current()) return;
+    _earlierUpdateCrashExpiry?.cancel();
+    _earlierUpdateCrashExpiry = null;
+    _earlierUpdateCrash = null;
+    final scope = SupportCollectionScope(
+      isCurrent: current,
+      timeout: const Duration(milliseconds: 700),
+    );
+    _supportCollection = scope;
+    try {
+      final bytes = await scope.wait(
+        _readSupportSnapshot(deviceId, false, 1, scope),
+      );
+      scope.check();
+      final incident = decodeSupportIncident(
+        bytes,
+        ByteData.sublistView(bytes).getUint32(2, Endian.little),
+      );
+      final crash = incident.crash;
+      if (current() && crash != null && crash.has(16)) {
+        _earlierUpdateCrash = (owner: owner, crash: crash);
+        _earlierUpdateCrashExpiry?.cancel();
+        _earlierUpdateCrashExpiry = Timer(const Duration(minutes: 10), () {
+          _earlierUpdateCrash = null;
+          _earlierUpdateCrashExpiry = null;
+        });
+      }
+    } catch (_) {
+      // Optional evidence never changes retry eligibility.
+    } finally {
+      scope.finish();
+      unawaited(
+        scope.nativeDrained.then((_) {
+          if (identical(_supportCollection, scope)) _supportCollection = null;
+        }),
+      );
+    }
+  }
 
   Future<Uint8List> _readSupportSnapshot(
     String deviceId,
@@ -2292,7 +2627,13 @@ class LitchBleService {
     }
     _supportRequest = (_supportRequest + 1) & 0xffffffff;
     if (_supportRequest == 0) _supportRequest = 1;
-    final request = _supportRequest;
+    // Only the authenticated private incident request opts into crash clues.
+    if (!publicOnly && kind == 1 && (_supportRequest & 0xffffff) == 0) {
+      _supportRequest++;
+    }
+    final request = !publicOnly && kind == 1
+        ? 0xd1000000 | (_supportRequest & 0xffffff)
+        : _supportRequest;
     final opcode = publicOnly ? 0x45 : 0x44;
     // Reuse the existing shared Object fragment format/assembler. This does
     // not create a BLE subscription, transport timer or parallel repair lane.
@@ -2616,10 +2957,16 @@ class LitchBleService {
   Future<void>? _disconnectFuture;
   int _connectionGeneration = 0;
   int? _identifyConnectionGeneration;
+  VoidCallback? _cancelIdentifyRecovery;
+
+  /// A queued product connection takes priority over a second discovery link.
+  void cancelIdentifyRecovery() => _cancelIdentifyRecovery?.call();
+
   bool get identifyConnectionActive =>
       _identifyConnectionGeneration == _connectionGeneration;
   final Set<VoidCallback> _connectionWaiters = {};
   ConnectionSession? _activeConnectionSession;
+  ConnectionSession? _noSettlingReadbackSession;
   Future<ConnectionSession?>? _openingConnectionSession;
   Future<void> _connectionConsoleTail = Future<void>.value();
   Future<void> _withoutResponseWriteTail = Future<void>.value();
@@ -2637,6 +2984,7 @@ class LitchBleService {
   SettingsStateSnapshot? _connectionPlayerPalette;
 
   int _retireConnection() {
+    _verificationOwnerIdentity = null;
     _nativeBondFailureGeneration = null;
     _invalidateConnectionSession();
     ++_connectionGeneration;
@@ -2654,6 +3002,11 @@ class LitchBleService {
   }
 
   void _invalidateConnectionSession() {
+    _retireConnectedEngine();
+    _connectedEngineSupportedSession = null;
+    _progressiveEngineSession = null;
+    _phoneMoveReceiptRevision = null;
+    _phoneMoveReceipt.value = null;
     final pairing = _ownerPairingSession;
     _ownerPairingSession = null;
     _productPreparation = null;
@@ -2668,6 +3021,7 @@ class LitchBleService {
     }
     final session = _activeConnectionSession;
     _activeConnectionSession = null;
+    _noSettlingReadbackSession = null;
     _openingConnectionSession = null;
     _latestRuntimeHealthStateRevision = null;
     _connectionRuntimeHealth = null;
@@ -2696,11 +3050,147 @@ class LitchBleService {
     unawaited(session?.dispose());
   }
 
+  bool get _connectedEngineAvailable {
+    final id = connectedId;
+    final pending = pendingOtaVerification;
+    return !_disposed &&
+        _isAppForeground &&
+        productReady &&
+        identical(_connectedEngineSupportedSession, _activeConnectionSession) &&
+        id != null &&
+        !deviceCapabilities(id).recoveryOnly &&
+        !identifyConnectionActive &&
+        !_otaUploadActive &&
+        !(pending?.deviceId == id &&
+            pending?.uploadConnectionToken == _connectionGeneration);
+  }
+
+  void _syncConnectedEngine({bool? productIsReady}) {
+    if (productIsReady == false) {
+      _connectedEngineResponder?.setAvailable(
+        false,
+        foreground: _isAppForeground,
+      );
+      return;
+    }
+    final provider = _connectedEngineProvider;
+    final session = _activeConnectionSession;
+    final id = connectedId;
+    if (_disposed ||
+        provider == null ||
+        session == null ||
+        !session.isActivated ||
+        id == null) {
+      _retireConnectedEngine();
+      return;
+    }
+    if (!identical(session, _connectedEngineSession)) {
+      _retireConnectedEngine();
+      final generation = _connectionGeneration;
+      bool current() =>
+          !_disposed &&
+          generation == _connectionGeneration &&
+          isConnected &&
+          connectedId == id &&
+          identical(session, _activeConnectionSession) &&
+          session.isActivated;
+      final responder = ConnectedEngineResponder(
+        provider: provider,
+        isCurrent: current,
+        onSearchEvent: (event, requestId, purpose) => _trace(
+          'engine.$event',
+          fields: {'request_id': requestId, 'purpose': purpose.name},
+        ),
+        submit: (body, canIssue) async {
+          final foreground = _foregroundGeneration;
+          // iOS can suspend notifications as soon as Play leaves the screen.
+          // An optional engine write must not start an Ordered deadline then.
+          bool mayIssue() =>
+              current() &&
+              identical(session, _connectedEngineSupportedSession) &&
+              (defaultTargetPlatform != TargetPlatform.iOS ||
+                  (_isAppForeground && foreground == _foregroundGeneration)) &&
+              canIssue();
+          if (!mayIssue()) return null;
+          ConnectionSessionOutcome outcome;
+          try {
+            outcome = await session.sendOrdered(
+              ConnectedEngineCodec.orderedOpcode,
+              body,
+              canIssue: mayIssue,
+            );
+          } on ConnectionSessionOrderedCancelled {
+            return null;
+          }
+          // This optional probe has its own availability. An old board's
+          // Unsupported receipt must never disable ordinary Hint controls.
+          return current()
+              ? outcome.disposition == ConnectionSessionDisposition.applied
+              : null;
+        },
+      );
+      _connectedEngineSession = session;
+      _connectedEngineResponder = responder;
+      _connectedEngineSubscription = session.objectReceipts.listen((packet) {
+        if (!current() ||
+            packet.kind != ConnectionSessionKind.object ||
+            packet.token != session.reverseObjectStreamToken ||
+            packet.code != ConnectedEngineCodec.reverseObjectOpcode ||
+            !identical(session, _connectedEngineSupportedSession)) {
+          return;
+        }
+        responder.setAvailable(
+          _connectedEngineAvailable,
+          foreground: _isAppForeground,
+        );
+        responder.accept(packet.body);
+      });
+    }
+    _connectedEngineResponder?.setProgressiveCapability(
+      identical(session, _progressiveEngineSession),
+    );
+    _connectedEngineResponder?.setAvailable(
+      _connectedEngineAvailable,
+      foreground: _isAppForeground,
+    );
+  }
+
+  void _retireConnectedEngine() {
+    _connectedEngineResponder?.close();
+    _connectedEngineResponder = null;
+    _connectedEngineSession = null;
+    unawaited(_connectedEngineSubscription?.cancel());
+    _connectedEngineSubscription = null;
+  }
+
   void _captureConnectionSessionState(ConnectionSessionPacket packet) {
     final id = connectedId;
     if (id != null &&
         deviceCapabilities(id).supportsOwnerPairing &&
         !productReady) {
+      return;
+    }
+    if (packet.code == PhoneMoveReceipt.stateCode) {
+      final previous = _phoneMoveReceiptRevision;
+      if (packet.sequence == 0 ||
+          (previous != null &&
+              !isNewerHomeStateSequence(packet.sequence, previous))) {
+        return;
+      }
+      final receipt = PhoneMoveReceipt.decode(packet.body);
+      if (receipt == null && !PhoneMoveReceipt.isClear(packet.body)) return;
+      _phoneMoveReceiptRevision = packet.sequence;
+      _phoneMoveReceipt.value = receipt;
+      if (receipt != null) {
+        _trace(
+          'engine.board_used_phone_move',
+          fields: {
+            'request_id': packet.sequence >> 4,
+            'purpose': receipt.purpose.name,
+            'elapsed_ms': receipt.elapsedMs,
+          },
+        );
+      }
       return;
     }
     if (packet.code == SettingsStateWireCodec.playerPaletteStateCode) {
@@ -2923,6 +3413,9 @@ class LitchBleService {
     ];
     // Live palette projection never publishes a complete Settings receipt.
     _latestSettingValues.addAll(palette.values);
+    if (previous == null && !_firstPlayerPaletteController.isClosed) {
+      _firstPlayerPaletteController.add(null);
+    }
     for (final key in changed) {
       _emitSettingsChanged(key);
     }
@@ -3088,6 +3581,7 @@ class LitchBleService {
   Future<_SettingsEnumerationResult>? _settingsEnumerationInFlight;
   String? _settingsEnumerationDeviceId;
   bool _isAppForeground = true;
+  int _foregroundGeneration = 0;
   bool _keepAliveWriteInFlight = false;
   int _consoleBridgeGeneration = 0;
   int _settingsSessionGeneration = 0;
@@ -3183,7 +3677,8 @@ class LitchBleService {
   }
 
   void _requireProductCharacteristic(QualifiedCharacteristic characteristic) {
-    if (deviceCapabilities(characteristic.deviceId).supportsOwnerPairing &&
+    if ((_verificationOwnerIdentity != null ||
+            deviceCapabilities(characteristic.deviceId).supportsOwnerPairing) &&
         !productReady &&
         characteristic.characteristicId !=
             BleProtocol.connectionSessionIngressCharacteristic &&
@@ -3462,31 +3957,60 @@ class LitchBleService {
   }
 
   Stream<List<int>> _subscribeToCharacteristic(
-    QualifiedCharacteristic characteristic,
-  ) {
+    QualifiedCharacteristic characteristic, {
+    void Function()? onReady,
+  }) {
     _requireProductCharacteristic(characteristic);
     if (!_usesExactGattSession ||
         !isConnected ||
         connectedId != characteristic.deviceId) {
-      return _ble.subscribeToCharacteristic(characteristic);
+      // Injected transports without a native setup signal subscribe directly.
+      final stream = _ble.subscribeToCharacteristic(characteristic);
+      onReady?.call();
+      return stream;
     }
-    return _subscribeToResolvedCharacteristic(characteristic);
+    // Connected observers can already be waiting on discovery. Install the
+    // Console listener in this turn if its exact session is available. Native
+    // transports still signal readiness only after enabling notifications.
+    final resolved = _resolvedGattSession;
+    if (onReady != null && resolved != null && !_repairingGattInventory) {
+      return _subscribeOnSession(resolved, characteristic, onReady);
+    }
+    return _subscribeToResolvedCharacteristic(characteristic, onReady: onReady);
   }
 
   Stream<List<int>> _subscribeToResolvedCharacteristic(
-    QualifiedCharacteristic characteristic,
-  ) async* {
+    QualifiedCharacteristic characteristic, {
+    void Function()? onReady,
+  }) async* {
     final LitchGattSession? session = await _gattSessionFor(
       characteristic.deviceId,
     );
     if (session == null) {
       throw StateError('BLE services are unavailable for this connection.');
     }
+    yield* _subscribeOnSession(session, characteristic, onReady);
+  }
+
+  Stream<List<int>> _subscribeOnSession(
+    LitchGattSession session,
+    QualifiedCharacteristic characteristic,
+    void Function()? onReady,
+  ) {
     _requireGattEndpoint(session, characteristic);
-    yield* session.subscribe(
+    if (onReady != null && session is LitchGattNotificationSession) {
+      return (session as LitchGattNotificationSession).subscribeWithReady(
+        serviceId: characteristic.serviceId,
+        characteristicId: characteristic.characteristicId,
+        onReady: onReady,
+      );
+    }
+    final stream = session.subscribe(
       serviceId: characteristic.serviceId,
       characteristicId: characteristic.characteristicId,
     );
+    onReady?.call();
+    return stream;
   }
 
   Stream<List<LitchBoard>> get boardsStream => _boardsController.stream;
@@ -3954,7 +4478,15 @@ class LitchBleService {
       return;
     }
 
+    ++_foregroundGeneration;
     _isAppForeground = isForeground;
+    if (!isForeground) cancelIdentifyRecovery();
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      _activeConnectionSession?.deferOrderedTimeoutFor(
+        isForeground ? null : ConnectedEngineCodec.orderedOpcode,
+      );
+    }
+    _syncConnectedEngine();
     _trace(
       'app.lifecycle',
       fields: <String, Object?>{
@@ -3981,9 +4513,13 @@ class LitchBleService {
     return !_disposed && isConnected && !_repairingGattInventory;
   }
 
-  StreamSubscription<List<int>>? _invalidateConsoleBridge() {
+  StreamSubscription<List<int>>? _invalidateConsoleBridge({
+    bool recovering = false,
+  }) {
     _retireConsolePacketObserver(StateError('Console subscription retired.'));
     ++_consoleBridgeGeneration;
+    _consoleEnabling = false;
+    if (!recovering) _consoleRetryNoticePending = false;
     _consoleRetryTimer?.cancel();
     _consoleRetryTimer = null;
     final StreamSubscription<List<int>>? subscription = _consoleSub;
@@ -4000,6 +4536,25 @@ class LitchBleService {
         isConnected &&
         connectedId == deviceId &&
         _shouldRunConnectedBridges();
+  }
+
+  // Disconnect notifications and stream errors cannot await native teardown.
+  // Keep its completion available to a same-board reconnect or retry.
+  void _retireConsoleSubscription(String deviceId, {bool recovering = false}) {
+    final subscription = _invalidateConsoleBridge(recovering: recovering);
+    if (subscription == null) return;
+    final retirement = _safeCancelSubscription(
+      subscription,
+      'Console subscription cleanup failed',
+    );
+    _consoleRetirementsByDevice[deviceId] = retirement;
+    unawaited(
+      retirement.then((_) {
+        if (identical(_consoleRetirementsByDevice[deviceId], retirement)) {
+          _consoleRetirementsByDevice.remove(deviceId);
+        }
+      }),
+    );
   }
 
   bool _isCurrentSettingsSession(String deviceId, int generation) {
@@ -4440,7 +4995,12 @@ class LitchBleService {
 
   Future<bool> connect(String deviceId) => _connect(deviceId);
 
-  Future<bool> _connect(String deviceId, {bool identifyOnly = false}) async {
+  Future<bool> _connect(
+    String deviceId, {
+    bool identifyOnly = false,
+    String? verifyOwnerIdentity,
+    bool firmwareRetry = false,
+  }) async {
     if (_disposed || _connectAttemptInProgress) {
       return false;
     }
@@ -4454,11 +5014,16 @@ class LitchBleService {
     _ownerPairingRefusal = null;
     _ownerPairingRefusedDeviceId = null;
     final int connectionGeneration = _retireConnection();
+    final verificationForeground = _foregroundGeneration;
+    _verificationOwnerIdentity = verifyOwnerIdentity;
     _productReadinessPending = true;
     _identifyConnectionGeneration = identifyOnly ? connectionGeneration : null;
     _trace(
       'ble.connect_requested',
-      fields: <String, Object?>{'generation': connectionGeneration},
+      fields: <String, Object?>{
+        'generation': connectionGeneration,
+        if (identifyOnly) 'identify_only': true,
+      },
     );
     _clearRetainedHomeState();
     _connectAttemptInProgress = true;
@@ -4525,6 +5090,15 @@ class LitchBleService {
 
         await _connSub?.cancel();
         if (!_ownsConnectionReservation(connectionGeneration)) return false;
+        if (verifyOwnerIdentity != null &&
+            (verificationForeground != _foregroundGeneration ||
+                !(canVerifySavedOwnerOnFreshLink ||
+                    (firmwareRetry && _canRenewVerifiedOwner)))) {
+          _connSub = null;
+          _retireConnection();
+          await _disconnect(emitUpdate: true);
+          return false;
+        }
         _connSub = null;
         _connectionState = null;
         _invalidateGattSession();
@@ -4618,12 +5192,7 @@ class LitchBleService {
                   _clearRetainedHomeState();
                   _failPendingSettings(LitchSettingWriteFailure.disconnected);
                   _setConsoleTraceOutputEnabled(false);
-                  unawaited(
-                    _safeCancelSubscription(
-                      _invalidateConsoleBridge(),
-                      'console subscription disconnect cleanup failed',
-                    ),
-                  );
+                  _retireConsoleSubscription(deviceId);
                   unawaited(
                     _safeCancelSubscription(
                       _invalidateSettingsSession(clearCachedState: true),
@@ -4654,12 +5223,14 @@ class LitchBleService {
                   _resetConsoleBuffer(deviceId);
                   unawaited(_applyConnectedBridgePolicy(deviceId: deviceId));
                   _linkCalibrationFuture = _calibrateLinkProfile(deviceId);
-                  unawaited(
-                    _openSharedSessionIfSupported(
-                      deviceId,
-                      connectionGeneration,
-                    ),
-                  );
+                  if (!identifyOnly) {
+                    unawaited(
+                      _openSharedSessionIfSupported(
+                        deviceId,
+                        connectionGeneration,
+                      ),
+                    );
+                  }
                   if (!connectedCompleter.isCompleted) {
                     connectedCompleter.complete(true);
                   }
@@ -4991,33 +5562,146 @@ class LitchBleService {
     int durationMs = 10000,
     bool untilConnected = true,
   }) async {
-    final Uint8List body;
-    try {
-      body = ConnectionIdentifyCodec.start(number, durationMs);
-    } on FormatException {
-      return false;
-    }
-    if (isConnected) {
-      if (connectedId != deviceId) return false;
-      try {
-        return await _sendIdentifyOnCurrentConnection(deviceId, body);
-      } catch (_) {
-        return false;
+    final temporary = !isConnected;
+    final resumeScan = temporary && _isScanning;
+    var reserved = false;
+    var recovering = false;
+    var cancelled = false;
+    var generation = _connectionGeneration;
+    final foreground = _foregroundGeneration;
+    var stage = 'request';
+    var disposition = 'invalid_request';
+    int? reason;
+    final elapsed = Stopwatch()..start();
+
+    void observe(String nextStage, String outcome, [int? wireReason]) {
+      stage = nextStage;
+      disposition = outcome;
+      reason = wireReason;
+      if (nextStage == 'probe' || nextStage == 'start') {
+        _trace(
+          'ble.identify_ordered',
+          fields: {
+            'generation': generation,
+            'stage': stage,
+            'disposition': outcome,
+            'reason': ?wireReason,
+          },
+        );
       }
     }
-    if (_connectAttemptInProgress) return false;
-    final resumeScan = _isScanning;
-    int? generation;
+
+    bool mayRecover(int expectedGeneration) =>
+        !cancelled &&
+        !_disposed &&
+        _isAppForeground &&
+        foreground == _foregroundGeneration &&
+        _pairingRecovery == null &&
+        pendingOtaVerification == null &&
+        !_connectAttemptInProgress &&
+        _identifyConnectionGeneration == generation &&
+        _connectionGeneration == expectedGeneration;
+
+    void cancelRecovery() {
+      cancelled = true;
+      final orderedStarted = stage == 'probe' || stage == 'start';
+      if ((recovering || !orderedStarted) &&
+          identifyConnectionActive &&
+          _connectionGeneration == generation) {
+        _retireConnection();
+        unawaited(_disconnect(emitUpdate: false));
+      }
+    }
+
+    final cancel = cancelRecovery;
     try {
-      final connecting = _connect(deviceId, identifyOnly: true);
-      generation = _connectionGeneration;
-      if (!await connecting) return false;
-      return await _sendIdentifyOnCurrentConnection(deviceId, body);
-    } catch (_) {
+      final body = ConnectionIdentifyCodec.start(number, durationMs);
+      if (!temporary) {
+        if (connectedId != deviceId) {
+          disposition = 'other_connection';
+          return false;
+        }
+        return await _sendIdentifyOnCurrentConnection(
+          deviceId,
+          body,
+          observe: observe,
+        );
+      }
+      if (_connectAttemptInProgress ||
+          _pairingRecovery != null ||
+          _cancelIdentifyRecovery != null) {
+        disposition = 'busy';
+        return false;
+      }
+      _cancelIdentifyRecovery = cancel;
+      for (var attempt = 0; attempt < 2; ++attempt) {
+        recovering = attempt == 1;
+        final connecting = _connect(deviceId, identifyOnly: true);
+        generation = _connectionGeneration;
+        reserved = true;
+        observe('connect', 'requested');
+        if (!await connecting || generation != _connectionGeneration) {
+          disposition = generation == _connectionGeneration
+              ? 'unavailable'
+              : 'retired';
+          return false;
+        }
+        try {
+          return await _sendIdentifyOnCurrentConnection(
+            deviceId,
+            body,
+            observe: observe,
+          );
+        } on TimeoutException {
+          // Only a silent Hello can open one new temporary link. A Probe
+          // refusal or a possibly applied Start is a terminal result.
+          if (recovering ||
+              stage != 'session' ||
+              _activeConnectionSession?.pendingActivationReply !=
+                  'welcome_and_identity' ||
+              !mayRecover(generation)) {
+            rethrow;
+          }
+          _trace(
+            'ble.identify_hello_timeout',
+            fields: {'generation': generation},
+          );
+          final retired = _retireConnection();
+          await _disconnect(emitUpdate: false);
+          if (!mayRecover(retired)) {
+            disposition = 'retired';
+            return false;
+          }
+        }
+      }
+      return false;
+    } on FormatException {
+      disposition = stage == 'request' ? 'invalid_request' : 'malformed';
+      return false;
+    } catch (error) {
+      disposition = generation != _connectionGeneration
+          ? 'retired'
+          : error is TimeoutException
+          ? 'timeout'
+          : 'failed';
       return false;
     } finally {
+      if (identical(_cancelIdentifyRecovery, cancel)) {
+        _cancelIdentifyRecovery = null;
+      }
+      _trace(
+        'ble.identify_finished',
+        fields: {
+          'generation': generation,
+          'temporary': temporary,
+          'stage': stage,
+          'disposition': disposition,
+          'reason': ?reason,
+          'elapsed_ms': elapsed.elapsedMilliseconds,
+        },
+      );
       if (!_disposed &&
-          generation != null &&
+          reserved &&
           _identifyConnectionGeneration == generation &&
           (generation == _connectionGeneration ||
               generation + 1 == _connectionGeneration) &&
@@ -5041,35 +5725,54 @@ class LitchBleService {
 
   Future<bool> _sendIdentifyOnCurrentConnection(
     String deviceId,
-    Uint8List body,
-  ) async {
+    Uint8List body, {
+    void Function(String stage, String disposition, [int? reason])? observe,
+  }) async {
     final generation = _connectionGeneration;
     bool current() =>
         generation == _connectionGeneration &&
         isConnected &&
         connectedId == deviceId;
+    observe?.call('capabilities', 'checking');
     final capabilities = await fetchDeviceCapabilities(deviceId: deviceId);
-    if (!current() ||
-        capabilities.recoveryOnly ||
-        !capabilities.supportsIdentify) {
+    if (!current()) {
+      observe?.call('capabilities', 'retired');
       return false;
     }
+    if (capabilities.recoveryOnly || !capabilities.supportsIdentify) {
+      observe?.call('capabilities', 'unsupported');
+      return false;
+    }
+    observe?.call('session', 'opening');
     final session = await openConnectionSession(deviceId);
-    if (!current() || session == null) return false;
-    final supported = await session.sendOrdered(
-      ConnectionIdentifyCodec.opcode,
-      ConnectionIdentifyCodec.probe(),
-    );
-    if (!current() ||
-        supported.disposition != ConnectionSessionDisposition.applied) {
+    if (!current() || session == null) {
+      observe?.call('session', current() ? 'unavailable' : 'retired');
       return false;
     }
-    final result = await session.sendOrdered(
-      ConnectionIdentifyCodec.opcode,
-      body,
-    );
-    return current() &&
-        result.disposition == ConnectionSessionDisposition.applied;
+    Future<bool> ordered(String stage, Uint8List value) async {
+      if (!current()) {
+        observe?.call(stage, 'retired');
+        return false;
+      }
+      observe?.call(stage, 'submitting');
+      final result = await session.sendOrdered(
+        ConnectionIdentifyCodec.opcode,
+        value,
+      );
+      final sameLink = current();
+      observe?.call(
+        stage,
+        sameLink ? result.disposition.name : 'retired',
+        result.reason,
+      );
+      return sameLink &&
+          result.disposition == ConnectionSessionDisposition.applied;
+    }
+
+    if (!await ordered('probe', ConnectionIdentifyCodec.probe())) {
+      return false;
+    }
+    return ordered(body[1] == 1 ? 'start' : 'stop', body);
   }
 
   Future<bool> _sendCommandJson(
@@ -5460,6 +6163,7 @@ class LitchBleService {
       if (_isCurrentSettingsSession(deviceId, generation) &&
           identical(capabilities, deviceCapabilities(deviceId)) &&
           result.authority == _SettingsEnumerationAuthority.confirmed &&
+          result.cacheDescriptors &&
           result.settings.isNotEmpty) {
         _settingsDescriptors = List.unmodifiable(result.settings);
         _settingsDescriptorCapabilities = capabilities;
@@ -5485,11 +6189,13 @@ class LitchBleService {
     try {
       final Map<String, LitchSetting> settingsByKey = <String, LitchSetting>{};
       final Map<int, String> keysByIndex = <int, String>{};
+      bool noSettlingOffered = false;
       bool complete = false;
 
       for (int attempt = 0; attempt < 2 && !complete; ++attempt) {
         settingsByKey.clear();
         keysByIndex.clear();
+        noSettlingOffered = false;
         int expectedIndex = 0;
         bool boundaryReached = false;
 
@@ -5503,7 +6209,11 @@ class LitchBleService {
             final Object? decoded = jsonDecode(utf8.decode(raw));
 
             if (decoded is List<Object?>) {
-              _appendSettingsFromList(decoded, settingsByKey, keysByIndex);
+              noSettlingOffered = _appendSettingsFromList(
+                decoded,
+                settingsByKey,
+                keysByIndex,
+              );
               complete = true;
               boundaryReached = true;
               break;
@@ -5533,7 +6243,13 @@ class LitchBleService {
               throw const FormatException('non-contiguous settings chunk');
             }
 
-            _appendSettingsFromList(chunkItems, settingsByKey, keysByIndex);
+            if (_appendSettingsFromList(
+              chunkItems,
+              settingsByKey,
+              keysByIndex,
+            )) {
+              noSettlingOffered = true;
+            }
             expectedIndex += indexSpan;
             if (doneToken) {
               complete = true;
@@ -5564,6 +6280,35 @@ class LitchBleService {
         );
       }
 
+      final confirmation = settingsByKey['MOVE_CONFIRM'];
+      bool noSettlingEnabled = false;
+      if (noSettlingOffered && confirmation != null) {
+        try {
+          final session = await openConnectionSession(deviceId);
+          if (session != null &&
+              _isCurrentSettingsSession(deviceId, sessionGeneration)) {
+            if (!identical(session, _noSettlingReadbackSession)) {
+              final result = await session.sendOrdered(
+                SettingsStateWireCodec.mutationOpcode,
+                SettingsStateWireCodec.requestNoSettlingReadback,
+              );
+              if (result.disposition == ConnectionSessionDisposition.applied &&
+                  identical(session, _activeConnectionSession)) {
+                _noSettlingReadbackSession = session;
+              }
+            }
+            noSettlingEnabled = identical(session, _noSettlingReadbackSession);
+            if (noSettlingEnabled) {
+              settingsByKey[confirmation.key] = confirmation.withOptions([
+                ...confirmation.options,
+                SettingsStateWireCodec.noSettling,
+              ]);
+            }
+          }
+        } catch (_) {
+          // A later enumeration can retry the optional readback negotiation.
+        }
+      }
       // Live palette State owns its five values even before the first complete
       // Settings snapshot. Preserve those and any notifications received
       // during the enumeration in both the descriptors and the cache.
@@ -5589,6 +6334,7 @@ class LitchBleService {
         return _SettingsEnumerationResult(
           settings.map(_rebaseSettingOnLatestValue).toList(),
           _SettingsEnumerationAuthority.confirmed,
+          cacheDescriptors: !noSettlingOffered || noSettlingEnabled,
         );
       }
       if (settings.isEmpty) {
@@ -5617,6 +6363,7 @@ class LitchBleService {
       return _SettingsEnumerationResult(
         settings,
         _SettingsEnumerationAuthority.confirmed,
+        cacheDescriptors: !noSettlingOffered || noSettlingEnabled,
       );
     } catch (_) {
       if (_isCurrentSettingsSession(deviceId, sessionGeneration)) {
@@ -5919,17 +6666,22 @@ class LitchBleService {
     return false;
   }
 
-  void _appendSettingsFromList(
+  bool _appendSettingsFromList(
     List<Object?> source,
     Map<String, LitchSetting> out,
     Map<int, String> outKeysByIndex,
   ) {
+    bool noSettlingOffered = false;
     for (final Object? item in source) {
       if (item is! Map<String, Object?>) {
         continue;
       }
 
       final String key = (item['k'] ?? item['key'] ?? '').toString();
+      if (key == 'MOVE_CONFIRM' &&
+          item['extra'] == SettingsStateWireCodec.noSettling) {
+        noSettlingOffered = true;
+      }
       if (key.isEmpty) {
         continue;
       }
@@ -5970,10 +6722,29 @@ class LitchBleService {
         description: description,
       );
     }
+    return noSettlingOffered;
   }
 
   Future<bool> sendConsoleLine(String deviceId, String line) =>
       _sendConsoleLine(deviceId, line);
+
+  bool _canBeginConsoleRecord(String deviceId, int bridgeGeneration) {
+    if (connectedId != deviceId) return false;
+    if (_consoleRetryTimer != null ||
+        _consoleEnabling ||
+        _consoleRetirementsByDevice.containsKey(deviceId)) {
+      _consoleRetryNoticePending = true;
+      _pushAppLog(
+        'Console reconnecting. Command not sent. Wait for the ready message.',
+      );
+      return false;
+    }
+    if (bridgeGeneration != _consoleBridgeGeneration) {
+      _pushAppLog('Console reconnected. Command not sent. Send it again.');
+      return false;
+    }
+    return true;
+  }
 
   Future<bool> _sendConsoleLine(
     String deviceId,
@@ -5988,6 +6759,8 @@ class LitchBleService {
       return false;
     }
     final generation = _connectionGeneration;
+    final bridgeGeneration = _consoleBridgeGeneration;
+    if (!_canBeginConsoleRecord(deviceId, bridgeGeneration)) return false;
     LitchDeviceCapabilities capabilities;
     try {
       capabilities = await _connectionCapabilitiesForDomain(deviceId);
@@ -6018,6 +6791,7 @@ class LitchBleService {
           deviceId,
           connectionSession,
           utf8.encode('$trimmed\n'),
+          bridgeGeneration: bridgeGeneration,
           isCurrent: isCurrent,
         );
         if (!sent) return false;
@@ -6082,13 +6856,15 @@ class LitchBleService {
 
   Future<void> sendConsoleBytes(String deviceId, List<int> bytes) async {
     final generation = _connectionGeneration;
+    final bridgeGeneration = _consoleBridgeGeneration;
+    if (bytes.isEmpty || !isConnected || connectedId != deviceId) return;
+    if (!_canBeginConsoleRecord(deviceId, bridgeGeneration)) {
+      throw StateError('Console is reconnecting. Bytes were not sent.');
+    }
     final capabilities = await _connectionCapabilitiesForDomain(deviceId);
     if (generation != _connectionGeneration ||
         !capabilities.supportsConnectionSession ||
         capabilities.recoveryOnly) {
-      return;
-    }
-    if (bytes.isEmpty) {
       return;
     }
 
@@ -6110,6 +6886,7 @@ class LitchBleService {
         deviceId,
         connectionSession,
         bytes,
+        bridgeGeneration: bridgeGeneration,
       );
       if (!sent) {
         throw StateError('Connection-session Console record was rejected');
@@ -6124,6 +6901,7 @@ class LitchBleService {
     String deviceId,
     ConnectionSession session,
     List<int> bytes, {
+    required int bridgeGeneration,
     bool Function()? isCurrent,
   }) {
     final operation = _connectionConsoleTail.then(
@@ -6131,6 +6909,7 @@ class LitchBleService {
         deviceId,
         session,
         bytes,
+        bridgeGeneration: bridgeGeneration,
         isCurrent: isCurrent,
       ),
     );
@@ -6145,6 +6924,7 @@ class LitchBleService {
     String deviceId,
     ConnectionSession session,
     List<int> bytes, {
+    required int bridgeGeneration,
     bool Function()? isCurrent,
   }) async {
     final int generation = _connectionGeneration;
@@ -6154,7 +6934,11 @@ class LitchBleService {
         isConnected &&
         connectedId == deviceId &&
         (isCurrent?.call() ?? true);
-    if (!current()) return false;
+    // A queued command may have outlived a complete recovery. Check just
+    // before starting, never partway through a fragmented record.
+    if (!current() || !_canBeginConsoleRecord(deviceId, bridgeGeneration)) {
+      return false;
+    }
     final records = LitchControlProtocol.encodeConnectionConsoleRecord(bytes);
     for (final body in records) {
       final outcome = await session.sendOrdered(
@@ -7104,6 +7888,7 @@ class LitchBleService {
     required String deviceId,
     required File firmwareFile,
     required FirmwareManifest manifest,
+    OtaResumeCheckpoint? checkpoint,
     void Function(double progress)? onProgress,
     void Function(String status)? onStatus,
   }) async {
@@ -7111,6 +7896,7 @@ class LitchBleService {
       return const OtaUploadFailed('A firmware update is already in progress.');
     }
     _otaUploadActive = true;
+    _syncConnectedEngine();
     try {
       await restorePendingOtaVerification();
       if (pendingOtaVerification != null) {
@@ -7122,6 +7908,7 @@ class LitchBleService {
         deviceId: deviceId,
         firmwareFile: firmwareFile,
         manifest: manifest,
+        checkpoint: checkpoint,
         onProgress: onProgress,
         onStatus: onStatus,
       );
@@ -7144,6 +7931,7 @@ class LitchBleService {
       );
     } finally {
       _otaUploadActive = false;
+      _syncConnectedEngine();
     }
   }
 
@@ -7151,6 +7939,7 @@ class LitchBleService {
     required String deviceId,
     required File firmwareFile,
     required FirmwareManifest manifest,
+    OtaResumeCheckpoint? checkpoint,
     void Function(double progress)? onProgress,
     void Function(String status)? onStatus,
   }) async {
@@ -7236,6 +8025,11 @@ class LitchBleService {
     int objectNativeUs = 0;
     int objectGrantWaitUs = 0;
     int objectAdmissionTailUs = 0;
+    int outstandingImageObjects = 0;
+    final imageAdmissions = <Future<void>>{};
+    Completer<void>? imageCapacityChanged;
+    Object? imageAdmissionError;
+    StackTrace? imageAdmissionStack;
 
     final LitchOtaControlChannel channel = await _ensureOtaControlChannel(
       deviceId,
@@ -7252,6 +8046,11 @@ class LitchBleService {
         _isActiveOtaChannel(deviceId, channel) &&
         identical(otaSession, _activeConnectionSession) &&
         _sessionBootNonce(otaSession!) == preBootNonce;
+    bool transferSessionInterrupted() =>
+        !isConnected ||
+        (connectedId == deviceId &&
+            uploadConnectionToken == _connectionGeneration &&
+            !otaSession!.isActivated);
     final preflight = await _readOtaAttemptProofFromChannel(deviceId, channel);
     if (!current()) {
       return const OtaUploadFailed(
@@ -7261,8 +8060,9 @@ class LitchBleService {
     if (preflight == null ||
         !preflight.hasCoherentSelection ||
         preflight.runningState != 2) {
-      return const OtaUploadFailed(
+      return OtaUploadFailed(
         'This firmware cannot confirm a safe update source. Open Help for support.',
+        retryableReadiness: preflight == null,
       );
     }
     // Recovery exposes the same integrity-preserving adapter while deliberately
@@ -7272,6 +8072,22 @@ class LitchBleService {
     if (!preflight.runtimeAccepted && !recoverySource) {
       return const OtaUploadFailed(
         'The board has not confirmed it is ready for an update. Keep it powered on, then try again. If this continues, open Help for support.',
+        retryableReadiness: true,
+      );
+    }
+    final sourceOwner = durableBoardIdentity;
+    if (checkpoint != null &&
+        (!productReady ||
+            checkpoint.deviceId != deviceId ||
+            sourceOwner == null ||
+            checkpoint.ownerIdentity != sourceOwner ||
+            checkpoint.artifactSha256 != manifest.artifact.sha256 ||
+            !const <int>{0, 3, 4}.contains(preflight.admission.phase) ||
+            checkpoint.sourceSlot != preflight.runningSlot ||
+            checkpoint.sourceSector != preflight.selectedSector ||
+            checkpoint.sourceSequence != preflight.selectedSequence)) {
+      return const OtaUploadFailed(
+        'The update source changed before retry. Start a new update.',
       );
     }
     // New non-OTA producers are fenced before sequence assignment. Finish all
@@ -7283,28 +8099,93 @@ class LitchBleService {
         'The board connection changed before starting the update. Reconnect it and try again.',
       );
     }
+    void wakeImageProducer() {
+      final waiter = imageCapacityChanged;
+      imageCapacityChanged = null;
+      if (waiter != null && !waiter.isCompleted) waiter.complete();
+    }
+
+    void checkImageAdmission() {
+      final error = imageAdmissionError;
+      if (error != null) {
+        if (transferSessionInterrupted()) throw const OtaTransferInterrupted();
+        Error.throwWithStackTrace(error, imageAdmissionStack!);
+      }
+      if (!current()) {
+        if (transferSessionInterrupted()) throw const OtaTransferInterrupted();
+        throw StateError('OTA connection generation changed.');
+      }
+    }
+
     Future<void> flushSharedChunks() async {
-      if (!current()) throw StateError('OTA connection generation changed.');
+      if (!current()) {
+        if (transferSessionInterrupted()) throw const OtaTransferInterrupted();
+        throw StateError('OTA connection generation changed.');
+      }
       if (pendingSharedChunks.isEmpty) return;
       final chunks = List<({int opcode, Uint8List body})>.of(
         pendingSharedChunks,
       );
       pendingSharedChunks.clear();
-      await otaSession!.sendObjectBatch(
-        chunks,
-        priority: ConnectionSessionObjectPriority.bulk,
-        completion: ConnectionSessionObjectCompletion.submitted,
-        onObservation: (fields) {
-          objectSubmissions += 1;
-          objectNativeUs += fields['native_us'] as int;
-          objectGrantWaitUs += fields['grant_wait_us'] as int;
-          final accepted = fields['accepted_us'] as int?;
-          final returned = fields['last_return_us'] as int?;
-          if (accepted != null && returned != null && accepted > returned) {
-            objectAdmissionTailUs += accepted - returned;
-          }
-        },
-      );
+      while (outstandingImageObjects + chunks.length >
+          LitchFirmwareUploader.sharedDataOutstandingLimit) {
+        checkImageAdmission();
+        imageCapacityChanged ??= Completer<void>();
+        await imageCapacityChanged!.future;
+      }
+      checkImageAdmission();
+      outstandingImageObjects += chunks.length;
+      int admitted = 0;
+      try {
+        final admission = otaSession!.sendObjectBatch(
+          chunks,
+          priority: ConnectionSessionObjectPriority.bulk,
+          completion: ConnectionSessionObjectCompletion.admitted,
+          firmwareData: true,
+          onAdmissionProgress: (count, _) {
+            outstandingImageObjects -= count - admitted;
+            admitted = count;
+            wakeImageProducer();
+          },
+          onObservation: (fields) {
+            objectSubmissions += 1;
+            objectNativeUs += fields['native_us'] as int;
+            objectGrantWaitUs += fields['grant_wait_us'] as int;
+            final accepted = fields['accepted_us'] as int?;
+            final returned = fields['last_return_us'] as int?;
+            if (accepted != null && returned != null && accepted > returned) {
+              objectAdmissionTailUs += accepted - returned;
+            }
+          },
+        );
+        // Keep every admission future owned until it resolves. An error wakes
+        // the producer and is rethrown before any further batch or End.
+        late final Future<void> tracked;
+        tracked = admission
+            .then<void>(
+              (_) {},
+              onError: (Object error, StackTrace stack) {
+                imageAdmissionError ??= error;
+                imageAdmissionStack ??= stack;
+                wakeImageProducer();
+              },
+            )
+            .whenComplete(() => imageAdmissions.remove(tracked));
+        imageAdmissions.add(tracked);
+      } catch (_) {
+        if (transferSessionInterrupted()) {
+          throw const OtaTransferInterrupted();
+        }
+        rethrow;
+      }
+    }
+
+    Future<void> finishSharedChunks() async {
+      await flushSharedChunks();
+      while (imageAdmissions.isNotEmpty) {
+        await Future.wait(imageAdmissions.toList());
+      }
+      checkImageAdmission();
     }
 
     final LitchFirmwareUploader uploader = LitchFirmwareUploader(
@@ -7326,6 +8207,28 @@ class LitchBleService {
           delay: Duration.zero,
         );
       },
+      beforeResumeOffer: checkpoint == null
+          ? null
+          : () async {
+              final proof = await _readOtaAttemptProofFromChannel(
+                deviceId,
+                channel,
+              );
+              if (!current() ||
+                  !productReady ||
+                  durableBoardIdentity != checkpoint.ownerIdentity ||
+                  pendingOtaVerification != null ||
+                  proof == null ||
+                  !proof.hasCoherentSelection ||
+                  !proof.runtimeAccepted ||
+                  proof.runningState != 2 ||
+                  !const <int>{0, 3, 4}.contains(proof.admission.phase) ||
+                  proof.runningSlot != checkpoint.sourceSlot ||
+                  proof.selectedSector != checkpoint.sourceSector ||
+                  proof.selectedSequence != checkpoint.sourceSequence) {
+                throw StateError('The update source changed before retry.');
+              }
+            },
       beforeEnd: () async {
         final proof = await _readOtaAttemptProofFromChannel(deviceId, channel);
         if (proof == null ||
@@ -7373,8 +8276,12 @@ class LitchBleService {
         }
       },
       flushPendingChunks: flushSharedChunks,
+      finishPendingChunks: finishSharedChunks,
       writeChunk: (List<int> bytes, {required bool reliable}) async {
         if (!_isActiveOtaChannel(deviceId, channel)) {
+          if (transferSessionInterrupted()) {
+            throw const OtaTransferInterrupted();
+          }
           throw StateError('OTA connection generation changed.');
         }
         pendingSharedChunks.add((
@@ -7387,17 +8294,23 @@ class LitchBleService {
         chunkBytes: chunkBytes,
         compactStatusWindowBytes: 4096,
         maximumWindowBytes: chunkBytes * 48,
-        reliableBurst: 48,
+        reliableBurst: LitchFirmwareUploader.sharedDataBurstLimit,
       ),
     );
 
+    final resumeDiagnostics = checkpoint == null
+        ? ''
+        : ' resume_checkpoint_rx=${checkpoint.confirmedRxBytes}'
+              ' boot_changed=${checkpoint.sourceBootNonce == preflight.bootNonce ? 0 : 1}';
     _pushAppLog(
       'OTA upload requested: ${firmwareFile.path} ($totalBytes bytes) '
-      'packet_max=${otaSession.selectedPacketMaximum} requested_chunk=$chunkBytes.',
+      'packet_max=${otaSession.selectedPacketMaximum} requested_chunk=$chunkBytes'
+      '$resumeDiagnostics.',
     );
     final result = await uploader.upload(
       firmwareFile: firmwareFile,
       totalBytes: totalBytes,
+      resumeConfirmedBytes: checkpoint?.confirmedRxBytes ?? 0,
       onProgress: onProgress,
       onDiagnostics: _pushAppLog,
       onStatus: (String status) {
@@ -7430,6 +8343,28 @@ class LitchBleService {
           );
         }
       }
+    }
+    if (result is OtaUploadFailed &&
+        result.retryableTransfer &&
+        sourceOwner != null &&
+        sourceOwner.isNotEmpty) {
+      return OtaUploadFailed(
+        result.message,
+        detail: result.detail,
+        retryableTransfer: true,
+        confirmedRxBytes: result.confirmedRxBytes,
+        checkpoint: OtaResumeCheckpoint(
+          confirmedRxBytes: result.confirmedRxBytes,
+          acceptedResumeBytes: result.acceptedResumeBytes,
+          deviceId: deviceId,
+          ownerIdentity: sourceOwner,
+          artifactSha256: manifest.artifact.sha256,
+          sourceSlot: preflight.runningSlot,
+          sourceSector: preflight.selectedSector,
+          sourceSequence: preflight.selectedSequence,
+          sourceBootNonce: preflight.bootNonce,
+        ),
+      );
     }
     return result;
   }
@@ -7778,6 +8713,9 @@ class LitchBleService {
   Future<void> _dispose() async {
     _supportCollection?.stop(SupportQueryOutcome.canceled);
     _disposed = true;
+    _earlierUpdateCrashExpiry?.cancel();
+    _earlierUpdateCrashExpiry = null;
+    _earlierUpdateCrash = null;
     _retireConnection();
     _ownerClaimRetryRequiredBoards.clear();
     await _pairingKeyMissingSub?.cancel();
@@ -7787,6 +8725,7 @@ class LitchBleService {
     await _bleSetupResetFuture;
     await stopScan();
     await _disconnect(emitUpdate: false);
+    await Future.wait(_consoleRetirementsByDevice.values.toList());
     _persistConsoleSnapshot();
     await _bleStatusSub?.cancel();
     await _boardsController.close();
@@ -7796,6 +8735,8 @@ class LitchBleService {
     await _boardSwitchStateController.close();
     await _boardPhysicalInputStateController.close();
     await _currentGameLineController.close();
+    await _firstPlayerPaletteController.close();
+    _phoneMoveReceipt.dispose();
     await _boardHealthController.close();
     await _boardStorageRecoveryController.close();
     await _incidentController.close();
@@ -8208,70 +9149,94 @@ class LitchBleService {
         !_shouldRunConnectedBridges()) {
       return;
     }
+    if (_consoleSub != null || _consoleRetryTimer != null || _consoleEnabling) {
+      return;
+    }
+    final connection = _connectionGeneration;
+    final generation = _consoleBridgeGeneration;
+    bool current() =>
+        connection == _connectionGeneration &&
+        _isCurrentConsoleBridge(deviceId, generation);
+
+    // The backoff and native stop run concurrently. A foreground event or a
+    // same-board reconnect must also wait for the last stop to finish.
+    _consoleEnabling = true;
+    final retirement = _consoleRetirementsByDevice[deviceId];
+    if (retirement != null) {
+      unawaited(
+        retirement.then((_) {
+          if (connection != _connectionGeneration ||
+              generation != _consoleBridgeGeneration) {
+            return;
+          }
+          _consoleEnabling = false;
+          _startConsoleMirror(deviceId);
+        }),
+      );
+      return;
+    }
+
+    void ready() {
+      if (!current()) return;
+      _consoleEnabling = false;
+      if (_consoleRetryNoticePending) {
+        _consoleRetryNoticePending = false;
+        _pushAppLog('Console ready. Send your command again.');
+      }
+    }
+
+    void retry([Object? error]) {
+      if (!current()) return;
+      if (error != null) {
+        _retireConsolePacketObserver(error);
+        _pushAppLog('Console stream unavailable; retrying: $error');
+      }
+      _retireConsoleSubscription(deviceId, recovering: true);
+      final retryGeneration = _consoleBridgeGeneration;
+      _consoleRetryTimer = Timer(_consoleBridgeRetryDelay, () {
+        _consoleRetryTimer = null;
+        if (connection == _connectionGeneration &&
+            _isCurrentConsoleBridge(deviceId, retryGeneration)) {
+          _startConsoleMirror(deviceId);
+        }
+      });
+    }
+
     final QualifiedCharacteristic characteristic = QualifiedCharacteristic(
       serviceId: BleProtocol.baseService,
       characteristicId: BleProtocol.consoleStreamCharacteristic,
       deviceId: deviceId,
     );
 
-    final StreamSubscription<List<int>>? oldSubscription =
-        _invalidateConsoleBridge();
-    final int generation = _consoleBridgeGeneration;
-    unawaited(oldSubscription?.cancel());
-    _consoleSub = _subscribeToCharacteristic(characteristic).listen(
-      (List<int> packet) {
-        if (!_isCurrentConsoleBridge(deviceId, generation)) {
-          return;
-        }
-        final observer = _consolePacketObserver;
-        if (observer != null) {
-          if (observer.deviceId != deviceId ||
-              observer.connectionToken != _connectionGeneration ||
-              !productReady) {
-            _retireConsolePacketObserver(
-              StateError('Console observation connection changed.'),
-            );
-          } else {
-            try {
-              observer.onPacket(List<int>.unmodifiable(packet));
-            } catch (error) {
-              _retireConsolePacketObserver(error);
-            }
+    void onPacket(List<int> packet) {
+      if (!current()) return;
+      final observer = _consolePacketObserver;
+      if (observer != null) {
+        if (observer.deviceId != deviceId ||
+            observer.connectionToken != _connectionGeneration ||
+            !productReady) {
+          _retireConsolePacketObserver(
+            StateError('Console observation connection changed.'),
+          );
+        } else {
+          try {
+            observer.onPacket(List<int>.unmodifiable(packet));
+          } catch (error) {
+            _retireConsolePacketObserver(error);
           }
         }
-        _appendConsolePacket(packet);
-      },
-      onError: (Object error, StackTrace stackTrace) {
-        if (!_isCurrentConsoleBridge(deviceId, generation)) {
-          return;
-        }
-        _retireConsolePacketObserver(error);
-        unawaited(_invalidateConsoleBridge()?.cancel());
-        _pushAppLog('Console stream unavailable; retrying: $error');
-        _scheduleConsoleBridgeRetry(deviceId, _consoleBridgeGeneration);
-      },
-      onDone: () {
-        if (!_isCurrentConsoleBridge(deviceId, generation)) {
-          return;
-        }
-        unawaited(_invalidateConsoleBridge()?.cancel());
-        _scheduleConsoleBridgeRetry(deviceId, _consoleBridgeGeneration);
-      },
-    );
-  }
-
-  void _scheduleConsoleBridgeRetry(String deviceId, int generation) {
-    if (!_isCurrentConsoleBridge(deviceId, generation)) {
-      return;
+      }
+      _appendConsolePacket(packet);
     }
 
-    _consoleRetryTimer?.cancel();
-    _consoleRetryTimer = Timer(_consoleBridgeRetryDelay, () {
-      if (!_isCurrentConsoleBridge(deviceId, generation)) {
-        return;
-      }
-      _startConsoleMirror(deviceId);
-    });
+    try {
+      _consoleSub = _subscribeToCharacteristic(
+        characteristic,
+        onReady: ready,
+      ).listen(onPacket, onError: (Object error) => retry(error), onDone: retry);
+    } catch (error) {
+      retry(error);
+    }
   }
 
   void _startSettingsRwBridge(String deviceId) {
@@ -8906,12 +9871,7 @@ class LitchBleService {
     _invalidateGattSession();
     if (!identifyConnectionActive) _emitConnectionUpdate(update);
     _failPendingSettings(LitchSettingWriteFailure.disconnected);
-    unawaited(
-      _safeCancelSubscription(
-        _invalidateConsoleBridge(),
-        'console subscription unexpected disconnect cleanup failed',
-      ),
-    );
+    _retireConsoleSubscription(deviceId);
     unawaited(
       _safeCancelSubscription(
         _invalidateSettingsSession(clearCachedState: true),

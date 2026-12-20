@@ -6,6 +6,7 @@
 
 #include "hardware/led_layout.hpp"
 #include "modules/beginner_mode_policy.hpp"
+#include "modules/led_move_path.hpp"
 #include "runtime/directed_physical_prompt.hpp"
 
 namespace modules::led_frame_composer {
@@ -20,9 +21,8 @@ constexpr uint16_t DIRECTED_FLOOR_256 = 96U;
 struct DirectedTravel {
     uint8_t source, target, alpha;
     uint32_t elapsed;
-    int rankStep, fileStep;
-    uint8_t distance;
-    bool knight, duck, landingPending;
+    led_move_path::Kind kind;
+    bool landingPending;
     modules::Rgb color;
 };
 
@@ -34,33 +34,6 @@ modules::Rgb& DirectionalEmitter(modules::BoardSquareLeds& leds, uint8_t positio
         case 2U: return leds.right;
         default: return leds.bottom;
     }
-}
-
-uint8_t RouteSquare(const DirectedTravel& cue, const uint8_t step) {
-    const int ranks = int(cue.target / 8U) - int(cue.source / 8U);
-    const int files = int(cue.target % 8U) - int(cue.source % 8U);
-    if (cue.duck) {
-        const int rankNumerator = (cue.source / 8U) * cue.distance + ranks * step;
-        const int fileNumerator = (cue.source % 8U) * cue.distance + files * step;
-        int rank = rankNumerator / cue.distance, file = fileNumerator / cue.distance;
-        const int rankRemainder = rankNumerator % cue.distance;
-        const int fileRemainder = fileNumerator % cue.distance;
-        // Absolute nearest cells are reversible. Half-cell ties choose the
-        // same checkerboard color, which also survives a 180-degree rotation.
-        const bool oddCell = (rank + file) % 2 != 0;
-        if (rankRemainder * 2 > cue.distance ||
-            (rankRemainder * 2 == cue.distance && oddCell)) ++rank;
-        if (fileRemainder * 2 > cue.distance ||
-            (fileRemainder * 2 == cue.distance && oddCell)) ++file;
-        return static_cast<uint8_t>(rank * 8 + file);
-    }
-    const uint8_t longSteps = std::min<uint8_t>(step, 2U);
-    const uint8_t shortSteps = step > 2U ? 1U : 0U;
-    const bool rankFirst = std::abs(ranks) == 2;
-    const uint8_t rankSteps = cue.knight ? (rankFirst ? longSteps : shortSteps) : step;
-    const uint8_t fileSteps = cue.knight ? (rankFirst ? shortSteps : longSteps) : step;
-    return static_cast<uint8_t>((cue.source / 8U + cue.rankStep * rankSteps) * 8 +
-                               cue.source % 8U + cue.fileStep * fileSteps);
 }
 
 // The geometry is logical. The hardware mapper rotates the finished frame,
@@ -86,6 +59,21 @@ struct TravelCell {
     uint8_t PhaseCount() const { return middle == 0U ? 2U : 3U; }
 };
 
+TravelCell CellAt(const led_move_path::Path& path, uint8_t step) {
+    const uint8_t square = path.squares[step];
+    const bool first = step == 0U;
+    const bool last = step + 1U == path.count;
+    const uint8_t before = path.squares[first ? 1U : step - 1U];
+    const uint8_t after = path.squares[last ? step - 1U : step + 1U];
+    const uint8_t entry = first ? EntryEmitters(square, after) : EntryEmitters(before, square);
+    const uint8_t exit = last ? EntryEmitters(square, before) : EntryEmitters(after, square);
+    // Only a straight crossing passes the two emitters between opposite edges.
+    // A turn leads from its actual incoming edge directly to its outgoing edge.
+    const uint8_t edges = entry | exit;
+    const bool across = edges == SQUARE_EMITTERS || edges == static_cast<uint8_t>(BoardLedSlots::PiecePair);
+    return {square, entry, static_cast<uint8_t>(across ? ALL_EMITTERS & ~edges : 0U), exit};
+}
+
 // A piece owns its inner lights. Use its near/far outer light to carry
 // motion on a rank-only segment when the path cannot use the piece LEDs.
 uint8_t ProjectToRail(const uint8_t mask) {
@@ -98,41 +86,39 @@ uint8_t ProjectToRail(const uint8_t mask) {
 
 void ApplyDirectedTravel(const ComposeContext& ctx, const DirectedTravel& cue,
                          modules::BoardLedFrame& board) {
-    std::array<TravelCell, 8U> cells{};
-    uint8_t nodes = 0U;
-    uint8_t before = cue.source;
-    uint8_t square = cue.source;
-    for (uint8_t step = 0U; step <= cue.distance; ++step) {
-        const uint8_t after = step < cue.distance ? RouteSquare(cue, step + 1U) : square;
-        const uint8_t entry = step == 0U ? EntryEmitters(square, after) : EntryEmitters(before, square);
-        const uint8_t exit = step == cue.distance ? EntryEmitters(square, before) : EntryEmitters(after, square);
-        const uint8_t middle = ALL_EMITTERS & ~(entry | exit);
-        cells[step] = {square, entry, middle, exit};
-        nodes += cells[step].PhaseCount();
-        before = square;
-        square = after;
+    uint64_t protectedSquares = PhysicalRemovalSquareMask(ctx);
+    if (ctx.kingSafetyPromptActive) {
+        if (ctx.kingSafetyKingSquare < 64U) protectedSquares |= UINT64_C(1) << ctx.kingSafetyKingSquare;
+        if (ctx.kingSafetyAttackerSquare < 64U) protectedSquares |= UINT64_C(1) << ctx.kingSafetyAttackerSquare;
     }
+    const auto path = led_move_path::Build(cue.source, cue.target, cue.kind, ctx.physicalOcc64 | protectedSquares);
+    if (path.count < 2U) return;
+
+    uint8_t nodes = 0U;
+    for (uint8_t step = 0U; step < path.count; ++step) nodes += CellAt(path, step).PhaseCount();
 
     const uint32_t travelMs = std::max(DIRECTED_MIN_TRAVEL_MS,
-        DIRECTED_SQUARE_TRAVEL_MS * cue.distance);
+        DIRECTED_SQUARE_TRAVEL_MS * (path.count - 1U));
     const uint32_t phase = cue.elapsed % (travelMs + DIRECTED_DESTINATION_DWELL_MS);
     const uint32_t progress = std::min(phase, travelMs) * (nodes - 1U) * 256U / travelMs;
     const uint8_t head = static_cast<uint8_t>(progress / 256U);
-    const uint16_t fraction = static_cast<uint16_t>(progress % 256U);
-    const uint64_t removalMask = PhysicalRemovalSquareMask(ctx);
+    const bool keepCpuDestination = ctx.cpuTargetOccValid && !cue.landingPending &&
+        cue.kind != led_move_path::Kind::Duck &&
+        ctx.Snapshot().interaction.taggedState.plan.kind != runtime::PhysicalTransitionKind::Castling;
+    // Hold each group at peak, then crossfade through the middle half of the interval.
+    const uint16_t fraction = static_cast<uint16_t>(std::clamp(2 * (int(progress % 256U) - 64), 0, 256));
     uint8_t nextNode = 0U;
-    for (uint8_t step = 0U; step <= cue.distance; ++step) {
-        const TravelCell& cell = cells[step];
+    for (uint8_t step = 0U; step < path.count; ++step) {
+        const TravelCell cell = CellAt(path, step);
         const uint8_t phases = cell.PhaseCount();
         const uint8_t firstNode = nextNode;
         nextNode += phases;
         const uint64_t bit = UINT64_C(1) << cell.square;
-        if ((removalMask & bit) != 0ULL ||
-            (ctx.kingSafetyPromptActive &&
-             (cell.square == ctx.kingSafetyKingSquare || cell.square == ctx.kingSafetyAttackerSquare))) continue;
+        if (head + 1U < firstNode || head >= nextNode || (protectedSquares & bit) != 0ULL) continue;
 
         const bool occupied = (ctx.physicalOcc64 & bit) != 0ULL;
-        const bool squareOnly = occupied || (step == cue.distance && cue.landingPending);
+        const bool last = step + 1U == path.count;
+        const bool squareOnly = occupied || (last && cue.landingPending);
         uint8_t entry = cell.entry, middle = cell.middle, exit = cell.exit;
         if (squareOnly) {
             entry = ProjectToRail(entry);
@@ -168,12 +154,15 @@ void ApplyDirectedTravel(const ComposeContext& ctx, const DirectedTravel& cue,
             const bool pieceEmitter = position == 1U || position == 3U;
             auto& emitter = DirectionalEmitter(board[cell.square], position);
             modules::Rgb base = emitter;
-            if (!pieceEmitter && (step == 0U || step == cue.distance || (ctx.validDestMask & bit) != 0ULL)) {
-                base = ScaleRgbSaturating(cue.duck ? modules::RGB_YELLOW
+            // The CPU's landing rail stays lit while the moving head passes
+            // over it, so placing the piece keeps the same destination cue.
+            if (!pieceEmitter && !(last && keepCpuDestination) &&
+                (step == 0U || last || (ctx.validDestMask & bit) != 0ULL)) {
+                base = ScaleRgbSaturating(cue.kind == led_move_path::Kind::Duck ? modules::RGB_YELLOW
                     : step == 0U ? ctx.activePromptRgb : ctx.availablePromptRgb, DIRECTED_FLOOR_256);
             }
             // Keep a softer moving footprint under the group that leads.
-            const uint16_t halo = squareOnly ? 0U : cellWeight / 2U;
+            const uint16_t halo = squareOnly ? 0U : cellWeight / 8U;
             const uint16_t weight = emitterWeights[position] +
                 (256U - emitterWeights[position]) * halo / 256U;
             const auto lit = modules::AlphaBlendRgb(base, cue.color, static_cast<uint8_t>(weight * 255U / 256U));
@@ -185,7 +174,7 @@ void ApplyDirectedTravel(const ComposeContext& ctx, const DirectedTravel& cue,
 void ApplyDirectedLanding(const ComposeContext& ctx, const DirectedTravel& cue,
                           const bool pieceTravel, modules::BoardLedFrame& board) {
     auto& landing = board[cue.target];
-    const auto color = cue.duck ? modules::RGB_YELLOW : ctx.availablePromptRgb;
+    const auto color = cue.kind == led_move_path::Kind::Duck ? modules::RGB_YELLOW : ctx.availablePromptRgb;
     landing.left = modules::AlphaBlendRgb(landing.left, color, cue.alpha);
     landing.right = modules::AlphaBlendRgb(landing.right, color, cue.alpha);
     const uint8_t triangle = modules::animation::TriangleWave255({cue.elapsed}, 1200U);
@@ -209,15 +198,10 @@ void ApplyDuckMoveTravel(const ComposeContext& ctx, modules::BoardLedFrame& boar
     const uint8_t target = fixed ? prompt.toSquare : ctx.hintToSquare;
     if (source >= 64U || target >= 64U || source == target ||
         (ctx.physicalOcc64 & (1ULL << target)) != 0ULL) return;
-    const int dr = int(target / 8U) - source / 8U;
-    const int df = int(target % 8U) - source % 8U;
     const DirectedTravel cue{source, target, fixed ? uint8_t{255U} : ctx.hintRefinementAlpha255,
         !fixed && snapshot.render.hintFeedbackTimingValid ? snapshot.render.hintFeedbackElapsedMs
             : snapshot.interaction.lastInteractionElapsedMs,
-        (dr > 0) - (dr < 0), (df > 0) - (df < 0),
-        static_cast<uint8_t>(std::max(std::abs(dr), std::abs(df))),
-        false, true, false,
-        modules::RGB_YELLOW};
+        led_move_path::Kind::Duck, false, modules::RGB_YELLOW};
     ApplyDirectedLanding(ctx, cue, !ctx.minimalAnimations, board);
     if (!ctx.minimalAnimations) ApplyDirectedTravel(ctx, cue, board);
 }
@@ -285,7 +269,7 @@ void ApplyDirectedMoveLanding(const ComposeContext& ctx,
 
     uint8_t source = 255U;
     uint8_t target = 255U;
-    uint8_t alpha = 255U;
+    uint8_t alpha = ctx.cpuPromptAlpha255;
     uint32_t elapsed = ctx.undoPromptActive ? interaction.undoPromptElapsedMs
         : ctx.cpuTargetOccValid ? interaction.cpuMovePromptElapsedMs : interaction.lastInteractionElapsedMs;
     const bool humanPlacement =
@@ -302,8 +286,10 @@ void ApplyDirectedMoveLanding(const ComposeContext& ctx,
         target = route.to;
     } else if (ctx.cpuTargetOccValid || ctx.partialCastlingTargetOccValid || humanPlacement || ctx.undoPromptActive) {
         runtime::DirectedPhysicalPrompt prompt;
+        // A human holding a pawn after removing its last-rank victim still
+        // needs the landing cue. Once placed, the promotion UI owns the square.
         if (interaction.cpuPromotionValid ||
-            plan.kind == runtime::PhysicalTransitionKind::Promotion ||
+            (plan.kind == runtime::PhysicalTransitionKind::Promotion && !humanPlacement) ||
             plan.kind == runtime::PhysicalTransitionKind::DuckRelocation) {
             return;
         }
@@ -358,16 +344,15 @@ void ApplyDirectedMoveLanding(const ComposeContext& ctx,
     }
     const bool knight = piece == 'N' || piece == 'n';
     const bool knightVector = (ranks == 2 && files == 1) || (ranks == 1 && files == 2);
-    // Knights follow their long leg first. Only supported moves own a travel path.
+    // Only a known piece and a supported move geometry own a travel path.
     const bool canTravel = !ctx.minimalAnimations && piece != '\0' &&
         (knight ? knightVector : (dr == 0 || df == 0 || ranks == files)) &&
         (ranks != 0 || files != 0);
     const auto moverSide = piece >= 'a' && piece <= 'z'
         ? modules::LitchMaxEngine::PieceSide::Black : modules::LitchMaxEngine::PieceSide::White;
     const DirectedTravel cue{source, target, alpha, elapsed,
-        (dr > 0) - (dr < 0), (df > 0) - (df < 0),
-        static_cast<uint8_t>(knight ? 3 : ranks > files ? ranks : files),
-        knight, false, victimPending || (captureFirst && target == interaction.taggedState.selectedSquare),
+        knight ? led_move_path::Kind::Knight : led_move_path::Kind::Line,
+        victimPending || (captureFirst && target == interaction.taggedState.selectedSquare),
         PieceRgbForPieceSide(ctx, moverSide)};
     if (!cue.landingPending) ApplyDirectedLanding(ctx, cue, canTravel, board);
     if (canTravel) ApplyDirectedTravel(ctx, cue, board);

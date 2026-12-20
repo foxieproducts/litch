@@ -17,6 +17,8 @@ class FirmwareUpdateCard extends StatelessWidget {
     required this.uploading,
     required this.uploadProgress,
     this.transferInProgress = false,
+    this.transferStatusLabel,
+    this.elapsed,
     this.estimatedRemaining,
     this.progressKey,
     required this.verifying,
@@ -25,6 +27,7 @@ class FirmwareUpdateCard extends StatelessWidget {
     this.statusAnnouncement,
     required this.onAllowBetaChanged,
     required this.onUpdate,
+    this.onContactSupport,
   });
 
   final bool allowBeta;
@@ -39,6 +42,8 @@ class FirmwareUpdateCard extends StatelessWidget {
   final bool uploading;
   final double uploadProgress;
   final bool transferInProgress;
+  final String? transferStatusLabel;
+  final Duration? elapsed;
   final Duration? estimatedRemaining;
   final Key? progressKey;
   final bool verifying;
@@ -47,6 +52,7 @@ class FirmwareUpdateCard extends StatelessWidget {
   final String? statusAnnouncement;
   final ValueChanged<bool> onAllowBetaChanged;
   final VoidCallback onUpdate;
+  final VoidCallback? onContactSupport;
 
   @override
   Widget build(BuildContext context) {
@@ -56,6 +62,9 @@ class FirmwareUpdateCard extends StatelessWidget {
         ? null
         : '${(remaining.inSeconds ~/ 60).toString().padLeft(2, '0')}:'
               '${(remaining.inSeconds % 60).toString().padLeft(2, '0')}';
+    final elapsedLabel = elapsed == null
+        ? null
+        : _formatFirmwareDuration(elapsed!);
     final transferring =
         transferInProgress && uploading && !verifying && !statusInProgress;
     final percent = (uploadProgress.clamp(0, .99) * 100).floor().toString();
@@ -154,7 +163,11 @@ class FirmwareUpdateCard extends StatelessWidget {
                       if (!statusInProgress && uploading) ...<Widget>[
                         const SizedBox(height: 8),
                         LinearProgressIndicator(
-                          value: uploadProgress > 0 ? uploadProgress : null,
+                          value: transferInProgress
+                              ? uploadProgress.clamp(0, .99).toDouble()
+                              : uploadProgress > 0
+                              ? uploadProgress
+                              : null,
                         ),
                       ],
                       const SizedBox(height: 8),
@@ -181,18 +194,24 @@ class FirmwareUpdateCard extends StatelessWidget {
                     ),
                     container: true,
                     liveRegion: false,
-                    label: remainingLabel == null
-                        ? strings.installingPercentComplete(percent)
-                        : '${strings.installingPercentComplete(percent)}. '
-                              '${strings.firmwareEstimatedRemaining(remainingLabel)}',
+                    label: <String>[
+                      strings.installingPercentComplete(percent),
+                      if (elapsedLabel != null)
+                        strings.firmwareElapsedTime(elapsedLabel),
+                      if (remainingLabel != null)
+                        strings.firmwareEstimatedRemaining(remainingLabel),
+                    ].join('. '),
                     excludeSemantics: true,
-                    child: Text(
-                      remainingLabel == null
-                          ? strings.installingPercentComplete(percent)
-                          : strings.installingPercentRemaining(
-                              percent,
-                              remainingLabel,
-                            ),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 2,
+                      children: <Widget>[
+                        Text(strings.installingPercentComplete(percent)),
+                        if (elapsedLabel != null)
+                          Text(strings.firmwareElapsedTime(elapsedLabel)),
+                        if (remainingLabel != null)
+                          Text(strings.firmwareEta(remainingLabel)),
+                      ],
                     ),
                   ),
                 if (transferring) ...<Widget>[
@@ -230,6 +249,34 @@ class FirmwareUpdateCard extends StatelessWidget {
                     ),
                   ),
                 ],
+                if (onContactSupport != null) ...<Widget>[
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      key: const ValueKey<String>(
+                        'open-firmware-contact-support',
+                      ),
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      onPressed: onContactSupport,
+                      icon: const Icon(Icons.mail_outline),
+                      label: Text(strings.contactSupport),
+                    ),
+                  ),
+                ],
+                if (transferStatusLabel != null) ...<Widget>[
+                  const SizedBox(height: 4),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      transferStatusLabel!,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ],
               ],
             ),
           ],
@@ -237,6 +284,12 @@ class FirmwareUpdateCard extends StatelessWidget {
       ),
     );
   }
+}
+
+String _formatFirmwareDuration(Duration value) {
+  final minutes = value.inMinutes.toString().padLeft(2, '0');
+  final seconds = (value.inSeconds % 60).toString().padLeft(2, '0');
+  return '$minutes:$seconds';
 }
 
 int? _coarseProgressMilestone(double progress) {

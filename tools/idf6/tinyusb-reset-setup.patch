@@ -1,0 +1,67 @@
+--- a/src/device/usbd.c
++++ b/src/device/usbd.c
+@@ -138,7 +138,9 @@
+ } usbd_device_t;
+ 
+ static usbd_device_t    _usbd_dev;
+-static volatile uint8_t _usbd_queued_setup;
++/* Shared by the ISR producer and USBD task consumer. */
++static uint32_t _usbd_queued_setup;
++TU_VERIFY_STATIC(__atomic_always_lock_free(sizeof(_usbd_queued_setup), 0), "SETUP count must be ISR-safe");
+ 
+ CFG_TUD_MEM_SECTION static struct {
+   TUD_EPBUF_DEF(buf, CFG_TUD_ENDPOINT0_BUFSIZE);
+@@ -571,7 +573,7 @@
+ #endif
+ 
+   tu_varclr(&_usbd_dev);
+-  _usbd_queued_setup = 0;
++  __atomic_store_n(&_usbd_queued_setup, 0, __ATOMIC_RELAXED);
+ 
+   osal_spin_init(&_usbd_spin);
+ 
+@@ -671,8 +673,8 @@
+ 
+ static void usbd_reset(uint8_t rhport) {
+   configuration_reset(rhport);
+-  // discard any pre-reset SETUP still counted: a stale count skips post-reset SETUPs
+-  _usbd_queued_setup = 0;
++  // SETUP events are counted when admitted and retired in FIFO order.
++  // A post-reset SETUP may already be queued behind this reset; retain it.
+ }
+ 
+ bool tud_task_event_ready(void) {
+@@ -717,12 +719,12 @@
+       break;
+ 
+     case DCD_EVENT_SETUP_RECEIVED:
+-      if (_usbd_queued_setup == 0) {
++      if (__atomic_load_n(&_usbd_queued_setup, __ATOMIC_ACQUIRE) == 0) {
+         break;
+       }
+-      _usbd_queued_setup--;
++      uint32_t const remaining_setup = __atomic_sub_fetch(&_usbd_queued_setup, 1, __ATOMIC_ACQ_REL);
+       TU_LOG_BUF(CFG_TUD_LOG_LEVEL, &event->setup_received, 8);
+-      if (_usbd_queued_setup != 0) {
++      if (remaining_setup != 0) {
+         TU_LOG_USBD("  Skipped since there is other SETUP in queue\r\n");
+         break;
+       }
+@@ -1574,7 +1576,7 @@
+       break;
+ 
+     case DCD_EVENT_SETUP_RECEIVED:
+-      _usbd_queued_setup++;
++      __atomic_fetch_add(&_usbd_queued_setup, 1, __ATOMIC_ACQ_REL);
+       send = true;
+       break;
+ 
+@@ -1615,7 +1617,7 @@
+     if (event->event_id == DCD_EVENT_SETUP_RECEIVED) {
+       // undo the increment, else every later SETUP is skipped as "other SETUP in queue"
+       // and EP0 is deaf until re-init
+-      _usbd_queued_setup--;
++      __atomic_fetch_sub(&_usbd_queued_setup, 1, __ATOMIC_ACQ_REL);
+     } else if (event->event_id == DCD_EVENT_XFER_COMPLETE) {
+       // clear busy + claimed, else the endpoint can never be claimed or re-armed again
+       uint8_t const epnum = tu_edpt_number(event->xfer_complete.ep_addr);

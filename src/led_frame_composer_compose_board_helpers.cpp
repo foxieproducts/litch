@@ -93,6 +93,11 @@ InvalidBoardState ComputeInvalidBoardState(const ComposeContext& ctx) {
     const auto& snapshot = ctx.Snapshot();
 
     InvalidBoardState out;
+    if (snapshot.interaction.guidedSetupActive) {
+        out.missingMask = snapshot.interaction.placementMissingMask;
+        out.extraMask = snapshot.interaction.placementExtraMask;
+        return out;
+    }
     if (snapshot.game.initialVariantValidationActive) {
         return out;
     }
@@ -329,9 +334,10 @@ void ApplyLastMovePulse(const ComposeContext& ctx,
         snapshot.interaction.taggedState.plan.kind ==
             runtime::PhysicalTransitionKind::DuckRelocation;
 
+    const bool enteringCpuPrompt = ctx.cpuTargetOccValid && ctx.cpuPromptAlpha255 < 255U;
     const bool allowLastMovePulse = (!ctx.renderIntent.HasCelebration() &&
                                      !forceOff &&
-                                     (IsIdleInteraction(snapshot) ||
+                                     (IsIdleInteraction(snapshot) || enteringCpuPrompt || ctx.cpuLandingAcknowledged ||
                                       duckRelocationContinuesTurn) &&
                                      !ctx.renderIntent.menuForegroundVisible && !snapshot.interaction.placementModeActive &&
                                      !ctx.undoPromptActive && !ctx.coachingOverlayActive &&
@@ -401,18 +407,19 @@ void ApplyLastMovePulse(const ComposeContext& ctx,
         }
 
         const modules::Rgb pulsingOwnerRgb = PulseRgbPlusMinus(ownerPieceRgb, pulse01_255);
+        const uint16_t outgoing = enteringCpuPrompt ? 255U - ctx.cpuPromptAlpha255 : 255U;
 
         if (allowFrom && fromSq < 64U && logicalSq == fromSq) {
             const uint8_t alpha = static_cast<uint8_t>(24U + (static_cast<uint16_t>(pulse01_255) * 64U) / 255U);
-            ioFinalSquare = modules::AlphaBlendRgb(ioFinalSquare, pulsingOwnerRgb, alpha);
+            ioFinalSquare = modules::AlphaBlendRgb(ioFinalSquare, pulsingOwnerRgb, static_cast<uint8_t>(alpha * outgoing / 255U));
         }
 
         if (allowTo && toSq < 64U && logicalSq == toSq) {
             const uint8_t alpha = static_cast<uint8_t>(32U + (static_cast<uint16_t>(pulse01_255) * 96U) / 255U);
-            ioFinalSquare = modules::AlphaBlendRgb(ioFinalSquare, pulsingOwnerRgb, alpha);
+            ioFinalSquare = modules::AlphaBlendRgb(ioFinalSquare, pulsingOwnerRgb, static_cast<uint8_t>(alpha * outgoing / 255U));
 
-            if (occupied) {
-                ioPieceRgb = pulsingOwnerRgb;
+            if (occupied && !ctx.cpuLandingAcknowledged) {
+                ioPieceRgb = modules::AlphaBlendRgb(ioPieceRgb, pulsingOwnerRgb, static_cast<uint8_t>(outgoing));
             }
         }
     };
@@ -452,9 +459,9 @@ void ApplyDirectedMovePrompt(const ComposeContext& ctx,
 
     if (directedPromptValid &&
         logicalSq == directedPrompt.fromSquare && physOcc) {
-        ioFinalSquare = ctx.activePromptRgb;
+        ioFinalSquare = modules::AlphaBlendRgb(ioFinalSquare, ctx.activePromptRgb, ctx.cpuPromptAlpha255);
     } else if (directedPromptValid && logicalSq == directedPrompt.toSquare && !physOcc) {
-        ioFinalSquare = ctx.availablePromptRgb;
+        ioFinalSquare = modules::AlphaBlendRgb(ioFinalSquare, ctx.availablePromptRgb, ctx.cpuPromptAlpha255);
     }
 
     // A castle's other relocation waits with its ordinary piece identity.

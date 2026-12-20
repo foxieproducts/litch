@@ -29,38 +29,9 @@ bool EncodeJson(const JsonDocument& doc, char* outBuffer, const size_t outCapaci
 
 } // namespace
 
-void BleSettings::BuildInitialSnapshot(const SettingsStore& settings) {
-    size_t descriptorCount = 0;
-    const fxe::SettingDescriptor* descriptors = modules::settings_registry::EnumerateAll(descriptorCount);
-    size_t snapshotIndex = 0;
-
-    for (size_t i = 0; descriptors != nullptr && i < descriptorCount; ++i) {
-        const fxe::SettingDescriptor& descriptor = descriptors[i];
-        if (descriptor.IsRetired() && descriptor.IsVisibleToApp() &&
-            !descriptor.IsInternal()) {
-            ++snapshotIndex;
-            continue;
-        }
-        if (!modules::ble_settings_value_codec::IsAppVisible(descriptor)) {
-            continue;
-        }
-
-        if (snapshotIndex >= SNAPSHOT_CAPACITY) {
-            logger::Warn("ble: settings snapshot capacity reached");
-            break;
-        }
-
-        SnapshotEntry& entry = m_snapshot[snapshotIndex];
-        if (!modules::ble_settings_value_codec::SerializeCurrentValueForSnapshot(
-                settings, descriptor, entry.value, sizeof(entry.value))) {
-            entry.value[0] = '\0';
-        }
-        entry.used = true;
-        ++snapshotIndex;
-    }
-}
-
-bool BleSettings::NotifySettingChanged(const SettingsStore& settings, const fxe::SettingDescriptor& descriptor) {
+bool BleSettings::NotifySettingChanged(const SettingsStore& settings,
+                                      const fxe::SettingDescriptor& descriptor,
+                                      const uint16_t settingIndex) {
     const uint32_t connectionEpoch = CurrentConnectionEpoch();
     if (m_readWriteCharacteristic == nullptr ||
         !OwnsConnectionEpoch(connectionEpoch)) {
@@ -69,11 +40,6 @@ bool BleSettings::NotifySettingChanged(const SettingsStore& settings, const fxe:
 
     const size_t maxAsyncPayloadLen = ble_settings_async::GetNotificationPayloadLimit(m_responseConnectionHandle.load(std::memory_order_acquire));
     StaticJsonDocument<SETTINGS_NOTIFY_JSON_CAPACITY> doc;
-    uint16_t settingIndex = 0;
-    if (!modules::ble_settings_value_codec::TryResolveVisibleSettingIndex(descriptor.key, settingIndex)) {
-        return false;
-    }
-
     JsonArray compact = doc.to<JsonArray>();
     compact.add(settingIndex);
     switch (descriptor.type) {
@@ -163,51 +129,56 @@ bool BleSettings::UpdateChangeNotifications(const SettingsStore& settings, const
         return false;
     }
 
+    const auto pass = notifyEnabled ? SnapshotPass::Notify : SnapshotPass::Observe;
+    const bool changed = ScanSnapshot(settings, pass);
+    m_lastNotifiedRevision = revision;
+    return changed;
+}
+
+bool BleSettings::ScanSnapshot(const SettingsStore& settings, const SnapshotPass pass) {
+    namespace schema = settings_registry::schema;
     bool changed = false;
-    size_t descriptorCount = 0;
-    const fxe::SettingDescriptor* descriptors = modules::settings_registry::EnumerateAll(descriptorCount);
-    size_t snapshotIndex = 0U;
-
-    for (size_t i = 0; descriptors != nullptr && i < descriptorCount; ++i) {
-        const fxe::SettingDescriptor& descriptor = descriptors[i];
-        if (descriptor.IsRetired() && descriptor.IsVisibleToApp() &&
-            !descriptor.IsInternal()) {
-            ++snapshotIndex;
-            continue;
+    size_t count = 0U;
+    const auto* descriptors = settings_registry::EnumerateAll(count);
+    size_t number = 0U;
+    size_t text = 0U;
+    schema::VisitSnapshot(descriptors, count, [&](const auto& descriptor, size_t index) {
+        const uint64_t bit = uint64_t{1} << index;
+        bool different = (m_snapshotUsed & bit) == 0U;
+        if (schema::UsesTextCell(descriptor.type)) {
+            auto& previous = m_snapshotText[text++];
+            SnapshotText current{};
+            if (!ble_settings_value_codec::SerializeCurrentValueForSnapshot(
+                    settings, descriptor, current.data(), current.size())) {
+                // Initial capture of an overlength value historically remembers
+                // an empty cell. A later unreadable value defers any pending send.
+                if (pass == SnapshotPass::Initialize) {
+                    previous[0] = '\0';
+                    m_snapshotUsed |= bit;
+                }
+                return;
+            }
+            different = different || std::strcmp(previous.data(), current.data()) != 0;
+            if (different) previous = current;
+        } else {
+            auto& previous = m_snapshotNumbers[number++];
+            const uint32_t value = descriptor.type == fxe::SettingType::Bool
+                ? settings.ReadValue(descriptor.key, descriptor.defaultUint != 0U)
+                : settings_registry::ReadCurrentUInt32(settings, descriptor);
+            different = different || previous != value;
+            previous = value;
         }
-        if (!modules::ble_settings_value_codec::IsAppVisible(descriptor)) {
-            continue;
-        }
-
-        if (snapshotIndex >= SNAPSHOT_CAPACITY) {
-            logger::Warn("ble: settings notify snapshot full");
-            break;
-        }
-        SnapshotEntry& entry = m_snapshot[snapshotIndex++];
-
-        char currentValue[sizeof(entry.value)] = {};
-        if (!modules::ble_settings_value_codec::SerializeCurrentValueForSnapshot(
-                settings, descriptor, currentValue, sizeof(currentValue))) {
-            continue;
-        }
-
-        const uint64_t bit = uint64_t{1} << (snapshotIndex - 1U);
-        if (!entry.used || std::strcmp(entry.value, currentValue) != 0) {
+        m_snapshotUsed |= bit;
+        if (pass == SnapshotPass::Initialize) return;
+        if (different) {
             changed = true;
             m_pendingChangedIndices |= bit;
-            std::memcpy(entry.value, currentValue, sizeof(entry.value));
-            entry.value[sizeof(entry.value) - 1U] = '\0';
-            entry.used = true;
         }
-        if ((m_pendingChangedIndices & bit) != 0U && notifyEnabled &&
-            m_readWriteCharacteristic != nullptr) {
-            if (NotifySettingChanged(settings, descriptor)) {
-                m_pendingChangedIndices &= ~bit;
-            }
+        if (pass == SnapshotPass::Notify && (m_pendingChangedIndices & bit) != 0U &&
+            NotifySettingChanged(settings, descriptor, static_cast<uint16_t>(index))) {
+            m_pendingChangedIndices &= ~bit;
         }
-    }
-
-    m_lastNotifiedRevision = revision;
+    });
     return changed;
 }
 

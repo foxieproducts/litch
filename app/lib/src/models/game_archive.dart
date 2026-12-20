@@ -1,6 +1,10 @@
 import 'dart:convert';
 
+import 'package:chess/chess.dart' show Chess;
+
 import 'home_board_snapshot.dart';
+import 'archived_game_appearance.dart';
+export 'archived_game_appearance.dart';
 import 'provider_game_provenance.dart';
 import 'user_text.dart';
 
@@ -8,7 +12,8 @@ const int legacyGameArchiveSchemaVersion = 1;
 const int legacyProviderGameArchiveSchemaVersion = 2;
 const int legacyOriginGameArchiveSchemaVersion = 3;
 const int legacyPlayerGameArchiveSchemaVersion = 4;
-const int gameArchiveSchemaVersion = 5;
+const int legacyClockGameArchiveSchemaVersion = 5;
+const int gameArchiveSchemaVersion = 6;
 const int gameArchiveMaximumPlies = 4096;
 const int firmwareUndoTailMaximumPlies = 128;
 const int gameArchiveDisplayNameMaximumCharacters = 64;
@@ -298,6 +303,9 @@ class ArchivedPosition {
   final String fen;
   final int? duckSquare;
 
+  bool matches(ArchivedPosition other) =>
+      ply == other.ply && fen == other.fen && duckSquare == other.duckSquare;
+
   void validate() {
     if (ply < 0 || ply > gameArchiveMaximumPlies) {
       throw const FormatException('Archive position ply is out of range.');
@@ -474,6 +482,8 @@ class AuthoritativeLineSegment {
     required GameWinner winner,
     required Iterable<ArchivedPosition> positions,
     required Iterable<ArchivedTransition> transitions,
+    bool isCurrentBoardSnapshot = false,
+    bool previouslyCapturedOnBoard = false,
   }) {
     final AuthoritativeLineSegment segment = AuthoritativeLineSegment._(
       boardGameId: boardGameId,
@@ -484,6 +494,8 @@ class AuthoritativeLineSegment {
       winner: winner,
       positions: List<ArchivedPosition>.unmodifiable(positions),
       transitions: List<ArchivedTransition>.unmodifiable(transitions),
+      isCurrentBoardSnapshot: isCurrentBoardSnapshot,
+      previouslyCapturedOnBoard: previouslyCapturedOnBoard,
     );
     segment.validate();
     return segment;
@@ -498,6 +510,8 @@ class AuthoritativeLineSegment {
     required this.winner,
     required this.positions,
     required this.transitions,
+    required this.isCurrentBoardSnapshot,
+    required this.previouslyCapturedOnBoard,
   });
 
   final String boardGameId;
@@ -508,6 +522,12 @@ class AuthoritativeLineSegment {
   final GameWinner winner;
   final List<ArchivedPosition> positions;
   final List<ArchivedTransition> transitions;
+
+  /// The receiver verified the complete line against the board's current digest.
+  final bool isCurrentBoardSnapshot;
+
+  /// The receiver has a durable association for this game on this board.
+  final bool previouslyCapturedOnBoard;
 
   int get basePly => positions.first.ply;
 
@@ -524,6 +544,7 @@ class AuthoritativeLineSegment {
       outcome: outcome,
       winner: winner,
       requireOpeningPrefix: false,
+      allowTerminalDuckRoot: isCurrentBoardSnapshot && lineRevision == 1,
     );
   }
 }
@@ -552,6 +573,7 @@ class GameArchive {
     BranchProvenance? provenance,
     ProviderGameProvenance? provider,
     ArchivedGameClock? clock,
+    ArchivedGameAppearance? appearance,
   }) {
     final GameArchiveOrigin resolvedOrigin =
         origin ??
@@ -577,6 +599,7 @@ class GameArchive {
       displayName: displayName,
       whitePlayer: whitePlayer,
       blackPlayer: blackPlayer,
+      appearance: appearance,
       provenance: provenance,
       provider: provider,
       clock: clock,
@@ -606,6 +629,7 @@ class GameArchive {
     required this.provenance,
     required this.provider,
     required this.clock,
+    required this.appearance,
   });
 
   final String libraryId;
@@ -628,6 +652,7 @@ class GameArchive {
   final BranchProvenance? provenance;
   final ProviderGameProvenance? provider;
   final ArchivedGameClock? clock;
+  final ArchivedGameAppearance? appearance;
 
   int get currentPly => positions.last.ply;
 
@@ -674,6 +699,7 @@ class GameArchive {
             !isGameArchiveDisplayNameWithinBounds(displayName!))) {
       throw const FormatException('Archive display name is invalid.');
     }
+    appearance?.validate();
     whitePlayer.validate();
     blackPlayer.validate();
     _validateLine(
@@ -684,6 +710,8 @@ class GameArchive {
       outcome: outcome,
       winner: winner,
       requireOpeningPrefix: captureQuality == GameCaptureQuality.complete,
+      allowTerminalDuckRoot: origin == GameArchiveOrigin.board &&
+          captureQuality == GameCaptureQuality.complete && lineRevision == 1,
       provider: provider,
     );
     _validateClock();
@@ -836,11 +864,16 @@ class GameArchive {
       displayName: normalized,
       whitePlayer: whitePlayer,
       blackPlayer: blackPlayer,
+      appearance: appearance,
       provenance: provenance,
       provider: provider,
       clock: clock,
     );
   }
+
+  GameArchive withAppearance(ArchivedGameAppearance value) => appearance != null
+      ? this
+      : GameArchive.fromJson({...toJson(), 'appearance': value.toJson()});
 
   GameArchive assignPlayers({
     required ArchivedPlayerAttribution whitePlayer,
@@ -863,6 +896,7 @@ class GameArchive {
     displayName: displayName,
     whitePlayer: whitePlayer,
     blackPlayer: blackPlayer,
+    appearance: appearance,
     provenance: provenance,
     provider: provider,
     clock: clock,
@@ -907,6 +941,7 @@ class GameArchive {
       transitions: transitions.take(ply),
       whitePlayer: whitePlayer,
       blackPlayer: blackPlayer,
+      appearance: appearance,
       provenance: BranchProvenance(
         sourceLibraryId: this.libraryId,
         sourcePly: ply,
@@ -957,9 +992,10 @@ class GameArchive {
         'Native history cannot mutate a provider-confirmed archive.',
       );
     }
+    final changesVariant = segment.variant != variant;
     if (boardGameId == null ||
         segment.boardGameId != boardGameId ||
-        segment.variant != variant) {
+        (changesVariant && !_canReclassifyOpening(segment))) {
       throw const FormatException(
         'Authoritative segment belongs to a different game.',
       );
@@ -967,7 +1003,9 @@ class GameArchive {
     if (segment.lineRevision < lineRevision) {
       return this;
     }
-    if (segment.lineRevision == lineRevision) {
+    if (segment.lineRevision == lineRevision &&
+        !changesVariant &&
+        !_isUnplayedDuckRelocation(segment)) {
       return _mergeEqualRevisionSegment(segment, observedAt: observedAt);
     }
 
@@ -981,7 +1019,7 @@ class GameArchive {
     final bool hasMatchingOverlap =
         overlapIndex >= 0 &&
         overlapIndex < positions.length &&
-        _samePosition(positions[overlapIndex], segment.positions.first);
+        positions[overlapIndex].matches(segment.positions.first);
 
     final List<ArchivedPosition> mergedPositions;
     final List<ArchivedTransition> mergedTransitions;
@@ -1015,7 +1053,7 @@ class GameArchive {
       updatedAt: observedAt,
       status: segment.status,
       captureQuality: mergedQuality,
-      variant: variant,
+      variant: segment.variant,
       outcome: segment.outcome,
       winner: segment.winner,
       lineRevision: segment.lineRevision,
@@ -1024,9 +1062,41 @@ class GameArchive {
       displayName: displayName,
       whitePlayer: whitePlayer,
       blackPlayer: blackPlayer,
+      appearance: appearance,
       provenance: provenance,
     );
   }
+
+  // The board may retire its provisional opening variant before either player
+  // makes a move, keeping its game identity. A later pull can include turn one.
+  bool _canReclassifyOpening(AuthoritativeLineSegment segment) =>
+      segment.isCurrentBoardSnapshot &&
+      segment.previouslyCapturedOnBoard &&
+      origin == GameArchiveOrigin.board &&
+      captureQuality == GameCaptureQuality.complete &&
+      status == GameArchiveStatus.active &&
+      lineRevision == 1 &&
+      currentPly == 0 &&
+      positions.single.fen == Chess.DEFAULT_POSITION &&
+      segment.basePly == 0 &&
+      segment.positions.first.fen == Chess.DEFAULT_POSITION &&
+      segment.status != GameArchiveStatus.unfinished &&
+      (segment.lineRevision > lineRevision ||
+          (segment.lineRevision == lineRevision &&
+              segment.positions.length == 1));
+
+  // Before turn one the board can relocate the opening duck without advancing
+  // the move revision. A verified current snapshot can replace that one square.
+  bool _isUnplayedDuckRelocation(AuthoritativeLineSegment segment) =>
+      segment.isCurrentBoardSnapshot &&
+      variant == GameVariant.duck &&
+      status == GameArchiveStatus.active &&
+      segment.status != GameArchiveStatus.unfinished &&
+      lineRevision == 1 &&
+      currentPly == 0 &&
+      segment.positions.last.ply == 0 &&
+      positions.single.fen == segment.positions.single.fen &&
+      positions.single.duckSquare != segment.positions.single.duckSquare;
 
   GameArchive _mergeEqualRevisionSegment(
     AuthoritativeLineSegment segment, {
@@ -1044,7 +1114,7 @@ class GameArchive {
         ? segment.positions.length
         : positions.length - start;
     for (int index = 0; index < overlappingPositionCount; index += 1) {
-      if (!_samePosition(segment.positions[index], positions[start + index])) {
+      if (!segment.positions[index].matches(positions[start + index])) {
         throw const FormatException(
           'Equal line revisions contain conflicting authoritative history.',
         );
@@ -1100,6 +1170,7 @@ class GameArchive {
         displayName: displayName,
         whitePlayer: whitePlayer,
         blackPlayer: blackPlayer,
+        appearance: appearance,
         provenance: provenance,
       );
     }
@@ -1140,6 +1211,7 @@ class GameArchive {
       displayName: displayName,
       whitePlayer: whitePlayer,
       blackPlayer: blackPlayer,
+      appearance: appearance,
       provenance: provenance,
     );
   }
@@ -1173,6 +1245,7 @@ class GameArchive {
       if (provenance != null) 'provenance': provenance!.toJson(),
       if (provider != null) 'provider': provider!.toJson(),
       if (clock != null) 'clock': clock!.toJson(),
+      if (appearance != null) 'appearance': appearance!.toJson(),
     };
   }
 
@@ -1182,6 +1255,7 @@ class GameArchive {
         schema != legacyProviderGameArchiveSchemaVersion &&
         schema != legacyOriginGameArchiveSchemaVersion &&
         schema != legacyPlayerGameArchiveSchemaVersion &&
+        schema != legacyClockGameArchiveSchemaVersion &&
         schema != gameArchiveSchemaVersion) {
       throw const FormatException('Unsupported game archive schema.');
     }
@@ -1238,7 +1312,13 @@ class GameArchive {
       provenance: rawProvenance == null
           ? null
           : BranchProvenance.fromJson(_requiredMap(rawProvenance)),
-      clock: schema >= gameArchiveSchemaVersion && json.containsKey('clock')
+      appearance:
+          schema >= gameArchiveSchemaVersion && json.containsKey('appearance')
+          ? ArchivedGameAppearance.fromJson(_requiredMap(json['appearance']))
+          : null,
+      clock:
+          schema >= legacyClockGameArchiveSchemaVersion &&
+              json.containsKey('clock')
           ? ArchivedGameClock.fromJson(_requiredMap(json['clock']))
           : null,
     );
@@ -1276,6 +1356,7 @@ void _validateLine({
   required GameOutcome outcome,
   required GameWinner winner,
   required bool requireOpeningPrefix,
+  required bool allowTerminalDuckRoot,
   ProviderGameProvenance? provider,
 }) {
   if (positions.isEmpty || positions.length > gameArchiveMaximumPlies + 1) {
@@ -1467,8 +1548,20 @@ void _validateLine({
       ? GameWinner.black
       : GameWinner.white;
   if (outcome == GameOutcome.kingCaptured) {
-    if (!finalTransitionCapturedKing ||
-        transitions.isEmpty ||
+    if (transitions.isEmpty) {
+      // A position restored after the capture starts a new board game at ply
+      // zero. Its sealed root proves the survivor without inventing a move.
+      final kings = finalPosition.pieces.values.where(
+        (piece) => piece == 'K' || piece == 'k',
+      );
+      final survivor = winner == GameWinner.white ? 'K' : 'k';
+      if (!allowTerminalDuckRoot ||
+          positions.single.ply != 0 ||
+          kings.length != 1 ||
+          kings.single != survivor) {
+        throw const FormatException('Invalid captured-king Duck root.');
+      }
+    } else if (!finalTransitionCapturedKing ||
         winner != _winnerForSide(transitions.last.side)) {
       throw const FormatException(
         'Duck king capture requires a matching final capture and winner.',
@@ -1576,12 +1669,6 @@ String _promotionToken(PromotionPiece promotion, GameSide side) {
     PromotionPiece.knight => 'n',
   };
   return side == GameSide.white ? token.toUpperCase() : token;
-}
-
-bool _samePosition(ArchivedPosition left, ArchivedPosition right) {
-  return left.ply == right.ply &&
-      left.fen == right.fen &&
-      left.duckSquare == right.duckSquare;
 }
 
 bool _sameTransition(ArchivedTransition left, ArchivedTransition right) {

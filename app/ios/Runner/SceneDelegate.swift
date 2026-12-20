@@ -174,7 +174,14 @@ class LitchFlutterViewController: FlutterViewController {
     case .landscapeRight: side = "right"
     default: side = NSNull()
     }
-    return ["side": side, "compensateHalfTurn": compensate]
+    // UIKit owns ordinary interface rotations. Flutter compensates only while
+    // a locked phone scene cannot follow the current physical half-turn.
+    let nativeTransition = !compensate && interface?.isLandscape == true
+    return [
+      "side": side,
+      "compensateHalfTurn": compensate,
+      "nativeRotationTransition": nativeTransition,
+    ]
   }
 
   deinit {

@@ -25,9 +25,13 @@ capture.
 
 Each direction pad has four active inputs. The older center nets are unused.
 During play, tap X for Undo or hold it to open Quick Setup. Tap O for a Hint
-or hold it to toggle Coaching. For the two-button gesture, press X and O on
-the same end within 750 ms of each other during play. See the
-[board controls guide](../controls_and_menu.md) for the actions in play and Litchcraft.
+or hold it to toggle Coaching. For a reset, press X and O at the same end
+within 750 ms of each other. The hold starts when the second button goes down.
+While the green new-game cue is active, a one-second hold completes the reset.
+The ordinary hold takes two seconds. The edge fills only while both buttons
+are down. Releasing either button early cancels the hold. A single press
+retains its normal action. See the [board controls guide](../controls_and_menu.md)
+for the actions in play and Litchcraft.
 
 ## Control banks and player ends
 

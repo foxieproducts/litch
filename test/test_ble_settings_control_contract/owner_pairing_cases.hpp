@@ -908,6 +908,21 @@ void TestOwnerNativeSecurityRequestsAreIntentBounded() {
         Check(NimBLEDevice::SecurityRequests() == 0U && Peer::OwnerWireReason(fixture.service) ==
                   modules::owner_pairing_session_wire::Reason::WrongConnection,
               "owned-other public preflight explains ownership with zero native security requests");
+        namespace owner = modules::owner_pairing_session_wire;
+        const auto start = fxe::ManualMillis::NowMs();
+        modules::BoardOwnerAddBaseline baseline{};
+        baseline.saved.count = 1U;
+        baseline.saved.peers[0U].address[0U] = 0x31U;
+        const auto claimant = Peer::OwnerConnection(fixture.service);
+        Check(fixture.runtime.Begin({owner::Action::Begin, 1U, 1U}, claimant, baseline),
+              "the unlisted phone starts a real consent attempt");
+        fxe::ManualMillis::AdvanceMs(modules::BoardOwnerPairingRuntime::CLAIM_WINDOW_MS);
+        fixture.service.UpdateOwnerPairing();
+        owner::Status status{};
+        Check(Peer::OwnerWireStatus(fixture.service, status) && status.state == owner::State::OwnedOther &&
+                  status.attempt == 1U && status.physicalEnd == 1U && status.reason == owner::Reason::Timeout &&
+                  !Peer::ProductAccess(fixture.service) && !fixture.service.NativePairingAllowed(7U),
+              "the claimant receives its timed-out Add outcome without authorization");
         owner_native_fixture::connection.peer_id_addr = owner_native_fixture::peers[0U];
         owner_native_fixture::connection.peer_ota_addr = owner_native_fixture::connection.peer_id_addr;
         fixture.service.OnDisconnected(7U, 19); fixture.service.DrainEventQueue();
@@ -917,6 +932,21 @@ void TestOwnerNativeSecurityRequestsAreIntentBounded() {
         for (unsigned replay = 0U; replay < 3U; ++replay) fixture.service.UpdateOwnerPairing();
         Check(NimBLEDevice::SecurityRequests() == 1U && NimBLEDevice::SecurityHandle() == 7U,
               "only a positively matched native bond requests quiet security once per link");
+        Check(Peer::OwnerWireStatus(fixture.service, status) && status.state == owner::State::OwnedOther &&
+                  status.flags == (owner::OwnerRetained | owner::IdentityDurable) &&
+                  status.reason == owner::Reason::None && status.attempt == 0U && status.physicalEnd == 0U &&
+                  !Peer::ProductAccess(fixture.service),
+              "a saved reconnect publishes quiet State40 before the new native proof");
+        owner_native_fixture::connection.sec_state.encrypted = 1U;
+        owner_native_fixture::connection.sec_state.bonded = 1U;
+        fixture.service.OnNativeEncryptionChange(7U, 0);
+        fixture.service.DrainEventQueue(); fixture.service.UpdateOwnerPairing();
+        Check(Peer::OwnerWireStatus(fixture.service, status) && status.state == owner::State::OwnerReady &&
+                  status.flags == (owner::OwnerRetained | owner::IdentityDurable | owner::ConnectionOwnerReady) &&
+                  status.reason == owner::Reason::None && status.attempt == 0U && status.physicalEnd == 0U &&
+                  Peer::ProductAccess(fixture.service) && fixture.persistence.next == 0U,
+              "fresh native encryption publishes verifiable Ready without inheriting the Add attempt");
+        fxe::ManualMillis::SetNowMs(start);
     }
     {
         OwnerPreviewFixture fixture;
@@ -1293,5 +1323,162 @@ void TestOwnerSettingsClearExecutionAdmission() {
     stale.service.OnDisconnected(7U,23U); stale.service.DrainEventQueue();
     Check(!stale.service.RequestOwnerSettingsClear() && stale.persistence.next == 0U,
           "disconnected owner cannot authorize reset from queued Console history");
+}
+
+void TestOwnerEncryptionCallbackAroundProductConnect() {
+    using Peer = modules::BleServiceConnectionEpochTestPeer;
+    using Record = modules::BoardOwnerRecord;
+    using State = modules::owner_pairing_session_wire::State;
+    auto configureSavedPhone = []() {
+        owner_native_fixture::inventoryResult = 0;
+        owner_native_fixture::peerCount = 1;
+        owner_native_fixture::peers[0U] = {};
+        owner_native_fixture::peers[0U].type = BLE_ADDR_PUBLIC;
+        owner_native_fixture::peers[0U].val[0U] = 0x31U;
+        owner_native_fixture::connectionResult = 0;
+        owner_native_fixture::connection = {};
+        owner_native_fixture::connection.peer_id_addr = owner_native_fixture::peers[0U];
+        owner_native_fixture::connection.peer_ota_addr = owner_native_fixture::peers[0U];
+        owner_native_fixture::connection.sec_state.encrypted = 1U;
+        owner_native_fixture::connection.sec_state.bonded = 1U;
+    };
+    auto bindAndActivate = [](OwnerPreviewFixture& fixture) {
+        fixture.service.OnConnected(7U, "saved-phone-order", 23U, 1U);
+        fixture.service.DrainEventQueue();
+        Check(Peer::ActivateMinimumConnectionObjectSession(
+                  fixture.service, Peer::ProducerEpoch(fixture.service)),
+              "saved-owner reconnect activates ordinary shared session");
+        fixture.service.UpdateOwnerPairing();
+    };
+
+    OwnerPreviewFixture before(Record::Active);
+    configureSavedPhone();
+    before.service.OnDisconnected(7U, 19);
+    before.service.DrainEventQueue();
+    before.service.OnNativeEncryptionChange(7U, 0); // same successful ENC_CHANGE before bind
+    bindAndActivate(before);
+    Check(Peer::OwnerWireState(before.service) == State::OwnerReady &&
+              Peer::ProductAccess(before.service) &&
+              Peer::OwnerWireFlags(before.service) ==
+                  (modules::owner_pairing_session_wire::OwnerRetained |
+                   modules::owner_pairing_session_wire::IdentityDurable |
+                   modules::owner_pairing_session_wire::ConnectionOwnerReady) &&
+              NimBLEDevice::SecurityRequests() == 0U,
+          "pre-bind ENC_CHANGE is reconciled from the live native descriptor to State40 0x07");
+
+    OwnerPreviewFixture after(Record::Active);
+    configureSavedPhone();
+    owner_native_fixture::connection.sec_state.encrypted = 0U;
+    owner_native_fixture::connection.sec_state.bonded = 0U;
+    after.service.OnDisconnected(7U, 19);
+    after.service.DrainEventQueue();
+    bindAndActivate(after);
+    owner_native_fixture::connection.sec_state.encrypted = 1U;
+    owner_native_fixture::connection.sec_state.bonded = 1U;
+    after.service.OnNativeEncryptionChange(7U, 0); // identical status/evidence after bind
+    after.service.DrainEventQueue();
+    after.service.UpdateOwnerPairing();
+    Check(Peer::OwnerWireState(after.service) == State::OwnerReady &&
+              Peer::ProductAccess(after.service) &&
+              Peer::OwnerWireFlags(after.service) ==
+                  (modules::owner_pairing_session_wire::OwnerRetained |
+                   modules::owner_pairing_session_wire::IdentityDurable |
+                   modules::owner_pairing_session_wire::ConnectionOwnerReady) &&
+              NimBLEDevice::SecurityRequests() == 1U,
+          "post-bind ENC_CHANGE reaches normal OwnerReady State40 0x07");
+    std::puts("OWNER_CALLBACK_ORDER before_bind=0x07 after_bind=0x07 flags=0x07 quiet_requests=0/1");
+}
+
+void TestUnboundFailureCannotReuseSecureDescriptorUntilHostEmpty() {
+    using Peer = modules::BleServiceConnectionEpochTestPeer;
+    using State = modules::owner_pairing_session_wire::State;
+    OwnerPreviewFixture fixture(modules::BoardOwnerRecord::Active);
+    owner_native_fixture::inventoryResult = 0;
+    owner_native_fixture::peerCount = 1;
+    owner_native_fixture::peers[0U] = {};
+    owner_native_fixture::peers[0U].type = BLE_ADDR_PUBLIC;
+    owner_native_fixture::peers[0U].val[0U] = 0x31U;
+    owner_native_fixture::connectionResult = 0;
+    owner_native_fixture::connection = {};
+    owner_native_fixture::connection.peer_id_addr = owner_native_fixture::peers[0U];
+    owner_native_fixture::connection.peer_ota_addr = owner_native_fixture::peers[0U];
+    owner_native_fixture::connection.sec_state.encrypted = 1U;
+    owner_native_fixture::connection.sec_state.bonded = 1U;
+    auto* server = NimBLEDevice::getServer();
+    Check(server != nullptr, "native-link fixture server exists");
+    if (server == nullptr) return;
+
+    fixture.service.OnNativeEncryptionChange(7U, 5); // failure arrives before product bind
+    server->SetPeerSlots({{9U, 23U}}); // another live host link must retain the failure fence
+    std::printf("OWNER_HOST_LINKS before_foreign_disconnect=%u server_count=%u\n",
+        unsigned(Peer::OwnerNativeQuiescent(fixture.service)), unsigned(server->getConnectedCount()));
+    fixture.service.OnDisconnected(8U, 19);
+    std::printf("OWNER_HOST_LINKS after_foreign_disconnect=%u server_count=%u\n",
+        unsigned(Peer::OwnerNativeQuiescent(fixture.service)), unsigned(server->getConnectedCount()));
+    fixture.service.OnConnected(7U, "saved-after-unbound-failure", 23U, 1U);
+    fixture.service.DrainEventQueue();
+    Check(Peer::ActivateMinimumConnectionObjectSession(
+              fixture.service, Peer::ProducerEpoch(fixture.service)),
+          "saved owner after unbound native failure opens ordinary bootstrap");
+    fixture.service.UpdateOwnerPairing();
+    Check(Peer::OwnerWireState(fixture.service) == State::OwnedOther &&
+              !Peer::ProductAccess(fixture.service) &&
+              Peer::OwnerWireFlags(fixture.service) ==
+                  (modules::owner_pairing_session_wire::OwnerRetained |
+                   modules::owner_pairing_session_wire::IdentityDurable),
+          "unbound failure plus sticky secure descriptor cannot shortcut to State40 0x07");
+
+    fixture.service.OnDisconnected(7U, 19); // another live host link still exists
+    std::printf("OWNER_HOST_LINKS after_saved_disconnect=%u server_count=%u\n",
+        unsigned(Peer::OwnerNativeQuiescent(fixture.service)), unsigned(server->getConnectedCount()));
+    fixture.service.DrainEventQueue();
+    fixture.service.UpdateOwnerPairing();
+    owner_native_fixture::connection.sec_state.encrypted = 0U;
+    owner_native_fixture::connection.sec_state.bonded = 0U;
+    fixture.service.OnConnected(7U, "same-handle-reused-unsecured", 23U, 1U);
+    fixture.service.DrainEventQueue();
+    Check(Peer::ActivateMinimumConnectionObjectSession(
+              fixture.service, Peer::ProducerEpoch(fixture.service)),
+          "same-handle reused link activates a fresh ordinary session");
+    fixture.service.UpdateOwnerPairing();
+    Check((Peer::OwnerWireFlags(fixture.service) & modules::owner_pairing_session_wire::ConnectionOwnerReady) == 0U &&
+              (Peer::OwnerWireFlags(fixture.service) &
+               (modules::owner_pairing_session_wire::OwnerRetained |
+                modules::owner_pairing_session_wire::IdentityDurable)) ==
+                  (modules::owner_pairing_session_wire::OwnerRetained |
+                   modules::owner_pairing_session_wire::IdentityDurable) &&
+              !Peer::ProductAccess(fixture.service),
+          "same-handle unsecured reused descriptor remains at State40 flags 0x05");
+    owner_native_fixture::connection.sec_state.encrypted = 1U;
+    owner_native_fixture::connection.sec_state.bonded = 1U;
+    fixture.service.OnNativeEncryptionChange(7U, 0);
+    fixture.service.DrainEventQueue();
+    fixture.service.UpdateOwnerPairing();
+    Check(Peer::OwnerWireState(fixture.service) == State::OwnerReady &&
+              Peer::ProductAccess(fixture.service) &&
+              Peer::OwnerWireFlags(fixture.service) ==
+                  (modules::owner_pairing_session_wire::OwnerRetained |
+                   modules::owner_pairing_session_wire::IdentityDurable |
+                   modules::owner_pairing_session_wire::ConnectionOwnerReady),
+          "ordinary bound successful native completion restores same-handle OwnerReady");
+
+    server->SetPeerSlots({{0xffffU, 0U}});
+    fixture.service.OnDisconnected(7U, 19);
+    fixture.service.DrainEventQueue();
+    fixture.service.UpdateOwnerPairing();
+    fixture.service.OnConnected(7U, "same-handle-after-known-empty", 23U, 1U);
+    fixture.service.DrainEventQueue();
+    Check(Peer::ActivateMinimumConnectionObjectSession(
+              fixture.service, Peer::ProducerEpoch(fixture.service)),
+          "known-empty host list permits a new same-handle session");
+    fixture.service.UpdateOwnerPairing();
+    Check(Peer::OwnerWireState(fixture.service) == State::OwnerReady &&
+              Peer::ProductAccess(fixture.service) &&
+              Peer::OwnerWireFlags(fixture.service) ==
+                  (modules::owner_pairing_session_wire::OwnerRetained |
+                   modules::owner_pairing_session_wire::IdentityDurable |
+                   modules::owner_pairing_session_wire::ConnectionOwnerReady),
+          "secure-at-connect shortcut resumes only after disconnect observed an empty host list");
+    std::puts("OWNER_UNBOUND_FAILURE sticky_descriptor=denied reused_unsecured=0x05 bound_success=0x07 empty_host_shortcut=0x07");
 }
 } // namespace

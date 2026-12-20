@@ -2,6 +2,7 @@
 
 #include "logger.hpp"
 #include "modules/chess_strings.hpp"
+#include "modules/draw_rules.hpp"
 
 namespace modules {
 
@@ -106,6 +107,15 @@ void GamePersistenceCoordinator::ResetKingResignationInput() {
 
 void GamePersistenceCoordinator::ObserveFreshAcceptedBoardScan(
     const uint64_t logicalMask) {
+    ObservePhysicalChordScan(logicalMask);
+    if (GuidedResumeActive()) {
+        ObserveGuidedPlacementScan(logicalMask);
+        return;
+    }
+    // Fence a pickup immediately at sensor cadence, including lift-and-return
+    // gestures completed before the slower coordinator search tick.
+    if (m_connectedRequestActive && logicalMask != m_stateMachine.GetExpectedOccupancyMask())
+        CancelConnectedHint();
     const UiOwner owner = m_kingResignationPendingOwner;
     const uint8_t square = m_kingResignationPendingSquare;
     const uint32_t liftMs = m_kingResignationPendingLiftMs;
@@ -127,12 +137,15 @@ void GamePersistenceCoordinator::ObserveFreshAcceptedBoardScan(
 }
 
 void GamePersistenceCoordinator::ConfirmKingResignation() {
-    const GameWinner winner = m_kingResignationOwner == UiOwner::P1
+    GameWinner winner = m_kingResignationOwner == UiOwner::P1
         ? GameWinner::Black : GameWinner::White;
+    if (!IsDuckGame() && IsProvenUnableToMate(m_cachedFen.CStr(), winner == GameWinner::White))
+        winner = GameWinner::Draw;
     m_gameClock.Stop();
     if (ConsumePendingClockTimeout() && HasClockTerminalOutcome()) return;
     m_variantOutcome = {VariantOutcomeReason::Resigned, winner};
     m_variantTerminalStartMs = fxe::Millis();
+    RefreshDrawStateFromTracking();
     ClearKingResignation();
     m_terminalAbandonPending = !AbandonStagedWorkForTerminalOutcome();
     RecordVariantTraceCheckpoint();

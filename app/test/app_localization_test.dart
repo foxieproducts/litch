@@ -26,6 +26,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'post_game_review_test_fixture.dart';
+import 'support/app_upgrade_notice_fixture.dart';
 import 'support/memory_ota_target_store.dart';
 import 'support/reboot_reply_ble.dart';
 import 'support/settings_session_board.dart';
@@ -426,6 +427,7 @@ void main() {
         const Locale('en', 'GB'),
         'System (English (UK))',
       ),
+      ([const Locale('en', 'US')], const Locale('en'), 'System (English)'),
       ([const Locale('ja')], const Locale('en'), 'System (English)'),
       ([const Locale('en', 'XA')], const Locale('en'), 'System (English)'),
     ]) {
@@ -630,6 +632,7 @@ void main() {
       await tester.pumpWidget(
         LitchMobileApp(
           bleService: service,
+          appUpgradeNoticeService: firstInstallNoticeService(),
           // The unrelated release page alone is offline, as in the gate journey.
           firmwarePageBuilder: (_, _, _, _, _) => const SizedBox.shrink(),
         ),

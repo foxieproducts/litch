@@ -37,6 +37,8 @@ void ControlLedFeedback::Reset() {
     ++m_eventRevision;
     ++m_resetRevision;
     m_events = {};
+    m_guidancePulseStartedMs = 0U;
+    m_guidancePulseActive = false;
     m_scene = ControlFeedbackScene::Suppressed;
     m_lastMenuControls = {};
     m_menuFadingOut = false;
@@ -46,6 +48,11 @@ void ControlLedFeedback::Trigger(const ControlFeedbackAction action,
     const ControlFeedbackScene scene) {
     if (owner == UiOwner::None) return;
     ++m_eventRevision;
+    if (action == ControlFeedbackAction::NewGameGuidancePulse) {
+        m_guidancePulseStartedMs = fxe::Millis();
+        m_guidancePulseActive = true;
+        return;
+    }
     m_events[owner == UiOwner::P2 ? 1U : 0U] =
         {action, scene, role, color, fxe::Millis(), true};
 }
@@ -56,6 +63,8 @@ void ControlLedFeedback::ApplyEvents(const ControlLedFeedbackEvents& events) {
     }
     if (m_appliedEventRevision == events.revision) return;
     m_events = events.events;
+    m_guidancePulseStartedMs = events.guidancePulseStartedMs;
+    m_guidancePulseActive = events.guidancePulseActive;
     m_appliedEventRevision = events.revision;
 }
 void ControlLedFeedback::Compose(const ControlLedFeedbackInputs& in,
@@ -107,6 +116,15 @@ void ControlLedFeedback::Compose(const ControlLedFeedbackInputs& in,
                     ? ScaleRgbSaturatingBy256(m_config.neutral, m_config.persistentScale256)
                     : Rgb{});
             }
+        } else if (!menu && m_config.persistent &&
+                   in.newGameGuidanceActive) {
+            const uint16_t scale = in.minimalAnimations ? 18U :
+                animation::SampleValue({now}, {
+                    {1800U, animation::PlaybackMode::Loop, 0U},
+                    {animation::Waveform::Breathe, 8U, 30U, 128U, 28U}});
+            const Rgb guide = ScaleRgbSaturatingBy256({0U, 255U, 0U}, scale);
+            Set(out, bank, ControlRole::X, guide);
+            Set(out, bank, ControlRole::O, guide);
         } else if (m_config.persistent &&
                    (out.controlMask & (1U << (bank * 6U))) == 0U) {
             Rgb color{};
@@ -217,6 +235,23 @@ void ControlLedFeedback::Compose(const ControlLedFeedbackInputs& in,
             for (uint8_t role = 0U; role < 6U; ++role)
                 Set(out, bank, static_cast<ControlRole>(role), {});
             Set(out, bank, hold.role, ScaleRgbSaturatingBy256(color, scale));
+        }
+    }
+    if (m_guidancePulseActive) {
+        const uint32_t elapsed = now - m_guidancePulseStartedMs;
+        if (elapsed >= 1000U || in.scene != ControlFeedbackScene::Play ||
+            !in.newGameGuidanceActive) {
+            m_guidancePulseActive = false;
+        } else {
+            const uint16_t scale = in.minimalAnimations ? 192U :
+                animation::SampleValue({elapsed}, {
+                    {1000U, animation::PlaybackMode::OneShot, 0U},
+                    {animation::Waveform::Breathe, 72U, 235U, 128U, 28U}});
+            const Rgb color = ScaleRgbSaturatingBy256({0U, 255U, 0U}, scale);
+            for (uint8_t bank = 0U; bank < 2U; ++bank) {
+                Set(out, bank, ControlRole::X, color);
+                Set(out, bank, ControlRole::O, color);
+            }
         }
     }
 }

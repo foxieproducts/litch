@@ -7,6 +7,7 @@
 #include <litch_max/chess_notation.hpp>
 
 #include "logger.hpp"
+#include "modules/classic_novice_move.hpp"
 #include "modules/classic_search_config.hpp"
 #include <litch_max/classic_chess_evaluation.hpp>
 #include <litch_max/classic_chess_opening_book.hpp>
@@ -17,23 +18,13 @@ namespace modules {
 namespace {
 constexpr uint32_t PONDER_MAX_THINK_MS = 60000U;
 
-char PromotionChar(const uint8_t piece) {
-    switch (piece) {
-        case MCUMAX_QUEEN: return 'q';
-        case MCUMAX_ROOK: return 'r';
-        case MCUMAX_BISHOP: return 'b';
-        case MCUMAX_KNIGHT: return 'n';
-        default: return '\0';
-    }
-}
-
 bool MoveToUci(const mcumax_position_move move, UciMove& out) {
     if ((move.from & 0x88U) != 0U || (move.to & 0x88U) != 0U) return false;
     const char text[]{static_cast<char>('a' + (move.from & 7U)),
                       static_cast<char>('8' - (move.from >> 4U)),
                       static_cast<char>('a' + (move.to & 7U)),
                       static_cast<char>('8' - (move.to >> 4U)),
-                      PromotionChar(move.promotion), '\0'};
+                      ClassicPromotionSuffix(move.promotion), '\0'};
     return out.Assign(text);
 }
 
@@ -65,14 +56,37 @@ uint8_t MoveFacts(mcumax_position position, const mcumax_position_move move) {
     }
     return facts;
 }
+
 } // namespace
 
 bool LitchMaxEngine::GetImmediateThinkCandidate(ThinkCandidate& out) {
+    return GetImmediateThinkCandidate(out, UINT16_MAX);
+}
+
+bool LitchMaxEngine::GetImmediateThinkCandidate(ThinkCandidate& out, const uint16_t reversibleHalfmoves) {
     out = ThinkCandidate{};
     if (m_thinking) return false;
     mcumax_position root{};
     if (!m_game.Import(root)) return false;
-    return litch_max::classic_chess::FindImmediateCandidate(root, out);
+    return m_searchWorkspace.FindImmediateCandidate(root, out, ClassicEvaluationConfig(reversibleHalfmoves));
+}
+
+bool LitchMaxEngine::GetImmediateThinkCandidate(ThinkCandidate& out, const ThinkConfig& config) {
+    out = ThinkCandidate{};
+    if (m_thinking) return false;
+    SnapshotRepetitionHistory(config, litch_max::classic_chess::RepetitionHistory::CAPACITY);
+    return FindImmediateCandidateWithSnapshot(out, config.reversibleHalfmoves);
+}
+
+bool LitchMaxEngine::FindImmediateCandidateWithSnapshot(
+    ThinkCandidate& out, const uint16_t reversibleHalfmoves) {
+    out = ThinkCandidate{};
+    if (m_thinking) return false;
+    mcumax_position root{};
+    if (!m_game.Import(root)) return false;
+    auto search = ClassicEvaluationConfig(reversibleHalfmoves);
+    search.repetitionHistory = &m_repetitionHistory;
+    return m_searchWorkspace.FindImmediateCandidate(root, out, search);
 }
 
 bool LitchMaxEngine::StartPonder(const char* predictedHumanMove, const ThinkConfig& config) {
@@ -89,20 +103,40 @@ bool LitchMaxEngine::StartPonder(const char* predictedHumanMove, const ThinkConf
     const mcumax_position_move move{
         static_cast<uint8_t>((parsed.fromSquare / 8U) * 16U + parsed.fromSquare % 8U),
         static_cast<uint8_t>((parsed.toSquare / 8U) * 16U + parsed.toSquare % 8U), promotion};
+    SnapshotRepetitionHistory(
+        config, litch_max::classic_chess::RepetitionHistory::CAPACITY - 1U);
+    ThinkConfig retainedConfig = config;
+    retainedConfig.buildRepetitionHistory = nullptr;
+    retainedConfig.repetitionHistoryContext = nullptr;
+    char sourceFen[litch_max::FEN_BUFFER_CAPACITY]{};
+    uint64_t sourceKey = 0U;
+    const bool sourceKeyValid = m_game.GetFen(sourceFen, sizeof(sourceFen)) &&
+        litch_max::classic_chess::TryRepetitionKey(sourceFen, sourceKey);
+    const uint8_t from88 = move.from;
+    const uint8_t to88 = move.to;
+    const uint8_t movingKind = m_benchmarkRoot.board[from88] & 7U;
+    const bool irreversible = movingKind == MCUMAX_PAWN_UPSTREAM ||
+        movingKind == MCUMAX_PAWN_DOWNSTREAM || m_benchmarkRoot.board[to88] != 0U;
+    if (irreversible || !sourceKeyValid || !m_repetitionHistory.AddKey(sourceKey))
+        m_repetitionHistory.Clear();
     mcumax_position_undo undo{};
     if (!mcumax_position_make(&m_benchmarkRoot, move, &undo) ||
         !mcumax_position_any_legal(&m_benchmarkRoot)) return false;
     m_initialCandidate = {};
-    (void)litch_max::classic_chess::FindImmediateCandidate(m_benchmarkRoot, m_initialCandidate);
-    m_lastThinkCfg = config;
+    if (config.quickClassicProfile) m_thinkElapsed.Reset();
+    auto initialSearch = ClassicEvaluationConfig(config.reversibleHalfmoves);
+    initialSearch.repetitionHistory = &m_repetitionHistory;
+    (void)m_searchWorkspace.FindImmediateCandidate(m_benchmarkRoot, m_initialCandidate, initialSearch);
+    m_lastThinkCfg = retainedConfig;
     m_thinkMode = ThinkMode::Ponder;
     m_thinking = true;
     m_cancelRequested.store(false, std::memory_order_relaxed);
     m_timeUp.store(false, std::memory_order_relaxed);
     m_lastStopReason = ThinkStopReason::Unavailable;
     m_lastThinkNodeCount = 0U;
+    m_lastStackLimitedNodes = 0U;
     m_lastClassicThinkResultValid = false;
-    m_thinkElapsed.Reset();
+    if (!config.quickClassicProfile) m_thinkElapsed.Reset();
     return true;
 }
 
@@ -186,6 +220,7 @@ ThinkState LitchMaxEngine::PollClassicThinkProgress(uint8_t& outProgressPercent,
         m_lastThinkCfg.candidateObserver.Publish(candidate);
     }
     auto search = ResolveClassicSearchConfig(m_lastThinkCfg);
+    search.repetitionHistory = benchmark ? nullptr : &m_repetitionHistory;
 #if defined(LITCH_ESP32)
     search.cooperate = &CooperateLitchMaxSearch;
 #endif
@@ -213,6 +248,7 @@ ThinkState LitchMaxEngine::PollClassicThinkProgress(uint8_t& outProgressPercent,
     m_lastThinkCfg.candidateObserver.ProfileResolved(effective);
     const auto result = m_searchWorkspace.Run(root, search);
     m_lastThinkNodeCount = result.nodes;
+    m_lastStackLimitedNodes = result.stackLimitedNodes;
     m_thinking = false;
     if (m_cancelRequested.load(std::memory_order_relaxed)) {
         m_lastStopReason = ThinkStopReason::Canceled;
@@ -226,6 +262,14 @@ ThinkState LitchMaxEngine::PollClassicThinkProgress(uint8_t& outProgressPercent,
         if (result.available) (void)MoveToUci(result.move, outBestMoveUci);
         // Deliberately omit novice move selection/facts and all live result caches.
         return m_lastStopReason == ThinkStopReason::Error ? ThinkState::Error : ThinkState::Done;
+    }
+    if (result.terminal) {
+        // A root already drawn by the supplied game history has no move to
+        // recover. In particular, never publish an older completed-root floor.
+        m_lastStopReason = ThinkStopReason::Exhausted;
+        outProgressPercent = 100U;
+        m_lastClassicThinkResultValid = false;
+        return ThinkState::Done;
     }
     const ThinkCandidate& retained = m_lastThinkCfg.continuousAnalysis
         ? m_continuousCandidate : m_initialCandidate;
@@ -258,15 +302,19 @@ ThinkState LitchMaxEngine::PollClassicThinkProgress(uint8_t& outProgressPercent,
     auto& candidate = m_lastClassicThinkResult.candidates[0];
     candidate.fromSquare = (move.from >> 4U) * 8U + (move.from & 7U);
     candidate.toSquare = (move.to >> 4U) * 8U + (move.to & 7U);
-    candidate.promotion = PromotionChar(move.promotion);
+    candidate.promotion = ClassicPromotionSuffix(move.promotion);
     m_lastClassicThinkResult.candidateCount = 1U;
     m_lastClassicThinkResult.bestScore = useRetained ? retained.score : result.score;
     m_lastClassicThinkResult.source = useRetained ? retained.source : ThinkCandidateSource::Search;
     m_lastClassicThinkResult.offlineDepth = useRetained ? retained.offlineDepth : 0U;
-    m_lastClassicThinkResult.bestScoreValid = true;
+    m_lastClassicThinkResult.bestScoreValid = !useRetained || retained.scoreValid;
     m_lastClassicThinkResult.preliminaryOnly = useRetained
         ? retained.rootKind == ThinkRootKind::ClassicPreliminary : result.preliminaryOnly;
     m_lastClassicThinkResult.bestMoveFacts = MoveFacts(root, move);
+    if (m_lastThinkCfg.quickClassicProfile && m_thinkMode == ThinkMode::Classic &&
+        !m_lastThinkCfg.continuousAnalysis && m_lastClassicThinkResult.source == ThinkCandidateSource::Search) {
+        m_lastClassicThinkResult.noviceChoice = SampleClassicNoviceMove(root, m_lastThinkCfg);
+    }
     m_lastClassicThinkResultValid = true;
     outProgressPercent = 100U;
     if (m_lastThinkCfg.continuousAnalysis) {

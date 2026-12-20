@@ -10,15 +10,15 @@ ARTIFACT_TOOL="$SCRIPT_DIR/firmware_artifact.py"
 usage() {
   cat <<'EOF'
 Usage:
-  tools/release/prepare_firmware_release.sh [--channel stable|beta] [--env platformio_env] [--notes-count N] [--version VERSION] [--public-base-url URL]
+  tools/release/prepare_firmware_release.sh [--channel stable|beta] [--env litch-esp32s3] [--notes-count N] [--version VERSION] [--public-base-url URL]
 
 Examples:
   tools/release/prepare_firmware_release.sh --channel stable --env litch-esp32s3
-  tools/release/prepare_firmware_release.sh --channel beta --version 0.6.0-beta.1
+  tools/release/prepare_firmware_release.sh --channel beta --version 1.0.6
 
 Outputs include:
   - Permanent S3 aliases: firmware.bin/version.md or firmware_beta.bin/version_beta.md
-  - SHA-addressed immutable firmware and notes
+  - SHA-addressed immutable firmware, notes and matching source/relink materials
   - manifest.json or manifest_beta.json (schema 1, generated last)
 EOF
 }
@@ -72,51 +72,27 @@ if [[ "$channel" != "stable" && "$channel" != "beta" ]]; then
   exit 1
 fi
 
-for required_command in pio git python3; do
-  if ! command -v "$required_command" >/dev/null 2>&1; then
-    echo "$required_command not found in PATH." >&2
-    exit 1
-  fi
-done
-
-cd "$REPO_ROOT"
-build_bin="$(python3 - "$env_name" <<'PY'
-from pathlib import Path
-import sys
-
-from tools.dev.build_paths import platformio_build_directory
-from tools.dev.runner import DevError
-
-try:
-    print(platformio_build_directory(Path.cwd(), sys.argv[1]) / "firmware.bin")
-except DevError as error:
-    raise SystemExit(str(error))
-PY
-)"
-log "Building ESP32-S3 firmware candidate for env $env_name"
-pio run -e "$env_name"
-
-log "Checking S3 Sleep/wake before preparing release artifacts"
-python3 -m tools.dev.check_sleep_sdk_wake --environment "$env_name"
-
-if [[ ! -f "$build_bin" ]]; then
-  echo "Expected firmware file missing: $build_bin" >&2
+if [[ "$env_name" != litch-esp32s3 ]]; then
+  echo "Release firmware requires the native litch-esp32s3 production target." >&2
   exit 1
 fi
 
-# Inspection is the target gate: only a complete, hashed chip-ID-9 image can ship.
-artifact_sha="$(python3 "$ARTIFACT_TOOL" inspect --firmware "$build_bin" --field sha256)"
-
-release_version="$forced_version"
-if [[ -z "$release_version" ]]; then
-  version_header="$REPO_ROOT/include/firmware/firmware_version.hpp"
-  if [[ -f "$version_header" ]]; then
-    release_version="$(sed -n 's/.*FIRMWARE_VERSION = "\([^"]*\)".*/\1/p' "$version_header" | head -n 1)"
-  fi
-  if [[ -z "$release_version" ]]; then
-    release_version="$(git describe --tags --match 'fw-*' --always --dirty 2>/dev/null || git rev-parse --short HEAD)"
-  fi
+cd "$REPO_ROOT"
+release_version=$(python3 "$SCRIPT_DIR/release_identity.py" check --product firmware --root "$REPO_ROOT" |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+if [[ -n "$forced_version" && "$forced_version" != "$release_version" ]]; then
+  echo "--version must match the reserved firmware source version ($release_version)." >&2
+  exit 1
 fi
+temporary=$(mktemp -d)
+trap 'rm -rf -- "$temporary"' EXIT
+log "Building the native ESP32-S3 firmware and its matching source"
+"$SCRIPT_DIR/build_native_candidate.sh" --source-sha "$(git rev-parse HEAD)" --output "$temporary/native"
+build_bin="$temporary/native/firmware.bin"
+bundles=("$temporary/native"/firmware_compliance_*.tar.gz)
+[[ ${#bundles[@]} == 1 && -f "${bundles[0]}" ]] || { echo "Expected one corresponding-source bundle." >&2; exit 1; }
+bundle="${bundles[0]}"
+artifact_sha="$(python3 "$ARTIFACT_TOOL" inspect --firmware "$build_bin" --field sha256)"
 
 if [[ "$channel" == "stable" ]]; then
   tag_prefix="fw-stable-"
@@ -153,7 +129,7 @@ cp "$build_bin" "$firmware_alias_path"
   echo "Version: $release_version"
   echo "Build UTC: $build_time_utc"
   echo "Git SHA: $short_sha"
-  echo "PlatformIO env: $env_name"
+  echo "Build target: ESP32-S3, ESP-IDF 6.1.1, Xtensa GCC 15.2.0"
   if [[ -n "$last_tag" ]]; then
     echo "Base tag: $last_tag"
   else
@@ -184,6 +160,21 @@ cp "$notes_alias_path" "$notes_immutable_path"
 # Remove obsolete path-bearing metadata from older local preparations.
 rm -f "$release_dir/manifest.txt"
 
+# Keep the same native source notice and asset naming as official candidate admission.
+cp "$bundle" "$release_dir/"
+source_notice=$(PYTHONPATH="$SCRIPT_DIR" python3 - "$bundle" "$release_dir" "$public_base_url" <<'PYNOTICE'
+from pathlib import Path
+import sys
+from official_candidate import compliance_notice, sha256
+
+bundle, output, base_url = sys.argv[1:]
+notice = compliance_notice({"filename": Path(bundle).name, "build_system": "idf6"}, base_url.rstrip("/"))
+path = Path(output) / f"firmware_notices_{sha256(notice)}.md"
+path.write_bytes(notice)
+print(path)
+PYNOTICE
+)
+
 # The manifest is generated only after every file it names exists locally.
 python3 "$ARTIFACT_TOOL" create-manifest \
   --firmware "$firmware_alias_path" \
@@ -191,11 +182,13 @@ python3 "$ARTIFACT_TOOL" create-manifest \
   --channel "$channel" \
   --version "$release_version" \
   --public-base-url "$public_base_url" \
+  --source-notice "$source_notice" \
   --output "$manifest_path"
 python3 "$ARTIFACT_TOOL" verify \
   --firmware "$firmware_immutable_path" \
   --notes "$notes_immutable_path" \
   --manifest "$manifest_path" \
+  --source-notice "$source_notice" \
   --manifest-url "${public_base_url%/}/$manifest_name"
 
 log "Prepared verified ESP32-S3 firmware artifacts"

@@ -83,6 +83,11 @@ class CpuThinkingEstimate {
             ? static_cast<uint16_t>(remainingSeconds) : 0U;
     }
 
+    uint32_t RemainingBudgetMs() const {
+        const uint32_t elapsed = fxe::Millis() - m_startMs;
+        return elapsed < m_maxThinkMs ? m_maxThinkMs - elapsed : 0U;
+    }
+
     CpuThinkingPresentation Snapshot() const { return m_presentation; }
 
   private:

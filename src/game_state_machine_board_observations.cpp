@@ -72,9 +72,27 @@ void GameStateMachine::HandleBoardObservation(const uint64_t changedMask,
                                               const uint32_t tMs,
                                               const uint32_t sequence,
                                               const uint8_t deferredDuckDestinationSquare) {
+    ApplyBoardObservation(changedMask, occupiedMask, tMs, sequence, deferredDuckDestinationSquare);
+    if (!m_guidedSetupHold && m_instantMoveConfirmation && m_humanSettleActive)
+        (void)FinishExpiredMoveSettling();
+}
+
+void GameStateMachine::ApplyBoardObservation(const uint64_t changedMask,
+                                              const uint64_t occupiedMask,
+                                              const uint32_t tMs,
+                                              const uint32_t sequence,
+                                              const uint8_t deferredDuckDestinationSquare) {
     const uint32_t effectiveSequence = sequence != 0U
                                            ? sequence
                                            : m_chessInteractionModel.board.sequence + 1U;
+    if (m_guidedSetupHold) {
+        if (changedMask) {
+            m_lastInteractionElapsed.Reset();
+        }
+        HandleGuidedBoardObservation(changedMask, occupiedMask, tMs, effectiveSequence);
+        UpdatePlacementMode();
+        return;
+    }
     const TaggedInteractionState before = m_chessInteractionModel.phase;
     ChessInteractionEvent rawObservation = ChessInteractionEvent::MakeBoardObservation(
         tMs, effectiveSequence, changedMask, occupiedMask);

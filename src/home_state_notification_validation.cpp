@@ -76,6 +76,7 @@ bool IsValidHomeStateNotification(
         !IsValidAction(snapshot.action) ||
         !IsValidGameVariant(snapshot.variant) ||
         !IsValidVariantOutcome(snapshot.outcome) ||
+        !IsValidWinner(snapshot.outcome.winner) ||
         !IsValidWinner(snapshot.clockWinner) ||
         !IsValidPersistenceDegradation(snapshot.persistenceDegradation) ||
         (snapshot.duckLandingRemovalMask != 0ULL &&

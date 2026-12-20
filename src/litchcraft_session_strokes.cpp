@@ -62,9 +62,12 @@ void LitchcraftSession::StartStroke(const Source source, const uint16_t stroke) 
     if (HasAdvancedDocument() && m_strokeSource == Source::None) {
         PauseAdvancedPlayback();
         m_advancedStrokeFrame = m_advancedSelectedFrame;
-    } else if (!HasAdvancedDocument() && m_strokeSource == Source::None) {
+    }
+#if !defined(LITCH_ESP32S3)
+    else if (!HasAdvancedDocument() && m_strokeSource == Source::None) {
         m_strokeBefore = m_canvas;
     }
+#endif
     if (m_strokeSource == Source::None && m_supportActions != nullptr) {
         m_supportStroke = m_supportActions->Begin(m_erase ? trace::SupportActionKind::Erase : trace::SupportActionKind::Paint,
             source == Source::App ? trace::SupportActionOrigin::App : trace::SupportActionOrigin::Board);

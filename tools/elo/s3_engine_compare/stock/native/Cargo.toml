@@ -1,0 +1,13 @@
+[package]
+name = "litch_upstream_stock_uci"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+chess-core = { path = "../upstream/crates/chess-core" }
+chess-engine = { path = "../upstream/crates/chess-engine", features = ["small-acc-stack", "nnue-simd"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1

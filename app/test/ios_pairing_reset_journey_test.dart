@@ -11,6 +11,7 @@ import 'package:litch_mobile/src/models/owner_pairing_session.dart';
 import 'package:litch_mobile/src/screens/connection_gate_screen.dart';
 import 'package:litch_mobile/src/services/litch_ble_service.dart';
 
+import 'support/app_upgrade_notice_fixture.dart';
 import 'support/memory_ota_target_store.dart';
 import 'support/owner_pairing_board.dart';
 import 'support/reboot_reply_ble.dart';
@@ -92,7 +93,12 @@ void main() {
         );
         try {
           await tester.pumpWidget(
-            MaterialApp(home: ConnectionGateScreen(bleService: service)),
+            MaterialApp(
+              home: ConnectionGateScreen(
+                bleService: service,
+                appUpgradeNoticeService: firstInstallNoticeService(),
+              ),
+            ),
           );
           await _until(tester, () => board.scan.hasListener);
           board.advertise();

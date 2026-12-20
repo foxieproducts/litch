@@ -36,16 +36,6 @@ bool ValidManifest(const Manifest& value) {
            value.sparkleSeed != 0U;
 }
 
-uint32_t UpdateCrc32(uint32_t state, const uint8_t* bytes, size_t size) {
-    for (size_t index = 0U; index < size; ++index) {
-        state ^= bytes[index];
-        for (uint8_t bit = 0U; bit < 8U; ++bit) {
-            const uint32_t mask = (state & 1U) != 0U ? 0xedb88320U : 0U;
-            state = (state >> 1U) ^ mask;
-        }
-    }
-    return state;
-}
 }
 
 bool FrameStore::IsConfigured() const {
@@ -598,9 +588,9 @@ Status FrameStore::FinishRecord() {
                         legacyHeader.data());
         fxe::WriteU32LE(fxe::Crc32(canonical.data(), canonicalSize),
                         legacyHeader.data() + 2U);
-        m_blockCrcState = UpdateCrc32(
+        m_blockCrcState = fxe::UpdateCrc32(
             m_blockCrcState, legacyHeader.data(), legacyHeader.size());
-        m_blockCrcState = UpdateCrc32(
+        m_blockCrcState = fxe::UpdateCrc32(
             m_blockCrcState, canonical.data(), canonicalSize);
         m_incomingRoot.blockBytes[m_parsedFrames / KEYFRAME_INTERVAL] +=
             static_cast<uint32_t>(legacyHeader.size() + canonicalSize);
@@ -652,13 +642,13 @@ Status FrameStore::ParseWireBytes(const uint8_t* bytes, size_t size,
         if (m_recordHeaderRead < WIRE_RECORD_HEADER_BYTES) {
             const size_t count = std::min(
                 WIRE_RECORD_HEADER_BYTES - m_recordHeaderRead, size - source);
-            m_bodyCrcState = UpdateCrc32(m_bodyCrcState, bytes + source, count);
+            m_bodyCrcState = fxe::UpdateCrc32(m_bodyCrcState, bytes + source, count);
             std::memcpy(m_recordHeader.data() + m_recordHeaderRead,
                         bytes + source, count);
             const size_t block = m_parsedFrames / KEYFRAME_INTERVAL;
             if (m_wireBodyMode == WireBodyMode::Legacy) {
-                m_blockCrcState = UpdateCrc32(m_blockCrcState,
-                                              bytes + source, count);
+                m_blockCrcState = fxe::UpdateCrc32(
+                    m_blockCrcState, bytes + source, count);
                 m_incomingRoot.blockBytes[block] +=
                     static_cast<uint32_t>(count);
             }
@@ -675,16 +665,16 @@ Status FrameStore::ParseWireBytes(const uint8_t* bytes, size_t size,
         }
         const size_t count = std::min<size_t>(
             m_recordLength - m_recordPayloadRead, size - source);
-        m_bodyCrcState = UpdateCrc32(m_bodyCrcState, bytes + source, count);
+        m_bodyCrcState = fxe::UpdateCrc32(m_bodyCrcState, bytes + source, count);
         std::memcpy(m_wireRecord.data() + WIRE_RECORD_HEADER_BYTES +
                         m_recordPayloadRead,
                     bytes + source, count);
-        m_frameCrcState = UpdateCrc32(m_frameCrcState,
-                                      bytes + source, count);
+        m_frameCrcState = fxe::UpdateCrc32(
+            m_frameCrcState, bytes + source, count);
         const size_t block = m_parsedFrames / KEYFRAME_INTERVAL;
         if (m_wireBodyMode == WireBodyMode::Legacy) {
-            m_blockCrcState = UpdateCrc32(m_blockCrcState,
-                                          bytes + source, count);
+            m_blockCrcState = fxe::UpdateCrc32(
+                m_blockCrcState, bytes + source, count);
             m_incomingRoot.blockBytes[block] += static_cast<uint32_t>(count);
         }
         source += count;

@@ -25,6 +25,7 @@ struct esp_partition_t {
     esp_partition_subtype_t subtype = ESP_PARTITION_SUBTYPE_APP_OTA_0;
     uint32_t address = 0U;
     uint32_t size = 0U;
+    uint32_t erase_size = 4096U;
     char label[17]{};
     bool encrypted = false;
 };
@@ -34,4 +35,8 @@ const esp_partition_t* esp_partition_find_first(esp_partition_type_t type,
     esp_partition_subtype_t subtype, const char* label);
 esp_err_t esp_partition_read(const esp_partition_t* partition, size_t offset,
                               void* destination, size_t size);
+}
+extern "C" {
+esp_err_t esp_partition_read_raw(const esp_partition_t*, size_t, void*, size_t);
+esp_err_t esp_partition_write(const esp_partition_t*, size_t, const void*, size_t);
 }

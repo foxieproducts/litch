@@ -15,6 +15,7 @@
 #include "modules/board_owner_pairing_runtime.hpp"
 #include "modules/water_slosh_session.hpp"
 #include "modules/control_led_feedback.hpp"
+#include "modules/reset_hold_gesture_controller.hpp"
 #include "modules/led_frame_composer.hpp"
 #include "modules/litchcraft_presentation.hpp"
 #include "modules/ota_led_presentation.hpp"
@@ -71,6 +72,7 @@ struct RawDieLedCommand {
 struct ResetHoldLedPresentation {
     modules::UiOwner owner = modules::UiOwner::None;
     uint32_t startedAtMs = 0U;
+    uint32_t holdMs = modules::ResetHoldGestureControllerConfig::DEFAULT_HOLD_MS;
     bool active = false;
     bool triggered = false;
     bool rejected = false;
@@ -132,6 +134,8 @@ struct LedAnimationPresentation {
 };
 
 struct LedAnimationReceipt {
+    modules::OtaLedPhase otaPhase = modules::OtaLedPhase::Progress;
+    uint32_t otaGeneration = 0U;
     uint32_t sequence = 0U;
     uint32_t hintEpoch = 0U;
     uint32_t contextEpoch = 0U;

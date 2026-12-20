@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "logger.hpp"
+#include "foxie_embedded/byte_order.hpp"
 
 namespace modules {
 
@@ -100,6 +101,10 @@ bool GamePersistenceCoordinator::AppendUndoHistoryEntry(uint8_t side,
         return false;
     }
 
+    // The prior phone CPU move remains attributable through the return to its
+    // opponent. A new opposing commit makes any subsequent CPU decision distinct.
+    const bool receiptBlack = (m_phoneAcceptance[0] & 8U) != 0U;
+    if (receiptBlack != (PersistedSideFromU8(side) == PersistedSide::Black)) RetirePriorCpuReceipt();
     const uint16_t base = m_undoHistoryFieldCount;
     m_undoHistoryFields[static_cast<uint16_t>(base + 0)] = side;
     m_undoHistoryFields[static_cast<uint16_t>(base + 1)] = movedPiece;
@@ -147,6 +152,7 @@ bool GamePersistenceCoordinator::PopUndoHistoryEntry(
         outFields[i] = m_undoHistoryFields[static_cast<uint16_t>(base + i)];
         m_undoHistoryFields[static_cast<uint16_t>(base + i)] = 0;
     }
+    ClearPhoneUse();
     m_undoHistoryFieldCount = base;
     ++m_undoHistoryRevision;
     RecordGameHistoryPlyMutation(false);
@@ -191,13 +197,19 @@ bool GamePersistenceCoordinator::RebuildEngineFromUndoState() {
     return !m_cachedFen.Empty();
 }
 
-uint16_t GamePersistenceCoordinator::ComputeHalfmoveClockPliesFromUndoHistory() const {
+uint32_t GamePersistenceCoordinator::ComputeAuthoritativeHalfmoveClock(const uint16_t moveCount) const {
     // 50-move rule resets on any pawn move or capture.
     // We reconstruct from the coordinator-owned persisted undo schema.
-    uint16_t halfmove = 0;
+    game_history::Position base{};
+    uint32_t halfmove = 0;
+    if (game_history::EncodePosition(m_undoBaseFen.CStr(), game_history::Variant::Classic,
+                                     game_history::INVALID_SQUARE, base)) {
+        halfmove = fxe::ReadU32LE(base.bytes.data() + 34);
+    }
 
     for (uint16_t i = 0;
-         (i + UNDO_HISTORY_FIELDS_PER_MOVE) <= m_undoHistoryFieldCount;
+         (i + UNDO_HISTORY_FIELDS_PER_MOVE) <= m_undoHistoryFieldCount &&
+         i / UNDO_HISTORY_FIELDS_PER_MOVE < moveCount;
          i = static_cast<uint16_t>(i + UNDO_HISTORY_FIELDS_PER_MOVE)) {
         const char movedPiece = static_cast<char>(m_undoHistoryFields[static_cast<uint16_t>(i + 1)]);
         const char capturedPiece = static_cast<char>(m_undoHistoryFields[static_cast<uint16_t>(i + 2)]);
@@ -209,13 +221,18 @@ uint16_t GamePersistenceCoordinator::ComputeHalfmoveClockPliesFromUndoHistory() 
         if (pawnMove || capture) {
             halfmove = 0;
         } else {
-            if (halfmove != 0xFFFFU) {
+            if (halfmove != UINT32_MAX) {
                 ++halfmove;
             }
         }
     }
 
     return halfmove;
+}
+
+uint16_t GamePersistenceCoordinator::ComputeHalfmoveClockPliesFromUndoHistory() const {
+    const uint32_t halfmove = ComputeAuthoritativeHalfmoveClock();
+    return static_cast<uint16_t>(halfmove > UINT16_MAX ? UINT16_MAX : halfmove);
 }
 
 void GamePersistenceCoordinator::UpdateLastMovePulseFromUndoHistory() {

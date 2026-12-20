@@ -13,13 +13,15 @@ the firmware available on each channel.
 Open the catalog for the channel you use and check its `version`. For 1.0.2
 and later, follow `source.url` in that catalog to the notices and download link for
 its corresponding source and relinking bundle. For earlier firmware, follow
-the source link in the release notes for that version. These downloads are
-hosted on the update server.
-Its filename, `firmware_compliance_<sha256>.tar.gz`, includes the SHA-256 of the
-compressed archive. The bundle includes Litch firmware source, the exact
-Litch-Max engine source used by that firmware, the applicable license notices,
-corresponding library source and relinking materials for Arduino-ESP32
-(LGPL-2.1-or-later) and NeoPixelBus (LGPL-3.0-or-later).
+the source link in the release notes for that version. The update server hosts
+each bundle as `firmware_compliance_<sha256>.tar.gz`. The hash in its name
+identifies the compressed archive for that firmware image.
+
+The bundle contains the Litch firmware and Litch-Max sources, library notices
+and instructions for rebuilding the image. ESP-IDF 6 releases use Arduino-ESP32
+4.0.0 and ESP-IDF’s RMT driver. Open `notices/NOTICE.md` in the matching bundle
+for its library attributions. Earlier PlatformIO bundles list their versions
+of Arduino-ESP32 and NeoPixelBus.
 
 In a Git checkout, Litch-Max is the pinned `lib/litch-max` submodule. Use
 `git clone --recurse-submodules` for a fresh checkout, or
@@ -33,10 +35,10 @@ the mobile app source and licenses.
 Follow the bundle's `README.md` to obtain the exact toolchain, reproduce the
 original firmware image or rebuild it with a modified library. See `INSTALL.md`
 in the same bundle for the ESP32-S3 ROM-loader procedure, partition layout
-and OTA selector. Use the bundle matching the firmware you received. The
+and OTA selector. For PlatformIO releases, the
 [relink source manifest](../../tools/release/firmware_relink_sources.json) and
 [license manifest](../../tools/release/firmware_license_manifest.json)
-identify the sources and notices used in the supplied release materials.
+identify the sources and notices in that build.
 
 ## Publishing firmware from GitHub
 
@@ -73,14 +75,25 @@ headings use the exact firmware version. The builder still adds the leading
 `Version:` line for older apps, and historical candidates
 retain their original notes and verification behavior.
 
+For routine releases, use the [self-service helper](#self-service-beta-and-release-promotion).
+It automates the procedure below. Choose one procedure per build.
+
+#### Manual procedure
+
 1. Commit and merge the intended version and build inputs into `main`. For a
    new version, check the live catalogs and the repository's release history.
 2. From that checkout, run
    `python3 tools/release/firmware_workflow.py build beta --validation-ref "<public reference to local checks>"`.
    The command runs `./litch release check --firmware` locally. It builds the S3
-   image, captures the compiler inputs and packages the corresponding source
-   in a temporary directory using the CI packager. A missing source or header
-   stops the command locally. Once the check passes and the commit matches
+   image and matching source/relink bundle from the two reviewed Git commits.
+   Local checks and CI use the same [native build entry point](../../tools/release/build_native_candidate.sh).
+   Docker runs the digest-pinned Linux ESP-IDF 6.1.1 image with Xtensa GCC 15.2.0.
+   The native source bundle records which environment produced the binary. An explicitly
+   activated local toolchain records the pinned container as its reproduction environment.
+   The audit checks the 240 MHz scalar ESP32-S3 profile, shipping Bluetooth
+   address, rollback policy, native ELF and partition table. The packager
+   then verifies the original inputs and portable relink. Local check output
+   stays in a temporary directory. Once the check passes and the commit matches
    GitHub's `main`, the command dispatches the official build and prints its run
    URL. The GitHub run builds and retains the S3 image and its corresponding
    source and relinking bundle. Save the run ID, attempt and receipt SHA-256
@@ -126,6 +139,110 @@ retain their original notes and verification behavior.
    remove finished release and feature branches locally and on GitHub. Check
    each branch tip against `main`, its open pull requests and any active
    worktrees before deleting it.
+
+### Self-service Beta and Release promotion
+
+Start at the repository root on a clean, tested checkout that matches GitHub
+`main`, including `lib/litch-max`. Sign in with the GitHub CLI using your
+existing publishing account and have the local firmware build environment
+ready. Keep credentials out of the validation reference and notes.
+
+**Build, prepare and publish commands preview the action first.** Check the
+version, source and channel. To proceed, repeat that command with the entire
+`--execute --confirm '…'` suffix it prints. Capture commands read existing
+remote state and save it locally. Use the same terminal for the steps below.
+
+#### Build once for Beta
+
+After local checks pass on this commit, start a new temporary folder and
+preview the official build.
+
+```sh
+run_dir=$(mktemp -d "${TMPDIR:-/tmp}/litch-channel.XXXXXXXX")
+python3 tools/release/firmware_channels.py build-beta \
+  --validation-ref "local-checks:$(git rev-parse HEAD)" \
+  --handoff "$run_dir/candidate.json"
+```
+
+You can also give a public Litch Actions run, pull request or issue URL as
+the validation reference. When confirmed, this step runs the firmware release
+check, verifies the source against GitHub, and starts one official build.
+GitHub retains the candidate for 14 days. Complete both promotions within
+that window to reuse the exact binary.
+
+#### Publish Beta
+
+Prepare the Beta notes and check the draft in [GitHub Releases](https://github.com/foxieproducts/litch/releases).
+
+```sh
+python3 tools/release/firmware_channels.py prepare beta \
+  "$run_dir/candidate.json" --handoff "$run_dir/beta.json"
+```
+
+After confirming preparation, edit the draft if needed. Capture the reviewed
+notes and current Beta catalog, then preview publication.
+
+```sh
+python3 tools/release/firmware_channels.py capture-draft beta \
+  "$run_dir/candidate.json" --handoff "$run_dir/beta-reviewed.json"
+python3 tools/release/firmware_channels.py publish beta "$run_dir/beta-reviewed.json"
+```
+
+Confirmation binds the channel, source, run, attempt, build receipt, notes and
+previous catalog. Publication checks the live draft and catalog again. If
+either changes, review it and capture it again with a new filename.
+
+Check the completed Actions run and compare the [Beta catalog](https://updates.foxieproducts.com/fw/manifest_beta.json)
+version and artifact digest with the build. **Stop here for a Beta-only release.**
+
+#### Promote the same Beta build to Release
+
+The `stable` channel serves Release. It has a separate notes history, so
+prepare and review its own draft in GitHub Releases.
+
+```sh
+python3 tools/release/firmware_channels.py prepare stable \
+  "$run_dir/beta-reviewed.json" --handoff "$run_dir/release.json"
+```
+
+Once the Release notes are approved, capture the draft and preview promotion.
+
+```sh
+python3 tools/release/firmware_channels.py capture-draft stable \
+  "$run_dir/beta-reviewed.json" --handoff "$run_dir/release-reviewed.json"
+python3 tools/release/firmware_channels.py publish stable "$run_dir/release-reviewed.json"
+```
+
+Release verifies the published Beta source, run, attempt and receipt before
+using the protected promotion workflow. Check that the [Release catalog](https://updates.foxieproducts.com/fw/manifest.json)
+and Beta catalog have the same firmware artifact digest.
+
+#### Recover an interrupted command
+
+Check Actions before repeating a command. To follow a known run, use
+`python3 tools/release/firmware_workflow.py wait <run-id>`. To recover an
+existing build, replace the placeholders below with its run ID and attempt.
+Use the recovered file in place of `candidate.json`.
+
+```sh
+python3 tools/release/firmware_channels.py capture-build <run-id> \
+  --attempt <attempt> --handoff "$run_dir/candidate-recovered.json"
+```
+
+For an existing draft, use `capture-draft` with a new filename. After an
+interrupted publication, check the channel and publishing window before
+taking further action. The helper never automatically repeats a dispatch.
+
+### Local firmware build environment
+
+To use an installed [official ESP-IDF environment](../../tools/idf6/README.md#build-from-a-fresh-checkout)
+for the local release check, activate it and run
+`LITCH_RELEASE_BUILD_ENV=activated ./litch release check --firmware`.
+To build offline in that environment, set `LITCH_RELEASE_CACHE` to the
+directory containing the hash-pinned source archives. CI always uses Docker.
+New Beta and Release candidates carry the same version and channel metadata
+used by the companion app. Historical GCC 8 bundles keep their original
+instructions and verification path.
 
 If a connection drops during dispatch, inspect Actions for the existing run
 before starting another. Use `python3 tools/release/firmware_workflow.py wait <run-id>`

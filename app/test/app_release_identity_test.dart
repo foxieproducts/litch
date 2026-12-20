@@ -120,6 +120,13 @@ void main() {
       );
       expect(preparedNotes.single['notes'], isNot(isEmpty));
       expect(releases.first, preparedNotes.single);
+      expect(litchAppReleaseIdentity.version, '1.0.6');
+      expect(litchAppReleaseIdentity.nativeVersion, '1.0.6');
+      expect(litchAppReleaseIdentity.buildNumber, '56');
+      expect(
+        (preparedNotes.single['source'] as Map<String, dynamic>)['status'],
+        'pending_owner_review',
+      );
       final installed = DateTime.utc(2026, 11, 20);
       String? observed;
       PackageInfo metadata = package(
@@ -195,23 +202,23 @@ void main() {
         'installed': fresh.millisecondsSinceEpoch,
       });
       metadata = package(
-        version: '1.0.4',
-        build: '55',
+        version: '1.0.6',
+        build: '56',
         installed: fresh,
         updated: fresh.add(const Duration(days: 1)),
       );
       final currentUpgrade = service();
       final currentNotes = await currentUpgrade.pendingNotice();
-      expect(currentNotes?.version, '1.0.4');
-      expect(currentNotes?.buildNumber, '55');
+      expect(currentNotes?.version, '1.0.6');
+      expect(currentNotes?.buildNumber, '56');
       expect(currentNotes?.notes, preparedNotes.single['notes']);
       expect(jsonDecode(observed!)['build'], '52');
       expect(await currentUpgrade.acknowledge(currentNotes!), isTrue);
       expect(await service().pendingNotice(), isNull);
       final cleanInstall = fresh.add(const Duration(days: 2));
       metadata = package(
-        version: '1.0.4',
-        build: '55',
+        version: '1.0.6',
+        build: '56',
         installed: cleanInstall,
         updated: cleanInstall,
       );
@@ -380,8 +387,8 @@ void main() {
       expect(jsonDecode(nativeIdentity!)['build'], '52');
       expect(await nativeService().pendingNotice(), isNull);
 
-      nativeVersion = '1.0.4';
-      nativeBuild = '55';
+      nativeVersion = '1.0.6';
+      nativeBuild = '56';
       final currentRelease = (storeCatalog['releases'] as List<dynamic>)
           .whereType<Map<String, dynamic>>()
           .singleWhere(

@@ -3,8 +3,11 @@
 #include "modules/edge_led_renderer.hpp"
 #include "modules/orientation.hpp"
 #include "modules/brightness_scale_policy.hpp"
+#include "modules/ui_color_wheel.hpp"
 #include "runtime/chess_interaction_model.hpp"
 
+#include <algorithm>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 
@@ -49,6 +52,14 @@ unsigned Edge(const runtime::VirtualLitchSession& b) {
     }
     return n;
 }
+unsigned Home(const runtime::VirtualLitchSession& b, bool black) {
+    unsigned n = 0U;
+    for (unsigned i = black ? 0U : 16U; i < (black ? 8U : 24U); ++i) {
+        const auto p = b.SemanticFrame().status[i];
+        n += p.r + p.g + p.b;
+    }
+    return n;
+}
 virtual_litch_color Floor(const runtime::VirtualLitchSession& b) {
     const auto targets = hardware::MapSemanticSquareLedTargets(hardware::BoardRevision::V3_3S3,
         36U, hardware::SquareLedSlot::Square0, false);
@@ -70,36 +81,60 @@ void Log(const runtime::VirtualLitchSession& b, const char* journey, const char*
 }
 void Turn() {
     test_support::BoundedHintSession f(Config()); auto& b = f.session; Ready(b);
-    Check(Set(b, 720U, "TURN_ANIM_STYLE", "\"side_middle_band\"") &&
+    Check(Set(b, 720U, "TURN_ANIM_STYLE", "\"active_end_only\"") &&
           Set(b, 721U, "MOVE_CONFIRM", "\"press_circle_to_confirm\""), "turn settings acknowledged");
     // Enter gameplay through physical input/acknowledgement. Fresh Setup's separate
     // presentation owner is not replaced by an injected position or synthetic frame.
     b.ObserveHallMask(LIFTED); b.ObserveHallMask(PLACED); Circle(b, 1U); b.Advance(300U);
     Check(b.State().side_to_move_black == 1U && b.UndoHistoryMoveCount() == 1U, "opening acknowledgement enters ordinary gameplay");
-    const auto full = Edge(b); Log(b, "turn-handoff", "idle", "lift d7");
-    b.ObserveHallMask(BLACK_LIFTED); const auto start = Edge(b);
-    Log(b, "turn-handoff", "lift d7", "outgoing cue fades");
-    Check(start > 0U && start == full, "pickup preserves first Turn frame instead of blanking it");
-    for (unsigned t = 0U; t < 80U; t += 20U) { b.Advance(20U); Log(b, "turn-handoff", "+20", "fade out continues"); }
-    const auto half = Edge(b);
-    for (unsigned t = 0U; t < 160U; t += 20U) { b.Advance(20U); Log(b, "turn-handoff", "+20", "finish fade out"); }
-    Check(half > 0U && half < start && Edge(b) == 0U, "outgoing Turn fades monotonically to off within240ms");
-    b.ObserveHallMask(BLACK_PLACED); Circle(b, 2U);
-    Log(b, "turn-handoff", "O acknowledged", "new current player fades in");
+    Check(Home(b, true) > 0U && Home(b, false) == 0U, "black owns its home end");
+    b.ObserveHallMask(BLACK_LIFTED); b.Advance(500U);
+    Check(Home(b, true) > 0U && Home(b, false) == 0U,
+          "long ordinary pickup retains the mover's moving end");
+    b.ObserveHallMask(BLACK_PLACED);
+    b.SetButtonDown(2U, runtime::VirtualLitchPhysicalButton::O, true); b.Advance(20U);
+    b.SetButtonDown(2U, runtime::VirtualLitchPhysicalButton::O, false);
+    for (unsigned t = 0U; t < 1500U && b.State().side_to_move_black != 0U; t += 20U)
+        b.Advance(20U);
+    Log(b, "turn-handoff", "O acknowledged", "sample both ends");
     Check(b.State().side_to_move_black == 0U && b.UndoHistoryMoveCount() == 2U, "authoritative O acknowledgement commits once");
-    const auto incoming = Edge(b);
-    for (unsigned t = 0U; t < 80U; t += 20U) { b.Advance(20U); Log(b, "turn-handoff", "+20", "fade in continues"); }
-    const auto middle = Edge(b);
-    for (unsigned t = 0U; t < 200U; t += 20U) { b.Advance(20U); Log(b, "turn-handoff", "+20", "finish fade in"); }
-    Check(incoming > 0U && incoming < middle && middle < Edge(b), "current-player Turn begins fading at acknowledgement with no extra delay");
-    Log(b, "turn-handoff", "fade complete", "white next move");
-    // Quick cancel coalesces to the existing visible level; it cannot replay a stale side.
+    Check(Home(b, true) > 0U, "outgoing end remains visible at the committed handoff");
+    b.Advance(140U);
+    Check(Home(b, true) > 0U && Home(b, false) > 0U,
+          "midpoint contains both outgoing and incoming home ends");
+    b.Advance(180U);
+    Check(Home(b, true) == 0U && Home(b, false) > 0U,
+          "completed handoff removes the old end");
     const uint64_t nextLifted = BLACK_PLACED & ~(UINT64_C(1) << 51U);
-    b.ObserveHallMask(nextLifted); b.Advance(60U); const auto dim = Edge(b);
-    b.ObserveHallMask(BLACK_PLACED); const auto restored = Edge(b);
-    Check(dim > 0U && restored == dim, "source return during fade resumes smoothly at current intensity");
-    b.Advance(240U); Check(Edge(b) == full && b.UndoHistoryMoveCount() == 2U, "cancelled pickup returns current-player cue without committing");
+    b.ObserveHallMask(nextLifted); b.Advance(60U); const auto dim = Home(b, false);
+    b.ObserveHallMask(BLACK_PLACED); const auto restored = Home(b, false);
+    Check(dim > 0U && restored > 0U, "source return retains the current-player cue");
+    b.Advance(240U); Check(Home(b, false) > 0U && Home(b, true) == 0U &&
+          b.UndoHistoryMoveCount() == 2U, "cancelled pickup retains current-player cue without committing");
     Log(b, "turn-handoff", "cancel +240", "white move");
+}
+void TimedTurn() {
+    test_support::BoundedHintSession f(Config()); auto& b = f.session; Ready(b);
+    Check(Set(b, 725U, "TURN_ANIM_STYLE", "\"active_end_only\"") &&
+          Set(b, 726U, "MOVE_CONFIRM", "\"settle_2s\""), "timed turn settings acknowledged");
+    b.ObserveHallMask(LIFTED); b.ObserveHallMask(PLACED); b.Advance(2300U);
+    Check(b.State().side_to_move_black == 1U && b.UndoHistoryMoveCount() == 1U,
+          "timed opening commits through ordinary settle");
+    b.ObserveHallMask(BLACK_LIFTED); b.Advance(500U);
+    b.ObserveHallMask(BLACK_PLACED);
+    unsigned prior = 0U, elapsed = 0U;
+    while (elapsed < 2400U && b.State().side_to_move_black == 1U) {
+        prior = Home(b, true);
+        b.Advance(20U); elapsed += 20U;
+    }
+    Check(b.State().side_to_move_black == 0U && b.UndoHistoryMoveCount() == 2U &&
+          elapsed >= 1900U && prior > 0U, "outgoing end is visible immediately before timed settle");
+    b.Advance(120U);
+    Check(Home(b, true) > 0U && Home(b, false) > 0U,
+          "timed settle has both ends during the placement afterglow");
+    b.Advance(200U);
+    Check(Home(b, true) == 0U && Home(b, false) > 0U,
+          "timed handoff removes outgoing end after the blend");
 }
 void Away() {
     modules::EdgeLedRenderer renderer;
@@ -158,17 +193,23 @@ void MappedEntry() {
         };
         Check(b.Reset()==VIRTUAL_LITCH_OK && b.ObserveHallMask(raw(OPENING))==VIRTUAL_LITCH_OK &&
             b.Advance(3200U)==VIRTUAL_LITCH_OK, "mapped entry starts through production Fresh Setup");
-        char brightness[8]; char hue[8];
+        char brightness[8]; char hue[8]; char otherHue[8];
         std::snprintf(brightness,sizeof(brightness),"%u",scenario.brightness);
         std::snprintf(hue,sizeof(hue),"%u",scenario.hue);
+        std::snprintf(otherHue,sizeof(otherHue),"%u",(scenario.hue+85U)%256U);
         Check(Set(b,810U,"BRIGHTNESS",brightness) && Set(b,811U,"P1_END_PIECE_WHEEL",hue) &&
-            Set(b,812U,"P2_END_PIECE_WHEEL",hue) && Set(b,813U,"MOVE_CONFIRM","\"press_circle_to_confirm\""),
+            Set(b,812U,"P2_END_PIECE_WHEEL",otherHue) && Set(b,813U,"MOVE_CONFIRM","\"press_circle_to_confirm\"") &&
+            Set(b,814U,"MINIMAL_ANIMATIONS","true"),
             "mapped entry settings accepted by typed owner");
         b.Advance(300U);
         auto entry = [&](const bool black) {
             const bool physicalP2 = black != swapped;
             const unsigned home = physicalP2 ? 0U : 16U;
             unsigned minimum=UINT32_MAX, energy=0U, lit=0U;
+            const bool colorP2 = black != scenario.firstP2;
+            const auto expected = modules::ui_color_wheel::WheelToRgb(static_cast<uint8_t>(
+                colorP2 ? (scenario.hue+85U)%256U : scenario.hue));
+            bool colorsMatch = true;
             std::printf("[TURN_ENTRY_MAPPED] first_p2=%u rotate=%u brightness=%u hue=%u owner=%s phase=%s next=lift-%s rgbw=",
                 scenario.firstP2,scenario.rotated,scenario.brightness,scenario.hue,black?"P2":"P1",
                 runtime::ChessInteractionPhaseToString(static_cast<runtime::ChessInteractionPhase>(b.State().interaction_phase)),black?"d7":"d2");
@@ -176,17 +217,21 @@ void MappedEntry() {
                 const unsigned index=256U+hardware::V3_3PhysicalIndexForSemanticStatus(home+i);
                 const auto pixel=b.PhysicalFrame().pixels[index];
                 const unsigned value=pixel.r+pixel.g+pixel.b+pixel.w;
+                if (expected.r > expected.g && expected.r > expected.b) colorsMatch &= pixel.r >= pixel.g && pixel.r >= pixel.b;
+                if (expected.g > expected.r && expected.g > expected.b) colorsMatch &= pixel.g >= pixel.r && pixel.g >= pixel.b;
+                if (expected.b > expected.r && expected.b > expected.g) colorsMatch &= pixel.b >= pixel.r && pixel.b >= pixel.g;
                 if (value) ++lit; energy+=value; if(value<minimum)minimum=value;
                 std::printf("%u:%u/%u/%u/%u,",index,pixel.r,pixel.g,pixel.b,pixel.w);
             }
             std::printf(" lit=%u min_energy=%u total=%u power_scale=%u\n",lit,minimum,energy,
                 b.PhysicalFrame().applied_brightness_scale_65535);
-            Check(b.State().side_to_move_black==(black?1U:0U) && lit==4U && minimum>0U,
+            Check(b.State().side_to_move_black==(black?1U:0U) && lit==4U && minimum>0U && colorsMatch,
                 "acknowledged owner has four spatial pixels after real mapping/brightness/power quantization");
         };
-        b.ObserveHallMask(raw(LIFTED)); b.ObserveHallMask(raw(PLACED)); Circle(b,swapped?2U:1U); entry(true);
-        b.Advance(300U); b.ObserveHallMask(raw(BLACK_LIFTED)); b.ObserveHallMask(raw(BLACK_PLACED));
-        Circle(b,swapped?1U:2U); entry(false);
+        b.ObserveHallMask(raw(LIFTED)); b.ObserveHallMask(raw(PLACED)); Circle(b,swapped?2U:1U);
+        b.Advance(300U); entry(true);
+        b.ObserveHallMask(raw(BLACK_LIFTED)); b.ObserveHallMask(raw(BLACK_PLACED));
+        Circle(b,swapped?1U:2U); b.Advance(300U); entry(false);
     }
 }
 
@@ -244,9 +289,138 @@ void ActiveSidePcbInsertion() {
     }
 }
 
+// Exercise the production Hall, engine, turn, and mapped physical output path.
+void CpuExchangeContinuity(bool rotate, bool quickNext) {
+    constexpr unsigned HUMAN_A2 = 48U;
+    constexpr unsigned HUMAN_A3 = 40U;
+    constexpr unsigned FRAME_MS = 20U;
+    auto config = Config();
+    config.board_rotate = rotate;
+    config.brightness_scale_256 = 128U;
+    test_support::BoundedHintSession fixture(config);
+    auto &board = fixture.session;
+    Ready(board);
+    Check(Set(board, 740U, "VS_CPU_PLAYER", "2") &&
+              Set(board, 741U, "VS_CPU_LEVEL", "10") &&
+              Set(board, 742U, "MOVE_CONFIRM", "\"settle_2s\""),
+          "CPU exchange settings admitted");
+    const bool squareRotate = modules::ComputeSquareRotate(
+        board.BoardRotate(), board.FirstPlayerIsP2());
+    const auto physicalMask = [&](uint64_t logical) {
+        uint64_t physical = 0;
+        for (unsigned square = 0; square < 64; ++square)
+            if (logical & (UINT64_C(1) << square))
+                physical |=
+                    UINT64_C(1)
+                    << modules::MapSquareToPhysical(square, squareRotate);
+        return physical;
+    };
+    const auto observe = [&](uint64_t logical) {
+        Check(board.ObserveHallMask(physicalMask(logical)) == VIRTUAL_LITCH_OK,
+              "CPU exchange accepts physical Hall sample");
+    };
+    const auto distance = [](virtual_litch_color a, virtual_litch_color b) {
+        return unsigned(
+            std::abs(int(a.r) - int(b.r)) + std::abs(int(a.g) - int(b.g)) +
+            std::abs(int(a.b) - int(b.b)) + std::abs(int(a.w) - int(b.w)));
+    };
+    const auto railStep = [&](const virtual_litch_physical_frame &before,
+                              const virtual_litch_physical_frame &after,
+                              unsigned square) {
+        const unsigned base =
+            4U * modules::MapSquareToPhysical(square, squareRotate);
+        return std::max(
+            distance(before.pixels[base], after.pixels[base]),
+            distance(before.pixels[base + 2U], after.pixels[base + 2U]));
+    };
+    const auto railChroma = [&](const virtual_litch_physical_frame &frame,
+                                unsigned square) {
+        const unsigned base =
+            4U * modules::MapSquareToPhysical(square, squareRotate);
+        unsigned peak = 0U;
+        for (const unsigned slot : {0U, 2U}) {
+            const auto c = frame.pixels[base + slot];
+            peak = std::max(peak, unsigned(std::max({c.r, c.g, c.b}) -
+                                           std::min({c.r, c.g, c.b})));
+        }
+        return peak;
+    };
+    observe(LIFTED);
+    board.Advance(FRAME_MS);
+    observe(PLACED);
+    unsigned from = 64U;
+    unsigned to = 64U;
+    virtual_litch_physical_frame previous = board.PhysicalFrame();
+    for (unsigned i = 0; i < 250U && from == 64U; ++i) {
+        previous = board.PhysicalFrame();
+        board.Advance(FRAME_MS);
+        const auto home = board.HomeStateSnapshot();
+        if (home.action == modules::HomeStateAction::Cpu &&
+            home.physicalMoveValid) {
+            from = home.physicalFromSquare;
+            to = home.physicalToSquare;
+        }
+    }
+    Check(from < 64U && to < 64U && (PLACED & (UINT64_C(1) << to)) == 0U,
+          "actual CPU returns ordinary directed move");
+    if (from >= 64U || to >= 64U || (PLACED & (UINT64_C(1) << to)))
+        return;
+    Check(railStep(previous, board.PhysicalFrame(), from) <= 24U &&
+              railStep(previous, board.PhysicalFrame(), to) <= 24U,
+          "directed source and destination appear without a large frame step");
+    Check(std::max(railChroma(board.PhysicalFrame(), from),
+                   railChroma(board.PhysicalFrame(), to)) >= 4U,
+          "directed move is visibly colored on its first frame");
+    board.Advance(600U);
+    previous = board.PhysicalFrame();
+    uint64_t occupied = PLACED & ~(UINT64_C(1) << from);
+    observe(occupied);
+    Check(railStep(previous, board.PhysicalFrame(), from) <= 24U,
+          "physical CPU pickup releases its source rail smoothly");
+    board.Advance(400U);
+    previous = board.PhysicalFrame();
+    occupied |= UINT64_C(1) << to;
+    observe(occupied);
+    Check(railStep(previous, board.PhysicalFrame(), to) <= 24U &&
+              railChroma(board.PhysicalFrame(), to) >= 4U,
+          "physical CPU landing retains destination guidance");
+    for (unsigned i = 0; i < 50U && board.UndoHistoryMoveCount() < 2U; ++i) {
+        previous = board.PhysicalFrame();
+        board.Advance(FRAME_MS);
+    }
+    Check(board.UndoHistoryMoveCount() == 2U &&
+              !board.State().side_to_move_black &&
+              railStep(previous, board.PhysicalFrame(), to) <= 24U,
+          "stable CPU move hands back once without a destination jump");
+    if (quickNext) {
+        occupied &= ~(UINT64_C(1) << HUMAN_A2);
+        observe(occupied);
+        board.Advance(FRAME_MS);
+        occupied |= UINT64_C(1) << HUMAN_A3;
+        observe(occupied);
+        board.Advance(2200U);
+        Check(board.UndoHistoryMoveCount() == 3U &&
+                  board.State().side_to_move_black,
+              "immediate next human a2-a3 remains playable");
+    } else {
+        for (unsigned i = 0; i < 99U; ++i)
+            board.Advance(FRAME_MS);
+        previous = board.PhysicalFrame();
+        board.Advance(FRAME_MS);
+        unsigned maxStep = railStep(previous, board.PhysicalFrame(), to);
+        for (unsigned i = 256U; i < board.PhysicalFrame().led_count; ++i)
+            maxStep =
+                std::max(maxStep, distance(previous.pixels[i],
+                                           board.PhysicalFrame().pixels[i]));
+        Check(maxStep <= 24U,
+              "settle expiry does not snap the square, edge or CPU seat");
+    }
+}
 }
 int main() {
-    Turn(); Away(); MappedEntry(); ActiveSidePcbInsertion();
+    Turn(); TimedTurn(); Away(); MappedEntry(); ActiveSidePcbInsertion();
+    CpuExchangeContinuity(false, false);
+    CpuExchangeContinuity(true, true);
     std::printf("[ANIMATION_JOURNEY] failures=%d\n", failures);
     return failures != 0 ? 1 : 0;
 }

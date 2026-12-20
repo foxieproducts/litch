@@ -7,6 +7,10 @@ namespace firmware_internal {
 struct FirmwareSystem;
 }
 
+namespace modules::game_history {
+struct Position;
+}
+
 namespace runtime {
 
 class GameStateMachine;
@@ -17,6 +21,7 @@ struct InteractionModelSnapshotBuildInputs {
     // Published position owned by the coordinator, never the mutable search
     // board. The builder copies its pieces synchronously into the snapshot.
     const char* authoritativeFen = nullptr;
+    const modules::game_history::Position* stagedGuidedPlacement = nullptr;
     uint64_t captureFirstCapturerMask = 0ULL;
     const GameClock* gameClock = nullptr;
     modules::GameWinner clockWinner = modules::GameWinner::None;
@@ -33,6 +38,7 @@ struct InteractionModelSnapshotBuildInputs {
     uint8_t duckSquare = modules::INVALID_DUCK_SQUARE;
     uint8_t initialDuckCandidateSquare = modules::INVALID_DUCK_SQUARE;
     bool initialVariantValidationActive = false;
+    bool openingPlacementPending = false;
     SetupLifecycle setupLifecycle = SetupLifecycle::Gameplay;
     modules::DuckTurnPhase duckTurnPhase = modules::DuckTurnPhase::ChessMove;
     modules::VariantOutcome variantOutcome{};

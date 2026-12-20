@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
+import '../connection_ota_codec.dart';
 import 'ota_status_event.dart';
 
 typedef OtaControlSender = Future<bool> Function(Map<String, Object> payload);
@@ -33,9 +37,57 @@ class OtaUploadPendingVerification extends OtaUploadResult {
 }
 
 class OtaUploadFailed extends OtaUploadResult {
-  const OtaUploadFailed(super.message, {this.detail = ''});
+  const OtaUploadFailed(
+    super.message, {
+    this.detail = '',
+    this.retryableTransfer = false,
+    this.retryableReadiness = false,
+    this.confirmedRxBytes = 0,
+    this.acceptedResumeBytes = 0,
+    this.checkpoint,
+  });
 
   final String detail;
+
+  /// A transient image-transfer interruption before End could be submitted.
+  /// The caller must reauthorize the same board and start a new full attempt.
+  final bool retryableTransfer;
+
+  /// No Begin was sent. A retry coordinator may wait for a fresh readiness proof.
+  final bool retryableReadiness;
+
+  /// Board-confirmed bytes from this interrupted, pre-End attempt only.
+  final int confirmedRxBytes;
+
+  /// Exact nonzero start accepted by a verified `resumed: 1` Begin reply.
+  final int acceptedResumeBytes;
+  final OtaResumeCheckpoint? checkpoint;
+}
+
+/// In-memory, single-action retry authority. The service rechecks the owner,
+/// artifact and source selector before using this offer on a fresh session.
+class OtaResumeCheckpoint {
+  const OtaResumeCheckpoint({
+    required this.confirmedRxBytes,
+    required this.acceptedResumeBytes,
+    required this.deviceId,
+    required this.ownerIdentity,
+    required this.artifactSha256,
+    required this.sourceSlot,
+    required this.sourceSector,
+    required this.sourceSequence,
+    required this.sourceBootNonce,
+  });
+
+  final int confirmedRxBytes, acceptedResumeBytes;
+  final int sourceSlot, sourceSector, sourceSequence;
+  final String deviceId, ownerIdentity, artifactSha256;
+  final String sourceBootNonce;
+}
+
+/// Raised only by the image transport for a known transient interruption.
+class OtaTransferInterrupted implements Exception {
+  const OtaTransferInterrupted();
 }
 
 class LitchFirmwareUploadOptions {
@@ -60,6 +112,10 @@ class LitchFirmwareUploadOptions {
 }
 
 class LitchFirmwareUploader {
+  // Native batches and the independent peer-admission window are bounded.
+  static const int sharedDataBurstLimit = 8;
+  static const int sharedDataOutstandingLimit = 16;
+
   LitchFirmwareUploader({
     required this.connectionToken,
     required Stream<OtaStatusEvent> events,
@@ -67,7 +123,9 @@ class LitchFirmwareUploader {
     required OtaChunkSender writeChunk,
     Stream<void>? disconnects,
     this.beforeEnd,
+    this.beforeResumeOffer,
     this.flushPendingChunks,
+    this.finishPendingChunks,
     this.options = const LitchFirmwareUploadOptions(),
   }) : _events = events,
        _sendControl = sendControl,
@@ -83,12 +141,18 @@ class LitchFirmwareUploader {
   // Must durably retain the exact admitted attempt before End can be submitted.
   // Nullable only for source compatibility: absence prevents finalization.
   final Future<void> Function()? beforeEnd;
+  final Future<void> Function()? beforeResumeOffer;
   // Shared adapters may buffer chunks until a native batch boundary.
   final Future<void> Function()? flushPendingChunks;
+  // Drains all peer admissions after the final batch, before final Rx/End.
+  final Future<void> Function()? finishPendingChunks;
 
   Future<OtaUploadResult> upload({
     required File firmwareFile,
     required int totalBytes,
+    int resumeConfirmedBytes = 0,
+
+    /// Reports monotonically confirmed board RX for the accepted stream.
     void Function(double progress)? onProgress,
     void Function(String status)? onStatus,
     // One bounded diagnostic record; never a user-facing status or success gate.
@@ -99,12 +163,53 @@ class LitchFirmwareUploader {
       _events,
       metrics,
       disconnects: _disconnects,
+      onVerifiedRx: (rxBytes) {
+        if (metrics.streamStartedUs == null) return;
+        if (!metrics.checkpointDiagnosticSent &&
+            rxBytes - metrics.startRx >= 24576) {
+          metrics.checkpointDiagnosticSent = true;
+          try {
+            onDiagnostics?.call(
+              'OTA stream checkpoint: start_rx=${metrics.startRx} '
+              'rx=$rxBytes total_bytes=$totalBytes',
+            );
+          } catch (_) {}
+        }
+        if (totalBytes > 0) {
+          onProgress?.call(rxBytes / totalBytes);
+        }
+      },
     );
     await signals.start();
     RandomAccessFile? reader;
     bool beginAttempted = false;
     bool transferCompleted = false;
     bool endMayBeSubmitted = false;
+    int offeredOffset = 0;
+    int prefixCrc = 0xFFFFFFFF;
+    String? resumeOffer;
+    bool retryableTerminal(OtaStatusEvent? event) =>
+        event?.kind == OtaStatusKind.error &&
+        const {'write_failed', 'queue_full', 'timeout'}.contains(event!.detail);
+    void checkTransferTerminal() {
+      if (signals.invalidReceipt) {
+        throw StateError('Invalid OTA receive receipt.');
+      }
+      final terminal = signals.terminal;
+      if (retryableTerminal(terminal)) throw const OtaTransferInterrupted();
+      if (terminal != null) {
+        throw StateError('board reported OTA ${terminal.state}');
+      }
+    }
+
+    Future<T> transferOperation<T>(Future<T> Function() operation) async {
+      try {
+        return await operation();
+      } on TimeoutException {
+        throw const OtaTransferInterrupted();
+      }
+    }
+
     OtaUploadPendingVerification pendingVerification(String message) {
       metrics.outcome = 'pending_verification';
       try {
@@ -119,14 +224,51 @@ class LitchFirmwareUploader {
     }
 
     try {
-      beginAttempted = true;
-      final bool beginSent = await _sendControl(<String, Object>{
+      // Arduino's updater can retain the most recent complete sector in RAM.
+      // Leave that sector out even when receive progress has acknowledged it.
+      final aligned =
+          (resumeConfirmedBytes.clamp(0, totalBytes - 1) ~/ 4096) * 4096;
+      final candidate = aligned >= 8192 ? aligned - 4096 : 0;
+      if (candidate > 0 && candidate <= 0xffffffff) {
+        var prefixBytes = 0;
+        final header = await firmwareFile
+            .openRead(0, 16)
+            .fold<List<int>>(<int>[], (out, chunk) => out..addAll(chunk));
+        if (header.length != 16) throw StateError('Invalid firmware header.');
+        final digest = await sha256
+            .bind(
+              firmwareFile.openRead(0, candidate).map((chunk) {
+                prefixBytes += chunk.length;
+                prefixCrc = _updateCrc32(prefixCrc, chunk);
+                return chunk;
+              }),
+            )
+            .first;
+        if (prefixBytes != candidate) {
+          throw StateError('Incomplete firmware prefix.');
+        }
+        offeredOffset = candidate;
+        resumeOffer =
+            '${candidate.toRadixString(16).padLeft(8, '0')}'
+            '${header.map((b) => b.toRadixString(16).padLeft(2, '0')).join()}'
+            '${digest.toString()}';
+        await beforeResumeOffer?.call();
+      }
+      final control = <String, Object>{
         'cmd': 'ota_begin',
         'size': totalBytes,
         'chunk': options.chunkBytes,
         'burst': options.reliableBurst,
         'window': options.maximumWindowBytes,
-      });
+        'r': ?resumeOffer,
+      };
+      if (utf8.encode(jsonEncode(control)).length >
+          ConnectionOtaCodec.maximumControlBytes) {
+        throw StateError('OTA control exceeds the shared limit.');
+      }
+      beginAttempted = true;
+      signals.armForBegin();
+      final bool beginSent = await _sendControl(control);
       metrics.beginControlUs = metrics.now;
       if (!beginSent) {
         onStatus?.call('Failed to send OTA start request.');
@@ -140,7 +282,16 @@ class LitchFirmwareUploader {
       if (beginTerminal != null) {
         final String message = _beginTerminalMessage(beginTerminal);
         onStatus?.call(message);
-        return OtaUploadFailed(message, detail: beginTerminal.detail);
+        final busyDigest =
+            beginTerminal.kind == OtaStatusKind.error &&
+            beginTerminal.detail == 'busy_digest';
+        // An explicitly refused Begin did not acquire the OTA transaction.
+        if (busyDigest) beginAttempted = false;
+        return OtaUploadFailed(
+          message,
+          detail: beginTerminal.detail,
+          retryableReadiness: busyDigest,
+        );
       }
       if (signals.transportDisconnected) {
         const String message =
@@ -152,10 +303,40 @@ class LitchFirmwareUploader {
         onStatus?.call('Board did not acknowledge OTA start.');
         return const OtaUploadFailed('Board did not acknowledge OTA start.');
       }
+      if (signals.invalidReceipt) {
+        throw StateError('Invalid OTA begin receipt.');
+      }
+
+      final ackRx = begin.payload['rx'];
+      final ackResume = begin.payload['resumed'];
+      final bool resumed =
+          offeredOffset > 0 &&
+          begin.payload['st'] == 'begin' &&
+          !begin.payload.containsKey('r') &&
+          ackResume is int &&
+          ackResume == 1 &&
+          ackRx is int &&
+          ackRx == offeredOffset;
+      final bool explicitFreshBegin = ackRx is int && ackRx == 0;
+      final bool compactFreshBegin =
+          begin.payload['b'] == 1 || begin.payload['s'] == 'b';
+      if (!resumed &&
+          (begin.payload.containsKey('resumed') ||
+              begin.payload.containsKey('r') ||
+              (offeredOffset > 0 &&
+                  !explicitFreshBegin &&
+                  !compactFreshBegin) ||
+              (begin.payload.containsKey('rx') &&
+                  (ackRx is! int || ackRx != 0)) ||
+              (begin.rxBytes ?? 0) != 0)) {
+        throw StateError('Invalid OTA resume acknowledgement.');
+      }
 
       metrics.beginUs = metrics.now;
+      metrics.startRx = resumed ? offeredOffset : 0;
       metrics.streamStartedUs = metrics.now;
       metrics.phase = 'stream';
+      if (totalBytes > 0) onProgress?.call(signals.rxBytes / totalBytes);
       final bool modern = _asInt(begin.payload['proto']) >= 2;
       final int chunkBytes = _boundedChunkBytes(begin);
       final int windowBytes = _boundedWindowBytes(begin, modern, chunkBytes);
@@ -167,13 +348,15 @@ class LitchFirmwareUploader {
       onStatus?.call('Board accepted the update.');
 
       reader = await firmwareFile.open();
+      if (resumed) await reader.setPosition(offeredOffset);
       // Read one bounded receive window at a time. Each batch has its own
       // storage so a sender retaining a chunk never sees a later read replace it.
       final int fileReadBatchBytes = (windowBytes ~/ chunkBytes) * chunkBytes;
       Uint8List readBatch = Uint8List(0);
       int readOffset = 0;
-      int sentBytes = 0;
-      int crc32 = 0xFFFFFFFF;
+      int sentBytes = resumed ? offeredOffset : 0;
+      int crc32 = resumed ? prefixCrc : 0xFFFFFFFF;
+      metrics.sentBytes = sentBytes;
       int burstIndex = 0;
       while (sentBytes < totalBytes) {
         final int readBytes = (totalBytes - sentBytes < chunkBytes)
@@ -186,7 +369,7 @@ class LitchFirmwareUploader {
             sentBytes + readBytes - signals.rxBytes > windowBytes) {
           // Buffered chunks already count against sent-rx. Hand them to the
           // native owner before waiting for credit they may need to release.
-          await flush();
+          await transferOperation(flush);
           burstIndex = 0;
         }
         await signals.waitForCapacity(
@@ -196,13 +379,11 @@ class LitchFirmwareUploader {
           timeout: options.receiveTimeout,
         );
         if (signals.transportDisconnected) {
-          throw StateError('board disconnected during upload');
+          throw const OtaTransferInterrupted();
         }
-        if (signals.terminal != null) {
-          throw StateError('board reported OTA ${signals.terminal!.state}');
-        }
+        checkTransferTerminal();
         if (sentBytes + readBytes - signals.rxBytes > windowBytes) {
-          throw TimeoutException('board receive window stopped advancing');
+          throw const OtaTransferInterrupted();
         }
 
         if (readOffset == readBatch.length) {
@@ -235,7 +416,7 @@ class LitchFirmwareUploader {
             sentBytes + readBytes == totalBytes;
         final int writeStartedUs = metrics.now;
         try {
-          await _writeChunk(chunk, reliable: reliable);
+          await transferOperation(() => _writeChunk(chunk, reliable: reliable));
         } finally {
           (reliable ? metrics.responseWrites : metrics.noResponseWrites).add(
             metrics.now - writeStartedUs,
@@ -250,9 +431,11 @@ class LitchFirmwareUploader {
         final int crcStartedUs = metrics.now;
         crc32 = _updateCrc32(crc32, chunk);
         metrics.crcUs += metrics.now - crcStartedUs;
-        onProgress?.call(sentBytes / totalBytes);
       }
 
+      if (finishPendingChunks case final finish?) {
+        await transferOperation(finish);
+      }
       final int finalRxStartedUs = metrics.now;
       try {
         await signals.waitForRx(totalBytes, options.receiveTimeout);
@@ -260,13 +443,11 @@ class LitchFirmwareUploader {
         metrics.finalRxUs = metrics.now - finalRxStartedUs;
       }
       if (signals.transportDisconnected) {
-        throw StateError('board disconnected before finalization');
+        throw const OtaTransferInterrupted();
       }
-      if (signals.terminal != null) {
-        throw StateError('board reported OTA ${signals.terminal!.state}');
-      }
+      checkTransferTerminal();
       if (signals.rxBytes < totalBytes) {
-        throw TimeoutException('board did not acknowledge the final byte');
+        throw const OtaTransferInterrupted();
       }
 
       try {
@@ -281,7 +462,9 @@ class LitchFirmwareUploader {
         onStatus?.call(message);
         return const OtaUploadFailed(message);
       }
-      if (signals.transportDisconnected || signals.terminal != null) {
+      if (signals.transportDisconnected ||
+          signals.invalidReceipt ||
+          signals.terminal != null) {
         throw StateError('board connection changed before finalization');
       }
       metrics.streamUs = metrics.now - metrics.streamStartedUs!;
@@ -341,6 +524,25 @@ class LitchFirmwareUploader {
       return OtaUploadFinalized(
         'Board accepted finalization; post-reboot verification is required.',
         connectionToken: connectionToken,
+      );
+    } on OtaTransferInterrupted {
+      if (endMayBeSubmitted) {
+        return pendingVerification(
+          'Finalization could not be confirmed; verification is pending.',
+        );
+      }
+      const message =
+          'The firmware transfer was interrupted before finalization.';
+      onStatus?.call(message);
+      return OtaUploadFailed(
+        message,
+        retryableTransfer:
+            !signals.invalidReceipt &&
+            (signals.terminal == null || retryableTerminal(signals.terminal)),
+        confirmedRxBytes: beginAttempted
+            ? signals.rxBytes.clamp(0, metrics.sentBytes).toInt()
+            : 0,
+        acceptedResumeBytes: metrics.startRx,
       );
     } on TimeoutException {
       if (endMayBeSubmitted) {
@@ -477,12 +679,18 @@ class LitchFirmwareUploader {
 }
 
 class _OtaUploadSignals {
-  _OtaUploadSignals(this._events, this._metrics, {Stream<void>? disconnects})
-    : _disconnects = disconnects;
+  _OtaUploadSignals(
+    this._events,
+    this._metrics, {
+    Stream<void>? disconnects,
+    void Function(int rxBytes)? onVerifiedRx,
+  }) : _disconnects = disconnects,
+       _onVerifiedRx = onVerifiedRx;
 
   final Stream<OtaStatusEvent> _events;
   final _OtaUploadMetrics _metrics;
   final Stream<void>? _disconnects;
+  final void Function(int rxBytes)? _onVerifiedRx;
   final StreamController<void> _changes = StreamController<void>.broadcast(
     sync: true,
   );
@@ -492,20 +700,41 @@ class _OtaUploadSignals {
   OtaStatusEvent? _terminal;
   int rxBytes = 0;
   bool transportDisconnected = false;
+  bool invalidReceipt = false;
+  bool _beginArmed = false;
   bool rebootDisconnectObserved = false;
   bool _rebootDisconnectArmed = false;
 
   OtaStatusEvent? get terminal => _terminal;
 
+  void armForBegin() => _beginArmed = true;
+
   Future<void> start() async {
     _subscription = _events.listen(
       (OtaStatusEvent event) {
+        if (!_beginArmed) return;
         if (event.kind == OtaStatusKind.begin) {
+          if (_begin != null ||
+              (event.rxBytes != null &&
+                  (event.rxBytes! < 0 ||
+                      event.rxBytes! > _metrics.totalBytes))) {
+            invalidReceipt = true;
+            _notifyChanged();
+            return;
+          }
           _begin = event;
           rxBytes = event.rxBytes ?? 0;
           _metrics.lastProgressUs = _metrics.now;
-        } else if (event.rxBytes != null && event.rxBytes! > rxBytes) {
-          rxBytes = event.rxBytes!;
+          _onVerifiedRx?.call(rxBytes);
+        } else if (_begin != null &&
+            event.kind == OtaStatusKind.progress &&
+            event.rxBytes != null) {
+          if (event.rxBytes! < 0 || event.rxBytes! > _metrics.totalBytes) {
+            invalidReceipt = true;
+          } else if (event.rxBytes! > rxBytes) {
+            rxBytes = event.rxBytes!;
+            _onVerifiedRx?.call(rxBytes);
+          }
         }
         if (event.kind == OtaStatusKind.progress && event.rxBytes != null) {
           final int now = _metrics.now;
@@ -520,6 +749,7 @@ class _OtaUploadSignals {
           if (event.kind == OtaStatusKind.done) {
             _metrics.firmwareWriteBytes = event.firmwareWriteBytes;
             _metrics.firmwareWriteMs = event.firmwareWriteMilliseconds;
+            _metrics.firmwareTransportErrors = event.firmwareTransportErrors;
           }
         }
         _notifyChanged();
@@ -549,7 +779,11 @@ class _OtaUploadSignals {
 
   Future<OtaStatusEvent?> waitForBegin(Duration timeout) async {
     await _waitUntil(
-      () => _begin != null || _terminal != null || transportDisconnected,
+      () =>
+          _begin != null ||
+          _terminal != null ||
+          transportDisconnected ||
+          invalidReceipt,
       timeout,
     );
     return _begin;
@@ -568,7 +802,11 @@ class _OtaUploadSignals {
 
   Future<void> waitForRx(int target, Duration timeout) {
     return _waitUntil(
-      () => rxBytes >= target || _terminal != null || transportDisconnected,
+      () =>
+          rxBytes >= target ||
+          _terminal != null ||
+          transportDisconnected ||
+          invalidReceipt,
       timeout,
     );
   }
@@ -583,7 +821,8 @@ class _OtaUploadSignals {
       () =>
           sentBytes + nextBytes - rxBytes <= windowBytes ||
           _terminal != null ||
-          transportDisconnected,
+          transportDisconnected ||
+          invalidReceipt,
       timeout,
       waitingTime: _metrics.creditWaits,
     );
@@ -643,11 +882,13 @@ class _OtaUploadMetrics {
   String outcome = 'failed';
   String phase = 'begin';
   String mode = 'unknown';
-  int chunkBytes = 0, windowBytes = 0, burst = 0, sentBytes = 0;
+  int chunkBytes = 0, windowBytes = 0, burst = 0, sentBytes = 0, startRx = 0;
+  bool checkpointDiagnosticSent = false;
   int beginUs = 0, streamUs = 0, finalRxUs = 0, endUs = 0, terminalUs = 0;
   int beginControlUs = 0;
   int readCount = 0, readUs = 0, crcUs = 0;
   int? firmwareWriteBytes, firmwareWriteMs;
+  int? firmwareTransportErrors;
   int? streamStartedUs, endStartedUs, terminalStartedUs, lastProgressUs;
 
   int get now => _clock.elapsedMicroseconds;
@@ -663,7 +904,7 @@ class _OtaUploadMetrics {
   String summary({required int rxBytes}) =>
       'OTA upload metrics: outcome=$outcome phase=$phase mode=$mode '
       'chunk=$chunkBytes window=$windowBytes burst=$burst '
-      'total_bytes=$totalBytes sent_bytes=$sentBytes rx_bytes=$rxBytes '
+      'total_bytes=$totalBytes start_rx=$startRx sent_bytes=$sentBytes rx_bytes=$rxBytes '
       'elapsed_ms=${_ms(now)} begin_ms=${_ms(beginUs)} '
       'begin_control_ms=${_ms(beginControlUs)} '
       'begin_status_ms=${_ms(beginUs - beginControlUs)} '
@@ -682,7 +923,8 @@ class _OtaUploadMetrics {
       'progress_count=${progressGaps.count} '
       'progress_gap_max_ms=${_ms(progressGaps.maxUs)}'
       '${firmwareWriteBytes == null ? '' : ' fw_write_bytes=$firmwareWriteBytes'}'
-      '${firmwareWriteMs == null ? '' : ' fw_write_ms=$firmwareWriteMs'}';
+      '${firmwareWriteMs == null ? '' : ' fw_write_ms=$firmwareWriteMs'}'
+      '${firmwareTransportErrors == null ? '' : ' fw_tx_errors=$firmwareTransportErrors'}';
 
   static String _ms(int microseconds) =>
       (microseconds / 1000).toStringAsFixed(3);

@@ -286,12 +286,13 @@ void PollSensorsAndDispatch() {
     {
     const auto& artwork = sys.gamePersistence.Litchcraft();
     const bool craftOwnsInput = artwork.IsActive() || artwork.IsBootArtworkPlaying();
-    const auto access = artwork.IsActive() ? modules::LitchcraftSession::PresentationAccess::Frame
-                                          : modules::LitchcraftSession::PresentationAccess::Control;
-    if (craftOwnsInput && !BeginPhysicalLitchcraftPresentation(sys, access)) return;
+    if (craftOwnsInput && !BeginPhysicalLitchcraftPresentation(sys, artwork.HallPresentationAccess())) return;
     modules::GamePersistenceCoordinator::LitchcraftPresentationGuard presentation(
         craftOwnsInput ? &sys.gamePersistence : nullptr);
     if (sys.boardInput.SupportsAtomicObservations()) {
+        if (sys.gamePersistence.HeldDiscardNeedsScan() || sys.gamePersistence.GuidedPlacementNeedsScan() ||
+            artwork.NeedsGuidedEntryScan() || sys.gamePersistence.PhysicalChordNeedsScan())
+            sys.boardInput.RequestFreshScan();
         const modules::BoardScanAttemptResult attempt =
             sys.board.CaptureScanAttempt();
         const uint16_t healthRevisionBefore =
@@ -310,8 +311,10 @@ void PollSensorsAndDispatch() {
             const auto mode = decision.authoritativeResync || !sys.startupBoardSnapshotObserved
                                   ? hardware::ChessboardHardware::
                                         ObservationDispatchMode::Always
-                                  : hardware::ChessboardHardware::
-                                        ObservationDispatchMode::ChangedOnly;
+                                  : !craftOwnsInput && !sys.stateMachine.IsPlacementModeActive() &&
+                                        sys.stateMachine.UsesInstantMoveConfirmation()
+                                      ? hardware::ChessboardHardware::ObservationDispatchMode::DebouncedMoves
+                                      : hardware::ChessboardHardware::ObservationDispatchMode::ChangedOnly;
 #ifdef LITCH_TRACE
             const bool accepted = sys.board.AcceptAndDispatchScan(
                 attempt, dispatcher, mode, &sys.recorder);
@@ -354,8 +357,9 @@ void PollSensorsAndDispatch() {
 #if defined(LITCH_BLE)
     // Publish the reducer-accepted logical occupancy, never an uncertain raw
     // scan. Exact repeats are silent in the retained physical-input key.
-    sys.ble.PublishConnectionPhysicalInputState(
-        sys.stateMachine.GetPhysicalOccupancyMask());
+    const auto& art = sys.gamePersistence.Litchcraft();
+    sys.ble.PublishConnectionPhysicalInputState(art.IsActive()
+        ? art.Occupancy() : sys.stateMachine.GetPhysicalOccupancyMask());
 #endif
 
     if (sys.board.GetSensorChangeCount() != preChangeCount) {

@@ -85,6 +85,7 @@ void ConsumeLedPresentation(FirmwareSystem& sys) {
     sys.ledPowerStats = shown.power;
     sys.ledPowerLimitMa = shown.currentLimitMa;
     if (!shown.completed) return;
+    sys.ble.ObserveOtaLedReceipt(shown.otaPhase, shown.otaGeneration, shown.completedAtMs);
     if (shown.bootCancelEpoch == sys.ledBootCancelEpoch)
         sys.bootDisplay.SynchronizePresentation(shown.boot);
     sys.gamePersistence.Litchcraft().ApplyPresentationFeedback(shown.artwork);
@@ -103,6 +104,10 @@ firmware::LedRenderAttemptResult RenderLeds(const bool waitForCompletion) {
     ConsumeLedPresentation(sys);
     const uint32_t nowMs = fxe::Millis();
     auto& bootArtwork = sys.gamePersistence.Litchcraft();
+    if (sys.stateMachine.IsGuidedSetupHold() && !bootArtwork.IsActive() &&
+        (sys.bootDisplay.IsPending() || sys.bootDisplay.IsActive())) {
+        CancelBootPresentation(sys);
+    }
     bool unavailable = !sys.settingsPersistence.IsStarted();
     if (sys.bootDisplay.NeedsArtwork()) unavailable = unavailable ||
         modules::BootArtworkUnavailableAfterRecovery(
@@ -256,7 +261,6 @@ firmware::LedRenderAttemptResult RenderLeds(const bool waitForCompletion) {
             .resetHoldActive = sys.gameResetHoldActive,
             .menuOverlayActive = sys.menuOverlay.IsActive(),
             .textOverlayActive = interactionSnapshot.render.textOverlayActive,
-            .kingQueenSwapActive = interactionSnapshot.interaction.kingQueenSwapPromptActive,
             .undoPromptActive = interactionSnapshot.interaction.undoPromptActive,
             .promotionActive = runtime::IsHumanPromotionActive(interactionSnapshot.interaction),
         });
@@ -270,6 +274,7 @@ firmware::LedRenderAttemptResult RenderLeds(const bool waitForCompletion) {
     }
 
 
+    const bool guidedResetHold = sys.gamePersistence.PresentGuidedResetHold(menuIntent, sys.edgeCue, nowMs);
     modules::led_frame_composer::ComposeInputs inputs;
     inputs.interactionSnapshot = &interactionSnapshot;
     inputs.settings = &sys.settings;
@@ -291,8 +296,10 @@ firmware::LedRenderAttemptResult RenderLeds(const bool waitForCompletion) {
     presentation.quickSettingsActive = sys.quickSettingsOverlayActive;
     presentation.menuControllerActive = false;
     presentation.menuSelection = sys.quickSettingsOverlaySelectedIndex;
-    presentation.menuHoldThresholdMs = sys.quickSettingsOverlayController.HoldThresholdMs();
+    presentation.menuHoldThresholdMs = guidedResetHold ? modules::ResetHoldGestureControllerConfig::DEFAULT_HOLD_MS
+        : sys.quickSettingsOverlayController.HoldThresholdMs();
     presentation.resetHold = {sys.gameResetHoldOwner, sys.gameResetHoldStartMs,
+        sys.gameResetHoldDurationMs,
         sys.gameResetHoldActive, sys.gameResetHoldTriggered, sys.gameResetHoldRejected};
     presentation.paletteEditOwners = sys.runtimeHardware.resolved.revision == hardware::BoardRevision::V3_3S3
         ? 0U : sys.paletteEditPreview.VisibleOwners();

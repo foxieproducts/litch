@@ -41,7 +41,8 @@ current estimation and limiting. [Board frame](../../include/modules/board_led_f
 
 A 180-degree perimeter rotation adds 16 modulo 32 before the mapper skips
 the button LEDs. During ordinary play, status follows the player-end and
-board-rotation settings. Menus and the sleep countdown follow board rotation.
+board-rotation settings. The sleep countdown follows board rotation. In Quick
+Setup the selection marker stays beside the controls that opened the menu.
 Control cues follow the same bank swap as button inputs, preserving each
 button's local direction. [Orientation](../../include/modules/orientation.hpp) · [Render path](../../src/led_animation_render_output.cpp)
 

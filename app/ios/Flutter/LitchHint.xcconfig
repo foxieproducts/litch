@@ -1,0 +1,6 @@
+// The build phase compiles the local CMake target for this SDK and architecture.
+// Explicit roots preserve the C ABI for Dart's DynamicLibrary.process() lookup
+// even when release dead stripping is enabled. No engine resource overrides.
+OTHER_LDFLAGS = $(inherited) -Xlinker -force_load -Xlinker "$(BUILT_PRODUCTS_DIR)/liblitch_hint.a" -lc++ -Wl,-u,_litch_hint_abi_version -Wl,-u,_litch_hint_policy_id -Wl,-u,_litch_hint_create -Wl,-u,_litch_hint_destroy -Wl,-u,_litch_hint_submit -Wl,-u,_litch_hint_submit_v2 -Wl,-u,_litch_hint_poll -Wl,-u,_litch_hint_stop
+// Archive strips Runner after linking. Keep global symbols visible to dlsym.
+STRIP_STYLE = non-global

@@ -6,6 +6,21 @@
 	objectVersion = 54;
 	objects = {
 
+/* Begin PBXAggregateTarget section */
+		AE541610ECA0000000000001 /* Verify Archived Engine */ = {
+			isa = PBXAggregateTarget;
+			buildConfigurationList = AE541610ECA0000000000002 /* Build configuration list for PBXAggregateTarget "Verify Archived Engine" */;
+			buildPhases = (
+				AE541610ECA0000000000003 /* Check final Runner exports */,
+			);
+			dependencies = (
+				AE541610ECA0000000000004 /* PBXTargetDependency */,
+			);
+			name = "Verify Archived Engine";
+			productName = "Verify Archived Engine";
+		};
+/* End PBXAggregateTarget section */
+
 /* Begin PBXBuildFile section */
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
@@ -61,6 +76,7 @@
 		74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Runner-Bridging-Header.h"; sourceTree = "<group>"; };
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		7A83AA6C6C8F42D1A66F93E1 /* LitchHint.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = LitchHint.xcconfig; path = Flutter/LitchHint.xcconfig; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
 		898E1140803D545889E2D30B /* Pods-RunnerTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release.xcconfig"; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Debug.xcconfig; path = Flutter/Debug.xcconfig; sourceTree = "<group>"; };
@@ -134,6 +150,7 @@
 				3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */,
 				9740EEB21CF90195004384FC /* Debug.xcconfig */,
 				7AFA3C8E1D35360C0083082E /* Release.xcconfig */,
+				7A83AA6C6C8F42D1A66F93E1 /* LitchHint.xcconfig */,
 				9740EEB31CF90195004384FC /* Generated.xcconfig */,
 			);
 			name = Flutter;
@@ -206,6 +223,7 @@
 			buildPhases = (
 				9398F5458D14EBBA35A747EF /* [CP] Check Pods Manifest.lock */,
 				9740EEB61CF901F6004384FC /* Run Script */,
+				7A83AA6C6C8F42D1A66F93E2 /* Build Litch Native Engine */,
 				97C146EA1CF9000F007C117D /* Sources */,
 				97C146EB1CF9000F007C117D /* Frameworks */,
 				97C146EC1CF9000F007C117D /* Resources */,
@@ -261,6 +279,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				AE541610ECA0000000000001 /* Verify Archived Engine */,
 				97C146ED1CF9000F007C117D /* Runner */,
 				331C8080294A63A400263BE5 /* RunnerTests */,
 			);
@@ -291,6 +310,24 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		7A83AA6C6C8F42D1A66F93E2 /* Build Litch Native Engine */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/scripts/build_litch_hint.sh",
+				"$(SRCROOT)/../native/litch_hint/CMakeLists.txt",
+			);
+			name = "Build Litch Native Engine";
+			outputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/liblitch_hint.a",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "/bin/bash \"$SRCROOT/scripts/build_litch_hint.sh\"\n";
+		};
 		17DA7AC85FCACEA210A5417D /* [CP] Copy Pods Resources */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -402,6 +439,21 @@
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-Runner/Pods-Runner-frameworks.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
+		AE541610ECA0000000000003 /* Check final Runner exports */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			inputPaths = (
+				"$(SRCROOT)/scripts/verify_litch_hint_exports.sh",
+				"$(DSTROOT)/Applications/Runner.app/Runner",
+			);
+			name = "Check final Runner exports";
+			outputPaths = ();
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_INPUT_FILE_1\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -427,6 +479,11 @@
 
 /* Begin PBXTargetDependency section */
 		331C8086294A63A400263BE5 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 97C146ED1CF9000F007C117D /* Runner */;
+			targetProxy = 331C8085294A63A400263BE5 /* PBXContainerItemProxy */;
+		};
+		AE541610ECA0000000000004 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 97C146ED1CF9000F007C117D /* Runner */;
 			targetProxy = 331C8085294A63A400263BE5 /* PBXContainerItemProxy */;
@@ -746,6 +803,21 @@
 			};
 			name = Release;
 		};
+		AE541610ECA0000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = { SKIP_INSTALL = YES; };
+			name = Debug;
+		};
+		AE541610ECA0000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = { SKIP_INSTALL = YES; };
+			name = Release;
+		};
+		AE541610ECA0000000000007 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = { SKIP_INSTALL = YES; };
+			name = Profile;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -775,6 +847,16 @@
 				97C147061CF9000F007C117D /* Debug */,
 				97C147071CF9000F007C117D /* Release */,
 				249021D4217E4FDB00AE95B9 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AE541610ECA0000000000002 /* Build configuration list for PBXAggregateTarget "Verify Archived Engine" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AE541610ECA0000000000005 /* Debug */,
+				AE541610ECA0000000000006 /* Release */,
+				AE541610ECA0000000000007 /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

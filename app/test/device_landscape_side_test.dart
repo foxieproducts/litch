@@ -45,10 +45,21 @@ void main() {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       var modern = true;
+      var normalScene = false;
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'orientationState') {
           if (!modern) throw MissingPluginException();
-          return {'side': 'left', 'compensateHalfTurn': true};
+          return normalScene
+              ? {
+                  'side': 'right',
+                  'compensateHalfTurn': false,
+                  'nativeRotationTransition': true,
+                }
+              : {
+                  'side': 'left',
+                  'compensateHalfTurn': true,
+                  'nativeRotationTransition': false,
+                };
         }
         return 'right';
       });
@@ -56,10 +67,16 @@ void main() {
       final locked = await reader.readSnapshot();
       expect(locked.side, DeviceLandscapeSide.left);
       expect(locked.compensateHalfTurn, isTrue);
+      expect(locked.nativeRotationTransition, isFalse);
+      normalScene = true;
+      final nativeScene = await reader.readSnapshot();
+      expect(nativeScene.compensateHalfTurn, isFalse);
+      expect(nativeScene.nativeRotationTransition, isTrue);
       modern = false;
       final fallback = await reader.readSnapshot();
       expect(fallback.side, DeviceLandscapeSide.right);
       expect(fallback.compensateHalfTurn, isFalse);
+      expect(fallback.nativeRotationTransition, isFalse);
     },
   );
 }

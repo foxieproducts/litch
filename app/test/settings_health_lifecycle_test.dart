@@ -41,6 +41,10 @@ class _HealthService extends LitchBleService {
   String? get connectedId => connected ? 'board-1' : null;
   @override
   int get connectionSessionToken => token;
+  // Lifecycle tests model verified app sessions; connection-only health tests
+  // still control their live/disconnected state through [connected].
+  @override
+  bool get productReady => connected;
   @override
   Stream<ConnectionStateUpdate> get connectionStream => updates.stream;
   @override

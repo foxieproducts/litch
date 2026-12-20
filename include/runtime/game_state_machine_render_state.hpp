@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <utility>
 
 #include "foxie_embedded/elapsed_time.hpp"
 #include "modules/settle_animation_setting.hpp"
@@ -73,43 +74,81 @@ struct HintRefinementPresentation {
 // A bounded presentation envelope owned by the authoritative interaction model.
 // It does not change move acceptance, settlement deadlines or player ownership.
 struct TurnIndicatorPresentation {
-    static constexpr uint32_t FADE_MS = 180U;
-    static constexpr uint16_t ENTRY_SCALE256 = 64U;
+    static constexpr uint16_t READY_SCALE256 = 64U;
+    enum class Cue : uint8_t { Hidden, Turn, MoveReady };
+    struct Levels { uint16_t motion = 0U; uint16_t steady = 0U; };
     bool initialized = false;
     bool previousBlack = false;
-    uint16_t from = 0U;
-    uint16_t target = 0U;
+    Cue cue = Cue::Hidden;
+    Levels from{};
+    Levels fromOther{};
+    uint16_t fadeMs = 180U;
     fxe::ElapsedTime transition;
     fxe::ElapsedTime motion;
+    fxe::ElapsedTime otherMotion;
 
-    uint16_t Scale256() const { return Scale256(fxe::Millis()); }
-    uint16_t Scale256(const uint32_t nowMs) const {
-        if (!initialized) return 0U;
+    Levels SampleLayer(const uint32_t nowMs, const bool other) const {
+        if (!initialized) return {};
+        Levels target{};
+        if (!other && cue == Cue::Turn) target.motion = 256U;
+        if (!other && cue == Cue::MoveReady) target.steady = READY_SCALE256;
         const uint32_t elapsed = transition.Started() ? nowMs - transition.StartMs() : 0U;
-        if (elapsed >= FADE_MS) return target;
-        const int32_t delta = static_cast<int32_t>(target) - from;
-        return static_cast<uint16_t>(from + delta * static_cast<int32_t>(elapsed) / static_cast<int32_t>(FADE_MS));
+        if (elapsed >= fadeMs) return target;
+        const auto progress = modules::animation::EaseInOut256(elapsed, fadeMs);
+        const auto fade = [progress](uint16_t start, uint16_t end) {
+            const int32_t delta = int32_t(end) - int32_t(start);
+            return static_cast<uint16_t>(int32_t(start) + delta * progress / 256);
+        };
+        const Levels start = other ? fromOther : from;
+        return {fade(start.motion, target.motion), fade(start.steady, target.steady)};
     }
+    Levels Sample(const uint32_t nowMs) const { return SampleLayer(nowMs, false); }
+    Levels SampleOther(const uint32_t nowMs) const { return SampleLayer(nowMs, true); }
 
-    void Request(const bool visible, const bool black) {
-        const uint16_t desired = visible ? 256U : 0U;
+    void Request(const Cue desired, const bool black) {
         const bool handoff = initialized && previousBlack != black;
-        if (initialized && target == desired && !handoff) return;
-        // A coalesced next-side pickup already owns placement guidance. Never
-        // carry the preceding player's fade into that acknowledged plan.
-        from = handoff ? 0U : Scale256();
+        if (initialized && cue == desired && !handoff) return;
+        const uint32_t nowMs = fxe::Millis();
+        Levels current = Sample(nowMs);
+        Levels other = SampleOther(nowMs);
+        if (handoff) {
+            std::swap(current, other);
+            std::swap(motion, otherMotion);
+        }
+        from = current;
+        fromOther = other;
         previousBlack = black;
-        if (desired != 0U && from == 0U) {
-            // Quarter intensity is the existing positive-guidance level.
-            // Authoritative owner selection remains with the snapshot/composer.
-            from = ENTRY_SCALE256;
+        if (desired == Cue::Turn && from.motion == 0U) {
             motion.Reset();
         }
-        target = desired;
+        fadeMs = desired == Cue::MoveReady ? 240U :
+            desired == Cue::Turn && (handoff || !initialized) ? 280U : 180U;
+        cue = desired;
         initialized = true;
         transition.Reset();
     }
 };
+
+// The destination cue begins on Hall contact, ahead of the stability check.
+// Its clock survives the acknowledgement and an immediate lift on another square.
+struct CpuLandingPresentation {
+    static constexpr uint16_t HOLD_MS = 200U;
+    static constexpr uint16_t RELEASE_MS = 360U;
+    static constexpr uint16_t LIFT_RELEASE_MS = 180U;
+    uint8_t square = 255U;
+    uint8_t initialAlpha = 255U;
+    bool black = false;
+    fxe::ElapsedTime elapsed;
+    uint8_t liftedSquare = 255U;
+    uint8_t liftAlpha = 255U;
+    fxe::ElapsedTime sinceLift;
+};
+
+inline uint8_t CpuPromptAlpha(const uint32_t elapsedMs) {
+    // Give an immediate readable endpoint, then bring up the full route.
+    return static_cast<uint8_t>(32U + 223U *
+        modules::animation::EaseInOut256(elapsedMs, 260U) / 256U);
+}
 
 struct AllPiecesFlashPresentation {
     fxe::ElapsedTime elapsed;
@@ -138,6 +177,7 @@ struct AllPiecesFlashPresentation {
 
 struct GameStateMachineRenderState {
     TurnIndicatorPresentation turnIndicator;
+    CpuLandingPresentation cpuLanding;
     AllPiecesFlashPresentation allPiecesFlash;
 
     uint64_t initialKingPlacementPromptMask64 = 0;
@@ -200,6 +240,7 @@ struct GameStateMachineRenderState {
 inline void ResetGameStateMachineRenderState(GameStateMachineRenderState& state,
                                              const uint8_t invalidSquare = 255U) {
     state.turnIndicator = TurnIndicatorPresentation{};
+    state.cpuLanding = {};
     state.allPiecesFlash = {};
 
     state.initialKingPlacementPromptMask64 = 0;

@@ -129,6 +129,7 @@ void Session::CaptureFrame() {
         m_gamePersistence->Litchcraft().IsInitialStoreModePending();
     m_bootDisplay.UpdatePriority(
         m_mode == SessionMode::FactoryJourney || m_hardwareTest.IsActive() ||
+        (m_stateMachine.IsGuidedSetupHold() && m_gamePersistence && !m_gamePersistence->Litchcraft().IsActive()) ||
         m_runtimeHealth.Snapshot().state != runtime::RuntimeHealthState::Healthy,
         {m_gamePersistence ? m_gamePersistence->Litchcraft().ModeGeneration() : 0U,
          m_gamePersistence ? m_gamePersistence->Litchcraft().CanvasGeneration() : 0U});
@@ -165,6 +166,7 @@ void Session::CaptureFrame() {
         snapshotInputs.derived =
             &m_gamePersistence->GetEngineDerivedState();
         snapshotInputs.authoritativeFen = m_gamePersistence->GetPresentationFen();
+        snapshotInputs.stagedGuidedPlacement = m_gamePersistence->GetStagedGuidedPlacement();
         snapshotInputs.captureFirstCapturerMask = m_gamePersistence->GetCaptureFirstCapturerMask();
         snapshotInputs.gameClock = &m_gamePersistence->GetGameClock();
         snapshotInputs.clockWinner = m_gamePersistence->GetClockTerminalWinner();
@@ -176,6 +178,7 @@ void Session::CaptureFrame() {
             m_gamePersistence->GetInitialDuckCandidateSquare();
         snapshotInputs.initialVariantValidationActive =
             m_gamePersistence->IsInitialVariantValidationPending();
+        snapshotInputs.openingPlacementPending = !m_gamePersistence->HasCompletedOpeningPlacement();
         snapshotInputs.setupLifecycle = CurrentSetupLifecycle();
         snapshotInputs.duckTurnPhase =
             m_gamePersistence->GetDuckTurnPhase();
@@ -234,13 +237,14 @@ void Session::CaptureFrame() {
         inputs.menuVisualAlpha255 = 255U;
         inputs.menuBackgroundDimScale256 = 26U;
     }
+    inputs.higherPriorityStatusOverlayActive = m_snapshot.interaction.guidedSetupActive &&
+        (m_identifyOverlayActive || ownerPairingRestartMessage);
     if (!m_quickSettingsOverlayActive) {
         const bool directOpenAllowed = modules::IsQuickSettingsDirectEntryAllowed({
             .hardwareTestActive = m_hardwareTest.IsActive(),
             .resetHoldActive = m_gameResetHoldActive,
             .menuOverlayActive = m_menuOverlay.IsActive(),
             .textOverlayActive = m_stateMachine.IsTextOverlayActive(),
-            .kingQueenSwapActive = m_stateMachine.IsKingQueenSwapPromptActive(),
             .undoPromptActive = m_stateMachine.IsUndoPromptActive(),
             .promotionActive = m_stateMachine.IsPromotionActive(),
         });
@@ -263,8 +267,9 @@ void Session::CaptureFrame() {
         modules::ProjectGameResetHold(
             inputs.menuIntent, m_gameResetHoldOwner,
             m_nowMs - m_gameResetHoldStartMs, m_gameResetHoldTriggered,
-            m_gameResetHoldRejected);
+            m_gameResetHoldRejected, m_gameResetHoldDurationMs);
     }
+    if (m_gamePersistence) m_gamePersistence->PresentGuidedResetHold(inputs.menuIntent, m_edgeCue, m_nowMs);
     inputs.edgeCueIntent = m_edgeCue.Current(m_nowMs);
     inputs.paletteEditOwners = HardwareProfile(m_config).revision == hardware::BoardRevision::V3_3S3
         ? 0U : m_paletteEditPreview.VisibleOwners();
@@ -379,7 +384,9 @@ void Session::CaptureState() {
         m_snapshot.interaction.taggedState.pendingActionToken;
     out.feedback_epoch =
         m_stateMachine.GetChessInteractionModel().feedbackEpoch;
-    out.physical_occupied_mask = m_snapshot.board.physicalOccupiedMask;
+    // Match firmware_tasks.cpp:361: once Craft owns the board, live physical
+    // occupancy follows the artwork canvas instead of the frozen chess mask.
+    out.physical_occupied_mask = PhysicalOccupancyMask();
     out.expected_occupied_mask = m_snapshot.board.expectedOccupiedMask;
     out.valid_destination_mask =
         m_snapshot.interaction.validDestinationMask;

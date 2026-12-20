@@ -1,6 +1,7 @@
 #include <cstdio>
 
 #include "hardware/chessboard_hardware.hpp"
+#include "hardware/pca9555_board_input.hpp"
 #include "runtime/clock.hpp"
 
 namespace {
@@ -122,10 +123,76 @@ class TypedAtomicBoardInput final : public modules::IBoardInput {
     modules::BoardScanAttemptResult nextResult{};
 };
 
+void CheckInstantScans(const bool cpu) {
+    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
+    constexpr uint8_t from = 52U, to = 36U;  // e2-e4
+    constexpr uint64_t origin = 1ULL << from, landing = 1ULL << to;
+    runtime::ManualClock clock;
+    clock.SetNowMs(1000U);
+    uint64_t hall = origin;
+    bool readOk = true;
+    unsigned reads = 0U;
+    hardware::Pca9555InputScan expander([&](uint64_t& occupied) {
+        ++reads;
+        occupied = hall;
+        return readOk;
+    });
+    expander.SetInterruptDriven(true);
+    hardware::Pca9555BoardInput input(expander);
+    hardware::ChessboardHardware board(input);
+    board.Resync();
+    runtime::GameStateMachine state;
+    state.Reset();
+    state.SetMoveConfirmPolicy(0U, false);
+    runtime::ChessPositionState position;
+    position.occupiedMask = position.moverOccupiedMask = position.pawnMask = origin;
+    state.DebugSetExpectedPositionModel(position);
+    state.DebugSetPhysicalOccupancyMask(origin);
+    runtime::AppEventQueue queue;
+    runtime::InteractionDispatcher dispatcher(state, queue);
+    auto scan = [&](uint64_t mask) {
+        if (mask != hall) {
+            hall = mask;
+            expander.NotifyAnyInterrupt();
+        }
+        return board.AcceptAndDispatchScan(board.CaptureScanAttempt(), dispatcher,
+            hardware::ChessboardHardware::ObservationDispatchMode::DebouncedMoves);
+    };
+    if (cpu) Check(state.QueueCpuMove(from, to, false, 0U, '\0'), "CPU prompt queued");
+    Check(!scan(0U), "one source-lift scan remains provisional");
+    const unsigned firstRead = reads;
+    clock.AdvanceMs(5U);
+    Check(board.MoveConfirmationScanDue() && scan(0U) && reads == firstRead + 1U,
+          "stationary source is reread on the interrupt-driven PCA9555 path after 5 ms");
+    if (!cpu) state.SetValidDestMask(landing);
+    Check(!scan(landing), "one legal-looking destination cannot commit");
+    clock.AdvanceMs(4U);
+    expander.NotifyAnyInterrupt();
+    Check(!scan(landing) && !state.HasCommittedMovePending(), "early repeat cannot confirm");
+    Check(!scan(0U) && !board.MoveConfirmationScanDue(), "transient landing disappears");
+    clock.AdvanceMs(250U);
+    state.Tick();
+    Check(!state.HasCommittedMovePending(), "time alone cannot turn the transient into a move");
+    Check(!scan(landing), "real landing starts fresh qualification");
+    clock.AdvanceMs(5U);
+    readOk = false;
+    Check(!scan(landing), "I2C failure cannot corroborate a destination");
+    readOk = true;
+    Check(!scan(landing), "failed full-board read breaks consecutiveness");
+    clock.AdvanceMs(5U);
+    Check(scan(landing) && state.HasCommittedMovePending() && !state.IsMoveSettlingActive(),
+          "second matching scan makes human or CPU move claimable in that same dispatch");
+    runtime::PhysicalTransitionPlan move;
+    Check(state.TryClaimPendingInteractionMove(move) && move.moveFrom == from && move.moveTo == to &&
+          !state.TryClaimPendingInteractionMove(move), "confirmed move can be claimed exactly once");
+}
+
 } // namespace
 
 int main() {
     std::puts("[CHESSBOARD_HARDWARE_SENSOR_QUEUE] start");
+    CheckInstantScans(false);
+    CheckInstantScans(true);
 
     runtime::ManualClock clock(1000);
     runtime::GameStateMachineConfig cfg;

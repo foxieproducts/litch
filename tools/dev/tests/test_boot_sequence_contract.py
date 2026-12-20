@@ -71,7 +71,7 @@ class BootSequenceContractTest(unittest.TestCase):
             self.assertNotIn("PlatformBootTiming()", entry)
         self.assertIn("BootPlatformTiming g_platformBootTiming{};", timing)
         self.assertIn("defined(ARDUINO) && defined(LITCH_HW_VARIANT_S3)", timing)
-        profile = (ROOT / "platformio.ini").read_text().split("[env:litch-esp32s3]", 1)[1]
+        profile = (ROOT / "tools/idf6/main/CMakeLists.txt").read_text()
         for symbol in ("app_main", "initArduino"):
             self.assertIn(f"-Wl,--wrap={symbol}\n", profile)
         header = (ROOT / "include/firmware/boot_platform_timing.hpp").read_text()
@@ -375,8 +375,12 @@ int main() {
             self.assertNotIn(omitted, branch)
         self.assertLess(services.index("InitializeEarlyUpdater(sys);"), services.index("if (sys.factoryBootOnly)"))
         runtime = (ROOT / "src/firmware_app_runtime.cpp").read_text()
-        self.assertLess(runtime.index("LoopFactoryRuntime(sys);"),
-                        runtime.index("NotifyLitchcraftFrameRuntimeReady();"))
+        normal, dispatch = runtime.split("void LoopApp()", 1)
+        normal = normal.split("void LoopNormalRuntime(", 1)[1]
+        self.assertIn("NotifyLitchcraftFrameRuntimeReady();", normal)
+        self.assertRegex(dispatch, r"if \(sys\.factoryBootOnly && !sys\.safeModeActive\) \{\s*"
+                                   r"LoopFactoryRuntime\(sys\);\s*return;\s*\}\s*"
+                                   r"LoopNormalRuntime\(sys, ctx\);")
         factory_loop = (ROOT / "src/firmware_factory_runtime.cpp").read_text()
         self.assertNotIn("gamePersistence", factory_loop)
         self.assertNotIn("stateMachine", factory_loop)
@@ -393,7 +397,7 @@ int main() {
         branch = buttons.split("    if (sys.factoryBootOnly) {", 1)[1].split(
             "    runtime::InteractionDispatcher", 1)[0]
         self.assertNotIn("gamePersistence", branch)
-        self.assertIn("sys.hardwareTest.OnButtonEvent(event, nowMs);", branch)
+        self.assertIn("sys.hardwareTest.OnButtonEvent(event, event.timestampValid ? event.tMs : nowMs);", branch)
         self.assertIn("return;", branch)
         render = (ROOT / "src/firmware_tasks_render.cpp").read_text()
         # Scene capture replaces the old synchronous renderer's guard spelling.

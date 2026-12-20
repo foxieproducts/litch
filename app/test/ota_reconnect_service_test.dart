@@ -7,7 +7,10 @@ import 'package:flutter/foundation.dart'
     show debugPrint, debugDefaultTargetPlatformOverride, TargetPlatform;
 import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:litch_mobile/src/services/litch_ble_service.dart';
+import 'package:litch_mobile/src/services/connection_ota_codec.dart';
+import 'package:litch_mobile/src/services/connection_session_codec.dart';
 import 'package:litch_mobile/src/services/app_trace_recorder.dart';
 import 'package:litch_mobile/src/models/firmware_manifest.dart';
 import 'package:litch_mobile/src/services/firmware_status_text.dart';
@@ -17,6 +20,7 @@ import 'package:litch_mobile/src/services/ota/ota_post_reboot_verifier.dart';
 import 'package:litch_mobile/src/services/ota/pending_ota_target_store.dart';
 
 import 'support/memory_ota_target_store.dart';
+import 'support/owner_pairing_board.dart';
 import 'support/reboot_reply_ble.dart';
 import 'support/firmware_test_fixture.dart';
 
@@ -101,7 +105,270 @@ class _RetirementTrace implements AppTraceSink {
   }
 }
 
+// Hold only image admission replies; the board still receives native writes.
+class _HeldImageAdmissionBle extends RebootReplyBle {
+  _HeldImageAdmissionBle() {
+    beginReply = '{"b":1,"proto":2,"chunk":234,"window":4096,"burst":48}';
+  }
+  final firstBatch = Completer<void>();
+  final secondBatch = Completer<void>();
+  final thirdBatch = Completer<void>();
+  final finalImage = Completer<void>();
+  bool holding = true;
+  bool imageStarted = false;
+  int lastImageSequence = 0;
+  final imageSequences = <int>[];
+
+  @override
+  Future<void> sharedWrite(Uint8List value) async {
+    final packet = ConnectionSessionCodec.decode(value)!;
+    if (packet.kind == ConnectionSessionKind.object &&
+        packet.code == ConnectionOtaCodec.dataObjectOpcode) {
+      imageStarted = true;
+      lastImageSequence = packet.sequence;
+      imageSequences.add(packet.sequence);
+    }
+    await super.sharedWrite(value);
+    if (imageWrites == 8 && !firstBatch.isCompleted) firstBatch.complete();
+    if (imageWrites == 16 && !secondBatch.isCompleted) secondBatch.complete();
+    if (imageWrites == 24 && !thirdBatch.isCompleted) thirdBatch.complete();
+    if (imageStarted &&
+        received == expectedImageBytes &&
+        !finalImage.isCompleted) {
+      finalImage.complete();
+    }
+  }
+
+  @override
+  void progress(int token, int sequence) {
+    if (holding && imageStarted && token == 3) return;
+    super.progress(token, sequence);
+  }
+
+  void release() {
+    holding = false;
+    super.progress(3, lastImageSequence);
+  }
+
+  void releaseFirstBatch() => super.progress(3, imageSequences[7]);
+}
+
+class _InterruptedImageBle extends RebootReplyBle {
+  _InterruptedImageBle(this.failure) {
+    beginReply = '{"b":1,"proto":2,"chunk":234,"window":4096,"burst":8}';
+    dropFirstVersionReply = false;
+  }
+
+  final String failure;
+  bool injected = false;
+
+  @override
+  Future<void> sharedWrite(Uint8List value) async {
+    final packet = ConnectionSessionCodec.decode(value)!;
+    if (!injected &&
+        failure == 'writer_state' &&
+        packet.kind == ConnectionSessionKind.object &&
+        packet.code == ConnectionOtaCodec.dataObjectOpcode) {
+      injected = true;
+      throw StateError('Simulated native writer retirement');
+    }
+    await super.sharedWrite(value);
+    if (!injected &&
+        packet.kind == ConnectionSessionKind.object &&
+        packet.code == ConnectionOtaCodec.dataObjectOpcode) {
+      injected = true;
+      if (failure == 'disconnect') {
+        connections.last.add(
+          const ConnectionStateUpdate(
+            deviceId: 'board-1',
+            connectionState: DeviceConnectionState.disconnected,
+            failure: null,
+          ),
+        );
+      } else {
+        emitStatus(jsonEncode({'e': failure}));
+      }
+    }
+  }
+}
+
 void main() {
+  test('firmware retry reconnects only the authorized saved owner', () async {
+    const owner = '0102030405060708090a0b0c0d0e0f10';
+    SharedPreferences.setMockInitialValues({
+      'last_connected_board_id': 'board-1',
+      'owned_litch_boards_v1': jsonEncode({
+        owner: {
+          'aliases': ['board-1'],
+          'historyStorageKey': owner,
+        },
+      }),
+    });
+    final board = OwnerPairingBoard()
+      ..state = 5
+      ..flags = 7
+      ..dropFirstVersionReply = false;
+    final service = LitchBleService(
+      ble: board,
+      pendingOtaStore: MemoryOtaTargetStore(),
+      ownerPairingReadinessTimeout: const Duration(seconds: 1),
+    );
+    try {
+      await connectBoard(service, board);
+      expect(await service.ensureProductReady('board-1'), isTrue);
+      expect(service.durableBoardIdentity, owner);
+      expect(
+        await service.prepareFirmwareRetryConnection(
+          deviceId: 'board-1',
+          ownerIdentity: 'wrong-owner',
+          isCurrent: () => true,
+        ),
+        isFalse,
+      );
+      expect(
+        await service.prepareFirmwareRetryConnection(
+          deviceId: 'board-1',
+          ownerIdentity: owner,
+          isCurrent: () => false,
+        ),
+        isFalse,
+      );
+      expect(board.connections, hasLength(1));
+      await service.disconnect();
+      final retry = service.prepareFirmwareRetryConnection(
+        deviceId: 'board-1',
+        ownerIdentity: owner,
+        isCurrent: () => true,
+      );
+      for (var i = 0; i < 200 && board.connections.length < 2; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(board.connections, hasLength(2));
+      board.connections.last.add(
+        const ConnectionStateUpdate(
+          deviceId: 'board-1',
+          connectionState: DeviceConnectionState.connected,
+          failure: null,
+        ),
+      );
+      expect(await retry.timeout(const Duration(seconds: 5)), isTrue);
+      expect(service.productReady, isTrue);
+      expect(service.durableBoardIdentity, owner);
+      expect(board.pairingCommands, isEmpty);
+    } finally {
+      await disposeBoard(service, board);
+    }
+  });
+  for (final failure in [
+    'write_failed',
+    'queue_full',
+    'timeout',
+    'disconnect',
+    'writer_state',
+    'checksum_mismatch',
+  ]) {
+    test('OTA classifies pre-End image $failure', () async {
+      final ble = _InterruptedImageBle(failure);
+      final journey = await _Journey.create(
+        board: ble,
+        firmwareBytes: makeEsp32s3Firmware(payloadBytes: List.filled(5000, 42)),
+      );
+      try {
+        final result = await journey.upload().timeout(
+          const Duration(seconds: 12),
+        );
+        expect(ble.injected, isTrue);
+        expect(result, isA<OtaUploadFailed>());
+        expect(
+          (result as OtaUploadFailed).retryableTransfer,
+          failure != 'checksum_mismatch',
+        );
+        expect(ble.uploadCommands, isNot(contains('ota_end')));
+        expect(journey.service.pendingOtaVerification, isNull);
+      } finally {
+        await journey.dispose();
+      }
+    });
+  }
+  test('OTA image batches pipeline within the peer admission window', () async {
+    final ble = _HeldImageAdmissionBle()..dropFirstVersionReply = false;
+    final journey = await _Journey.create(
+      board: ble,
+      firmwareBytes: makeEsp32s3Firmware(payloadBytes: List.filled(8000, 42)),
+    );
+    try {
+      final upload = journey.upload();
+      await ble.firstBatch.future.timeout(const Duration(seconds: 3));
+      await ble.secondBatch.future.timeout(const Duration(seconds: 3));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(ble.imageWrites, 16, reason: 'Two batches fit without replies');
+      ble.releaseFirstBatch();
+      await ble.thirdBatch.future.timeout(const Duration(seconds: 3));
+      expect(
+        ble.imageWrites,
+        24,
+        reason: 'The second batch remains outstanding',
+      );
+      expect(ble.uploadCommands, isNot(contains('ota_end')));
+      ble.release();
+      expect(
+        await upload.timeout(const Duration(seconds: 5)),
+        isA<OtaUploadFinalized>(),
+      );
+      expect(ble.imageWrites, greaterThan(24));
+      expect(ble.uploadCommands, contains('ota_end'));
+    } finally {
+      await journey.dispose();
+    }
+  });
+  test('OTA image admission stall retires without sending End', () async {
+    final trace = _RetirementTrace();
+    final ble = _HeldImageAdmissionBle()..dropFirstVersionReply = false;
+    final journey = await _Journey.create(
+      board: ble,
+      trace: trace,
+      firmwareBytes: makeEsp32s3Firmware(payloadBytes: List.filled(5000, 42)),
+    );
+    try {
+      final result = await journey.upload().timeout(
+        const Duration(seconds: 12),
+      );
+      expect(result, isA<OtaUploadFailed>());
+      expect(ble.imageWrites, 16);
+      expect(ble.uploadCommands, isNot(contains('ota_end')));
+      expect(
+        trace.retirements,
+        contains(
+          predicate<Map<String, Object?>>(
+            (fields) => fields['cause'] == 'object_deadline',
+          ),
+        ),
+      );
+    } finally {
+      await journey.dispose();
+    }
+  });
+  test('OTA final short batch drains before End even after final Rx', () async {
+    final ble = _HeldImageAdmissionBle()..dropFirstVersionReply = false;
+    final journey = await _Journey.create(
+      board: ble,
+      firmwareBytes: makeEsp32s3Firmware(payloadBytes: List.filled(2000, 42)),
+    );
+    try {
+      final upload = journey.upload();
+      await ble.finalImage.future.timeout(const Duration(seconds: 3));
+      expect(ble.imageWrites, greaterThan(8));
+      expect(ble.imageWrites, lessThan(16));
+      expect(ble.uploadCommands, isNot(contains('ota_end')));
+      ble.release();
+      expect(
+        await upload.timeout(const Duration(seconds: 5)),
+        isA<OtaUploadFinalized>(),
+      );
+    } finally {
+      await journey.dispose();
+    }
+  });
   test(
     'OTA missing Begin admission retires shared owner with zero image bytes',
     () async {
@@ -334,7 +601,12 @@ void main() {
         );
         expect(ble.imageWrites, 0);
         expect(ble.received, 0);
-        expect(ble.uploadCommands, ['ota_begin', 'ota_abort']);
+        expect(
+          ble.uploadCommands,
+          rejection.detail == 'busy_digest'
+              ? ['ota_begin']
+              : ['ota_begin', 'ota_abort'],
+        );
         expect(
           service.consoleLinesSnapshot,
           contains(contains('OTA: error (${rejection.detail})')),

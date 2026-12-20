@@ -1,10 +1,32 @@
 # Contributing
 
-You can build and modify Litch under the [software](LICENSE), [hardware](LICENSE-HARDWARE) and [documentation](LICENSE-DOCUMENTATION) licenses. Foxie is not currently accepting external pull requests.
+We welcome pull requests for the board firmware, companion app, hardware designs and documentation. Changes to the Classic or Duck chess engine belong in the standalone [Litch-Max repository](https://github.com/foxieproducts/litch-max).
 
-For help with a board or the companion app, see [Support](SUPPORT.md). Use the private reporting instructions for [security issues](SECURITY.md) or [conduct concerns](CODE_OF_CONDUCT.md).
+## Open a pull request
+
+Fork the repository on GitHub and clone your fork with the pinned engine. Replace `YOUR-USERNAME` with your GitHub username. [Fork Litch](https://github.com/foxieproducts/litch/fork)
+
+```sh
+git clone --recurse-submodules https://github.com/YOUR-USERNAME/litch.git
+cd litch
+git switch -c my-change
+```
+
+Commit your changes and push the branch with `git push -u origin my-change`. Open a pull request from that branch into `foxieproducts/litch:main`. Describe what changed and how you checked it. For a board or phone issue, include the board revision or mobile platform and steps to reproduce it. When a change needs both repositories, link the two pull requests and update `lib/litch-max` in the Litch pull request to the merged engine commit.
+
+Foxie’s original software, hardware designs and documentation each have their own license. If you bring in third-party work, credit its authors, link the source and preserve its license notices. [Software license](LICENSE) · [Hardware license](LICENSE-HARDWARE) · [Documentation license](LICENSE-DOCUMENTATION) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+For help with a board or the companion app, contact support. Report security or conduct concerns privately using the instructions below. [Support](SUPPORT.md) · [Security policy](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md)
 
 ## Firmware and app checks
+
+The **Firmware and app smoke tests** pull request check compiles the firmware image reader against a host fixture and checks the app’s console command list against the firmware. To run it locally, use Python 3 and a C++17 compiler available as `c++`. Run this from the repository root.
+
+```sh
+python3 -m unittest -v tools.dev.tests.test_firmware_digest_worker tools.qa.tests.test_console_command_inventory
+```
+
+GitHub may ask a maintainer to approve the workflow run for a first-time contributor. For a mobile change, run the relevant Flutter tests as well. The app guide includes the pinned Flutter version and a command for running a single test. [App setup and tests](app/README.md#building-from-source)
 
 Start with the [firmware setup](README.md#building-or-repairing-litch). With that environment active, run the opening pawn journey on the host.
 
@@ -12,7 +34,13 @@ Start with the [firmware setup](README.md#building-or-repairing-litch). With tha
 ./litch test native --filter test_empty_piece_led_virtual_litch_journey
 ```
 
-[Follow a pawn from e2 to Play](docs/e2e4.md) explains the journey’s destination lights, move history and side to move, and shows how to continue into the app. Select another `test/test_*` suite when working on a different area. The [app guide](app/README.md#building-from-source) covers Flutter and the mobile checks.
+The pawn journey checks destination lights, move history and the side to move. Select another `test/test_*` suite when working on a different area. [Follow a pawn from e2 to Play](docs/e2e4.md)
+
+### Litch-Max 1.1.0 validation
+
+The 1.1.0 validation exercises the actual network against the original Rust evaluator, incremental make/undo against full refresh, and the S3 vector implementation against scalar. Independent Classic rules testing covered 20,000 complete games, 6,843,392 positions and 153,097,760 legal moves. Separate campaigns exercised 10,000 Duck games and 20,000 Classic games with physical corrections and undo. The board tests also exercise CPU, Hint and Coach with saved history, buttons, LEDs and concurrent Bluetooth. [Board validation and results](docs/release/litch_firmware_1.0.6.md#validation) · [Reproducible checks](tools/qa/README.md)
+
+The current Classic Level 11 study uses a fixed work limit calibrated to an 11-second board turn. Earlier studies compared 30- and 60-second budgets. Keep each result with the engine, opening sample and clock used to measure it. [Calibration tools and commands](tools/elo/README.md) · [Engine credits](ACKNOWLEDGEMENTS.md#the-chess-engines-behind-litch)
 
 ### 1.0 test coverage
 
@@ -24,7 +52,7 @@ We measured playing strength by playing each opening from both sides against Sto
 
 ## Building the included engine
 
-The firmware uses [Litch-Max](https://github.com/foxieproducts/litch-max/tree/9594558de4a95065d455e996471affb188b08a99), checked out at `lib/litch-max` as a Git submodule. The Litch commit pins the engine revision. Follow the [recursive clone instructions](README.md#building-or-repairing-litch), or run `git submodule update --init --recursive` in an existing Git checkout before building. Its own README assumes a standalone checkout. Keep build output outside `lib/litch-max` so generated files do not enter the engine source tree. From the repository root, with CMake 3.20 or newer and C11/C++17 compilers installed:
+The firmware pins the standalone Litch-Max engine at `lib/litch-max`. Initialize an existing checkout with `git submodule update --init --recursive`. Read `lib/litch-max/README.md` in that checkout for the API and backends at the pinned revision. Keep build output outside the engine source tree. The library includes the trained network and supports an offline build with CMake 3.20 or newer and C11/C++17 compilers. [Recursive checkout instructions](README.md#building-or-repairing-litch)
 
 ```sh
 cmake -S lib/litch-max -B build/litch-max -DCMAKE_BUILD_TYPE=Release

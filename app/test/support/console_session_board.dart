@@ -35,17 +35,18 @@ class ConsoleSessionBoard extends RebootReplyBle {
 Future<void> openConsoleTestSession(
   WidgetTester tester,
   LitchBleService service,
-  String deviceId,
-) async {
+  String deviceId, {
+  LitchHardwareRevision hardwareRevision = LitchHardwareRevision.v3,
+}) async {
   if (service.isConnected) {
     await service.disconnect();
   }
   service.debugSetConnectedDevice(deviceId);
   service.debugSetDeviceCapabilities(
     deviceId,
-    const LitchDeviceCapabilities(
+    LitchDeviceCapabilities(
       contractVersion: 3,
-      hardwareRevision: LitchHardwareRevision.v3,
+      hardwareRevision: hardwareRevision,
       capabilityMask: LitchDeviceCapabilities.consoleBit,
       explicitlyReported: true,
     ),

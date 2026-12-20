@@ -66,6 +66,8 @@ class OtaStatusEvent {
       kind == OtaStatusKind.done ? _uint32(payload['wb']) : null;
   int? get firmwareWriteMilliseconds =>
       kind == OtaStatusKind.done ? _uint32(payload['wm']) : null;
+  int? get firmwareTransportErrors =>
+      kind == OtaStatusKind.done ? _uint32(payload['txe']) : null;
 
   bool get isTerminal =>
       kind == OtaStatusKind.done ||

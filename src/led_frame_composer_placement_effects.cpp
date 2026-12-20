@@ -120,7 +120,8 @@ bool RequiredPresentationOwnsBoard(const ComposeContext& ctx) {
 void ApplyOrbit(const ComposeContext& ctx, const PlacementEffect& effect,
                 modules::BoardLedFrame& board) {
     using Style = modules::SettleAnimationStyle;
-    const auto [style, center, elapsed, color, maximumLocalAlpha, minimal] = effect;
+    const auto [style, centerSquare, elapsed, color, maximumLocalAlpha, minimal] = effect;
+    const auto center = centerSquare;
     const bool rainbow = style == Style::RainbowOrbit;
     const uint32_t duration = settle_animation_setting::DurationMs(style, minimal);
     if (minimal || (style != Style::MiniOrbit && !rainbow) ||

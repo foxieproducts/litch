@@ -72,6 +72,7 @@ bool GameStateMachine::ConsumePromotionChoice(modules::PromotionChoice& outChoic
 
 void GameStateMachine::HandleButtonEvent(const modules::UserButton button,
                                          const fxe::Button::Event event) {
+    if (m_guidedSetupHold) return;
     if (button == modules::UserButton::Press) return;
     if (m_placementModeActive && event == fxe::Button::Event::Press && modules::IsXButton(button)) {
         // Keep placement mode state fresh for this interaction. This also lets

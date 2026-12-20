@@ -173,6 +173,8 @@ void LedAnimationRenderer::RenderSpecial(LedAnimationPresentation& presentation,
     LedAnimationFrameResult& result) {
     m_boot.Cancel();
     m_startupAccent.Cancel();
+    // A special scene takes ownership permanently for this boot episode.
+    m_startupAccentStarted = true;
     if (const auto* ota = std::get_if<OtaLedScene>(&presentation.scene)) {
         m_startupAccent.Cancel();
         modules::ComposeOtaLedPresentation(ota->presentation, m_board);
@@ -184,6 +186,10 @@ void LedAnimationRenderer::RenderSpecial(LedAnimationPresentation& presentation,
             Brightness(presentation.output, result.receipt.frameStartedMs));
         result.attempted = true;
         result.receipt.completed = Output(physical, presentation.output, scale, {}, false);
+        if (result.receipt.completed) {
+            result.receipt.otaPhase = ota->presentation.phase;
+            result.receipt.otaGeneration = ota->presentation.generation;
+        }
         result.receipt.brightnessScale256 = scale;
     } else if (const auto* test = std::get_if<ManufacturingLedPresentation>(&presentation.scene)) {
         auto inputs = test->inputs;

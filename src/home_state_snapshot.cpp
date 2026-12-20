@@ -78,6 +78,9 @@ HomeStateNotification BuildHomeStateSnapshot(
     const uint64_t physicalOccupancy = state.GetPhysicalOccupancyMask();
     modules::HomeStateNotification snapshot;
     const bool clockTerminal = game.HasClockTerminalOutcome() || game.HasResignationOutcome();
+    const bool terminalDraw = variant.variant == GameVariant::Classic &&
+        (game.GetClockTerminalWinner() == GameWinner::Draw || variant.outcome.winner == GameWinner::Draw);
+    if (terminalDraw) snapshot.classicResult = HomeClassicResult::Draw;
     if (variant.variant == GameVariant::Classic && !clockTerminal && !variant.outcome.IsTerminal()) {
         const auto& chess = game.GetEngineDerivedState();
         if (chess.inCheckmate) snapshot.classicResult = HomeClassicResult::Checkmate;
@@ -95,8 +98,10 @@ HomeStateNotification BuildHomeStateSnapshot(
     snapshot.duckSquare = modules::HomeStateDuckSquareForPresentation(
         variant,
         game.GetInitialDuckCandidateSquare());
-    snapshot.outcome = variant.outcome;
-    snapshot.clockWinner = game.GetClockTerminalWinner();
+    // Existing Home clients already understand Classic Draw. Internal terminal
+    // causes must not leak a new winner byte into that established wire tuple.
+    snapshot.outcome = terminalDraw ? VariantOutcome{} : variant.outcome;
+    snapshot.clockWinner = terminalDraw ? GameWinner::None : game.GetClockTerminalWinner();
     const runtime::GameClock& clock =
         game.GetGameClock();
     snapshot.clockStateValid = true;

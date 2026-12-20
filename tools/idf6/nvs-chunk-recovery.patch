@@ -1,0 +1,11 @@
+--- a/components/nvs_flash/src/nvs_page.cpp
++++ b/components/nvs_flash/src/nvs_page.cpp
+@@ -815,7 +815,7 @@
+         if (lastItemIndex != INVALID_ENTRY) {
+             size_t findItemIndex = 0;
+             Item dupItem;
+-            if (findItem(item.nsIndex, item.datatype, item.key, findItemIndex, dupItem) == ESP_OK) {
++            if (findItem(item.nsIndex, item.datatype, item.key, findItemIndex, dupItem, item.chunkIndex) == ESP_OK) {
+                 if (findItemIndex < lastItemIndex) {
+                     auto err = eraseEntryAndSpan(findItemIndex, DEFAULT_PURGE_AFTER_ERASE);
+                     if (err != ESP_OK) {

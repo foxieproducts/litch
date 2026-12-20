@@ -27,6 +27,13 @@ from common import (  # noqa: E402
 
 
 class CodeHealthCliTests(unittest.TestCase):
+    def test_blank_compiler_probe_output_is_a_clean_failure(self) -> None:
+        result = CommandResult(("gcc", "--version"), 0, " \n\t\n", False)
+        self.assertEqual(
+            code_health._compiler_version_from_probe(result),
+            (None, "Xtensa GCC version probe returned no version"),
+        )
+
     def test_entrypoint_rejects_unsupported_host_before_parsing_or_work(self) -> None:
         error = code_health.UnsupportedHostError(
             "unsupported host (windows): code-health supports only native macOS and native Linux"
@@ -72,7 +79,6 @@ class CodeHealthCliTests(unittest.TestCase):
             "s3_log": None,
             "c3_log": None,
             "legacy_c3": True,
-            "pio_core_dir": None,
             "label": "main-before-feature",
             "profile_label": "repository-default",
             "repo_root": None,
@@ -125,99 +131,80 @@ class CodeHealthCliTests(unittest.TestCase):
                     c3_artifact=None,
                     s3_log=None,
                     c3_log=None,
+                    legacy_c3=False,
                 ),
                 repository,
             )
 
-    def test_failed_build_removes_stale_revision_scoped_artifacts(self) -> None:
+    def test_code_health_build_uses_isolated_native_idf_size_route(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             repo = Path(temp_dir) / "repo"
-            output = repo / "build/code_health/size"
-            for target in code_health.TARGET_SHORT_NAMES.values():
-                stale = output / "pio-build" / target / "firmware.bin"
-                stale.parent.mkdir(parents=True, exist_ok=True)
-                stale.write_bytes(b"stale")
-
-            with patch.object(
-                code_health,
-                "run_bounded",
-                return_value=CommandResult(("pio", "run"), 1, "failed", False),
+            (repo / "tools/native").mkdir(parents=True)
+            (repo / "tools/native/CMakeLists.txt").write_text("", encoding="utf-8")
+            (repo / "app").mkdir()
+            output = repo / "build/code_health/test-size"
+            source_root = Path(__file__).resolve().parents[3]
+            for relative in (
+                "tools/idf6/sdkconfig.defaults", "tools/idf6/dependencies.json",
+                "tools/idf6/container-image.txt",
+                "tools/partitions/partitions-8MB-ota-spiffs.csv",
             ):
-                artifacts, logs, results = code_health._run_firmware_builds(
-                    repo, output, None
-                )
+                destination = repo / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes((source_root / relative).read_bytes())
+            calls = []
+            size_report = {
+                "version": "1.0", "target": "esp32s3", "total_size": 120000,
+                "layout": [
+                    {"name": "Flash Code", "used": 80000, "total": 0},
+                    {"name": "Flash Data", "used": 30000, "total": 0},
+                    {"name": "DIRAM", "used": 24000, "total": 180736},
+                    {"name": "IRAM", "used": 16000, "total": 16384},
+                ],
+            }
 
-            self.assertTrue(all(not path.exists() for path in artifacts.values()))
-            self.assertTrue(all(path is None for path in logs.values()))
-            self.assertTrue(all(item["status"] == "incomplete" for item in results))
+            def fake_command(command, **kwargs):
+                command = tuple(map(str, command))
+                calls.append(command)
+                if command[1].endswith("tools/idf6/build.py"):
+                    work = Path(command[3])
+                    build = work / "build"
+                    (build / "config").mkdir(parents=True)
+                    (build / "litch_esp32s3.bin").write_bytes(b"native-image")
+                    (build / "litch_esp32s3.elf").write_bytes(b"native-elf")
+                    (build / "litch_esp32s3.map").write_text("map", encoding="utf-8")
+                    (build / "config/sdkconfig.json").write_text("{}\n", encoding="utf-8")
+                    return CommandResult(command, 0, "built", False)
+                if "esp_idf_size" in command:
+                    return CommandResult(command, 0, json.dumps(size_report), False)
+                if command[0] == "xtensa-esp32s3-elf-gcc":
+                    return CommandResult(command, 0,
+                                         "xtensa-esp-elf-gcc (crosstool-NG esp-15.2.0_20251204) 15.2.0\n",
+                                         False)
+                return CommandResult(command, 0, "audit passed", False)
 
-    def test_timed_out_zero_exit_build_is_incomplete_and_discards_artifact(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            repo = Path(temp_dir) / "repo"
-            output = repo / "build/code_health/size"
+            with patch.object(code_health, "run_bounded", side_effect=fake_command), \
+                    patch.object(code_health, "revision_info",
+                                 return_value={"revision": "head123", "dirty": False}), \
+                    patch.object(code_health, "_assert_repository_state_unchanged"):
+                returncode = code_health.main([
+                    "size-snapshot", "--repo-root", str(repo), "--build", "--role", "current",
+                    "--output-dir", str(output),
+                ])
 
-            def timed_out_build(command, **_kwargs):
-                artifact = output / "pio-build" / command[-1] / "firmware.bin"
-                artifact.parent.mkdir(parents=True, exist_ok=True)
-                artifact.write_bytes(b"partial")
-                return CommandResult(tuple(command), 0, "terminated after timeout", False, True)
-
-            with patch.object(code_health, "run_bounded", side_effect=timed_out_build):
-                artifacts, logs, results = code_health._run_firmware_builds(
-                    repo, output, None
-                )
-
-            self.assertTrue(all(not path.exists() for path in artifacts.values()))
-            self.assertTrue(all(path is None for path in logs.values()))
-            self.assertTrue(all(item["status"] == "incomplete" for item in results))
-            self.assertTrue(all(item["timed_out"] for item in results))
-
-    def test_zero_exit_build_without_expected_artifact_is_incomplete(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            repo = Path(temp_dir) / "repo"
-            output = repo / "build/code_health/size"
-
-            with patch.object(
-                code_health,
-                "run_bounded",
-                return_value=CommandResult(("pio", "run"), 0, "success", False),
-            ):
-                artifacts, logs, results = code_health._run_firmware_builds(
-                    repo, output, None
-                )
-
-            self.assertTrue(all(not path.exists() for path in artifacts.values()))
-            self.assertTrue(all(path is None for path in logs.values()))
-            self.assertTrue(all(item["status"] == "incomplete" for item in results))
-
-    def test_zero_exit_build_with_unreadable_artifact_is_incomplete(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            repo = Path(temp_dir) / "repo"
-            output = repo / "build/code_health/size"
-            original_open = Path.open
-
-            def successful_build(command, **_kwargs):
-                artifact = output / "pio-build" / command[-1] / "firmware.bin"
-                artifact.parent.mkdir(parents=True, exist_ok=True)
-                artifact.write_bytes(b"firmware")
-                return CommandResult(tuple(command), 0, "success", False)
-
-            def deny_artifact_read(path, *args, **kwargs):
-                mode = args[0] if args else kwargs.get("mode", "r")
-                if path.name == "firmware.bin" and mode == "rb":
-                    raise PermissionError("fixture denies firmware read")
-                return original_open(path, *args, **kwargs)
-
-            with patch.object(
-                code_health, "run_bounded", side_effect=successful_build
-            ), patch.object(Path, "open", deny_artifact_read):
-                artifacts, logs, results = code_health._run_firmware_builds(
-                    repo, output, None
-                )
-
-            self.assertTrue(all(not path.exists() for path in artifacts.values()))
-            self.assertTrue(all(path is None for path in logs.values()))
-            self.assertTrue(all(item["status"] == "incomplete" for item in results))
+            report = json.loads((output / "snapshot.json").read_text(encoding="utf-8"))
+            self.assertEqual(returncode, 0)
+            self.assertEqual(report["targets"]["litch-esp32s3"]["linked_usage"]["source"]["kind"],
+                             "esp_idf_size_json2")
+            self.assertEqual(report["targets"]["litch-esp32s3"]["linked_usage"]["flash"]["used_bytes"],
+                             120000)
+            self.assertEqual(report["build_configuration"]["mode"], "native_esp_idf_6_s3")
+            self.assertEqual(report["build_configuration"]["generated_sdkconfig"]["status"],
+                             "measured")
+            self.assertNotIn("platformio", report["tools"])
+            self.assertTrue(any("tools/idf6/build.py" in command[1] for command in calls))
+            self.assertFalse(any(command[0] == "pio" for command in calls))
+            self.assertFalse((repo / ".cache/firmware/s3").exists())
 
     def test_bundle_role_must_match_target_roles(self) -> None:
         payload = {
@@ -281,21 +268,16 @@ class CodeHealthCliTests(unittest.TestCase):
     def test_default_firmware_size_build_targets_only_s3(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             repo = Path(temp_dir) / "repo"
-            output = repo / "build/code_health/size"
             repo.mkdir()
-            commands = []
-
-            def failed_build(command, **_kwargs):
-                commands.append(tuple(command))
-                return CommandResult(tuple(command), 1, "failed", False)
-
-            with patch.object(code_health, "run_bounded", side_effect=failed_build):
-                artifacts, _, _ = code_health._run_firmware_builds(
-                    repo, output, None
+            with self.assertRaisesRegex(CodeHealthError, "only supports the native S3"):
+                code_health._size_snapshot_identity(
+                    self._snapshot_args(
+                        build=True, role="current", revision=None,
+                        s3_artifact=None, c3_artifact=None, s3_log=None, c3_log=None,
+                        legacy_c3=True,
+                    ),
+                    {"revision": "head123", "dirty": False},
                 )
-
-            self.assertEqual(set(artifacts), {"s3"})
-            self.assertEqual(commands, [("pio", "run", "-e", "litch-esp32s3")])
 
     def test_runtime_c3_evidence_requires_explicit_legacy_option(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -356,6 +338,8 @@ class CodeHealthCliTests(unittest.TestCase):
     def test_runtime_output_reuses_one_captured_repository_identity(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             repo = Path(temp_dir) / "repo"
+            (repo / "tools/native").mkdir(parents=True)
+            (repo / "tools/native/CMakeLists.txt").write_text("", encoding="utf-8")
             (repo / "app").mkdir(parents=True)
             (repo / "platformio.ini").write_text("[platformio]\n", encoding="utf-8")
             repository = {
@@ -388,6 +372,8 @@ class CodeHealthCliTests(unittest.TestCase):
     def test_runtime_rejects_repository_change_before_persisting_report(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             repo = Path(temp_dir) / "repo"
+            (repo / "tools/native").mkdir(parents=True)
+            (repo / "tools/native/CMakeLists.txt").write_text("", encoding="utf-8")
             (repo / "app").mkdir(parents=True)
             (repo / "platformio.ini").write_text("[platformio]\n", encoding="utf-8")
             output = repo / "build/code_health/runtime-race"
@@ -550,8 +536,9 @@ class CodeHealthCliTests(unittest.TestCase):
     def test_size_snapshot_writes_machine_bundle_with_declared_provenance(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             repo = Path(temp_dir) / "repo"
+            (repo / "tools/native").mkdir(parents=True)
+            (repo / "tools/native/CMakeLists.txt").write_text("", encoding="utf-8")
             (repo / "app").mkdir(parents=True)
-            (repo / "platformio.ini").write_text("[platformio]\n", encoding="utf-8")
             output = repo / "build/code_health/test-size"
             args = self._snapshot_args(repo_root=str(repo), output_dir=str(output))
             with patch.object(
@@ -560,12 +547,9 @@ class CodeHealthCliTests(unittest.TestCase):
                 return_value={"revision": "head123", "dirty": False},
             ), patch.object(
                 code_health,
-                "_platformio_version",
-                return_value={"status": "unavailable", "version": None, "reason": "test"},
-            ), patch.object(
-                code_health,
-                "validate_repository_size_configuration",
-                return_value={"status": "verified", "checks": []},
+                "_build_configuration_provenance",
+                return_value={"mode": "native_esp_idf_6_s3",
+                              "provenance": "reporting_checkout_not_verified_artifact_build"},
             ):
                 returncode = code_health.command_size_snapshot(args)
 
@@ -583,25 +567,31 @@ class CodeHealthCliTests(unittest.TestCase):
                 report["build_configuration"]["provenance"],
                 "reporting_checkout_not_verified_artifact_build",
             )
-            self.assertEqual(report["tools"]["platformio"]["provenance"], "reporting_host")
+            self.assertEqual(report["tools"]["esp_idf_size"]["status"], "not_run")
+            self.assertNotIn("platformio", report["tools"])
 
     def test_current_build_snapshot_rejects_measured_capacity_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             repo = Path(temp_dir) / "repo"
+            (repo / "tools/native").mkdir(parents=True)
+            (repo / "tools/native/CMakeLists.txt").write_text("", encoding="utf-8")
             (repo / "app").mkdir(parents=True)
-            (repo / "platformio.ini").write_text("[platformio]\n", encoding="utf-8")
             output = repo / "build/code_health/test-size"
-            s3_log = repo / "s3.log"
-            c3_log = repo / "c3.log"
-            s3_log.write_text(
-                "RAM: (used 100 bytes from 327680 bytes)\n"
-                "Flash: (used 1000 bytes from 2000000 bytes)\n",
-                encoding="utf-8",
+            native_report = {
+                "target": "esp32s3", "total_size": 20000, "layout": [
+                    {"name": "Flash Code", "used": 10000, "total": 0},
+                    {"name": "Flash Data", "used": 10000, "total": 0},
+                    {"name": "DIRAM", "used": 100, "total": 180736},
+                ],
+            }
+            snapshot = code_health.create_firmware_size_snapshot(
+                target="s3", role="current", artifact_path=FIXTURES / "size_current.bin",
+                native_size_report=native_report, native_toolchain="gcc 15.2.0",
+                revision="head123",
             )
-            c3_log.write_text(
-                "RAM: (used 100 bytes from 327680 bytes)\n"
-                "Flash: (used 1000 bytes from 1310720 bytes)\n",
-                encoding="utf-8",
+            snapshot["linked_usage"]["flash"].update(
+                capacity_bytes=2000000, remaining_bytes=1980000,
+                capacity_matches_configuration=False,
             )
             args = self._snapshot_args(
                 build=True,
@@ -609,20 +599,11 @@ class CodeHealthCliTests(unittest.TestCase):
                 revision=None,
                 s3_artifact=None,
                 c3_artifact=None,
-                s3_log=None,
-                c3_log=None,
+                s3_log=None, c3_log=None,
                 repo_root=str(repo),
                 output_dir=str(output),
+                legacy_c3=False,
             )
-            artifacts = {
-                "s3": FIXTURES / "size_current.bin",
-                "c3": FIXTURES / "size_current.bin",
-            }
-            logs = {"s3": s3_log, "c3": c3_log}
-            builds = [
-                {"status": "completed", "target": target}
-                for target in code_health.TARGET_SHORT_NAMES.values()
-            ]
             with patch.object(
                 code_health,
                 "revision_info",
@@ -630,7 +611,11 @@ class CodeHealthCliTests(unittest.TestCase):
             ), patch.object(
                 code_health,
                 "_run_firmware_builds",
-                return_value=(artifacts, logs, builds),
+                return_value=(
+                    {"s3": snapshot},
+                    [{"status": "completed", "target": "litch-esp32s3"}],
+                    {"mode": "native_esp_idf_6_s3", "capacity_validation": {"status": "verified"}},
+                ),
             ), patch.object(
                 code_health,
                 "_assert_repository_state_unchanged",
@@ -638,10 +623,6 @@ class CodeHealthCliTests(unittest.TestCase):
                 code_health,
                 "_build_configuration_provenance",
                 return_value={"capacity_validation": {"status": "verified"}},
-            ), patch.object(
-                code_health,
-                "_platformio_version",
-                return_value={"status": "available", "version": "test", "reason": None},
             ):
                 with self.assertRaisesRegex(CodeHealthError, "linked flash capacity"):
                     code_health.command_size_snapshot(args)

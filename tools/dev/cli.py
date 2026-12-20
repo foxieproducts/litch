@@ -15,10 +15,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Sequence
 
 from .checks import run_tools_check
-from .build_paths import platformio_build_directory, platformio_sleep_dependencies
+from .build_paths import firmware_build_directory
+from .native_firmware import run_native_firmware
 from .doctor import run_doctor
 from .runner import DevError, Runner
-from .tool_requirements import firmware_python_setup_remediation, pyserial_install_argv
+from .tool_requirements import firmware_python_setup_remediation, firmware_python_install_argv
 from .workspace import (
     Workspace,
     WorkspaceError,
@@ -33,10 +34,6 @@ if TYPE_CHECKING:
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PIO_ENVIRONMENTS = {
-    "c3": "litch-esp32c3",
-    "s3": "litch-esp32s3",
-}
 COMMAND_TIMEOUT_SECONDS = {
     "bootstrap": 20 * 60,
     "native": 30 * 60,
@@ -187,14 +184,8 @@ class _FlutterActionParser(argparse.ArgumentParser):
 
 
 def _firmware_target(value: str) -> str:
-    if value not in PIO_ENVIRONMENTS:
-        raise argparse.ArgumentTypeError("unsupported firmware target")
-    return value
-
-
-def _single_firmware_target(value: str) -> str:
-    if value not in PIO_ENVIRONMENTS:
-        raise argparse.ArgumentTypeError("unsupported firmware target")
+    if value != "s3":
+        raise argparse.ArgumentTypeError("only the native ESP32-S3 firmware target is supported")
     return value
 
 
@@ -239,7 +230,7 @@ def _parser() -> argparse.ArgumentParser:
         type=_firmware_target,
         metavar="TARGET",
         nargs="?",
-        help="firmware target (default: S3; legacy targets require an explicit name)",
+        help="firmware target (S3)",
     )
 
     build.add_argument(
@@ -251,7 +242,7 @@ def _parser() -> argparse.ArgumentParser:
     binary = subparsers.add_parser("bin", help="print a built firmware.bin path")
     binary.add_argument(
         "target",
-        type=_single_firmware_target,
+        type=_firmware_target,
         metavar="TARGET",
         help="explicit firmware target",
     )
@@ -265,7 +256,9 @@ def _parser() -> argparse.ArgumentParser:
         dest="action", required=True, parser_class=_FlutterActionParser
     )
     flutter_test = flutter_subparsers.add_parser("test", help="run Flutter tests")
-    flutter_test.add_argument("--all", action="store_true", help="explicitly run all Flutter tests")
+    flutter_test.add_argument("--all", action="store_true",
+                              help="qualify the full suite (supports --reporter and --concurrency "
+                                   "after --), or run a file, name or tag selection")
     flutter_test.add_argument(
         "flutter_args", nargs=argparse.REMAINDER, help="arguments after -- are passed through"
     )
@@ -333,10 +326,10 @@ def _parser() -> argparse.ArgumentParser:
     flash = subparsers.add_parser("flash", help="build and flash physical firmware")
     flash.add_argument(
         "target",
-        type=_single_firmware_target,
+        type=_firmware_target,
         metavar="TARGET",
         nargs="?",
-        help="firmware target (default: S3; legacy targets require an explicit name)",
+        help="firmware target (S3)",
     )
     flash_transport = flash.add_mutually_exclusive_group()
     flash_transport.add_argument(
@@ -377,10 +370,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     monitor.add_argument(
         "target",
-        type=_single_firmware_target,
+        type=_firmware_target,
         metavar="TARGET",
         nargs="?",
-        help="firmware target (default: S3; legacy targets require an explicit name)",
+        help="firmware target (S3)",
     )
     monitor.add_argument(
         "--device",
@@ -396,36 +389,14 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _pio_environment() -> dict[str, str]:
-    return {"PLATFORMIO_SETTING_ENABLE_TELEMETRY": "no"}
-
-
-def _verify_usb_configuration(root: Path, runner: Runner, firmware: Path | None = None) -> None:
-    argv: list[str | Path] = [
-        sys.executable,
-        root / "tools" / "dev" / "verify_usb_configuration.py",
-    ]
-    if firmware is not None:
-        argv.extend(("--firmware", firmware))
-    runner.run(argv, cwd=root, timeout_seconds=60, extra_env=_pio_environment())
-
-
 def _bootstrap(workspace: Workspace, scope: str, runner: Runner, lock_timeout: float) -> None:
     manager = LockManager(workspace, argv=sys.argv)
     if scope in {"all", "firmware"}:
-        with manager.lane("platformio", timeout=lock_timeout):
-            runner.run(
-                [
-                    "pio", "pkg", "install", "--project-dir", workspace.root,
-                    "-e", "native", "-e", "litch-esp32s3",
-                ],
-                cwd=workspace.root,
-                timeout_seconds=COMMAND_TIMEOUT_SECONDS["bootstrap"],
-                extra_env=_pio_environment(),
-            )
+        with manager.lane("firmware", timeout=lock_timeout):
+            run_native_firmware(workspace.root, runner, prepare_only=True)
             try:
                 runner.run(
-                    pyserial_install_argv(),
+                    firmware_python_install_argv(),
                     cwd=workspace.root,
                     timeout_seconds=COMMAND_TIMEOUT_SECONDS["bootstrap"],
                     capture=True,
@@ -447,45 +418,25 @@ def _bootstrap(workspace: Workspace, scope: str, runner: Runner, lock_timeout: f
 
 
 def _native_test(workspace: Workspace, filters: Sequence[str] | None, runner: Runner, lock_timeout: float) -> None:
-    argv: list[str] = ["pio", "test", "-e", "native"]
+    argv = [sys.executable, str(workspace.root / "tools/native/run.py")]
     for suite in filters or ():
         argv.extend(("-f", suite))
-    with LockManager(workspace, argv=sys.argv).lane("platformio", timeout=lock_timeout):
-        runner.run(
-            argv,
-            cwd=workspace.root,
-            timeout_seconds=COMMAND_TIMEOUT_SECONDS["native"],
-            extra_env=_pio_environment(),
-        )
+    if not filters:
+        argv.append("--all")
+    with LockManager(workspace, argv=sys.argv).lane("native", timeout=lock_timeout):
+        runner.run(argv, cwd=workspace.root, timeout_seconds=COMMAND_TIMEOUT_SECONDS["native"])
 
 
 def _build_one(root: Path, target: str, runner: Runner, *, compile_only: bool = False) -> None:
-    environment = PIO_ENVIRONMENTS[target]
-    build_dir = platformio_build_directory(root, environment)
-    _verify_usb_configuration(root, runner)
-    runner.run(
-        ["pio", "run", "-e", environment],
-        cwd=root,
-        timeout_seconds=COMMAND_TIMEOUT_SECONDS["build"],
-        extra_env=_pio_environment(),
-    )
-    if target == "s3":
-        if not compile_only:
-            sdk, json_include = platformio_sleep_dependencies(root, environment)
-            runner.run(
-                [sys.executable, root / "tools" / "dev" / "check_sleep_sdk_wake.py",
-                 "--sdk", sdk, "--json-include", json_include],
-                cwd=root,
-                timeout_seconds=60,
-                extra_env=_pio_environment(),
-            )
-        _verify_usb_configuration(root, runner, build_dir / "firmware.elf")
+    if target != "s3":
+        raise DevError("only the native ESP32-S3 firmware target is supported", exit_code=2)
+    run_native_firmware(root, runner)
 
 
 def _build(
     workspace: Workspace, target: str, runner: Runner, lock_timeout: float, *, compile_only: bool = False,
 ) -> None:
-    with LockManager(workspace, argv=sys.argv).lane("platformio", timeout=lock_timeout):
+    with LockManager(workspace, argv=sys.argv).lane("firmware", timeout=lock_timeout):
         _build_one(workspace.root, target, runner, compile_only=compile_only)
 
 
@@ -498,7 +449,9 @@ def _build_target(workspace: Workspace, requested: str | None) -> tuple[str, boo
 
 
 def _firmware_bin(workspace: Workspace, target: str) -> Path:
-    return platformio_build_directory(workspace.root, PIO_ENVIRONMENTS[target]) / "firmware.bin"
+    if target != "s3":
+        raise DevError("unsupported firmware target", exit_code=2)
+    return firmware_build_directory(workspace.root) / "firmware.bin"
 
 
 def _flutter_devices(workspace: Workspace, runner: Runner) -> tuple[tuple[str, str], ...]:
@@ -671,6 +624,39 @@ def _select_flutter_device(
     )
 
 
+def _flutter_test_selection(arguments: Sequence[str]) -> tuple[list[int], bool]:
+    """Locate positional test targets without mistaking Flutter option values for files."""
+    filters = {"--name", "--plain-name", "--tags", "-t", "--exclude-tags", "-x"}
+    value_options = filters | {"--concurrency", "-j", "--reporter", "-r", "--timeout"}
+    selected = []
+    filtered = False
+    remaining = iter(enumerate(arguments))
+    for index, value in remaining:
+        if value == "--":
+            selected.extend(position for position, _ in remaining)
+            break
+        option, equals, operand = value.partition("=")
+        if len(value) > 2 and value[:2] in {"-j", "-r", "-t", "-x"}:
+            option, equals, operand = value[:2], "=", value[2:]
+        if option in value_options:
+            if not equals:
+                entry = next(remaining, None)
+                if entry is None:
+                    raise DevError(f"Missing Flutter option value: {option}", exit_code=2)
+                operand = entry[1]
+            if option in filters and operand.strip():
+                filtered = True
+        elif not value.startswith("-"):
+            selected.append(index)
+        elif not equals and option not in {"--pub", "--no-pub", "--coverage", "--fail-fast"}:
+            # An unknown option may consume the next word. Keep only a scope
+            # already established, and avoid guessing at further positional targets.
+            if any(not token.startswith("-") for _, token in remaining):
+                selected.clear()
+            break
+    return selected, filtered
+
+
 def _flutter(workspace: Workspace, args: argparse.Namespace, runner: Runner, lock_timeout: float) -> None:
     if args.action == "build":
         argv = ["flutter", "build", "ios" if args.platform == "ios" else "apk"]
@@ -698,26 +684,14 @@ def _flutter(workspace: Workspace, args: argparse.Namespace, runner: Runner, loc
     passthrough = list(args.flutter_args)
     if passthrough and passthrough[0] == "--":
         passthrough.pop(0)
+    aggregate = args.action == "test" and args.all
+    cwd = workspace.root / "app"
     if args.action == "test":
-        if not args.all:
-            selected = []
-            # Separate common option values from actual positional targets.
-            # Other valued Flutter options can use --option=value, avoiding a
-            # second copy of the SDK's full argument parser in this wrapper.
-            value_options = {
-                "--name", "--plain-name", "--concurrency", "-j", "--reporter", "-r",
-                "--tags", "-t", "--exclude-tags", "-x", "--timeout",
-            }
-            remaining = iter(passthrough)
-            for value in remaining:
-                if value == "--":
-                    selected.extend(remaining)
-                    break
-                if value in value_options:
-                    if next(remaining, None) is None:
-                        raise DevError(f"Missing Flutter option value: {value}", exit_code=2)
-                elif not value.startswith("-"):
-                    selected.append(value)
+        positions, filtered = _flutter_test_selection(passthrough)
+        selected = [passthrough[index] for index in positions]
+        test_root = (cwd / "test").resolve()
+        paths = [(cwd / value).resolve() for value in selected]
+        if not aggregate:
             if not selected:
                 raise DevError(
                     "Select an app test file: ./litch app test -- test/<file>_test.dart. "
@@ -725,16 +699,27 @@ def _flutter(workspace: Workspace, args: argparse.Namespace, runner: Runner, loc
                     "tools/qa/interactive_sync.py --profile focused for validated journey selections.",
                     exit_code=2,
                 )
-            test_root = (workspace.root / "app" / "test").resolve()
-            for value in selected:
-                path = (workspace.root / "app" / value).resolve()
+            for value, path in zip(selected, paths):
                 if path.suffix != ".dart" or not path.is_file() or test_root not in path.parents:
                     raise DevError(f"Select an existing file inside app/test: {value}", exit_code=2)
-        if not any(value in {"--pub", "--no-pub"} for value in passthrough):
-            argv.append("--no-pub")
-        if not any(value == "--concurrency" or value.startswith("--concurrency=")
-                   for value in passthrough):
-            argv.append("--concurrency=4" if args.all else "--concurrency=1")
+        selected_paths = bool(paths) and all(test_root in path.parents and path.exists()
+                                             for path in paths)
+        if aggregate and not (filtered or selected_paths):
+            cwd = workspace.root
+            argv = [sys.executable, str(cwd / "tools/qa/interactive_sync.py"), "--profile", "full"]
+            if test_root in paths and all(path.is_relative_to(test_root) and path.exists()
+                                          for path in paths):
+                # Explicitly selecting the whole test directory is the same full run.
+                passthrough = [value for index, value in enumerate(passthrough)
+                               if index not in positions]
+            if passthrough:
+                argv.append("--")
+        else:
+            if not any(value in {"--pub", "--no-pub"} for value in passthrough):
+                argv.append("--no-pub")
+            if not any(value == "--concurrency" or value.startswith(("--concurrency=", "-j"))
+                       for value in passthrough):
+                argv.append("--concurrency=4" if aggregate else "--concurrency=1")
     argv.extend(passthrough)
     if args.action == "build":
         platform_label = "iOS" if args.platform == "ios" else "Android"
@@ -776,9 +761,9 @@ def _flutter(workspace: Workspace, args: argparse.Namespace, runner: Runner, loc
     with LockManager(workspace, argv=sys.argv).lane("flutter", timeout=lock_timeout):
         runner.run(
             argv,
-            cwd=workspace.root / "app",
+            cwd=cwd,
             timeout_seconds=None if interactive else COMMAND_TIMEOUT_SECONDS[
-                "flutter-test" if args.action == "test" else "flutter"],
+                "flutter-test" if args.action == "test" and not aggregate else "flutter"],
             interactive=interactive,
         )
     if args.action == "build":
@@ -810,37 +795,13 @@ def _release_check(workspace: Workspace, runner: Runner, lock_timeout: float, *,
             timeout_seconds=VERIFICATION_TIMEOUT_SECONDS,
         )
         if firmware:
-            environment = PIO_ENVIRONMENTS["s3"]
-            with locks.lane("platformio", timeout=lock_timeout), tempfile.TemporaryDirectory() as output:
-                _build_one(workspace.root, "s3", runner, compile_only=True)
+            with tempfile.TemporaryDirectory() as temporary:
                 runner.run(
-                    ["pio", "run", "-e", environment, "-t", "relink-info"],
-                    cwd=workspace.root, timeout_seconds=COMMAND_TIMEOUT_SECONDS["build"],
-                    extra_env=_pio_environment(),
+                    ["tools/release/build_native_candidate.sh", "--source-sha", workspace.head,
+                     "--output", Path(temporary) / "native-candidate"],
+                    cwd=workspace.root, timeout_seconds=120 * 60,
                 )
-                runner.run(
-                    [sys.executable, "tools/release/firmware_compliance.py", "prepare",
-                     "--root", workspace.root, "--build-dir", platformio_build_directory(workspace.root, environment),
-                     "--source-sha", workspace.head, "--output", output],
-                    cwd=workspace.root, timeout_seconds=COMMAND_TIMEOUT_SECONDS["build"], capture=True,
-                )
-                print("Verified the shipping S3 firmware and its corresponding source and relinking bundle.")
-
-
-def _platformio_core_dir(root: Path, runner: Runner) -> Path:
-    result = runner.run(
-        ["pio", "system", "info", "--json-output"],
-        cwd=root,
-        timeout_seconds=30,
-        capture=True,
-        extra_env=_pio_environment(),
-    )
-    try:
-        decoded = json.loads(result.stdout)
-        value = decoded["core_dir"]["value"]
-    except (json.JSONDecodeError, KeyError, TypeError) as error:
-        raise DevError("PlatformIO did not report a usable core directory") from error
-    return Path(str(value)).expanduser().resolve()
+                print("Verified the native S3 firmware and its corresponding source and relinking bundle.")
 
 
 def _list_devices(
@@ -914,7 +875,6 @@ def _flash(workspace: Workspace, args: argparse.Namespace, runner: Runner, lock_
             lock_timeout=lock_timeout,
             firmware=firmware,
             camera_choice=camera_choice,
-            platformio_core_dir=lambda: _platformio_core_dir(workspace.root, runner),
             verbose=args.verbose,
             batch_name=batch_name,
             records_path=(Path(args.records).expanduser() if args.records
@@ -930,7 +890,6 @@ def _flash(workspace: Workspace, args: argparse.Namespace, runner: Runner, lock_
             runner=runner,
             lock_timeout=lock_timeout,
             build_target=lambda target: _build_one(workspace.root, target, runner),
-            platformio_core_dir=lambda: _platformio_core_dir(workspace.root, runner),
             verbose=args.verbose,
             factory_provision=args.factory_provision,
         )
@@ -946,7 +905,6 @@ def _flash(workspace: Workspace, args: argparse.Namespace, runner: Runner, lock_
         runner=runner,
         lock_timeout=lock_timeout,
         build_target=lambda target: _build_one(workspace.root, target, runner),
-        platformio_core_dir=lambda: _platformio_core_dir(workspace.root, runner),
         interactive=sys.stdin.isatty(),
         verbose=args.verbose,
         factory_provision=getattr(args, "factory_provision", False),
@@ -986,11 +944,11 @@ def _code_health(
     toolchain_lane: str | None = None
     if arguments:
         if arguments[0] == "native-coverage":
-            toolchain_lane = "platformio"
+            toolchain_lane = "native"
         elif arguments[0] == "flutter-coverage":
             toolchain_lane = "flutter"
-        elif arguments[0] == "size-snapshot" and "--build" in arguments[1:]:
-            toolchain_lane = "platformio"
+        elif arguments[0] == "size-snapshot":
+            toolchain_lane = "firmware"
 
     manager = LockManager(workspace, argv=sys.argv)
     with contextlib.ExitStack() as locks:
@@ -1071,7 +1029,6 @@ def _interactive_session() -> int:
     return run_device_menu(
         workspace, runner,
         build_target=lambda target: _build_one(workspace.root, target, runner),
-        core_directory=lambda: _platformio_core_dir(workspace.root, runner),
         other_commands=other_commands,
     )
 

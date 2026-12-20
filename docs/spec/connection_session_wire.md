@@ -2,6 +2,11 @@
 
 The app and board use the versioned shared BLE envelope below. Decode a frame only after validating its epoch, session and message type. See the [settings interface](ble_settings_interface.md) and [pairing guide](ble_owner_pairing.md) for their message semantics.
 
+Optional features require support from the current peer before either side sends
+feature commands. Keep existing wire messages and behavior available when the
+peer has no support. Retire learned capabilities when the session ends. Test
+new optional features in both rollout orders against the supported older peer.
+
 ## Endpoints and envelope
 
 Under base service `6f2a20d1-89df-4ac6-a9f2-53f6f7db0100`, reserve ingress
@@ -11,8 +16,9 @@ Control `0104` before activation and reports contract version **3**. That
 capability version is distinct from this wire envelope's version **4**.
 Pairing uses Ordered opcode 27 and State 40–42; no pairing characteristic is
 registered. Missing or unsupported capabilities are unavailable, never a
-request to select an older peer protocol. Current app and firmware move together;
-stored data and hardware recovery remain separate obligations.
+request to select an older peer protocol. Optional domains can roll out in
+either order within the shared base contract. Stored data and hardware recovery
+have separate compatibility rules.
 
 One GATT value contains exactly one packet; no trailing padding or concatenated
 packets. All multibyte integers are unsigned little-endian. Header size is ten
@@ -123,6 +129,141 @@ destinations. The suggested Duck source and destination appear once the
 board accepts the chess move and enters Duck relocation. Apps reading older
 compound suggestions display the step for the current action.
 
+### Connected move search
+
+After authentication, a supporting board advertises capability version 1 in
+retained State code 48, revision 1, body `01`. An older app can ignore this
+State. An app with a foreground phone engine offers it on interactive Ordered
+opcode 30 only after receiving the capability from the current session. A
+board with no offer keeps its local search. A board with no advertisement
+receives no offer. An explicit rejection of the offer also leaves the phone
+engine unavailable for that session. Discovery, envelope versions, normal
+controls and Home state retain their existing shapes.
+
+Progressive search support is advertised separately in retained State 50,
+revision 1, body `02`. The app can upgrade its offer on the same connection
+after it receives this State. A version-one app or board uses single-result
+searches. An app with progressive native search can subscribe to settled
+human positions. This uses the same capability and Ordered stream. If an
+earlier progressive board rejects the subscription, the app falls back to
+`01 04`. Tagged firmware through 1.0.5 never advertises either capability
+and receives no engine commands.
+
+| Ordered body | App action |
+| --- | --- |
+| `01 01` | Register an available phone engine |
+| `01 00` | Withdraw the engine |
+| `01 02`, request ID `u32`, from `u8`, to `u8`, promotion `u8`, Duck destination `u8` | Return a decision for the named request |
+| `01 03`, request ID `u32` | Decline that request |
+| `01 04` | Register a phone engine that supports progressive Hint results |
+| `01 05`, decision fields as in `01 02` | Offer a completed Hint or Coaching result while search continues |
+| `01 06`, decision fields as in `01 02` | Return the final completed Hint or Coaching result |
+| `01 07`, decision and root metadata in the same ten bytes as `01 02` | Return a version-two Classic CPU move with the completed depth for that selected move |
+| `01 08` | Register a progressive engine and subscribe to settled human positions on this connection |
+
+The board sends reverse Object opcode `0x47`. A request body starts with
+`01 01`, then has the following fields in order. All multibyte values are
+little-endian. A cancellation body is `01 02` followed by the request ID `u32`.
+For a negotiated version-two operation, the first byte of each reverse
+message is `02`. After accepting `01 08`, a board can send `02 03` followed by
+the same fields as a request. This identifies a settled human position for
+analysis. The app can send `01 05` and `01 06` for that position before the
+player presses Hint. CPU turns use the explicit request and return one decision.
+
+| Field | Encoding |
+| --- | --- |
+| Request ID | Nonzero `u32` unique for the connection |
+| Purpose and phase | Two `u8` values. Purpose 1 is manual Hint, 2 CPU, 3 Coaching. Phase 0 is Classic, 1 a compound Duck turn, 2 Duck placement |
+| Level and flags | Selected and effective level `u8` each, flags `u8`. Bit 0 is quick Classic policy, bit 1 is a known canonical opening prefix |
+| Duck origin | `u8`, 255 when absent |
+| Budget | Phone search allowance and minimum Hint calculation, `u16` milliseconds each |
+| Search profile | Node limit `u32`, depth limit `u8`, first-root node reserve `u16` |
+| Position context | Reversible halfmoves `u16` (65535 unknown), seed `u32`, opening ply count `u8`, FEN byte length `u8` |
+| Position and opening | Up to 127 ASCII FEN bytes, then up to 16 pairs of one-byte from/to squares |
+
+Squares use the board's `a8=0` through `h1=63` convention. In a result, promotion
+is zero or the lowercase ASCII piece letter `q`, `r`, `b` or `n`. Duck
+destination 255 means Classic or a compound turn ending with king capture.
+A placement result uses 255 for both chess squares and zero for promotion.
+Each request fits in one negotiated Reverse Object value. If it exceeds the
+peer's negotiated body limit, the board uses its normal local path.
+
+The current request versions carry the reversible halfmove clock, but do not
+carry Classic pre-root repetition keys or Duck repeated-move exclusions. The
+coordinator therefore offers a Classic search only when its retained move
+history has no reversible suffix after the latest pawn move or capture; an
+empty new root is eligible. A guided FEN still sends its explicit halfmove
+clock without requiring earlier moves; incomplete legacy history remains
+marked unknown. A quiet-move suffix stays on the local search path, with no
+phone first-result wait. The same gates apply to CPU, Hint and Coaching
+searches. A Duck search is offered only when the computed context has no
+repeated-move restriction. If Classic history changes while a request is
+pending, its result is rejected. These checks preserve the existing request
+wire and leave board-local search as the fallback.
+
+For `01 07`, the low six bits of each chess square retain the normal square
+index. The high two bits of the source hold depth bits 0–1 and the high two
+bits of the destination hold depth bits 2–3. Depth saturates at 15. The
+promotion byte's high bit marks a full root search. The remaining bits
+retain the promotion letter or zero. The phone supplies this metadata only
+when the returned move and promotion match a scored, completed Classic root.
+The ordinary `01 02` result remains available when this evidence is absent.
+
+Firmware 1.0.6 can request Classic moves and complete Duck turns. A subscribed
+app can also calculate a standalone human Duck placement from the after-chess
+FEN, including after restoring an interrupted relocation. The board offers the
+position while the duck is still seated and its destination is selectable.
+
+The offer ends with its connection and product access. A search is bound to
+the board's current position, request, turn, and interaction phase. The board
+verifies legal moves and Duck placement using its live rules, then uses its
+existing Hint or CPU presentation path. On an eligible CPU turn a registered
+phone gets the first opportunity at the selected level. Its valid, timely
+decision takes priority over a local ponder result. Without a registered
+engine the board can search immediately. With an offer outstanding it allows
+850 ms for the first result, including delivery. Decline, loss of the provider
+or an unusable decision can start the local fallback sooner. A silent provider
+does not block local play beyond that first-result window.
+
+CPU calculation on the phone is capped at 250 ms. Version-one human requests
+allow up to 600 ms. A progressive Hint or Coaching search can run for up to
+5 seconds and publish a completed recommendation around 250 ms. The board
+can retain later improvements for the same position while physical handling
+still permits them. An unopened Hint stays hidden. Pressing Hint reveals a
+ready recommendation without restarting its search. The calculation budget
+excludes transport and visible-cue latency.
+
+Classic Level 11 CPU requests carry the work limits in the existing node and
+depth fields. The 11-second board limit does not become a phone timeout. The
+board allows 850 ms for the first phone result, including delivery, and can
+fall back earlier if the provider declines. Equal work limits do not guarantee
+identical elapsed time, node counts or moves. No wire format change is required.
+Coaching can use a phone move as guidance. Its scored explanation remains
+derived from matching local analysis.
+
+The board publishes retained State 49 when it uses a phone result for a CPU
+move or displayed assistance. Its revision is `(requestId << 4) | ordinal`.
+The first accepted decision has ordinal zero. The ten-byte body uses this
+layout, with multibyte integers stored little-endian.
+
+| Offset | Meaning |
+| --- | --- |
+| 0 | High nibble 1. Bits 0–1 give the purpose, bit 2 marks Duck, and bit 3 marks Black to move. |
+| 1–2 | Milliseconds from the board's request to acceptance, saturating at 65,535. |
+| 3–6 | Repository CRC-32 over the exact request FEN bytes followed by the one-byte Duck origin (`255` if absent). Standalone Duck placement uses the preceding Home FEN and its Duck origin for display matching. |
+| 7–9 | Packed move. Bits 0–5 give the source, 6–11 the destination, 12–14 the promotion (`0`, queen, rook, bishop, knight), and 15–21 the Duck destination (`64` if absent). For standalone human Duck placement, bit 22 is set and the chess squares and promotion describe the staged chess move. Bit 23 is reserved. |
+
+The app can use the matching board receipt to show the source on Play.
+Home may project authoritative game counters while the retained engine exports
+`0 1`. Root matching accepts the exact Home FEN or that specific counter
+projection, preserving the first four FEN fields and Duck origin. A placement
+receipt also needs the matching staged chess move on Home. The board validates
+the decision against the live after-chess position before issuing the receipt.
+A hidden suggestion leaves the last visible receipt in place. A game change
+clears obsolete attribution with ordinal 15 and body `10` plus nine zero
+bytes. An Ordered submission can reach the mailbox before the board selects
+the move.
+
 ## Activation and lifetime
 
 The central registers the exact notification endpoint before Hello. Board
@@ -136,7 +277,11 @@ transcript mismatch; it is not authentication and does not replace pairing.
 A lost Ready or Activated is recovered by repeating identical Ready. A lost
 Open or Opened is recovered by repeating the exact same Open request; the
 receiver replays its frozen response without allocating another stream. The
-central uses the advertised repair timing for these lifecycle probes. If the
+central uses the advertised repair timing for these lifecycle probes. If three
+Hello probes complete locally and neither Welcome nor Identity arrives, the app
+drains and reopens its egress subscription once on the same GATT connection.
+It replays the identical Hello under the original deadline. Receiving either
+reply keeps that subscription in place for the rest of the transcript. If the
 board-initiated State Open is missing, the central repeats identical Ready so
 the board replays Activated and its retained reverse Open. Repeating Hello during
 negotiation produces the same coalesced response. A different Hello cannot
@@ -370,8 +515,12 @@ retained. The wire has no per-Query correlation; an advanced snapshot must be
 followed by stable evidence within that short bound. Unsolicited tail bitmap, State and unrelated traffic must not refresh
 reply silence or restart completion. A successor earns its allowance only when
 it becomes the retained head. Missing positions, Object recovery, lost terminal
-Checkpoint/outcome and Confirm repair retain ordinary no-progress recovery;
-terminal delivery remains the only completion authority. Callers must allow the
+Checkpoint/outcome and Confirm repair retain ordinary no-progress recovery,
+except for explicitly marked OTA image data. The app may allow up to eight
+seconds of Object progress silence for an exclusively firmware-data workload.
+Queries and exact earliest-Object repair continue within that bound. Mixed
+traffic and OTA control Objects retain the ordinary deadline.
+Terminal delivery remains the only completion authority. Callers must allow the
 shared completion budget plus their admission and authority work, excluding
 predecessor waiting through existing lifetime cancellation.
 

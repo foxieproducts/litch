@@ -5,10 +5,12 @@
 #include <string>
 #include <vector>
 
-#include "modules/ble_service.hpp"
+#include "current_line_memory_storage.hpp"
 #include "firmware/hybrid_console_transport.hpp"
 #include "foxie_embedded/console.hpp"
+#include "modules/ble_service.hpp"
 #include "modules/board_state_notification.hpp"
+#include "modules/current_game_sync_transfer.hpp"
 #include "modules/litchcraft_frame_store_receiver.hpp"
 #include "modules/litchcraft_frame_stream.hpp"
 #include "virtual_litch_session.hpp"
@@ -68,8 +70,11 @@ class VirtualLitchBleAdapter final {
     static void ServiceFramePriority(void*, const uint8_t*, size_t, uint32_t);
     static bool PeekFrameResponse(void*, uint8_t*, size_t, size_t&);
     static void AcceptFrameResponse(void*);
+    static bool AdmitLegacyGameHistoryFrame(void*, const uint8_t*, size_t, uint32_t, bool, uint8_t);
+    static bool PeekLegacyGameHistoryFrame(void*, uint8_t*, size_t, size_t&, uint32_t&, uint32_t);
+    static void AcceptLegacyGameHistoryFrame(void*, uint32_t, uint32_t);
     static bool AdmitGameHistoryFrame(
-        void*, const uint8_t*, size_t, uint32_t, bool);
+        void*, const uint8_t*, size_t, uint32_t, bool, uint8_t);
     static bool PeekGameHistoryFrame(
         void*, uint8_t*, size_t, size_t&, uint32_t&, uint32_t);
     static void AcceptGameHistoryFrame(void*, uint32_t, uint32_t);
@@ -90,6 +95,28 @@ class VirtualLitchBleAdapter final {
         }
     };
 
+    // Opt-in, synchronous storage boundary for the app history journey.
+    uint32_t m_historyPublicationRevision = 1U;
+    persistence_test::CurrentLineMemoryStorage m_historyStorage;
+    current_game_log::CurrentGameLog m_historyLog{
+        m_historyStorage.Ops(),
+        {this, [](void*, const current_game_log::CommitPointer&, uint32_t& receipt) {
+             receipt = 1U;
+             return true;
+         }}};
+    current_game_sync::CurrentGameSyncSource m_historySource{m_historyStorage.Ops()};
+    current_game_sync::CurrentGameSyncTransfer m_historyTransfer{
+        m_historySource, {this, &AdmitArchive}};
+    static current_game_sync::ArchiveAdmission AdmitArchive(
+        void*, const current_game_log::CommitPointer&, const current_game_sync::Digest&);
+    current_game_log::CommitPointer m_archiveCandidate{};
+    current_game_log::CommitPointer m_historyAuthority{};
+    uint32_t m_historyEpoch = 0U;
+    uint8_t m_historyReplyFrameBytes = game_history::MIN_ATT_PAYLOAD_BYTES;
+    uint8_t m_historyIdentity = 41U;
+    SettingsStore* m_historySettings = nullptr;
+    GamePersistenceCoordinator* m_historyGame = nullptr;
+    bool RefreshHistory();
     runtime::VirtualLitchSession& m_session;
     uint8_t m_hardwareRevision;
     bool m_corruptStore;

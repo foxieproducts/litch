@@ -9,6 +9,7 @@ BaseType_t xQueueReceive(QueueHandle_t,void*,TickType_t);
 BaseType_t xQueueSendToBackFromISR(QueueHandle_t,const void*,BaseType_t*);
 UBaseType_t uxQueueMessagesWaiting(QueueHandle_t);
 BaseType_t xQueueReset(QueueHandle_t);
+void vQueueDelete(QueueHandle_t);
 #define xQueueSendToBack(q,p,t) xQueueGenericSend(q,p,t,0)
 #ifdef __cplusplus
 }

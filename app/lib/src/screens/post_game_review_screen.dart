@@ -6,6 +6,8 @@ import '../widgets/compact_controls.dart';
 
 import '../localization/litch_strings.dart';
 import '../models/game_archive.dart';
+import '../models/game_resume_position.dart';
+import 'game_resume_screen.dart';
 import '../models/home_board_snapshot.dart';
 import '../services/post_game_review_analyzer.dart';
 import '../widgets/home_chessboard.dart';
@@ -42,6 +44,12 @@ class _PostGameReviewScreenState extends State<PostGameReviewScreen> {
   PostGameReviewTimeline get _timeline =>
       PostGameReviewTimeline(widget.archive);
 
+  bool _sameGame(GameArchive previous) =>
+      previous.libraryId == widget.archive.libraryId &&
+      previous.gameId == widget.archive.gameId &&
+      previous.origin == widget.archive.origin &&
+      previous.variant == widget.archive.variant;
+
   bool get _analysisEligible =>
       widget.archive.variant == GameVariant.classic &&
       widget.archive.status != GameArchiveStatus.active &&
@@ -57,22 +65,29 @@ class _PostGameReviewScreenState extends State<PostGameReviewScreen> {
   @override
   void didUpdateWidget(PostGameReviewScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final sameGame = _sameGame(oldWidget.archive);
     final bool archiveChanged =
-        oldWidget.archive.libraryId != widget.archive.libraryId ||
-        oldWidget.archive.gameId != widget.archive.gameId ||
-        oldWidget.archive.origin != widget.archive.origin ||
+        !sameGame ||
         oldWidget.archive.lineRevision != widget.archive.lineRevision ||
+        oldWidget.archive.positions.first.ply !=
+            widget.archive.positions.first.ply ||
         oldWidget.archive.currentPly != widget.archive.currentPly ||
         oldWidget.archive.status != widget.archive.status ||
-        oldWidget.archive.captureQuality != widget.archive.captureQuality ||
-        oldWidget.archive.variant != widget.archive.variant;
+        oldWidget.archive.captureQuality != widget.archive.captureQuality;
     if (!archiveChanged &&
         identical(oldWidget.reviewOwner, widget.reviewOwner)) {
       return;
     }
-    if (archiveChanged) {
+    if (!sameGame) {
       _selectedIndex = _timeline.lastIndex;
       _rotated = false;
+    } else if (archiveChanged) {
+      final previous = oldWidget.archive.positions;
+      final updated = _timeline;
+      _selectedIndex = _selectedIndex == previous.length - 1
+          ? updated.lastIndex
+          : updated.indexForPosition(previous[_selectedIndex]) ??
+                updated.lastIndex;
     }
     unawaited(_loadAnalysis());
   }
@@ -145,7 +160,9 @@ class _PostGameReviewScreenState extends State<PostGameReviewScreen> {
         }
         Scrollable.ensureVisible(
           positionContext,
-          duration: const Duration(milliseconds: 250),
+          duration: MediaQuery.disableAnimationsOf(positionContext)
+              ? Duration.zero
+              : const Duration(milliseconds: 250),
           curve: Curves.easeOutCubic,
           alignment: 0.72,
         );
@@ -165,16 +182,19 @@ class _PostGameReviewScreenState extends State<PostGameReviewScreen> {
   }
 
   Future<void> _choosePosition() async {
-    final int? selected = await showModalBottomSheet<int>(
+    final shown = _timeline;
+    final selectedIndex = _selectedIndex;
+    final selected = await showModalBottomSheet<ArchivedPosition>(
       context: context,
       showDragHandle: true,
       builder: (BuildContext context) =>
-          _PositionChooser(timeline: _timeline, selectedIndex: _selectedIndex),
+          _PositionChooser(timeline: shown, selectedIndex: selectedIndex),
     );
-    if (!mounted || selected == null) {
+    if (!mounted || selected == null || !_sameGame(shown.archive)) {
       return;
     }
-    _goToIndex(selected);
+    final index = _timeline.indexForPosition(selected);
+    if (index != null) _goToIndex(index);
   }
 
   @override
@@ -269,6 +289,13 @@ class _PostGameReviewScreenState extends State<PostGameReviewScreen> {
               lastIndex: _timeline.lastIndex,
               choosePosition: _choosePosition,
               goToIndex: _goToIndex,
+            ),
+            const SizedBox(height: 16),
+            ResumePositionButton(
+              position: () => GameResumePosition.fromArchive(
+                widget.archive,
+                _selectedIndex,
+              ),
             ),
             const SizedBox(height: 22),
             _buildAnalysisCard(context),

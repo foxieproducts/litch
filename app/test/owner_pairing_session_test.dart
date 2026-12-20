@@ -277,6 +277,149 @@ final class _ScanningIdentifyBoard extends _HeldIdentifyBoard {
   }
 }
 
+final class _NoHelloIdentifyBoard extends OwnerPairingBoard {
+  _NoHelloIdentifyBoard({required this.silentConnections});
+
+  final int silentConnections;
+  int scanStarts = 0;
+  int scanStops = 0;
+  late final discoveries = StreamController<DiscoveredDevice>.broadcast(
+    sync: true,
+    onCancel: () => ++scanStops,
+  );
+
+  @override
+  Stream<BleStatus> get statusStream => Stream.value(BleStatus.ready);
+
+  @override
+  Stream<DiscoveredDevice> scanForDevices({
+    required List<Uuid> withServices,
+    ScanMode scanMode = ScanMode.balanced,
+    bool requireLocationServicesEnabled = true,
+  }) {
+    ++scanStarts;
+    return discoveries.stream;
+  }
+
+  final hellos = <ConnectionSessionPacket>[];
+
+  @override
+  Stream<ConnectionStateUpdate> connectToDevice({
+    required String id,
+    Map<Uuid, List<Uuid>>? servicesWithCharacteristicsToDiscover,
+    Duration? connectionTimeout,
+  }) {
+    final stream = super.connectToDevice(
+      id: id,
+      servicesWithCharacteristicsToDiscover:
+          servicesWithCharacteristicsToDiscover,
+      connectionTimeout: connectionTimeout,
+    );
+    final connection = connections.last;
+    scheduleMicrotask(() {
+      if (!connection.isClosed) {
+        connection.add(
+          ConnectionStateUpdate(
+            deviceId: id,
+            connectionState: DeviceConnectionState.connected,
+            failure: null,
+          ),
+        );
+      }
+    });
+    return stream;
+  }
+
+  @override
+  Future<void> sharedWrite(Uint8List value) async {
+    final packet = ConnectionSessionCodec.decode(value)!;
+    if (packet.kind == ConnectionSessionKind.control &&
+        packet.code == ConnectionSessionControl.hello) {
+      hellos.add(packet);
+      if (connections.length <= silentConnections) return;
+    }
+    await super.sharedWrite(value);
+  }
+}
+
+final class _IdentifyRetryTrace implements AppTraceSink {
+  final records = <(String, Map<String, Object?>)>[];
+
+  @override
+  void record(String event, {Map<String, Object?> fields = const {}}) {
+    records.add((event, Map<String, Object?>.from(fields)));
+  }
+}
+
+final class _IdentifyRetryHarness {
+  _IdentifyRetryHarness(this.board, this.trace, this.service);
+
+  final _NoHelloIdentifyBoard board;
+  final _IdentifyRetryTrace trace;
+  final LitchBleService service;
+  final events = <ConnectionStateUpdate>[];
+  final rosters = <List<String>>[];
+  late final connectionSub = service.connectionStream.listen(events.add);
+  late final rosterSub = service.boardsStream.listen(
+    (boards) => rosters.add(boards.map((board) => board.id).toList()),
+  );
+
+  Future<void> dispose() async {
+    await connectionSub.cancel();
+    await rosterSub.cancel();
+    await disposeBoard(service, board);
+    await board.discoveries.close();
+  }
+}
+
+Future<_IdentifyRetryHarness> _startIdentifyRetryHarness({
+  required int silentConnections,
+}) async {
+  final board = _NoHelloIdentifyBoard(silentConnections: silentConnections)
+    ..state = 6
+    ..flags = 5;
+  final trace = _IdentifyRetryTrace();
+  final service = LitchBleService(
+    ble: board,
+    pendingOtaStore: MemoryOtaTargetStore(),
+    permissionGateway: _IdentifyPermissionGateway(),
+    appTrace: trace,
+  );
+  final harness = _IdentifyRetryHarness(board, trace, service);
+  await service.startScan();
+  for (final id in ['board-1', 'board-2']) {
+    board.discoveries.add(
+      DiscoveredDevice(
+        id: id,
+        name: 'Foxie Litch',
+        serviceUuids: [BleProtocol.baseService],
+        serviceData: const {},
+        manufacturerData: Uint8List(0),
+        rssi: -40,
+        connectable: Connectable.available,
+      ),
+    );
+  }
+  for (var turn = 0; turn < 60 && harness.rosters.isEmpty; ++turn) {
+    await turns(1);
+  }
+  return harness;
+}
+
+Future<void> _waitForHello(_NoHelloIdentifyBoard board, int count) async {
+  for (var turn = 0; turn < 3000 && board.hellos.length < count; ++turn) {
+    await Future<void>.delayed(const Duration(milliseconds: 1));
+  }
+  expect(board.hellos.length, greaterThanOrEqualTo(count));
+}
+
+Future<void> _waitForConnections(_NoHelloIdentifyBoard board, int count) async {
+  for (var turn = 0; turn < 15000 && board.connections.length < count; ++turn) {
+    await Future<void>.delayed(const Duration(milliseconds: 1));
+  }
+  expect(board.connections, hasLength(count));
+}
+
 final class _OwnerPairingUiService extends LitchBleService {
   _OwnerPairingUiService(
     OwnerPairingBoard board, {
@@ -537,6 +680,8 @@ void main() {
           'native_attempt': 1,
           'phase': 'did_disconnect',
           'error_code': 7,
+          'is_cb_error': true,
+          'is_att_error': false,
           'has_error': true,
         },
       ];
@@ -555,10 +700,11 @@ void main() {
         reason:
             'Repeated identical owner states must not exhaust the trace bucket.',
       );
-      expect(
-        (await events('ble.native_bootstrap')).single['phase'],
-        'did_disconnect',
-      );
+      final disconnect = (await events('ble.native_bootstrap')).single;
+      expect(disconnect['phase'], 'did_disconnect');
+      expect(disconnect['error_code'], 7);
+      expect(disconnect['is_cb_error'], isTrue);
+      expect(disconnect['is_att_error'], isFalse);
       final retained = await events('ble.owner_pairing_state');
       expect(retained.map((row) => row['state']), [
         'unpaired',
@@ -1557,6 +1703,221 @@ void main() {
       );
     }
   }
+
+  test('one silent HELLO retries once within the same Identify tap', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final h = await _startIdentifyRetryHarness(silentConnections: 1);
+    addTearDown(h.dispose);
+
+    final identifying = h.service.sendIdentify('board-1', 7, durationMs: 3000);
+    await _waitForConnections(h.board, 1);
+    await _waitForHello(h.board, 1);
+    final result = await identifying.timeout(const Duration(seconds: 25));
+    expect(result, isTrue);
+
+    expect(h.board.connections, hasLength(2));
+    expect(h.board.hellos.length, greaterThanOrEqualTo(2));
+    expect(h.board.identifyCommands.map((packet) => packet.body[1]), [0, 1]);
+    expect(h.board.pairingCommands, isEmpty);
+    expect(h.board.productQueries, isEmpty);
+    expect(h.board.protectedReads, isEmpty);
+    expect(h.events, isEmpty);
+    expect(h.service.isConnected, isFalse);
+    expect(h.board.scanStarts, 2);
+    final connectRows = h.trace.records.where(
+      (row) =>
+          row.$1 == 'ble.connect_requested' && row.$2['identify_only'] == true,
+    );
+    expect(connectRows, hasLength(2));
+    expect(
+      h.trace.records.where((row) => row.$1 == 'ble.identify_hello_timeout'),
+      hasLength(1),
+    );
+    expect(
+      h.trace.records
+          .where(
+            (row) =>
+                row.$1 == 'ble.identify_ordered' &&
+                row.$2['disposition'] == 'applied',
+          )
+          .map((row) => row.$2['stage'])
+          .toList(),
+      ['probe', 'start'],
+    );
+    final finished = h.trace.records
+        .lastWhere((row) => row.$1 == 'ble.identify_finished')
+        .$2;
+    expect(finished['stage'], 'start');
+    expect(finished['disposition'], 'applied');
+  });
+
+  test('two silent HELLOs terminate without a third link', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final h = await _startIdentifyRetryHarness(silentConnections: 2);
+    addTearDown(h.dispose);
+
+    final identifying = h.service.sendIdentify('board-1', 8, durationMs: 3000);
+    await _waitForConnections(h.board, 1);
+    await _waitForHello(h.board, 1);
+    expect(await identifying.timeout(const Duration(seconds: 25)), isFalse);
+
+    expect(h.board.connections, hasLength(2));
+    expect(h.board.identifyCommands, isEmpty);
+    expect(h.board.pairingCommands, isEmpty);
+    expect(h.board.productQueries, isEmpty);
+    expect(h.board.protectedReads, isEmpty);
+    expect(h.events, isEmpty);
+    expect(h.board.scanStarts, 2);
+    expect(
+      h.trace.records.where(
+        (row) =>
+            row.$1 == 'ble.connect_requested' &&
+            row.$2['identify_only'] == true,
+      ),
+      hasLength(2),
+    );
+    expect(
+      h.trace.records.where((row) => row.$1 == 'ble.identify_hello_timeout'),
+      hasLength(1),
+    );
+    final finished = h.trace.records
+        .lastWhere((row) => row.$1 == 'ble.identify_finished')
+        .$2;
+    expect(finished['stage'], 'session');
+    expect(finished['disposition'], 'timeout');
+  });
+
+  test('normal Connect cancels a pending silent HELLO retry', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final h = await _startIdentifyRetryHarness(silentConnections: 3);
+    addTearDown(h.dispose);
+
+    final identifying = h.service.sendIdentify('board-1', 9, durationMs: 3000);
+    await _waitForConnections(h.board, 1);
+    await _waitForHello(h.board, 1);
+    h.service.cancelIdentifyRecovery();
+    expect(await identifying.timeout(const Duration(seconds: 3)), isFalse);
+    await h.service.connect('board-1').timeout(const Duration(seconds: 5));
+
+    expect(h.board.connections, hasLength(2));
+    expect(h.service.isConnected, isTrue);
+    expect(h.service.connectedId, 'board-1');
+    expect(h.board.identifyCommands, isEmpty);
+    expect(h.board.pairingCommands, isEmpty);
+    expect(
+      h.trace.records.where(
+        (row) =>
+            row.$1 == 'ble.connect_requested' &&
+            row.$2['identify_only'] == true,
+      ),
+      hasLength(1),
+    );
+  });
+
+  test(
+    'background cancels the pending silent HELLO without resurrection',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final h = await _startIdentifyRetryHarness(silentConnections: 3);
+      addTearDown(h.dispose);
+
+      final identifying = h.service.sendIdentify(
+        'board-1',
+        10,
+        durationMs: 3000,
+      );
+      await _waitForConnections(h.board, 1);
+      await _waitForHello(h.board, 1);
+      await h.service.setAppForegroundActive(false);
+      expect(await identifying.timeout(const Duration(seconds: 3)), isFalse);
+      await h.service.setAppForegroundActive(true);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(h.board.connections, hasLength(1));
+      expect(h.board.identifyCommands, isEmpty);
+      expect(h.board.pairingCommands, isEmpty);
+      expect(h.board.productQueries, isEmpty);
+      expect(h.events, isEmpty);
+      expect(
+        h.trace.records.where(
+          (row) =>
+              row.$1 == 'ble.connect_requested' &&
+              row.$2['identify_only'] == true,
+        ),
+        hasLength(1),
+      );
+      final finished = h.trace.records
+          .lastWhere((row) => row.$1 == 'ble.identify_finished')
+          .$2;
+      expect(finished['disposition'], 'retired');
+    },
+  );
+
+  test('a Start refusal does not spend another Identify link', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final h = await _startIdentifyRetryHarness(silentConnections: 0);
+    addTearDown(h.dispose);
+    h.board.identifyRejection = 2;
+
+    expect(
+      await h.service.sendIdentify('board-1', 11, durationMs: 3000),
+      isFalse,
+    );
+
+    expect(h.board.connections, hasLength(1));
+    expect(h.board.identifyCommands.map((packet) => packet.body[1]), [0, 1]);
+    expect(
+      h.trace.records.where(
+        (row) =>
+            row.$1 == 'ble.connect_requested' &&
+            row.$2['identify_only'] == true,
+      ),
+      hasLength(1),
+    );
+    expect(
+      h.trace.records.where((row) => row.$1 == 'ble.identify_hello_timeout'),
+      isEmpty,
+    );
+  });
+
+  test('an unsupported Probe does not open a retry link', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final h = await _startIdentifyRetryHarness(silentConnections: 0);
+    addTearDown(h.dispose);
+    h.board.typedIdentifySupported = false;
+
+    expect(
+      await h.service.sendIdentify('board-1', 12, durationMs: 3000),
+      isFalse,
+    );
+
+    expect(h.board.connections, hasLength(1));
+    expect(h.board.identifyCommands.map((packet) => packet.body[1]), [0]);
+    expect(h.board.pairingCommands, isEmpty);
+    expect(
+      h.trace.records.where(
+        (row) =>
+            row.$1 == 'ble.connect_requested' &&
+            row.$2['identify_only'] == true,
+      ),
+      hasLength(1),
+    );
+    expect(
+      h.trace.records.where((row) => row.$1 == 'ble.identify_hello_timeout'),
+      isEmpty,
+    );
+    final finished = h.trace.records
+        .lastWhere((row) => row.$1 == 'ble.identify_finished')
+        .$2;
+    expect(finished['stage'], 'probe');
+    expect(finished['disposition'], isNot('applied'));
+  });
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     test(
@@ -3429,15 +3790,15 @@ void main() {
             reason:
                 'bounded quiet-proof timeout is not positive foreign ownership evidence',
           );
-          final failure = find.text(
-            'Couldn’t confirm this Litch. Try again, or disconnect.',
+          final waiting = find.text(
+            'Waiting for your board to confirm this connection. You can keep waiting or try again.',
           );
-          expect(failure, findsOneWidget);
+          expect(waiting, findsOneWidget);
           expect(find.text('Confirm your Litch'), findsOneWidget);
           expect(find.text('Connecting…'), findsNothing);
           expect(
             tester
-                .getSemantics(failure)
+                .getSemantics(waiting)
                 .getSemanticsData()
                 .flagsCollection
                 .isLiveRegion,
@@ -3446,7 +3807,8 @@ void main() {
           expect(find.byType(CircularProgressIndicator), findsNothing);
           final retry = find.byKey(const ValueKey('owner-pairing-retry'));
           final disconnect = find.byKey(const ValueKey('owner-pairing-cancel'));
-          for (final control in [retry, disconnect]) {
+          final help = find.byKey(const ValueKey('connection-help'));
+          for (final control in [retry, disconnect, help]) {
             expect(tester.getSize(control).height, greaterThanOrEqualTo(48));
             expect(
               tester
@@ -3464,7 +3826,7 @@ void main() {
             expect(target.top, greaterThanOrEqualTo(0));
             expect(target.bottom, lessThanOrEqualTo(844));
           }
-          expect(failure, findsOneWidget);
+          expect(waiting, findsOneWidget);
           expect(tester.takeException(), isNull);
           await captureHealthReview(
             tester,
@@ -3472,6 +3834,31 @@ void main() {
           );
           tester.platformDispatcher.clearTextScaleFactorTestValue();
           await tester.pump();
+          await tester.tap(help);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+          final helpPage = find.byKey(
+            const ValueKey('bluetooth-connection-help'),
+          );
+          expect(helpPage, findsOneWidget);
+          expect(
+            find.descendant(
+              of: helpPage,
+              matching: find.byKey(
+                const ValueKey('phone-pairing-recovery-steps'),
+              ),
+            ),
+            findsOneWidget,
+          );
+          expect(board.pairingCommands, isEmpty);
+          expect(board.connections, hasLength(1));
+          final helpRoute = ModalRoute.of(tester.element(helpPage))!;
+          Navigator.of(tester.element(helpPage)).pop();
+          await tester.pump();
+          await tester.pump(helpRoute.reverseTransitionDuration);
+          await tester.pump();
+          expect(helpPage, findsNothing);
+          expect(retry.hitTestable(), findsOneWidget);
           final mainFinder = find.byType(
             LitchMainScaffold,
             skipOffstage: false,

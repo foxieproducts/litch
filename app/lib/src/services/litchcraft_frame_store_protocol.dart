@@ -193,17 +193,22 @@ class LitchcraftFrameStoreProtocol {
       );
       final record = _frameRecord(encoded);
       records.add(record);
+      final previousWireCrcState = bodyCrcState;
       bodyBytes += record.length;
       bodyCrcState = _updateCrc32(bodyCrcState, record);
       if (enableRgbWire) {
-        final canonicalRecord = _frameRecord(
-          encodeLitchcraftWireFrame(previous: predecessor, frame: frame),
-        );
+        // Only the two RGB encodings differ from the durable artwork format.
+        final canonicalRecord = isLitchcraftRgbWireEncoding(encoded.first)
+            ? _frameRecord(
+                encodeLitchcraftWireFrame(previous: predecessor, frame: frame),
+              )
+            : record;
         canonicalBodyBytes += canonicalRecord.length;
-        canonicalBodyCrcState = _updateCrc32(
-          canonicalBodyCrcState,
-          canonicalRecord,
-        );
+        canonicalBodyCrcState =
+            identical(canonicalRecord, record) &&
+                canonicalBodyCrcState == previousWireCrcState
+            ? bodyCrcState
+            : _updateCrc32(canonicalBodyCrcState, canonicalRecord);
       }
       previous = frame;
     }

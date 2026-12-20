@@ -159,7 +159,7 @@ class FactorySerialAdmissionTests(unittest.TestCase):
 
         def run(argv, *, timeout_seconds, **kwargs):
             self.assertTrue(self.locked)
-            if argv[0] == "pio":
+            if "tools.dev.serial_inventory" in argv:
                 selected_ports.append(next(ports))
                 endpoints = [self.endpoint(selected_ports[-1]), self.endpoint("/dev/cu.wrong", location="2-2")]
                 return CompletedCommand(argv, 0, json.dumps(endpoints), "")
@@ -218,7 +218,7 @@ class FactorySerialAdmissionTests(unittest.TestCase):
 
                 def run(argv, **kwargs):
                     self.assertTrue(self.locked)
-                    if argv[0] == "pio":
+                    if "tools.dev.serial_inventory" in argv:
                         return CompletedCommand(argv, 0, json.dumps([self.endpoint("/dev/cu.exact")]), "")
                     stdout, stderr = io.StringIO(), io.StringIO()
                     with mock.patch.object(sys, "argv", [argv[2], *argv[3:]]):

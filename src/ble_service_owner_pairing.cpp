@@ -164,12 +164,34 @@ void BleService::OnOwnerSecurity(const BleOwnerSecurityEvent& event) {
 }
 
 void BleService::HandleOwnerSecurity(const BleOwnerSecurityEvent& event) {
-    if (event.kind == BleOwnerSecurityEvent::Kind::Identity) {
+    // The native callback revoked product admission before queueing this
+    // evidence. Fence optional engine work in the frame owner even if the
+    // following update immediately admits the same bonded connection again.
+    if (OwnerPairingEnabled() && event.connectionEpoch != 0U &&
+        event.connectionEpoch == m_ownerNativeEpoch.load(std::memory_order_acquire) &&
+        event.connHandle == m_ownerNativeHandle.load(std::memory_order_acquire) &&
+        m_bleSettings.OwnsConnectionEpoch(event.connectionEpoch))
+        ResetConnectedHintProvider();
+    if (event.kind != BleOwnerSecurityEvent::Kind::SecurityCompletion) {
         if (OwnerPairingEnabled() && event.connectionEpoch != 0U &&
             event.connectionEpoch == m_ownerNativeEpoch.load(std::memory_order_acquire) &&
             event.connHandle == m_ownerNativeHandle.load(std::memory_order_acquire) &&
-            event.connectionEpoch != m_ownerRejectedEpoch.load(std::memory_order_acquire))
+            event.connectionEpoch != m_ownerRejectedEpoch.load(std::memory_order_acquire)) {
             m_ownerPeerIdentity = event;
+            // A secure descriptor serves only an already durable, idle owner.
+            // Claims and identity repair require the ordinary completion path.
+            if (event.kind == BleOwnerSecurityEvent::Kind::SecuredAtConnect &&
+                m_ownerSecurity.connectionEpoch != event.connectionEpoch &&
+                m_ownerRuntime != nullptr && m_ownerIdentity != nullptr && m_ownerIdentity->IsDurable()) {
+                const auto& custody = m_ownerRuntime->Custody();
+                if (custody.GetOwnership() == BoardOwnerPairingController::Ownership::Owned &&
+                    custody.GetOperation() == BoardOwnerPairingController::Operation::None &&
+                    custody.GetPhase() == BoardOwnerPairingController::Phase::Idle &&
+                    custody.SavedPhoneCount() == event.peerCount) {
+                    m_ownerSecurity = event;
+                }
+            }
+        }
         return;
     }
     if (event.kind == BleOwnerSecurityEvent::Kind::SecurityCompletion && OwnerPairingEnabled()) {
@@ -233,6 +255,7 @@ void BleService::PublishOwnerPairingState() {
     if (nativeEpoch == 0U || m_ownerForeignEpoch.load(std::memory_order_acquire) != nativeEpoch)
         status.flags &= ~owner_pairing_session_wire::CanAddPhone;
     if (nativeEpoch != 0U && status.state == owner_pairing_session_wire::State::OwnedOther &&
+        status.reason == owner_pairing_session_wire::Reason::None &&
         m_ownerForeignEpoch.load(std::memory_order_acquire) ==
             nativeEpoch)
         status.reason = owner_pairing_session_wire::Reason::WrongConnection;
@@ -424,9 +447,12 @@ void BleService::UpdateOwnerPairing() {
             m_server->disconnect(effect.connection);
         else (void)custody.AcknowledgeDisconnect(effect.token, true);
     }
+    const bool nativeProof =
+        (m_ownerSecurity.kind == BleOwnerSecurityEvent::Kind::SecuredAtConnect && m_ownerIdentity->IsDurable()) ||
+        (m_ownerSecurity.kind == BleOwnerSecurityEvent::Kind::SecurityCompletion && m_ownerSecurity.nativeStatus == 0);
     if (m_ownerRejectedEpoch.load(std::memory_order_acquire) != connection.epoch &&
         m_ownerSecurity.connectionEpoch == connection.epoch && connection.epoch != 0U &&
-        m_ownerSecurity.connHandle == connection.handle && m_ownerSecurity.nativeStatus == 0) {
+        m_ownerSecurity.connHandle == connection.handle && nativeProof) {
         BoardOwnerPairingController::ConnectionSecurity security{
             {m_ownerSecurity.inventoryAvailable, m_ownerSecurity.peerCount, m_ownerSecurity.savedPeers}, true,
             m_ownerSecurity.encrypted, m_ownerSecurity.bonded, m_ownerSecurity.peerMatches};
@@ -434,7 +460,7 @@ void BleService::UpdateOwnerPairing() {
     }
     const bool allowed = m_ownerRuntime->OwnerReady(connection) &&
         m_ownerRejectedEpoch.load(std::memory_order_acquire) != connection.epoch &&
-        m_ownerSecurity.connectionEpoch == connection.epoch && m_ownerSecurity.nativeStatus == 0 &&
+        m_ownerSecurity.connectionEpoch == connection.epoch && nativeProof &&
         m_ownerSecurity.connHandle == connection.handle && m_ownerSecurity.inventoryAvailable &&
         m_ownerSecurity.peerCount >= 1U && m_ownerSecurity.peerCount <= MAX_SAVED_PHONES &&
         m_ownerSecurity.encrypted && m_ownerSecurity.bonded &&

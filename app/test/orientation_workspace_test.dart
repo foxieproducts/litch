@@ -392,4 +392,226 @@ void main() {
     expect(scope!.turn.value, 1);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('host-owned native rotation does not add a Flutter half-turn', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(844, 390);
+    addTearDown(tester.view.reset);
+    const channel = MethodChannel(
+      'com.foxieproducts.litch/interface_orientation',
+    );
+    var side = 'right';
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'orientationState'
+          ? {
+              'side': side,
+              'compensateHalfTurn': false,
+              'nativeRotationTransition': true,
+            }
+          : null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    OrientationWorkspaceScope? scope;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.iOS),
+        home: OrientationWorkspace(
+          child: Builder(
+            builder: (context) {
+              scope = OrientationWorkspaceScope.maybeOf(context);
+              return const OrientationContentTurn(
+                child: SizedBox.square(dimension: 180),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    side = 'left';
+    tester.binding.handleMetricsChanged();
+    await tester.pump();
+    expect(scope!.side, DeviceLandscapeSide.left);
+    expect(scope!.turn.value, 1);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(scope!.turn.value, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('native handoff cancels an in-flight compensated half-turn', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(844, 390);
+    addTearDown(tester.view.reset);
+    const channel = MethodChannel(
+      'com.foxieproducts.litch/interface_orientation',
+    );
+    var state = <String, Object?>{
+      'side': 'right',
+      'compensateHalfTurn': false,
+      'nativeRotationTransition': true,
+    };
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'orientationState' ? state : null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    OrientationWorkspaceScope? scope;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.iOS),
+        home: OrientationWorkspace(
+          child: Builder(
+            builder: (context) {
+              scope = OrientationWorkspaceScope.maybeOf(context);
+              return const OrientationContentTurn(
+                child: SizedBox.square(dimension: 180),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    state = {
+      'side': 'left',
+      'compensateHalfTurn': true,
+      'nativeRotationTransition': false,
+    };
+    tester.binding.handleMetricsChanged();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(scope!.turn.value, inExclusiveRange(0, 1));
+    expect(tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns, 2);
+
+    // UIKit catches up on its own while the Flutter compensation is in flight.
+    // The same pending side is authoritative and must cancel the stale turn.
+    state = {
+      'side': 'left',
+      'compensateHalfTurn': false,
+      'nativeRotationTransition': true,
+    };
+    tester.binding.handleMetricsChanged();
+    await tester.pump();
+    expect(scope!.turn.value, 1);
+    expect(tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns, 0);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(scope!.turn.value, 1);
+
+    // A later physical half-turn can begin compensation again, but an
+    // intervening face-up/unknown pose during UIKit lock release stops it.
+    state = {
+      'side': 'right',
+      'compensateHalfTurn': true,
+      'nativeRotationTransition': false,
+    };
+    tester.binding.handleMetricsChanged();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(scope!.turn.value, inExclusiveRange(0, 1));
+    state = {
+      'side': null,
+      'compensateHalfTurn': false,
+      'nativeRotationTransition': true,
+    };
+    tester.binding.handleMetricsChanged();
+    await tester.pump();
+    expect(scope!.turn.value, 1);
+    expect(tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('stale native callback cannot replace newer phone compensation', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(844, 390);
+    addTearDown(tester.view.reset);
+    const channel = MethodChannel(
+      'com.foxieproducts.litch/interface_orientation',
+    );
+    var state = <String, Object?>{
+      'side': 'left',
+      'compensateHalfTurn': false,
+      'nativeRotationTransition': true,
+    };
+    Completer<Object?>? delayedNative;
+    var delayNativeRead = false;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        if (call.method != 'orientationState') return null;
+        if (delayNativeRead) {
+          delayNativeRead = false;
+          return delayedNative!.future;
+        }
+        return state;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    OrientationWorkspaceScope? scope;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.iOS),
+        home: OrientationWorkspace(
+          child: Builder(
+            builder: (context) {
+              scope = OrientationWorkspaceScope.maybeOf(context);
+              return const OrientationContentTurn(
+                child: SizedBox.square(dimension: 180),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    delayedNative = Completer<Object?>();
+    delayNativeRead = true;
+    tester.binding.handleMetricsChanged();
+    await tester.pump();
+    state = {
+      'side': 'right',
+      'compensateHalfTurn': true,
+      'nativeRotationTransition': false,
+    };
+    tester.binding.handleMetricsChanged();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(scope!.side, DeviceLandscapeSide.right);
+    expect(scope!.turn.value, inExclusiveRange(0, 1));
+    expect(tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns, 2);
+
+    // The delayed native read belongs to the obsolete generation.
+    delayedNative.complete(<String, Object?>{
+      'side': 'left',
+      'compensateHalfTurn': false,
+      'nativeRotationTransition': true,
+    });
+    await tester.pump();
+    expect(scope!.side, DeviceLandscapeSide.right);
+    expect(scope!.turn.value, inExclusiveRange(0, 1));
+    expect(tester.takeException(), isNull);
+  });
 }

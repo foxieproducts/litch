@@ -21,7 +21,9 @@ std::string CandidateMove(const modules::ThinkCandidate& candidate) {
 }
 
 void RunHintBenchmark(modules::LitchMaxEngine& engine,
-                      std::vector<uint32_t> waitsMs, const uint32_t seed) {
+                      std::vector<uint32_t> waitsMs, const uint32_t seed,
+                      const modules::ThinkRepetitionHistoryBuilder historyBuilder,
+                      const void* const historyContext) {
     for (auto& wait : waitsMs) wait = std::max(500U, std::min(wait, 90000U));
     std::sort(waitsMs.begin(), waitsMs.end());
     waitsMs.erase(std::unique(waitsMs.begin(), waitsMs.end()), waitsMs.end());
@@ -31,6 +33,8 @@ void RunHintBenchmark(modules::LitchMaxEngine& engine,
     config.continuousAnalysis = true;
     config.maxThinkMs = 90000U;
     config.rngSeed = seed;
+    config.buildRepetitionHistory = historyBuilder;
+    config.repetitionHistoryContext = historyContext;
     config.candidateObserver = worker.PrepareCandidateObserver();
     config.progressObserver = worker.PrepareProgressObserver(true);
     const bool started = engine.StartThink(config);
@@ -89,7 +93,9 @@ void RunHintBenchmark(modules::LitchMaxEngine& engine,
 
 void RunHintNodeBenchmark(modules::LitchMaxEngine& engine,
                           std::vector<uint32_t> nodeBudgets,
-                          const uint32_t seed) {
+                          const uint32_t seed,
+                          const modules::ThinkRepetitionHistoryBuilder historyBuilder,
+                          const void* const historyContext) {
     char fen[litch_max::FEN_BUFFER_CAPACITY] = {};
     if (!engine.GetFen(fen, sizeof(fen)) || !engine.SetFen(fen)) {
         std::cout << "info string hint_position_failed\nbestmove 0000\n" << std::flush;
@@ -131,6 +137,8 @@ void RunHintNodeBenchmark(modules::LitchMaxEngine& engine,
     config.continuousAnalysis = true;
     config.maxNodes = nodeBudgets.back();
     config.rngSeed = seed;
+    config.buildRepetitionHistory = historyBuilder;
+    config.repetitionHistoryContext = historyContext;
     // Completed depth travels with the immutable candidate in both the
     // synchronous work probe and the asynchronous wall-time mailbox.
     config.candidateObserver = {[](void* context, const modules::ThinkCandidate& candidate) {
@@ -170,7 +178,9 @@ void RunHintNodeBenchmark(modules::LitchMaxEngine& engine,
 }
 
 void RunHintFirstBenchmark(modules::LitchMaxEngine& engine,
-                           const uint32_t maxNodes, const uint32_t seed) {
+                           const uint32_t maxNodes, const uint32_t seed,
+                           const modules::ThinkRepetitionHistoryBuilder historyBuilder,
+                           const void* const historyContext) {
     char fen[litch_max::FEN_BUFFER_CAPACITY] = {};
     if (!engine.GetFen(fen, sizeof(fen)) || !engine.SetFen(fen)) {
         std::cout << "info string hint_position_failed\nbestmove 0000\n" << std::flush;
@@ -189,6 +199,8 @@ void RunHintFirstBenchmark(modules::LitchMaxEngine& engine,
     // needed to measure the first result; do not spend a full window per FEN.
     config.maxDepth = modules::CLASSIC_MIN_HINT_PLIES;
     config.rngSeed = seed;
+    config.buildRepetitionHistory = historyBuilder;
+    config.repetitionHistoryContext = historyContext;
     config.candidateObserver = {
         [](void* context, const modules::ThinkCandidate& candidate) {
             auto& probe = *static_cast<Probe*>(context);

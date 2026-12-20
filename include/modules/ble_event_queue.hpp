@@ -32,7 +32,7 @@ enum class BleEventType : uint8_t {
 };
 
 struct BleOwnerSecurityEvent {
-    enum class Kind : uint8_t { Identity, SecurityCompletion };
+    enum class Kind : uint8_t { Identity, SecurityCompletion, SecuredAtConnect };
     Kind kind = Kind::SecurityCompletion;
     uint16_t connHandle = 0xffffU;
     uint32_t connectionEpoch = 0U;

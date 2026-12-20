@@ -20,6 +20,7 @@ class ChessboardHardware final {
     enum class ObservationDispatchMode : uint8_t {
         ChangedOnly = 0,
         Always,
+        DebouncedMoves,
     };
 
     explicit ChessboardHardware(modules::IBoardInput& boardInput)
@@ -28,14 +29,12 @@ class ChessboardHardware final {
     void SetFlipSides(const bool flipSides) { m_flipSides = flipSides; }
 
     void Resync() {
+        m_confirmationSince = {};
         m_boardInput.Resync();
         m_sensorChangeQueue.Clear();
 
         m_rawOcc64 = 0ULL;
         m_occ64 = 0;
-        for (uint8_t i = 0; i < 64; ++i) {
-            m_previousOccupancy[i] = false;
-        }
 
         uint64_t rawOcc64 = 0;
         if (!m_boardInput.TryReadSnapshot(rawOcc64)) {
@@ -51,7 +50,6 @@ class ChessboardHardware final {
             }
 
             const uint8_t logicalSquare = runtime::MapSquareIndex(rawSquare, m_flipSides);
-            m_previousOccupancy[logicalSquare] = true;
             m_occ64 |= (1ULL << logicalSquare);
         }
     }
@@ -65,6 +63,10 @@ class ChessboardHardware final {
 
     // Capture does not mutate accepted occupancy or dispatch any observation.
     modules::BoardScanAttemptResult CaptureScanAttempt();
+    // Interrupt-driven expanders need a fresh full read even when a landed
+    // piece stays put. A failed or changed scan starts qualification again.
+    static constexpr uint32_t MOVE_DEBOUNCE_MS = 5U;
+    bool MoveConfirmationScanDue() const { return m_confirmationSince.HasElapsed(MOVE_DEBOUNCE_MS); }
 
     // Accept one successful capture through the canonical observation path.
     // Always is reserved for an explicitly selected fresh recovery snapshot.
@@ -108,8 +110,9 @@ class ChessboardHardware final {
     modules::IBoardInput& m_boardInput;
     bool m_flipSides = false;
 
-    bool m_previousOccupancy[64] = {};
     uint64_t m_rawOcc64 = 0;
+    uint64_t m_confirmationRaw = 0;
+    fxe::ElapsedTime m_confirmationSince;
     uint64_t m_occ64 = 0;
     uint32_t m_sensorChangeCount = 0;
     uint32_t m_observationSequence = 0;

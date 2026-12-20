@@ -524,11 +524,12 @@ bool SettingsPersistenceWorker::RequestLitchcraftFrameClear(const FrameClearStat
 void SettingsPersistenceWorker::NotifyLitchcraftFrameIngress(
     modules::BleOtaChunkQueue& queue,
     const modules::litchcraft_frame_store::StoreProjection projection,
-    const uint32_t ownerEpoch, const uint16_t packetMaximum) {
+    const uint32_t ownerEpoch, const uint16_t snapshotResponseMaximum) {
     const bool hasPacket = queue.TryPeekLitchcraftFrameStore();
     if (!IsStarted() || m_mutex == nullptr || m_task == nullptr ||
-        ownerEpoch == 0U || packetMaximum < 20U ||
-        packetMaximum > 512U ||
+        ownerEpoch == 0U ||
+        snapshotResponseMaximum < modules::litchcraft_frame_store::SNAPSHOT_RESPONSE_MIN_BYTES ||
+        snapshotResponseMaximum > modules::litchcraft_frame_store::STORE_RESPONSE_MAX_BYTES ||
         xSemaphoreTake(m_mutex, portMAX_DELAY) != pdTRUE) {
         return;
     }
@@ -567,7 +568,7 @@ void SettingsPersistenceWorker::NotifyLitchcraftFrameIngress(
         m_litchcraftFramePreviewTransitionPending = false;
     }
     m_litchcraftFrameOwnerEpoch = ownerEpoch;
-    m_litchcraftFramePacketMaximum = packetMaximum;
+    m_litchcraftSnapshotResponseMaximum = snapshotResponseMaximum;
     m_litchcraftFrameIngressPending = true;
     m_litchcraftFrameProjection = projection;
     if (storageAuthorityChanged && !previewLagging && !previewReached &&
@@ -1690,7 +1691,7 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
     queue = m_litchcraftFrameQueue;
     projection = m_litchcraftFrameProjection;
     ownerEpoch = m_litchcraftFrameOwnerEpoch;
-    const uint16_t packetMaximum = m_litchcraftFramePacketMaximum;
+    const uint16_t snapshotResponseMaximum = m_litchcraftSnapshotResponseMaximum;
     active = m_litchcraftFrameStorageActive;
     prioritySize = m_litchcraftFramePrioritySize;
     if (prioritySize != 0U) {
@@ -1732,7 +1733,7 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
     }
 
     auto& receiver = m_pendingStorage.frames.receiver;
-    receiver.SetSnapshotPacketMaximum(packetMaximum);
+    receiver.SetSnapshotResponseMaximum(snapshotResponseMaximum);
     if (m_litchcraftFrameActiveOwnerEpoch != ownerEpoch) {
         receiver.EndOwner(m_litchcraftFrameActiveOwnerEpoch);
         m_litchcraftFrameActiveOwnerEpoch = ownerEpoch;

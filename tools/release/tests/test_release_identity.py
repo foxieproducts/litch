@@ -55,14 +55,14 @@ class ReleaseIdentityTests(unittest.TestCase):
     def test_products_can_advance_independently(self):
         self.prepare()
         before = identity.read_sources(self.root)
-        identity.prepare(self.root, "1.0.5", None, None, [published("1.0.4")],
-                         manifest("1.0.4"), product="firmware")
-        self.assertEqual(identity.check(self.root, "firmware"), {"version": "1.0.5"})
+        identity.prepare(self.root, "1.0.6", None, None, [published("1.0.5")],
+                         manifest("1.0.5"), product="firmware")
+        self.assertEqual(identity.check(self.root, "firmware"), {"version": "1.0.6"})
         for path in (identity.PUBSPEC, identity.APP_IDENTITY):
             self.assertEqual((self.root / path).read_text(), before[path])
         identity.prepare(self.root, "2.0.0", 55, 54, None, None, product="app")
         self.assertEqual(identity.check(self.root), {
-            "firmware": {"version": "1.0.5"},
+            "firmware": {"version": "1.0.6"},
             "app": {"version": "2.0.0", "native_version": "2.0.0", "package_code": 55}})
 
     def test_published_store_tags_verify_exact_build_and_never_move(self):
@@ -465,9 +465,10 @@ class ReleaseIdentityTests(unittest.TestCase):
                         self.prepare(version=version, code=code, previous=code-1,
                                      releases=history, current=manifest("1.0.2"))
                     self.assertEqual(identity.read_sources(self.root), before)
-        self.assertEqual(identity.next_beta_version(history), "1.0.5")
+        self.assertEqual(identity.next_beta_version(history), "1.0.6")
         for series, prior in (("1.0.2", "1.0.1-0"), ("1.0.3", "1.0.2"),
-                              ("1.0.4", "1.0.3")):
+                              ("1.0.4", "1.0.3"), ("1.0.5", "1.0.4"),
+                              ("1.0.6", "1.0.5")):
             history = [published(prior)]
             spellings = (series, f"{series}-0")
             for spelling in spellings:

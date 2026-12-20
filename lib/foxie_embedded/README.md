@@ -55,9 +55,9 @@ Modules provided:
 - Version history: see [version.md](version.md)
 - Example projects: see `examples/`
 
-## PlatformIO integration
+## Firmware integration
 
-Place this library under `lib/foxie_embedded`. No extra configuration is required.
+The [Litch firmware component](../../tools/idf6/main/CMakeLists.txt) compiles the library and includes its public headers.
 
 Include public headers with the `foxie_embedded/` prefix, for example:
 
@@ -70,7 +70,7 @@ Include public headers with the `foxie_embedded/` prefix, for example:
 Native unit tests live under `lib/foxie_embedded/tests` and can be run with:
 
 ```bash
-pio test -e native -f test_all_native_foxie
+python3 tools/native/run.py -f test_all_native_foxie
 ```
 
 ## Notes

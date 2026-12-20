@@ -98,6 +98,8 @@ bool TryMountLittleFsErasedPartitionSafe(bool) {
 #include "../../src/settings_persistence_worker_recovery.cpp"
 #undef xSemaphoreCreateMutexStatic
 #include "sdk/esp_attr.h"
+// Only the watchdog is observed. Keep its crash recorder in the real runtime namespace.
+#include "runtime/crash_record.hpp"
 #include "runtime/progress_watchdog.hpp"
 namespace observed_progress {
 using namespace runtime;

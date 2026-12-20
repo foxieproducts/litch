@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from tools.dev.tests.sdk_test_inputs import arduinojson_include
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "led_transport"
@@ -31,9 +32,10 @@ class LedTransportTest(unittest.TestCase):
             subprocess.run([str(binary)], check=True, timeout=10)
 
     def test_captured_pairing_uses_production_animation_renderer(self):
+        json_include = arduinojson_include(ROOT)
         sources = [
             "neopixel_led_renderer", "budget_aware_led_pipeline",
-            "led_animation_renderer", "led_animation_render_game", "led_animation_render_output",
+            "led_animation_renderer", "led_animation_render_game", "led_animation_render_output", "led_move_path",
             "board_owner_pairing_controller", "board_owner_pairing_runtime", "board_owner_pairing_presentation",
             "interaction_model_presentation", "control_led_feedback", "control_led_thinking_feedback",
             "control_led_resignation_feedback", "board_style_preview", "water_slosh",
@@ -43,7 +45,7 @@ class LedTransportTest(unittest.TestCase):
             "boot_fox_asset", "edge_led_renderer", "edge_led_hint_feedback", "player_end_palette",
             "litchcraft_animation", "beginner_mode_policy", "chess_interaction_position_projection",
             "game_state_machine_castling", "board_owner_add_journal", "board_owner_pairing_persistence",
-            "board_owner_pairing_add",
+            "board_owner_pairing_add", "new_game_guidance",
         ]
         files = [ROOT / "src" / (name + ".cpp") for name in sources]
         files += [ROOT / "lib/foxie_embedded/src" / (name + ".cpp")
@@ -61,7 +63,8 @@ class LedTransportTest(unittest.TestCase):
                 "-I", str(ROOT / "lib/foxie_embedded/include"),
                 "-I", str(ROOT / "lib/litch-max/include"),
                 "-I", str(ROOT / "lib/litch-max/vendor/mcu-max/src"),
-                "-I", str(ROOT / ".pio/libdeps/native/ArduinoJson/src"),
+                "-I", str(json_include),
+                "-I", str(ROOT / "test/include"),
                 *map(str, files), str(FIXTURE / "pairing_renderer.cpp"),
                 "-Wl,-dead_strip" if sys.platform == "darwin" else "-Wl,--gc-sections",
                 "-o", str(binary),
@@ -93,6 +96,7 @@ class LedTransportTest(unittest.TestCase):
                 "-I", str(FIXTURE), "-I", str(ROOT / "include"),
                 "-I", tmp,
                 "-I", str(ROOT / "lib/foxie_embedded/include"),
+                "-I", str(ROOT / "test/include"),
                 str(ROOT / "src/neopixel_led_renderer.cpp"),
                 str(ROOT / "src/power_rail.cpp"),
                 str(ROOT / "src/budget_aware_led_pipeline.cpp"),

@@ -60,14 +60,19 @@ struct Publication {
     }
 };
 
-void CheckFixedDepthCacheBenefit() {
-    const auto root = Position("2r1kb1r/p2q1p2/Q2ppn1p/3P2p1/P7/2N2N1P/1PP2PP1/R1B1R1K1 w k - 0 1");
+void CheckFixedDepthCacheBenefit(EvaluationBackend backend, bool reverseFutility, uint32_t nodeLimit,
+                                 SearchAlgorithm algorithm = SearchAlgorithm::LitchMax,
+                                 const char* fen = "2r1kb1r/p2q1p2/Q2ppn1p/3P2p1/P7/2N2N1P/1PP2PP1/R1B1R1K1 w k - 0 1") {
+    const auto root = Position(fen);
     const auto before = root;
     modules::ThinkConfig request;
     request.continuousAnalysis = true;
-    request.maxNodes = 350000U;
+    request.maxNodes = nodeLimit;
     request.maxDepth = 5U;
     auto config = modules::ResolveClassicSearchConfig(request);
+    config.algorithm = algorithm;
+    config.evaluationBackend = backend;
+    config.reverseFutility = reverseFutility;
     // Compare fixed-depth kernel work, independently of human Hint eligibility.
     // This local minimum withholds shallower publications in both cache modes.
     config.minimumDepth = 5U;
@@ -94,12 +99,13 @@ void CheckFixedDepthCacheBenefit() {
     Check(SameMove(reference.move, improved.move) && reference.score == improved.score &&
               improved.nodes < reference.nodes && std::memcmp(&root, &before, sizeof(root)) == 0,
           "cached Full5 matches the uncached completed move/score with fewer nodes and preserves the caller");
-    std::printf("[Q_CACHE_FIXED_DEPTH] reference=%u improved=%u budget=%u depth=%u score=%d workspace=%zu\n",
+    std::printf("[Q_CACHE_FIXED_DEPTH] algorithm=%s reference=%u improved=%u budget=%u depth=%u score=%d workspace=%zu\n",
+                algorithm == SearchAlgorithm::LitchMax ? "litch-max" : "esp32-rust-search",
                 reference.nodes, improved.nodes, request.maxNodes, improved.completedDepth,
                 improved.score, SearchWorkspace::RequiredBytes());
 }
 
-void CheckHistoryAndTerminalOracles() {
+void CheckHistoryAndTerminalOracles(EvaluationBackend backend) {
     const char* fixtures[] = {
         "r2qk2r/pQ1b2p1/1p2p3/2p5/2P3n1/7N/PP1N2P1/R3KB1R b KQkq - 1 17",
         "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1",
@@ -111,6 +117,8 @@ void CheckHistoryAndTerminalOracles() {
     for (const char* fen : fixtures) for (const uint16_t clock : {uint16_t{0}, uint16_t{99}, uint16_t{UINT16_MAX}}) {
         const auto root = Position(fen), before = root;
         SearchConfig config;
+        config.evaluationBackend = backend;
+        config.majorPieceConversion = modules::CLASSIC_MAJOR_PIECE_CONVERSION;
         config.maxDepth = 3U; config.reversibleHalfmoves = clock;
         config.nullMovePruning = false; config.lateQuietReduction = false;
         config.quiescenceCache = false;
@@ -136,8 +144,21 @@ void CheckHistoryAndTerminalOracles() {
 
 int main() {
     CheckBoundsAndContext();
-    CheckFixedDepthCacheBenefit();
-    CheckHistoryAndTerminalOracles();
+    CheckFixedDepthCacheBenefit(EvaluationBackend::Handcrafted, false, 350000U);
+    CheckHistoryAndTerminalOracles(EvaluationBackend::Handcrafted);
+    if (modules::CLASSIC_EVALUATOR == EvaluationBackend::Nnue) {
+        // Full5 cached/uncached takes 120724/128571 nodes in the original search,
+        // and 45811/48285 in the shallow reverse-futility experiment.
+        CheckFixedDepthCacheBenefit(EvaluationBackend::Nnue, modules::CLASSIC_REVERSE_FUTILITY,
+                                    modules::CLASSIC_REVERSE_FUTILITY ? 47000U : 125000U);
+        CheckHistoryAndTerminalOracles(EvaluationBackend::Nnue);
+    }
+    if (modules::CLASSIC_RUST_SEARCH && modules::CLASSIC_MATE_THREAT) {
+        // Italian opening. Ported search completes the same d2d4/+37 Full5
+        // in 10,801 nodes with Q-TT reuse; the uncached run takes 11,530.
+        CheckFixedDepthCacheBenefit(EvaluationBackend::Nnue, modules::CLASSIC_REVERSE_FUTILITY, 11000U,
+            SearchAlgorithm::Esp32RustChess, "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4");
+    }
     std::printf("[CLASSIC_QUIESCENCE_CACHE] failures=%d; work budget is not measured S3 time\n", failures);
     return failures == 0 ? 0 : 1;
 }

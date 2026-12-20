@@ -10,7 +10,9 @@
 #include <freertos/portmacro.h>
 #include <freertos/task.h>
 
+#if !defined(LITCH_S3_IDF6_RMT) && !defined(CONFIG_IDF_TARGET_ESP32C3)
 #include <driver/rmt.h>
+#endif
 
 #include "foxie_embedded/elapsed_time.hpp"
 #include "logger.hpp"
@@ -112,6 +114,9 @@ bool WaitCanShowTrueBounded(TStrip& strip, const uint32_t timeoutMs) {
 
 template <typename TStrip>
 bool SubmitStrip(TStrip& strip, const bool unchanged) {
+#ifdef LITCH_S3_IDF6_RMT
+    return unchanged || strip.Submit(g_neopixelShowMux);
+#else
     strip.Show();
     if (unchanged) return true;
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
@@ -126,6 +131,7 @@ bool SubmitStrip(TStrip& strip, const bool unchanged) {
         }
     }
     return false;
+#endif
 #endif
 }
 
@@ -169,6 +175,13 @@ NeoPixelLedRenderer::NeoPixelLedRenderer(const uint16_t boardLedCount,
 }
 
 void NeoPixelLedRenderer::Begin() {
+#if defined(LITCH_S3_IDF6_RMT)
+    if (!m_boardStrip.Begin() || (m_splitStrips && !m_edgeStrip.Begin())) {
+        LogShowFailure("RMT channel initialization failed");
+        return;
+    }
+    Clear();
+#else
     m_boardStrip.Begin();
 #if defined(LITCH_HW_VARIANT_S3)
     m_boardStrip.ClearToBlack();
@@ -183,6 +196,7 @@ void NeoPixelLedRenderer::Begin() {
         m_edgeStrip.ClearTo(MakeBlack());
 #endif
     }
+#endif
     // Boot clearing is a real transmission and follows the same interrupt,
     // flash exclusion and completion policy as every later frame.
     Show();
@@ -294,22 +308,27 @@ void NeoPixelLedRenderer::SetLedRgb(const uint16_t ledIndex, const uint8_t r, co
     portEXIT_CRITICAL(&g_neopixelShowMux);
 }
 
-void NeoPixelLedRenderer::RestoreOutputPinRouting() {
-#if defined(ARDUINO_ARCH_ESP32) && !defined(CONFIG_IDF_TARGET_ESP32C3)
+bool NeoPixelLedRenderer::RestoreOutputPinRouting() {
+#if defined(LITCH_S3_IDF6_RMT)
+    return IsOutputEnabled() && m_boardStrip.RestorePin() && (!m_splitStrips || m_edgeStrip.RestorePin());
+#elif defined(ARDUINO_ARCH_ESP32) && !defined(CONFIG_IDF_TARGET_ESP32C3)
     // Only RMT needs reconnecting after the power sequencer drives the pins
     // as plain GPIO. The C3 bitbang driver uses that GPIO route directly.
     if (!IsOutputEnabled()) {
-        return;
+        return false;
     }
     if (rmt_set_pin(RMT_CHANNEL_0, RMT_MODE_TX, static_cast<gpio_num_t>(m_boardPin)) != ESP_OK) {
         logger::Error("led: failed to restore board RMT pin routing");
+        return false;
     }
 
     if (m_splitStrips &&
         rmt_set_pin(RMT_CHANNEL_1, RMT_MODE_TX, static_cast<gpio_num_t>(m_edgePin)) != ESP_OK) {
         logger::Error("led: failed to restore edge RMT pin routing");
+        return false;
     }
 #endif
+    return true;
 }
 
 void NeoPixelLedRenderer::LogShowFailure(const char* reason) {
@@ -424,6 +443,8 @@ NeoPixelLedRenderer::NeoPixelLedRenderer(const uint16_t boardLedCount,
       m_rgbOnly(rgbOnly) {}
 
 void NeoPixelLedRenderer::Begin() {}
+
+bool NeoPixelLedRenderer::RestoreOutputPinRouting() { return IsOutputEnabled(); }
 
 void NeoPixelLedRenderer::Clear() {
     if (m_nativeOutput) m_nativeOutput->Clear();

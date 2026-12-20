@@ -6,6 +6,7 @@ import '../localization/litch_strings.dart';
 import '../localization/presentation_strings.dart';
 import '../models/home_assistance_state.dart';
 import '../models/home_board_snapshot.dart';
+import '../models/litch_end_palette.dart';
 import '../models/litch_piece_color.dart';
 import '../theme/litch_theme.dart';
 
@@ -26,6 +27,7 @@ class HomeChessboard extends StatefulWidget {
     this.legalDestinations = const <int>{},
     this.onSquarePressed,
     this.liveGuidanceAvailable = true,
+    this.isPositionSetup = false,
     this.promotionSquare,
     this.promotionMotion,
   });
@@ -38,6 +40,7 @@ class HomeChessboard extends StatefulWidget {
   final Set<int> legalDestinations;
   final ValueChanged<int>? onSquarePressed;
   final bool liveGuidanceAvailable;
+  final bool isPositionSetup;
   final int? promotionSquare;
   final Animation<double>? promotionMotion;
 
@@ -144,8 +147,10 @@ class _HomeChessboardState extends State<HomeChessboard>
         : null;
     return Semantics(
       container: true,
-      label: position == null || !liveGuidanceAvailable
+      label: position == null || (!liveGuidanceAvailable && !widget.isPositionSetup)
           ? litchStrings(context).boardPositionUnavailable
+          : widget.isPositionSetup
+          ? strings.resumeSetupTitle
           : result != null
           ? '${result.heading}. ${result.title}.'
           : snapshot.isFreshSetupInProgress
@@ -226,16 +231,11 @@ class _HomeChessboardState extends State<HomeChessboard>
       ),
       itemCount: 64,
       itemBuilder: (BuildContext context, int displayIndex) {
-        // The physical/view square stays fixed. Engine coordinates project
-        // into that frame according to the selected logical P1 end. Hardware
-        // pose is already compensated by BOARD_ROTATE at the board boundary.
+        // FEN, Hall occupancy, and guidance share logical squares. Project
+        // them into the view once. The piece palette follows the assigned end.
         final bool oppositePlayerEnd =
             snapshot.physicalStatus?.p1AtOppositeEnd == true;
         final int square = _squareAtDisplayIndex(displayIndex);
-        final int viewSquare =
-            widget.showCoordinates || widget.viewFromOppositeEnd != null
-            ? square
-            : displayIndex;
         final bit = BigInt.one << square;
         final bool? physicalOccupied = occupancy == null
             ? null
@@ -252,9 +252,9 @@ class _HomeChessboardState extends State<HomeChessboard>
             ? snapshot.physicalPieceAt(square)
             : position?.pieces[square];
         return _BoardSquare(
-          key: ValueKey<String>('square-${algebraicSquare(viewSquare)}'),
+          isPositionSetup: widget.isPositionSetup,
+          key: ValueKey<String>('square-${algebraicSquare(square)}'),
           square: square,
-          viewSquare: viewSquare,
           oppositePlayerEnd: oppositePlayerEnd,
           piece: piece,
           pieceAsset: piece == null
@@ -415,9 +415,9 @@ class _ChessCoordinateFrame extends StatelessWidget {
 
 class _BoardSquare extends StatelessWidget {
   const _BoardSquare({
+    required this.isPositionSetup,
     super.key,
     required this.square,
-    required this.viewSquare,
     required this.oppositePlayerEnd,
     required this.piece,
     required this.pieceAsset,
@@ -451,7 +451,7 @@ class _BoardSquare extends StatelessWidget {
   });
 
   final int square;
-  final int viewSquare;
+  final bool isPositionSetup;
   final bool oppositePlayerEnd;
   final String? piece;
   final String? pieceAsset;
@@ -485,7 +485,7 @@ class _BoardSquare extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool isLight = ((viewSquare ~/ 8) + (viewSquare % 8)).isEven;
+    final bool isLight = ((square ~/ 8) + (square % 8)).isEven;
     final Color background = isLight
         ? const Color(0xFFE8EEF3)
         : const Color(0xFF526980);
@@ -493,7 +493,7 @@ class _BoardSquare extends StatelessWidget {
         isMismatch && expectedOccupied && physicalOccupied == false;
     final bool unexpectedlyOccupied =
         isMismatch && !expectedOccupied && physicalOccupied == true;
-    final String squareName = algebraicSquare(viewSquare);
+    final String squareName = algebraicSquare(square);
     final bool hintFrom = assistance?.move?.from == square;
     final bool hintTo = assistance?.move?.to == square;
     final bool duckHintFrom = assistance?.duckMove?.from == square;
@@ -509,17 +509,20 @@ class _BoardSquare extends StatelessWidget {
     final bool hasAssistance = hasChessAssistance || duckHintFrom || duckHintTo;
     const duckGuideColor = Color(0xFF8B6500);
 
-    String semanticsLabel = litchStrings(context).emptySquare(squareName);
+    final strings = litchStrings(context);
+    String pieceName(String value) =>
+        localizedPieceName(strings, value, includePlayer: !isPositionSetup);
+    String semanticsLabel = strings.emptySquare(squareName);
     if (isDuckLandingRemoval) {
       semanticsLabel = litchStrings(context).removeCapturePiece(squareName);
     } else if (physicallyMissing && piece != null) {
       semanticsLabel = isLegalProgress
           ? litchStrings(context).pieceLifted(
-              _capitalize(localizedPieceName(litchStrings(context), piece!)),
+              _capitalize(pieceName(piece!)),
               squareName,
             )
           : litchStrings(context).pieceExpected(
-              _capitalize(localizedPieceName(litchStrings(context), piece!)),
+              _capitalize(pieceName(piece!)),
               squareName,
             );
     } else if (physicallyMissing && isDuckSquare) {
@@ -538,7 +541,7 @@ class _BoardSquare extends StatelessWidget {
           : litchStrings(context).unexpectedSquare(squareName);
     } else if (piece != null) {
       semanticsLabel =
-          '$squareName, ${localizedPieceName(litchStrings(context), piece!)}';
+          '$squareName, ${pieceName(piece!)}';
     } else if (isDuckSquare) {
       semanticsLabel = '$semanticsLabel, ${litchStrings(context).duckPiece}';
     }
@@ -647,7 +650,10 @@ class _BoardSquare extends StatelessWidget {
                     key: ValueKey<String>('piece-$squareName'),
                     assetPath: pieceAsset!,
                     accentColor: pieceAccent,
-                    invertNeutral: !_isWhitePiece(piece!) != oppositePlayerEnd,
+                    invertNeutral: LitchEndPalette.usesP2End(
+                      whitePiece: _isWhitePiece(piece!),
+                      whiteAtP2: oppositePlayerEnd,
+                    ),
                   ),
                 ),
               ),
@@ -1031,8 +1037,10 @@ Color litchPieceAccentColor(
   // The stored wheels belong to fixed near/far ends. Logical players select
   // their assigned end's hue; changing assignment never moves the end colors.
   if (!snapshot.playerColorsConfirmed) return const Color(0xFF808080);
-  final bool useP2 =
-      !whitePiece != (snapshot.physicalStatus?.p1AtOppositeEnd == true);
+  final bool useP2 = LitchEndPalette.usesP2End(
+    whitePiece: whitePiece,
+    whiteAtP2: snapshot.physicalStatus?.p1AtOppositeEnd == true,
+  );
   return litchWheelPreviewColor(
     useP2 ? snapshot.p2PieceWheel : snapshot.p1PieceWheel,
   );

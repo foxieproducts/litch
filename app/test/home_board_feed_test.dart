@@ -753,7 +753,7 @@ void main() {
   );
 
   testWidgets(
-    'BOARD_ROTATE preserves fixed view corners and end hues while player assignment changes engine hit-testing',
+    'Play follows the Setup orientation and returns logical squares for taps in all four corners',
     (tester) async {
       final ble = _FakeLitchBleService();
       addTearDown(ble.dispose);
@@ -782,35 +782,20 @@ void main() {
               home: Scaffold(
                 body: HomeChessboard(
                   snapshot: feed.current,
+                  showCoordinates: true,
                   onSquarePressed: (square) => pressedSquare = square,
                 ),
               ),
             ),
           );
           await tester.pump();
-          final p1Y = tester
-              .getCenter(
-                find.byKey(
-                  ValueKey<String>(first == 1 ? 'piece-e1' : 'piece-d8'),
-                ),
-              )
-              .dy;
-          final p2Y = tester
-              .getCenter(
-                find.byKey(
-                  ValueKey<String>(first == 1 ? 'piece-e8' : 'piece-d1'),
-                ),
-              )
-              .dy;
-          final squareRotated = rot == 1;
-          expect(
-            p1Y > p2Y,
-            first == 1,
-            reason: 'the phone mirrors the physical square orientation',
-          );
-          // Rotating the hardware and enabling BOARD_ROTATE cancel visually.
-          // Player-end placement alone determines which player's end is near.
-          const corners = ['a8', 'h8', 'a1', 'h1'];
+          final p1Y = tester.getCenter(find.byKey(const ValueKey('piece-e1'))).dy;
+          final p2Y = tester.getCenter(find.byKey(const ValueKey('piece-e8'))).dy;
+          final p1AtTop = (rot == 1) != (first == 2);
+          expect(p1Y < p2Y, p1AtTop);
+          final corners = p1AtTop
+              ? ['h1', 'a1', 'h8', 'a8']
+              : ['a8', 'h8', 'a1', 'h1'];
           final topLeft = tester.getCenter(
             find.byKey(ValueKey('square-${corners[0]}')),
           );
@@ -828,12 +813,13 @@ void main() {
           expect(bottomLeft.dx, lessThan(bottomRight.dx));
           expect(bottomLeft.dy, bottomRight.dy);
           expect(topLeft.dy, lessThan(bottomLeft.dy));
-          await tester.tapAt(topLeft);
-          expect(pressedSquare, first == 1 ? 0 : 63);
-          expect(
-            feed.current.physicalStatus?.squareRotated,
-            squareRotated != (first == 2),
-          );
+          final hits = p1AtTop ? [63, 56, 7, 0] : [0, 7, 56, 63];
+          final points = [topLeft, topRight, bottomLeft, bottomRight];
+          for (var i = 0; i < points.length; i++) {
+            await tester.tapAt(points[i]);
+            expect(pressedSquare, hits[i]);
+          }
+          expect(feed.current.physicalStatus?.squareRotated, p1AtTop);
           expect(feed.current.p1PieceWheel, 42);
           expect(feed.current.p2PieceWheel, 203);
         }

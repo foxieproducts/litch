@@ -16,7 +16,7 @@ from .devices import (
     LITCH_APP_PID,
     DeviceInventoryError,
     PhysicalUsbIdentity,
-    PioUsbInventory,
+    SerialUsbInventory,
     capture_exact_usb_parent,
 )
 from .factory_status import FactoryStatus, FactoryStatusError, IncompleteFactoryStatus, parse_factory_status
@@ -267,7 +267,7 @@ class FactorySerial:
         try:
             with self._locks.device(self._identity.serial, timeout=self._lock_timeout):
                 deadline = time.monotonic() + _timeout_seconds(command)
-                inventory = PioUsbInventory(_InventoryRunner(self._runner, self._workspace),
+                inventory = SerialUsbInventory(_InventoryRunner(self._runner, self._workspace),
                                             timeout_seconds=1.25)
                 parent = capture_exact_usb_parent(inventory, identity=self._identity,
                                                   vid=ESPRESSIF_VID, pid=LITCH_APP_PID)

@@ -11,10 +11,37 @@ Photo by Foxie Products, LLC. [Image credits and license](docs/images/README.md)
 ## Using your board
 
 - For setup, moves, hints, undo and lighting, read the [Litch Manual on the Foxie Products website](https://foxieproducts.com/pages/manual). For the offline manual, tap the logo in the app header to open **About**, then choose **Litch Manual**. The [board controls guide](docs/controls_and_menu.md) also explains the buttons and light cues.
+- Returning pieces to their starting squares? When X and Circle pulse green, hold them together at the same end for one second to start a new game. During ordinary play, hold them for about two seconds.
 - Use **Play** for a game, **Litchcraft** to edit board artwork, and **Setup** to connect a board or change its settings. See the [companion app guide](app/README.md) and [mobile source downloads](docs/release/README.md#companion-app-source).
 - For connection or update problems, use [Contact Support](SUPPORT.md). See [firmware downloads and corresponding source](docs/release/ci_foundation.md) for official update catalogs and relinking instructions.
 
+Read [how Litch and Litch-Max correctness is verified](docs/testing/historical/README.md), including reproducible positions, physical interaction tests and measured coverage.
+
 ## Classic CPU difficulty
+
+Firmware 1.0.6 brings **Litch-Max 1.1.0** to the ESP32-S3 board. Its Classic engine looks ahead through legal moves and scores the resulting positions with an **efficiently updatable neural network (NNUE)**. As a piece moves or is captured, the engine updates the affected inputs. The trained weights live in flash, so computer play and hints work offline. Duck chess uses its own evaluator. [How the engine works](lib/litch-max/README.md#search-on-the-esp32-s3)
+
+**Classic Level 11 thinks for up to 11 seconds on the board.** LITCH can finish sooner. With the app connected, your phone can finish the same search faster. You can still play offline.
+
+In 36 desktop games using a search budget calibrated to the board, Litch-Max scored 19 wins, 5 draws and 12 losses against strength-limited Stockfish 19. That puts it around **2,480 on Stockfish’s scale**. The sample is small, with a 95% interval of 2,365–2,614. [Match conditions and earlier one-minute results](docs/release/litch_firmware_1.0.6.md#what-the-stockfish-ratings-mean)
+
+In a separate 72-game match at the earlier one-minute board budgets, Litch-Max 1.1.0 scored **51 wins, 21 draws and no losses** against the shipped 1.0.0 engine.
+
+Levels 1–10 are tuned for more approachable play. Their median response times ranged from 9 to 48 ms on the six-position board test. Games against Lucas Chess novice opponents yielded estimates of 342 at Level 1 and 1,311 at Level 10 on that pool’s scale. [Novice levels and calibration](docs/release/litch_firmware_1.0.6.md#approachable-classic-levels)
+
+Jan Blaha’s ESP32 Rust Chess project supplied the trained network, search and S3 arithmetic. Its search lineage includes Timmy6942025’s tinychess and Folkert van Heusden’s Dog. Foxie ported the engine to C++, integrated it with the physical board and measured its play under the board’s limits. [Engine and contributor credits](ACKNOWLEDGEMENTS.md#the-chess-engines-behind-litch)
+
+<details>
+<summary>What Litch-Max brings to the board</summary>
+
+- **Two variants, two evaluators.** The portable, open-source C++17 library runs Classic and Duck chess. Its Classic search and trained NNUE evaluator come from Jan Blaha’s ESP32 Rust Chess. An offline opening book covers 408 positions. An exact bitbase handles supported king-and-pawn endings. [Engine features and credits](lib/litch-max/README.md#what-fits-on-the-board)
+- **A move before the clock runs out.** A background worker searches within its time, depth and stack limits. It can publish a legal hint first and refine it as time allows. The 1.0.6 S3 build uses scalar inference. Optional S3 vector kernels check their arithmetic against scalar results before use. [Search on the S3](lib/litch-max/docs/hardware_and_search.md)
+- **The same position on a bigger machine.** The UCI runner can reproduce an embedded decision at a fixed work budget. Hosts with two execution lanes can opt into parallel search. In the earlier one-minute study against Stockfish 17.1, Level 11 measured 2,651 on that opponent’s nominal scale. [UCI match runner](tools/uci/README.md) · [Parallel search](lib/litch-max/docs/parallel_classic_search.md) · [Both rating estimates](lib/litch-max/README.md#classic-playing-strength)
+
+</details>
+
+<details>
+<summary>Historical difficulty ratings for Litch-Max 1.0.0</summary>
 
 The Litch 1.0 Classic CPU configuration was evaluated in 650 desktop games against Stockfish 17.1, using search budgets measured on an ESP32-S3 board. The ratings use Stockfish’s 1320 setting as their reference. The table rounds Elo estimates and intervals to the nearest ten.
 
@@ -36,7 +63,9 @@ Each of levels 1–10 played 50 games. Level 11 played 150. Litch played 25 six-
 
 Level 1 lost all 50 games against Stockfish’s 1320 setting, leaving its rating unestimated. Level 11 scored 81 wins, 13 draws and 56 losses for an estimate of **1,928 Elo** (95% interval **1,753–2,153**).
 
-Level 11 has a 60-second search limit and can prepare a reply during the human turn after Hint finishes. The matches measured ordinary move search. [Detailed scores and method](https://github.com/foxieproducts/litch-max#classic-playing-strength) · [Search speed on the board](https://github.com/foxieproducts/litch-max#search-on-the-esp32-s3) · [Opening scores and board measurements](tools/elo/classic_strength_1_0.json)
+In firmware 1.0.0, Level 11 had a 60-second search limit and could prepare a reply during the human turn after Hint finished. The matches measured ordinary move search. [Detailed 1.0.0 scores and method](https://github.com/foxieproducts/litch-max/blob/9594558de4a95065d455e996471affb188b08a99/README.md#classic-playing-strength) · [1.0.0 search speed on the board](https://github.com/foxieproducts/litch-max/blob/9594558de4a95065d455e996471affb188b08a99/README.md#search-on-the-esp32-s3) · [Opening scores and board measurements](tools/elo/classic_strength_1_0.json)
+
+</details>
 
 ## Building or repairing Litch
 
@@ -58,18 +87,15 @@ cd litch
 
 For an existing Git checkout, run `git submodule update --init --recursive` from the repository root after checking out the revision you want to build. GitHub's automatic source ZIP does not include submodule contents; use the [corresponding source bundle](docs/release/ci_foundation.md#rebuild-relink-and-install) to rebuild shipped firmware.
 
-From the repository root, create the Python environment, install the pinned tools and fetch the firmware dependencies:
+Activate Espressif’s ESP-IDF 6.1.1 environment with the Xtensa GCC 15.2.0 toolchain, then run these commands from the repository root.
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install platformio==6.1.19 esptool==4.9.0
 ./litch bootstrap firmware
 ./litch doctor --scope firmware
 ./litch build s3
 ```
 
-Keep the environment active for later `./litch` commands. On Linux, install your distribution's Python venv package if it is missing. The build checks the launch firmware and compiles a host fixture; it does not require a board. For a board-free test and the included engine build, see [Contributing](CONTRIBUTING.md).
+Developer and release builds use the same pinned ESP-IDF sources, compiler, board configuration and Bluetooth address policy. See the [ESP-IDF build guide](tools/idf6/README.md) for setup and offline builds. The [contribution guide](CONTRIBUTING.md) covers board-free tests.
 
 For USB installation and recovery, see the [firmware guide](docs/release/ci_foundation.md). For Flutter prerequisites and platform builds, see the [app guide](app/README.md).
 

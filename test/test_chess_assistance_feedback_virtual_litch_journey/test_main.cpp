@@ -28,6 +28,11 @@
 
 namespace {
 constexpr uint64_t OPENING = UINT64_C(0xFFFF00000000FFFF);
+#if defined(LITCH_CLASSIC_NNUE) && LITCH_CLASSIC_NNUE
+constexpr bool HISTORICAL_HANDCRAFTED = false;
+#else
+constexpr bool HISTORICAL_HANDCRAFTED = true;
+#endif
 int failures = 0;
 void Check(bool ok, const char* run, const char* message) {
     if (!ok) { ++failures; std::printf("[FAIL] %s: %s\n", run, message); }
@@ -783,6 +788,97 @@ void EnPassantRemovalBeforeLandingJourney() {
     Checkpoint(s, run, "EP-acknowledged", "Black-to-play", "accepted", Bit(27U)|Bit(19U));
 }
 
+void CapturePromotionLandingJourney() {
+    const char* run = "DirectedLanding/V3.3/human-capture-promotion";
+    auto config = Config();
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    PublicationEngine engine;
+    runtime::VirtualLitchSession session(config, engine);
+    const uint64_t occupancy = Bit(0U) | Bit(7U) | Bit(9U) | Bit(50U) | Bit(63U);
+    Check(session.Reset() == VIRTUAL_LITCH_OK &&
+          session.LoadExternalFen("r6k/1P6/8/8/8/8/2P5/7K w - - 0 1") &&
+          Observe(session, occupancy) && session.Advance(1000U) == VIRTUAL_LITCH_OK, run,
+          "start with White able to promote on a8 or b8");
+    const auto ordinaryB8 = AllSquarePixels(session, 1U);
+    const auto held = occupancy & ~Bit(9U);
+    Check(Observe(session, held) && session.Advance(100U) == VIRTUAL_LITCH_OK &&
+          session.State().selected_square == 9U &&
+          (session.State().valid_destination_mask & (Bit(0U) | Bit(1U))) == (Bit(0U) | Bit(1U)), run,
+          "lifting b7 exposes both legal promotion destinations");
+    Check(Observe(session, held & ~Bit(0U)), run, "removing the rook commits the landing to a8");
+    bool landingLit = false;
+    bool otherLandingDark = true;
+    for (unsigned frame = 0U; frame < 70U && !landingLit; ++frame) {
+        Check(session.Advance(50U) == VIRTUAL_LITCH_OK, run, "advance the directed landing animation");
+        const auto target = AllSquarePixels(session, 0U);
+        landingLit = Energy(target.semantic[1]) && Energy(target.mapped[1]) && Energy(target.mapped[2]);
+        otherLandingDark &= SameSquarePixels(ordinaryB8, AllSquarePixels(session, 1U));
+    }
+    Check(landingLit && otherLandingDark, run, "source-first a8 landing lights its centers and retires the rejected b8 rails before promotion selection");
+}
+
+void VictimFirstCapturePromotionJourney(bool minimal, bool rotated, bool firstP2) {
+    char run[96];
+    std::snprintf(run, sizeof(run), "Victim-first promotion/minimal-%u/rotate-%u/first-p%u",
+                  minimal, rotated, firstP2 ? 2U : 1U);
+    auto config = Config(rotated);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    config.first_player_is_p2 = firstP2;
+    PublicationEngine engine;
+    runtime::VirtualLitchSession s(config, engine);
+    const uint64_t original = Bit(0U) | Bit(7U) | Bit(9U) | Bit(50U) | Bit(63U);
+    Check(s.Reset() == VIRTUAL_LITCH_OK && s.LoadExternalFen("r6k/1P6/8/8/8/8/2P5/7K w - - 0 1") &&
+          Setting(s, "MINIMAL_ANIMATIONS", minimal ? "true" : "false") && Observe(s, original) &&
+          s.Advance(1000U) == VIRTUAL_LITCH_OK, run, "start with b7 able to capture on a8 or advance to b8");
+    const auto ordinaryB8 = AllSquarePixels(s, 1U);
+    const uint64_t freelyHeld = original & ~Bit(9U);
+    const auto freeChoicesVisible = [&]() {
+        return s.State().interaction_phase == static_cast<uint8_t>(runtime::ChessInteractionPhase::PieceLifted) &&
+            (s.State().valid_destination_mask & (Bit(0U) | Bit(1U))) == (Bit(0U) | Bit(1U)) &&
+            !SameSquarePixels(ordinaryB8, AllSquarePixels(s, 1U)) && EmptyPieceTargets(s, 1U);
+    };
+    Check(Observe(s, freelyHeld) && s.Advance(600U) == VIRTUAL_LITCH_OK && freeChoicesVisible(),
+          run, "a free pawn pickup retains the legal b8 rails alongside the capture option");
+    Check(Observe(s, original) && s.Advance(600U) == VIRTUAL_LITCH_OK,
+          run, "return the free pickup before the victim-first attempt");
+    const uint64_t victimRemoved = original & ~Bit(0U);
+    const uint64_t pawnHeld = victimRemoved & ~Bit(9U);
+    Check(Observe(s, victimRemoved) && Read(s).capturers == Bit(9U) && EmptyPieceTargets(s, 0U) &&
+          s.Advance(100U) == VIRTUAL_LITCH_OK && Observe(s, pawnHeld) &&
+          s.State().required_action == static_cast<uint8_t>(runtime::RequiredPhysicalAction::PlacePrimary),
+          run, "removing a8 and lifting its legal capturer b7 asks for placement");
+
+    const uint32_t pickedUp = s.State().now_ms;
+    bool targetVisible = true;
+    bool otherSquareOrdinary = true;
+    for (const uint32_t elapsed : {0U, 120U, 600U}) {
+        Check(Align(s, pickedUp + elapsed), run, "sample the mapped board during placement");
+        const auto a8 = AllSquarePixels(s, 0U);
+        targetVisible &= Energy(a8.semantic[1U]) && Energy(a8.mapped[0U]) &&
+                         Energy(a8.mapped[1U]) && Energy(a8.mapped[2U]) && Energy(a8.mapped[3U]);
+        otherSquareOrdinary &= SameSquarePixels(ordinaryB8, AllSquarePixels(s, 1U));
+    }
+    Check(targetVisible, run, "the first frame and held pawn keep the four actual landing emitters on a8");
+    Check(otherSquareOrdinary, run, "b8 retains its ordinary board color after the capture is committed to a8");
+
+    Check(Observe(s, victimRemoved) && Observe(s, original) && s.Advance(600U) == VIRTUAL_LITCH_OK &&
+          Observe(s, freelyHeld) && s.Advance(600U) == VIRTUAL_LITCH_OK && freeChoicesVisible(),
+          run, "restoring both pieces cancels the capture and a fresh pickup restores all legal guidance");
+    Check(Observe(s, original) && s.Advance(600U) == VIRTUAL_LITCH_OK &&
+          Observe(s, victimRemoved) && Observe(s, pawnHeld), run,
+          "fresh victim removal binds the capture again without stale guidance");
+    Check(SameSquarePixels(ordinaryB8, AllSquarePixels(s, 1U)), run,
+          "the renewed capture immediately withdraws the rejected b8 rails");
+
+    Check(Observe(s, pawnHeld | Bit(1U)) && s.Advance(2500U) == VIRTUAL_LITCH_OK &&
+          (s.State().human_illegal_mask & Bit(1U)) != 0ULL && s.UndoHistoryMoveCount() == 0U &&
+          s.State().side_to_move_black == 0U, run, "placing on b8 cannot promote with the captured rook missing");
+    Check(Observe(s, pawnHeld) && s.Advance(120U) == VIRTUAL_LITCH_OK && Observe(s, pawnHeld | Bit(0U)) &&
+          s.Advance(2500U) == VIRTUAL_LITCH_OK && s.UndoHistoryMoveCount() == 1U &&
+          std::strstr(s.HomeStateLine().CStr(), "Q6k/8/8/8/8/8/2P5/7K b - - 0 1") != nullptr,
+          run, "correcting b8 to a8 commits exactly one capture-promotion");
+}
+
 struct RemovalFadeCase { bool rotate,firstP2;uint16_t brightness,currentLimit; };
 void CaptureEdgeBlockedBracketJourney(const RemovalFadeCase profile) {
     const bool rotate=profile.rotate,firstP2=profile.firstP2;const uint16_t currentLimit=profile.currentLimit;
@@ -967,6 +1063,12 @@ struct KnightRoute {
     const char* name;
     std::array<uint8_t, 4U> squares;
     std::array<uint8_t, 8U> positions;
+    uint8_t friendlyBlocker = 64U;
+    uint64_t opposingBlockers = 0ULL;
+
+    uint64_t Blockers() const {
+        return opposingBlockers | (friendlyBlocker < 64U ? Bit(friendlyBlocker) : 0ULL);
+    }
 };
 const std::array<KnightRoute, 9U> KNIGHT_ROUTES{{
     {"up-two-left", {35U,27U,19U,18U}, {3U,1U,3U,1U,3U,0U,2U,0U}},
@@ -979,10 +1081,12 @@ const std::array<KnightRoute, 9U> KNIGHT_ROUTES{{
     {"right-two-down", {35U,36U,37U,45U}, {0U,2U,0U,2U,0U,3U,1U,3U}},
     {"reverse-c6-d4", {18U,26U,34U,35U}, {1U,3U,1U,3U,1U,2U,0U,2U}}
 }};
-std::string KnightFen(const KnightRoute& route, bool cpu, bool blocked, bool capture) {
+std::string KnightFen(const KnightRoute& route, bool cpu, bool capture) {
     std::array<char, 64U> pieces{}; pieces[0U]='k'; pieces[63U]='K'; pieces[15U]='p'; pieces[48U]='P';
     pieces[route.squares[0U]]=cpu?'n':'N';
-    if(blocked) { pieces[route.squares[1U]]=cpu?'p':'P'; pieces[route.squares[2U]]=cpu?'P':'p'; }
+    if (route.friendlyBlocker < 64U) pieces[route.friendlyBlocker] = cpu ? 'p' : 'P';
+    for (uint8_t square = 0U; square < 64U; ++square)
+        if (route.opposingBlockers & Bit(square)) pieces[square] = cpu ? 'P' : 'p';
     if(capture) pieces[route.squares[3U]]=cpu?'P':'p';
     std::string fen;
     for(uint8_t rank=0U;rank<8U;++rank) {
@@ -1016,14 +1120,13 @@ bool RevealKnight(runtime::VirtualLitchSession& s, PublicationEngine& engine,
     Checkpoint(s,run,"unexpected-reveal","inspect-authoritative-Hint-or-CPU-tuple","rejected");
     return false;
 }
-void KnightTravelJourney(const KnightRoute& route, bool cpu, bool firstP2, bool rotate, bool blocked=false, uint16_t currentLimit=0U) {
-    char run[150]; std::snprintf(run,sizeof(run),"KnightL/V3.3/%s/%s/P%u/rotate%u/blocked%u/cap%u",
-        cpu?"CPU":"raw-O",route.name,firstP2?2U:1U,rotate,blocked,currentLimit);
+void KnightTravelJourney(const KnightRoute& route, bool cpu, bool firstP2, bool rotate, uint16_t currentLimit=0U) {
+    char run[150]; std::snprintf(run,sizeof(run),"KnightL/V3.3/%s/%s/P%u/rotate%u/cap%u",
+        cpu?"CPU":"raw-O",route.name,firstP2?2U:1U,rotate,currentLimit);
     auto config=Config(rotate); config.hardware=VIRTUAL_LITCH_HARDWARE_V3_3; config.first_player_is_p2=firstP2; config.max_led_current_ma=currentLimit;
     PublicationEngine engine; runtime::VirtualLitchSession s(config,engine);
-    const auto fen=KnightFen(route,cpu,blocked,false);
-    uint64_t occupancy=Bit(0U)|Bit(63U)|Bit(15U)|Bit(48U)|Bit(route.squares[0U]);
-    if(blocked) occupancy|=Bit(route.squares[1U])|Bit(route.squares[2U]);
+    const auto fen=KnightFen(route,cpu,false);
+    const uint64_t occupancy=Bit(0U)|Bit(63U)|Bit(15U)|Bit(48U)|Bit(route.squares[0U])|route.Blockers();
     // Move P2 off its default red before selecting red for P1; otherwise the
     // normal minimum color separation adjusts the first mutation away from 0.
     const bool ready=s.Reset()==VIRTUAL_LITCH_OK && s.LoadExternalFen(fen.c_str()) && Observe(s,occupancy) &&
@@ -1031,9 +1134,34 @@ void KnightTravelJourney(const KnightRoute& route, bool cpu, bool firstP2, bool 
     Check(ready,run,"real legal knight position, raw Hall and distinct player colors enter production Play"); if(!ready)return;
     std::array<SquarePixels,64U> ordinary{};
     for(uint8_t square=0U;square<64U;++square) ordinary[square]=AllSquarePixels(s,square);
+    std::array<std::array<virtual_litch_color,4U>,4U> ordinaryRoute{};
+    for (uint8_t step=0U; step<route.squares.size(); ++step)
+        for (uint8_t pos=0U; pos<4U; ++pos) ordinaryRoute[step][pos]=Emitter(s,route.squares[step],pos);
+    const auto checkElbows = [&]() {
+        if (currentLimit) return;
+        for (uint8_t step=1U; step<3U; ++step) {
+            const uint8_t entry=route.positions[step*2U], exit=route.positions[step*2U+1U];
+            if ((occupancy & Bit(route.squares[step])) || (entry+2U)%4U==exit) continue;
+            for (uint8_t pos=0U; pos<4U; ++pos) if (pos!=entry && pos!=exit)
+                Check(Equal(Emitter(s,route.squares[step],pos),ordinaryRoute[step][pos]),run,
+                      "the two far edges of an empty knight elbow retain their exact mapped background");
+        }
+    };
     const bool revealed=RevealKnight(s,engine,route,cpu,firstP2,run);
     Check(revealed,run,"raw O Hint or acknowledged CPU settings publish the exact real-rules legal knight tuple"); if(!revealed)return;
     uint64_t routeMask=0ULL; for(const auto square:route.squares)routeMask|=Bit(square);
+    struct Phase { uint8_t step, mask; };
+    std::array<Phase, 12U> phases{};
+    uint8_t nodeCount = 0U;
+    for (uint8_t step = 0U; step < route.squares.size(); ++step) {
+        const uint8_t entry = route.positions[2U * step], exit = route.positions[2U * step + 1U];
+        phases[nodeCount++] = {step, static_cast<uint8_t>(1U << entry)};
+        if ((entry + 2U) % 4U == exit) {
+            phases[nodeCount++] = {step, static_cast<uint8_t>(15U ^ (1U << entry) ^ (1U << exit))};
+        }
+        phases[nodeCount++] = {step, static_cast<uint8_t>(1U << exit)};
+    }
+    const uint8_t intervals = nodeCount - 1U;
     bool sourceOn=false,sourceOff=false;
     for(const bool held:{false,true}) {
         if(held) Check(s.Advance(20U)==VIRTUAL_LITCH_OK && Observe(s,occupancy&~Bit(route.squares[0U])),run,
@@ -1043,35 +1171,36 @@ void KnightTravelJourney(const KnightRoute& route, bool cpu, bool firstP2, bool 
         for(uint8_t square=0U;square<64U;++square) baseline[square]=held?AllSquarePixels(s,square):ordinary[square];
         const uint32_t start=s.State().now_ms;
         bool ordinaryRevealCompleted = false;
-        const auto phaseMask = [&](uint8_t step, uint8_t local) {
-            const uint8_t incoming=static_cast<uint8_t>(1U<<route.positions[step*2U]);
-            const uint8_t outgoing=static_cast<uint8_t>(1U<<route.positions[step*2U+1U]);
-            return local==0U?incoming:local==2U?outgoing:static_cast<uint8_t>(15U & ~(incoming|outgoing));
-        };
-        for(uint8_t cycle=0U;cycle<2U;++cycle)for(uint8_t node=0U;node<12U;++node) {
-            const uint32_t age=cycle*1680U+(node*1440U+10U)/11U;
+        for(uint8_t cycle=0U;cycle<2U;++cycle)for(uint8_t node=0U;node<nodeCount;++node) {
+            const uint32_t age=cycle*1680U+(node*1440U+intervals/2U)/intervals;
             if(node>1U) {
-                const uint32_t midpoint=cycle*1680U+((2U*node-1U)*1440U)/22U;
+                const uint32_t midpoint=cycle*1680U+((2U*node-1U)*1440U)/(2U*intervals);
                 Check(Align(s,start+midpoint),run,"sample continuous axis handoff before its next peak");
-                const uint8_t previous=route.squares[(node-1U)/3U],next=route.squares[node/3U];
-                if(previous!=route.squares[0U] && next!=route.squares[3U] && !blocked) {
+                checkElbows();
+                const uint8_t previous=route.squares[phases[node-1U].step],next=route.squares[phases[node].step];
+                if(previous!=route.squares[0U] && next!=route.squares[3U] && !(occupancy & (Bit(previous)|Bit(next)))) {
                     bool priorLit=false,nextLit=false;
                     for(uint8_t pos=0U;pos<4U;++pos) {
-                        priorLit=priorLit || ((phaseMask((node-1U)/3U,(node-1U)%3U)&(1U<<pos)) && Energy(Emitter(s,previous,pos))>0U);
-                        nextLit=nextLit || ((phaseMask(node/3U,node%3U)&(1U<<pos)) && Energy(Emitter(s,next,pos))>0U);
+                        priorLit=priorLit || ((phases[node-1U].mask&(1U<<pos)) && Energy(Emitter(s,previous,pos))>0U);
+                        nextLit=nextLit || ((phases[node].mask&(1U<<pos)) && Energy(Emitter(s,next,pos))>0U);
                     }
                     Check(priorLit && nextLit,run,"the crossfade joins both L legs and the elbow");
                 }
             }
-            Check(Align(s,start+age),run,"sample each three-beat L-route phase");
-            const uint8_t step=node/3U, square=route.squares[step];
+            Check(Align(s,start+age),run,"sample each straight and turning L-route phase");
+            checkElbows();
+            const uint8_t step=phases[node].step, square=route.squares[step];
             const bool occupied=(occupancy&Bit(square))!=0ULL && !(held && step==0U);
-            const uint8_t mask=phaseMask(step,node%3U);
+            const uint8_t mask=phases[node].mask;
             uint8_t position=0U;while(position<4U && (mask&(1U<<position))==0U)++position;
             const auto color=Emitter(s,square,position);
             if(occupied) {
                 Check(Energy(Emitter(s,square,0U))>0U || Energy(Emitter(s,square,2U))>0U,run,
                     "occupied route phases use side rails while preserving Piece identity");
+                if (step>0U && step<3U && !currentLimit)
+                    Check(!Equal(Emitter(s,square,0U),ordinaryRoute[step][0U]) ||
+                          !Equal(Emitter(s,square,2U),ordinaryRoute[step][2U]),run,
+                          "the moving head visibly changes at least one rail on unavoidable occupied transit");
             } else {
                 const auto mover=ordinary[route.squares[0U]].mapped[1U];
                 for(uint8_t pos=0U;pos<4U;++pos) if(mask&(1U<<pos)) {
@@ -1111,8 +1240,9 @@ void KnightTravelJourney(const KnightRoute& route, bool cpu, bool firstP2, bool 
                 }
             }
             ordinaryRevealCompleted = ordinaryRevealCompleted || age >= 400U;
-            if(blocked)for(uint8_t step=1U;step<3U;++step) {
+            for(uint8_t step=1U;step<3U;++step) {
                 const uint8_t transit=route.squares[step];
+                if (!(occupancy & Bit(transit))) continue;
                 const auto now=AllSquarePixels(s,transit);
                 Check(Equal(now.semantic[1U],baseline[transit].semantic[1U]) &&
                     Equal(now.mapped[1U],baseline[transit].mapped[1U]) &&
@@ -1120,10 +1250,8 @@ void KnightTravelJourney(const KnightRoute& route, bool cpu, bool firstP2, bool 
                     "the moving head crosses occupied transit on Square LEDs while both actual Piece LEDs retain ordinary identity");
             }
             if(currentLimit)Check(s.PhysicalFrame().applied_led_current_ma<=currentLimit,run,"actual L-route output remains within the unchanged hard current cap");
-            for(uint8_t step=1U;step<3U;++step)if(!blocked && route.squares[step]!=square) {
-                const bool roundedHandoff=node%3U==2U && node+1U<12U && route.squares[step]==route.squares[node/3U+1U];
-                Check(roundedHandoff?Energy(Emitter(s,route.squares[step],1U))<=2U && Energy(Emitter(s,route.squares[step],3U))<=2U:
-                    EmptyPieceTargets(s,route.squares[step]),run,"only the current L head or its immediate handoff may light empty transit Piece LEDs");
+            for(uint8_t step=1U;step<3U;++step)if(!(occupancy & Bit(route.squares[step])) && route.squares[step]!=square) {
+                Check(EmptyPieceTargets(s,route.squares[step]),run,"only the current L head may light empty transit Piece LEDs at its peak");
             }
             if(!held) {
                 const auto top=Energy(Emitter(s,route.squares[0U],1U)),bottom=Energy(Emitter(s,route.squares[0U],3U));
@@ -1131,26 +1259,26 @@ void KnightTravelJourney(const KnightRoute& route, bool cpu, bool firstP2, bool 
                     "source Piece LEDs retain their authoritative 600/200 ON and completely OFF cadence");
                 sourceOn=sourceOn||(top>0U&&bottom>0U);sourceOff=sourceOff||(top==0U&&bottom==0U);
             } else Check(s.State().valid_destination_mask==legal,run,"L travel cannot change ordinary held-piece legal admission");
-            if(cycle==0U && (!firstP2&&!rotate || node==3U || node==7U || node==11U) || cycle==1U&&node==0U) {
+            if((cycle==0U && ((!firstP2&&!rotate) || node==3U || node==7U || node==intervals)) || (cycle==1U&&node==0U)) {
                 std::printf("[KNIGHT_L_EMITTER] run=%s held=%u age=%u node=%u logical=%u position=%u mapped=%u rgb=%u,%u,%u,%u current=%u limited=%u\n",
                     run,held,age,node,square,position,runtime::MapSquareIndex(square,Rotated(s))*4U+(Rotated(s)?(position+2U)%4U:position),
                     color.r,color.g,color.b,color.w,s.PhysicalFrame().applied_led_current_ma,s.PhysicalFrame().power_limited);
-                if(node==3U||node==7U||node==11U||cycle==1U)Checkpoint(s,run,cycle==1U?"one-way-source-repeat":"L-head",
+                if(node==3U||node==7U||node==intervals||cycle==1U)Checkpoint(s,run,cycle==1U?"one-way-source-repeat":"L-head",
                     cpu?"move-the-computer-knight-to-its-target":"follow-Hint-or-choose-any-legal-move","accepted",routeMask);
             }
-            if(node==11U)for(const uint32_t dwell:{1560U,1660U}) {
+            if(node==intervals)for(const uint32_t dwell:{1560U,1660U}) {
                 Check(Align(s,start+cycle*1680U+dwell),run,"hold the head at the destination through its existing240ms dwell");
                 Check(Energy(Emitter(s,route.squares[3U],route.positions[7U]))>=(currentLimit?1U:115U),run,
                     "destination dwell retains a visible mover-color head instead of starting reverse travel");
-                if(!blocked)for(uint8_t step=1U;step<3U;++step)Check(EmptyPieceTargets(s,route.squares[step]),run,
+                for(uint8_t step=1U;step<3U;++step)if(!(occupancy & Bit(route.squares[step])))Check(EmptyPieceTargets(s,route.squares[step]),run,
                     "destination dwell leaves no empty Piece trail behind either L leg");
             }
         }
     }
     Check(sourceOn&&sourceOff,run,"timed raw route playback includes both actual source blink states");
     Check(Observe(s,occupancy)&&s.Advance(250U)==VIRTUAL_LITCH_OK,run,"returning held knight restores Idle guidance");
-    if(blocked) {
-        Check(Observe(s,occupancy&~Bit(route.squares[1U]))&&s.Advance(200U)==VIRTUAL_LITCH_OK,run,"lifting another friendly piece invokes ordinary legal or required CPU correction guidance");
+    if(route.friendlyBlocker < 64U) {
+        Check(Observe(s,occupancy&~Bit(route.friendlyBlocker))&&s.Advance(200U)==VIRTUAL_LITCH_OK,run,"lifting another friendly piece invokes ordinary legal or required CPU correction guidance");
         Check(EmptyPieceTargets(s,route.squares[3U]),run,"wrong-piece handling suppresses the optional knight landing and route");
         if(!firstP2&&!rotate)Checkpoint(s,run,"wrong-piece-suppressed","return-the-other-piece-or-follow-required-correction","accepted",routeMask);
         Check(Observe(s,occupancy)&&s.Advance(250U)==VIRTUAL_LITCH_OK,run,"returning the other piece recovers the existing knight owner");
@@ -1193,9 +1321,20 @@ void KnightTravelJourney(const KnightRoute& route, bool cpu, bool firstP2, bool 
 void KnightDirectionalMatrix() {
     for(const auto& route:KNIGHT_ROUTES)for(const bool cpu:{false,true})for(const bool first:{false,true})for(const bool rotate:{false,true})
         KnightTravelJourney(route,cpu,first,rotate);
-    for(const bool cpu:{false,true})for(const bool first:{false,true})for(const bool rotate:{false,true})
-        KnightTravelJourney(KNIGHT_ROUTES[1U],cpu,first,rotate,true);
-    for(const bool cpu:{false,true})KnightTravelJourney(KNIGHT_ROUTES[0U],cpu,false,true,false,80U);
+    const KnightRoute shortFirst{"d4-e6-clear-via-e4-e5", {35U,36U,28U,20U},
+        {0U,2U,0U,1U,3U,1U,3U,1U}, 27U, Bit(19U)};
+    const KnightRoute unavoidable{"d4-e6-all-routes-occupied", {35U,27U,19U,20U},
+        {3U,1U,3U,1U,3U,2U,0U,2U}, 27U, Bit(19U)|Bit(36U)|Bit(28U)};
+    const KnightRoute stagger{"d4-e6-clear-via-d5-e5", {35U,27U,28U,20U},
+        {3U,1U,3U,2U,0U,1U,3U,1U}, 36U, Bit(19U)};
+    for(const bool cpu:{false,true})for(const bool first:{false,true})for(const bool rotate:{false,true}) {
+        KnightTravelJourney(shortFirst,cpu,first,rotate);
+        KnightTravelJourney(unavoidable,cpu,first,rotate);
+    }
+    for(const bool cpu:{false,true}) {
+        KnightTravelJourney(stagger,cpu,false,true);
+        KnightTravelJourney(KNIGHT_ROUTES[0U],cpu,false,true,80U);
+    }
 }
 
 bool RawUndoTap(runtime::VirtualLitchSession& s);
@@ -1205,7 +1344,7 @@ void KnightCaptureJourney(bool cpu, bool sourceFirst, bool firstP2, bool rotate)
         sourceFirst?"source-first":"victim-first",cpu?"CPU":"raw-O",firstP2?2U:1U,rotate);
     auto config=Config(rotate);config.hardware=VIRTUAL_LITCH_HARDWARE_V3_3;config.first_player_is_p2=firstP2;
     PublicationEngine engine;runtime::VirtualLitchSession s(config,engine);
-    const auto fen=KnightFen(route,cpu,false,true);
+    const auto fen=KnightFen(route,cpu,true);
     uint64_t occupancy=Bit(0U)|Bit(15U)|Bit(48U)|Bit(63U)|Bit(35U)|Bit(18U);
     Check(s.Reset()==VIRTUAL_LITCH_OK && s.LoadExternalFen(fen.c_str()) && Observe(s,occupancy) &&
         s.Advance(1000U)==VIRTUAL_LITCH_OK && RevealKnight(s,engine,route,cpu,firstP2,run),run,
@@ -1330,7 +1469,10 @@ void HintFeedbackV33PhysicalJourney() {
     Checkpoint(session, run, "pickup-return", "choose-any-legal-move");
 }
 
-struct CaptureCase { const char* name; const char* fen; uint64_t occupancy; uint8_t victim; uint64_t capturers; uint8_t excluded; bool visibleHint = false; };
+struct CaptureCase {
+    const char* name; const char* fen; uint64_t occupancy; uint8_t victim; uint64_t capturers;
+    uint8_t excluded; bool visibleHint = false; bool requireCaptureHint = true;
+};
 void CaptureFirstGuidanceJourney(const CaptureCase& position, bool rotate) {
     test_support::BoundedHintSession assisted(Config(rotate)), ordinary(Config(rotate));
     auto& s = ordinary.session; auto& control = assisted.session;
@@ -1363,13 +1505,16 @@ void CaptureFirstGuidanceJourney(const CaptureCase& position, bool rotate) {
         Check(Tap(s) && Align(control, s.State().now_ms), position.name,
               "raw O reveals completed capture Hint through production control acknowledgement");
         uint8_t from = 64U, to = 64U; modules::ControlMutationOutcome outcome;
+        uint64_t legal = 0;
+        const bool shown = s.TryGetHintMoveSquares(from, to) && from < 64U && to < 64U &&
+            ordinary.engine.GetLegalDestinationsMask(from, legal) && (legal & Bit(to)) != 0ULL;
+        const bool suggestsCapture = shown && (position.capturers & Bit(from)) != 0ULL &&
+            (to == position.victim || (position.victim == 27U && to == 19U && (from == 26U || from == 28U)));
         Check(s.TryGetLastBoardControlOutcome(outcome) &&
               outcome.action == modules::ControlAction::Hint &&
-              outcome.status == modules::ControlMutationStatus::Applied &&
-              s.TryGetHintMoveSquares(from, to) && (position.capturers & Bit(from)) != 0ULL &&
-              (to == position.victim || (position.victim == 27U && to == 19U &&
-                                        (from == 26U || from == 28U))),
-              position.name, "actual production engine publishes a capture Hint for the lifted victim");
+              outcome.status == modules::ControlMutationStatus::Applied && shown &&
+              (!position.requireCaptureHint || suggestsCapture),
+              position.name, "actual legal Hint is published, including the required capture in the capture-Hint fixtures");
         checkpoint("capture-Hint-visible", "remove-hinted-victim-first");
     }
     const uint64_t lifted = position.occupancy & ~Bit(position.victim);
@@ -1564,8 +1709,21 @@ void CaptureFirstGuidanceJourney(const CaptureCase& position, bool rotate) {
           ordinarySources(ordinarySquares, position.capturers),
           position.name, "canonical CPU ownership change while CaptureStaged suppresses human assistance");
     checkpoint("CPU-takeover-while-staged", "restore-victim-before-CPU-play");
-    Check(Observe(s, position.occupancy) && Read(s).capturers == 0ULL &&
-          ordinarySources(ordinarySquares, position.capturers) && s.State().interaction_phase == static_cast<uint8_t>(runtime::ChessInteractionPhase::Idle) && s.UndoHistoryMoveCount() == 0U,
+    Check(Observe(s, position.occupancy), position.name, "the victim returns through its physical Hall observation");
+    const auto restored = s.HomeStateSnapshot();
+    const bool idle = s.State().interaction_phase == static_cast<uint8_t>(runtime::ChessInteractionPhase::Idle);
+    uint64_t legalCpu = 0;
+    const bool cpuPrompt = restored.action == modules::HomeStateAction::Cpu && restored.physicalMoveValid &&
+        restored.physicalFromSquare < 64U && restored.physicalToSquare < 64U &&
+        s.State().interaction_phase == static_cast<uint8_t>(runtime::ChessInteractionPhase::ExecutingPlan) &&
+        s.State().required_action == static_cast<uint8_t>(runtime::RequiredPhysicalAction::LiftPrimary) &&
+        ordinary.engine.GetLegalDestinationsMask(restored.physicalFromSquare, legalCpu) &&
+        (legalCpu & Bit(restored.physicalToSquare)) != 0ULL;
+    const uint64_t prompted = cpuPrompt ? Bit(restored.physicalFromSquare) | Bit(restored.physicalToSquare) : 0ULL;
+    Check((idle || cpuPrompt) && Read(s).capturers == 0ULL &&
+          ordinarySources(ordinarySquares, position.capturers & ~prompted) &&
+          s.State().correction_mask == 0ULL && s.State().expected_occupied_mask == position.occupancy &&
+          s.State().physical_occupied_mask == position.occupancy && s.UndoHistoryMoveCount() == 0U,
           position.name, "victim restoration exits assistance immediately without committing a move");
     checkpoint("victim-restored", "wait-for-CPU-selection");
     if (position.capturers == (Bit(26U) | Bit(28U) | Bit(51U))) {
@@ -1852,6 +2010,94 @@ void NoThinkingAnimationJourney(const bool fittedControls) {
     Check(WaitDone(ordinaryWorker), run, "the comparison background worker also retires cleanly");
 }
 
+void CpuTurnToMoveJourney(uint32_t thinkMs, bool firstPlayerIsP2, bool minimal, bool showTurn) {
+    char run[100];
+    std::snprintf(run, sizeof(run), "CPU e7-e5 %u ms, White at end %u, Minimal %d, Turn %d",
+                  thinkMs, firstPlayerIsP2 ? 2U : 1U, minimal, showTurn);
+    auto config = Config();
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    config.first_player_is_p2 = firstPlayerIsP2;
+    PublicationEngine engine;
+    engine.finish = true;
+    runtime::VirtualLitchSession session(config, engine);
+    Check(session.Reset() == VIRTUAL_LITCH_OK && Observe(session, OPENING) &&
+          session.Advance(1800U) == VIRTUAL_LITCH_OK &&
+          Setting(session, "TURN_ANIM_STYLE", showTurn ? "\"active_end_only\"" : "\"none\"") &&
+          Setting(session, "HINT_THINKING_STYLE", showTurn ? "\"beachball\"" : "\"none\"") &&
+          Setting(session, "MINIMAL_ANIMATIONS", minimal ? "true" : "false") &&
+          Setting(session, "VS_CPU_PLAYER", "2") &&
+          Setting(session, "VS_CPU_LEVEL", "6"), run, "configure the Black CPU on the fitted board");
+    const auto lifted = OPENING & ~Bit(52U);
+    Check(Observe(session, lifted) && session.Advance(30U) == VIRTUAL_LITCH_OK &&
+          Observe(session, lifted | Bit(36U)), run, "White plays e2-e4 using Hall inputs");
+    for (unsigned i = 0U; i < 240U && session.HomeStateSnapshot().cpuThinking.side != 'b'; ++i)
+        session.Advance(10U);
+    const bool thinking = session.HomeStateSnapshot().cpuThinking.side == 'b';
+    Check(thinking, run, "Black begins its reply after settlement");
+    if (!thinking) return;
+    engine.Choose(12U, 28U);
+    Check(session.Advance(thinkMs) == VIRTUAL_LITCH_OK, run, "advance the CPU search on the presentation clock");
+    const auto perimeterEnergy = [&]() {
+        unsigned sum = 0U;
+        for (uint8_t i = 0U; i < modules::EDGE_LED_COUNT; ++i) {
+            const auto index = hardware::V3_3PhysicalIndexForSemanticStatus(i);
+            sum += Energy(session.PhysicalFrame().pixels[256U + index]);
+        }
+        return sum;
+    };
+    const unsigned before = perimeterEnergy();
+    const auto seatPairLit = [&]() {
+        const auto roleLit = [&](hardware::ControlLedRole role) {
+            const auto physical = hardware::V3_3PhysicalIndexForLogicalControl(true, role,
+                modules::ComputeControlBankSwap(session.BoardRotate(), session.FirstPlayerIsP2(), false));
+            return Energy(session.PhysicalFrame().pixels[256U + physical]) > 0U;
+        };
+        return roleLit(hardware::ControlLedRole::Up) && roleLit(hardware::ControlLedRole::Down);
+    };
+    if (!showTurn) Check(seatPairLit(), run, "quiet thinking leaves the CPU seat marked");
+    engine.finishCpu = true;
+    Check(session.Advance(10U) == VIRTUAL_LITCH_OK, run, "deliver the completed search");
+    const auto ready = session.HomeStateSnapshot();
+    Check(ready.action == modules::HomeStateAction::Cpu && ready.physicalMoveValid &&
+          ready.physicalFromSquare == 12U && ready.physicalToSquare == 28U, run,
+          "e7-e5 is actionable on the first move-guidance frame");
+    const unsigned first = perimeterEnergy();
+    bool bridged = showTurn ? before > 0U && first > 0U : before == 0U && first == 0U;
+    if (showTurn && before > 0U) bridged &= first * 4U >= before * 3U;
+    unsigned midpoint = first;
+    for (unsigned elapsed = 20U; elapsed <= 240U; elapsed += 20U) {
+        session.Advance(20U);
+        const unsigned energy = perimeterEnergy();
+        bridged &= showTurn ? energy > 0U : energy == 0U;
+        if (elapsed == 120U) midpoint = energy;
+    }
+    const unsigned waiting = perimeterEnergy();
+    if (showTurn && thinkMs >= 240U) {
+        Check(first > midpoint && midpoint > waiting, run,
+              "the fully lit thinking perimeter fades through an intermediate level before the steady marker");
+    }
+    unsigned cpuEnd = 0U;
+    for (uint8_t i = 2U; i <= 5U; ++i) {
+        const auto semantic = modules::PlayerHomeLedIndex(modules::UiOwner::P2, i);
+        const auto physical = hardware::V3_3PhysicalIndexForSemanticStatus(semantic, Rotated(session));
+        cpuEnd += Energy(session.PhysicalFrame().pixels[256U + physical]);
+    }
+    session.Advance(500U);
+    Check(bridged && cpuEnd == waiting && perimeterEnergy() == waiting, run,
+          "only the Black end retains the selected steady Turn marker until pickup");
+    Check(seatPairLit(), run, "the CPU seat remains identifiable while its pawn is waiting to be lifted");
+    const auto held = (lifted | Bit(36U)) & ~Bit(12U);
+    Check(Observe(session, held) && session.Advance(60U) == VIRTUAL_LITCH_OK, run,
+          "lift the requested black pawn");
+    const auto fading = perimeterEnergy();
+    session.Advance(140U);
+    Check((showTurn ? fading > 0U && fading < waiting : fading == 0U) && perimeterEnergy() == 0U, run,
+          "the side marker fades to off while e5 is still the required target");
+    Check(Observe(session, held | Bit(28U)) && session.Advance(2400U) == VIRTUAL_LITCH_OK &&
+          session.UndoHistoryMoveCount() == 2U && session.State().side_to_move_black == 0U, run,
+          "the human can complete e7-e5 and receive the next turn");
+}
+
 void BeachballResultJourney(const bool cpu, const uint16_t brightness = 256U,
                            const uint16_t currentLimit = 0U) {
     char run[140];
@@ -1993,7 +2239,11 @@ void BeachballResultJourney(const bool cpu, const uint16_t brightness = 256U,
     Check(WaitDone(worker) && s.Advance(20U) == VIRTUAL_LITCH_OK &&
               s.Advance(250U) == VIRTUAL_LITCH_OK && !worker.IsActive() && !s.CpuThinkingVisible(),
           run, "real completed worker retires Beachball through the existing presentation fade");
-    for (const auto color : readBank()) Check(Energy(color) == 0U, run, "completed work leaves no stale D-pad rainbow");
+    const auto completedBank = readBank();
+    Check(Energy(completedBank[1]) == 0U && Energy(completedBank[3]) == 0U, run,
+          "completed work clears the rotating colors from Right and Left");
+    Check(Equal(completedBank[0], completedBank[2]) && (Energy(completedBank[0]) > 0U) == cpu, run,
+          "only a directed CPU move retains the same seat color on Up and Down");
     uint8_t from = 64U, to = 64U;
     Check(cpu ? !s.TryGetHintMoveSquares(from, to)
               : s.TryGetHintMoveSquares(from, to) && from == 52U && to == 36U,
@@ -2048,7 +2298,8 @@ void CompletedHintCpuTakeoverJourney() {
     engine.finishCpu = true;
     Check(WaitDone(worker) && s.Advance(20U) == VIRTUAL_LITCH_OK && !s.TryGetHintMoveSquares(from, to),
           run, "CPU replacement completes without restoring old human Hint authority");
-    Check(s.Advance(700U) == VIRTUAL_LITCH_OK && s.HomeStateSnapshot().physicalMoveValid,
+    // e3 exits through its top edge at 600 ms on the 960 ms e2-e4 pass.
+    Check(s.Advance(600U) == VIRTUAL_LITCH_OK && s.HomeStateSnapshot().physicalMoveValid,
           run, "completed CPU search publishes its production directed plan");
     const auto cpuRoute = AllSquarePixels(s, 44U).semantic[1U];
     Check(cpuRoute.r > 0U && cpuRoute.g == 0U && cpuRoute.b == 0U,
@@ -2329,6 +2580,97 @@ void DirectedTravelUsesActualMoverPalette() {
         }
     }
 
+}
+
+void MappedDuckDetourAndPhaseTiming() {
+    using namespace modules::led_frame_composer::internal;
+    const char* run = "DirectedTravel/V3.3/Duck-d5-e4-f5";
+    const auto same = [](modules::Rgb a, modules::Rgb b) {
+        return a.r == b.r && a.g == b.g && a.b == b.b;
+    };
+    constexpr uint8_t from = 27U, to = 29U, elbow = 36U;
+    for (const bool fixed : {false, true}) for (const bool rotated : {false, true}) {
+        modules::led_frame_composer::ComposeInputs inputs;
+        runtime::InteractionModelSnapshot snapshot;
+        ComposeContext ctx; ctx.in = &inputs; ctx.snapshot = &snapshot;
+        snapshot.game.variant = modules::GameVariant::Duck;
+        auto& interaction = snapshot.interaction.taggedState;
+        interaction.tag = runtime::ChessInteractionPhase::DuckRelocation;
+        interaction.requiredAction = runtime::RequiredPhysicalAction::PlacePrimary;
+        interaction.plan.kind = runtime::PhysicalTransitionKind::DuckRelocation;
+        interaction.plan.source = fixed ? runtime::PhysicalTransitionSource::Cpu : runtime::PhysicalTransitionSource::Human;
+        interaction.plan.relocationCount = 1U; interaction.plan.moveFrom = from;
+        interaction.plan.relocations[0U] = {from, fixed ? to : runtime::CHESS_INTERACTION_INVALID_SQUARE};
+        ctx.hintMoveValid = ctx.renderIntent.hintPromptVisible = true;
+        ctx.hintFromSquare = from; ctx.hintToSquare = to; ctx.hintRefinementAlpha255 = 255U;
+        snapshot.render.hintFeedbackTimingValid = true;
+        // The Duck is held. Pieces at e5 and e6 leave e4 as the only
+        // unobstructed midpoint of a two-step route from d5 to f5.
+        ctx.physicalOcc64 = Bit(28U) | Bit(20U);
+        snapshot.board.enginePiecesValid = true;
+        snapshot.board.enginePieces[28U] = 'P'; snapshot.board.enginePieces[20U] = 'p';
+        modules::BoardLedFrame baseline{};
+        baseline[28U] = {{3U,8U,1U},{19U,40U,3U},{8U,3U,2U},{19U,40U,3U}};
+        baseline[20U] = {{3U,8U,1U},{11U,6U,58U},{8U,3U,2U},{11U,6U,58U}};
+        baseline[elbow].bottom = {17U,9U,77U};
+        const auto mapped = [&](const modules::BoardLedFrame& board) {
+            return hardware::MapSemanticLedFrame({hardware::BoardRevision::V3_3S3, rotated, rotated},
+                board, std::array<modules::Rgb, modules::EDGE_LED_COUNT>{});
+        };
+        const auto ordinary = mapped(baseline);
+        const auto index = [&](uint8_t square, uint8_t pos) {
+            return runtime::MapSquareIndex(square, rotated) * 4U + (rotated ? (pos + 2U) % 4U : pos);
+        };
+        const auto render = [&](uint32_t elapsed, uint8_t watched) {
+            snapshot.render.hintFeedbackElapsedMs = snapshot.interaction.lastInteractionElapsedMs = elapsed;
+            auto board = baseline;
+            ApplyDirectedMoveLanding(ctx, board);
+            const auto physical = mapped(board);
+            for (uint8_t square = 0U; square < 64U; ++square) {
+                if (square == from || square == to || square == elbow) continue;
+                for (uint8_t pos = 0U; pos < 4U; ++pos) {
+                    const auto led = index(square, pos);
+                    Check(same(physical[led], ordinary[led]), run,
+                          "a clear detour leaves every mapped off-route emitter and both blocked pieces exact");
+                }
+            }
+            std::array<modules::Rgb, 4U> result{};
+            for (uint8_t pos = 0U; pos < 4U; ++pos) result[pos] = physical[index(watched, pos)];
+            Check(same(physical[index(elbow, 3U)], baseline[elbow].bottom), run,
+                  "the bottom of the turning square keeps its pre-existing color throughout the pass");
+            return result;
+        };
+        // Six diagonal groups span 960 ms. Entry at e4 is top+left at
+        // 384 ms, then top+right at 576 ms. The bottom is outside both.
+        const auto entry = render(384U, elbow), entryHold = render(430U, elbow);
+        const auto midpoint = render(480U, elbow);
+        const auto exitHold = render(530U, elbow), exit = render(576U, elbow);
+        Check(same(entry[0], modules::RGB_YELLOW) && same(entry[1], modules::RGB_YELLOW) &&
+              entry[2].r <= 255U / 8U + 1U && entry[2].g == entry[2].r && entry[2].b == 0U, run,
+              "mapped Duck entry is left and top at full yellow with at most one-eighth halo on the outgoing edge");
+        Check(same(exit[2], modules::RGB_YELLOW) && same(exit[1], modules::RGB_YELLOW) &&
+              exit[0].r <= 255U / 8U + 1U && exit[0].g == exit[0].r && exit[0].b == 0U, run,
+              "mapped Duck exit is top and right with at most one-eighth halo on the incoming edge");
+        for (uint8_t pos = 0U; pos < 4U; ++pos) {
+            Check(same(entry[pos], entryHold[pos]) && same(exitHold[pos], exit[pos]), run,
+                  "entry and exit each hold their peak through the outer quarter of the inter-peak interval");
+        }
+        Check(same(midpoint[1], modules::RGB_YELLOW) &&
+              midpoint[0].r >= 124U && midpoint[0].r <= 145U &&
+              same(midpoint[0], midpoint[2]) && midpoint[0].r == midpoint[0].g && midpoint[0].b == 0U, run,
+              "the two changing edges crossfade equally at midpoint while their shared top stays full yellow");
+        const auto start = render(0U, from), startHold = render(46U, from);
+        const auto arrival = render(916U, to), destination = render(960U, to);
+        const auto lastDwell = render(1199U, to), restart = render(1200U, from);
+        Check(same(start[0], modules::RGB_YELLOW) && same(start[1], modules::RGB_YELLOW) &&
+              same(destination[1], modules::RGB_YELLOW) && same(destination[2], modules::RGB_YELLOW),
+              run, "the first and last diagonal pairs reach the correct source and landing edges");
+        for (uint8_t pos = 0U; pos < 4U; ++pos) {
+            Check(same(start[pos], startHold[pos]) && same(arrival[pos], destination[pos]) &&
+                  same(destination[pos], lastDwell[pos]) && same(restart[pos], start[pos]), run,
+                  "endpoints hold the same quarter interval and the 240 ms destination dwell restarts at source");
+        }
+    }
 }
 
 void RemovalFadeRefinementSupportingControl(){
@@ -2759,8 +3101,9 @@ void CpuOffTargetAndPendingUndoJourney() {
               s.Advance(200U) == VIRTUAL_LITCH_OK,
           run, "raw X cancels the pending CPU plan while its pawn is still at D6");
     const std::string undoFen = s.HomeStateSnapshot().fen;
+    // Undo d4 restores the quiet Nc6 ply after e4, including its halfmove count.
     Check(s.HomeStateSnapshot().undoPending && s.UndoHistoryMoveCount() == 2U &&
-              undoFen == "r1bqkbnr/pppppppp/2n5/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2" &&
+              undoFen == "r1bqkbnr/pppppppp/2n5/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 1 2" &&
               s.State().physical_occupied_mask == occupancy,
           run, "pending-CPU Undo rewinds the previous White d2d4 first; uncommitted D6 has no history entry");
     Checkpoint(s, run, "pending-CPU-Undo-White-first", "return-white-d4-to-d2-then-correct-black-d6", "accepted", Bit(35U)|Bit(51U)|Bit(19U)|Bit(11U));
@@ -2895,9 +3238,19 @@ void ReportedLateHintJourney() {
     // completed immutable result survives a late loop; it measures no S3 time.
     Check(s.Advance(20000U) == VIRTUAL_LITCH_OK, run, "consume the result after a controlled late interval");
     uint8_t from = 64U, to = 64U;
-    Check(s.TryGetHintMoveSquares(from, to) && from == 16U && to == 52U &&
-              s.HomeStateSnapshot().assistance.presentation == modules::HomeAssistancePresentation::HintReady,
-          run, "actual a6-e2 analysis reaches the board and authoritative app projection");
+    uint64_t legal = 0;
+    const auto projection = s.HomeStateSnapshot().assistance;
+    Check(s.TryGetHintMoveSquares(from, to) && from < 64U && to < 64U &&
+              engine.GetLegalDestinationsMask(from, legal) && (legal & Bit(to)) != 0ULL &&
+              projection.presentation == modules::HomeAssistancePresentation::HintReady &&
+              projection.fromSquare == from && projection.toSquare == to,
+          run, "the actual legal analysis reaches the board and authoritative app projection");
+    if (HISTORICAL_HANDCRAFTED)
+        Check(from == 16U && to == 52U, run, "the shipped evaluator retains its reported a6-e2 result");
+#if defined(LITCH_CLASSIC_MATE_THREAT) && LITCH_CLASSIC_MATE_THREAT
+    Check(from == 27U && to == 20U, run, "the Rust search exercises the actual d5xe6 capture in the reported position");
+#endif
+    const uint8_t analyzedFrom = from, analyzedTo = to;
     modules::ThinkDiagnostics diagnostic;
     s.RunControlIngress([](void* context, modules::SettingsStore&, modules::ControlMutationService&,
                            modules::GamePersistenceCoordinator& coordinator) {
@@ -2914,22 +3267,45 @@ void ReportedLateHintJourney() {
               diagnostic.firstPublication.scorePerspective == modules::SideToMove::White &&
               !diagnostic.firstPublication.replayed && diagnostic.firstFullRootValid && diagnostic.fullDepth >= 5U,
           run, "first scored root, eventual Full5 and coordinator acceptance retain actual bounded-engine provenance");
-    Checkpoint(s, run, "late-result-accepted", "lift-a6-queen-or-play-another-legal-move");
+    Checkpoint(s, run, "late-result-accepted", "lift-hinted-piece-or-play-another-legal-move");
     if (from >= 64U || to >= 64U) return;
     Check(Observe(s, OCCUPANCY & ~Bit(from)) && s.Advance(100U) == VIRTUAL_LITCH_OK &&
-              s.TryGetHintMoveSquares(from, to) && from == 16U && to == 52U &&
-              (s.State().valid_destination_mask & Bit(to)) != 0ULL &&
-              Energy(Piece(s, to)) > 0U,
-          run, "holding the actual source preserves its Hint and physical next-action landing cue");
-    Checkpoint(s, run, "source-held", "place-queen-e2-or-return-a6");
+              s.TryGetHintMoveSquares(from, to) && from == analyzedFrom && to == analyzedTo &&
+              (s.State().valid_destination_mask & Bit(analyzedTo)) != 0ULL,
+          run, "holding the actual source preserves its scored Hint and legal target");
+    const bool victimPresent = (OCCUPANCY & Bit(analyzedTo)) != 0ULL;
+    if (victimPresent) {
+        const auto victim = AllSquarePixels(s, analyzedTo);
+        const auto rail = victim.mapped[0U];
+        Check(EmptyPieceTargets(s, analyzedTo) && Equal(rail, victim.mapped[3U]) &&
+                  rail.r > rail.g && rail.g > 0U && rail.b == 0U && rail.w == 0U,
+              run, "both actual victim rails request removal while both landing emitters stay dark");
+    } else {
+        Check(Energy(Piece(s, analyzedTo)) > 0U, run, "the quiet target shows the physical landing cue");
+    }
+    Checkpoint(s, run, "source-held", victimPresent ? "remove-victim-or-return-source" : "place-on-hinted-target-or-return-source");
     Check(Observe(s, OCCUPANCY) && s.Advance(200U) == VIRTUAL_LITCH_OK &&
               Observe(s, OCCUPANCY | Bit(0U)) && s.Advance(100U) == VIRTUAL_LITCH_OK &&
               s.HomeStateSnapshot().assistance.presentation == modules::HomeAssistancePresentation::Hidden,
           run, "an extra piece takes correction priority over the optional Hint");
     Check(Observe(s, OCCUPANCY) && s.Advance(200U) == VIRTUAL_LITCH_OK &&
-              s.TryGetHintMoveSquares(from, to) && from == 16U && to == 52U,
+              s.TryGetHintMoveSquares(from, to) && from == analyzedFrom && to == analyzedTo,
           run, "repair restores the cached analyzed Hint without changing the game");
     Checkpoint(s, run, "correction-recovered", "continue-white-turn");
+    if (victimPresent) {
+        const uint64_t sourceHeld = OCCUPANCY & ~Bit(analyzedFrom);
+        const auto history = s.UndoHistoryMoveCount();
+        Check(Observe(s, sourceHeld) && Observe(s, sourceHeld & ~Bit(analyzedTo)), run,
+              "real Hall input lifts the source and removes the hinted victim");
+        const auto landing = AllSquarePixels(s, analyzedTo);
+        Check(Energy(landing.mapped[1U]) > 0U && Energy(landing.mapped[2U]) > 0U, run,
+              "removing the real victim enables both physical landing emitters");
+        Check(Observe(s, sourceHeld) && s.Advance(2100U) == VIRTUAL_LITCH_OK &&
+                  s.UndoHistoryMoveCount() == history + 1U && s.State().side_to_move_black &&
+                  s.State().expected_occupied_mask == sourceHeld && s.State().correction_mask == 0ULL,
+              run, "placing the attacker commits exactly one real capture and admits Black's turn");
+        Check(WaitDone(worker), run, "Black's bounded analysis quiesces before the terminal imports");
+    }
     struct Terminal { const char* fen; uint64_t occupancy; };
     for (const auto& terminal : std::array<Terminal, 2U>{{
              {"7k/6Q1/6K1/8/8/8/8/8 b - - 0 1", Bit(7U) | Bit(14U) | Bit(22U)},
@@ -3128,8 +3504,9 @@ void PinnedLiftKingExposureJourney() {
     while (s.UndoHistoryMoveCount() != 1U && std::chrono::steady_clock::now() < applied) {
         std::this_thread::yield(); (void)s.Advance(20U);
     }
+    // The rook's quiet move advances the owner-maintained reversible counter.
     Check(s.UndoHistoryMoveCount() == 1U &&
-              std::string(s.HomeStateSnapshot().fen) == "k3r3/8/8/8/8/4R3/8/4K3 b - - 0 1" &&
+              std::string(s.HomeStateSnapshot().fen) == "k3r3/8/8/8/8/4R3/8/4K3 b - - 1 1" &&
               s.State().human_illegal_mask == 0ULL, run,
           "legal along-ray move commits once and clears the held-piece explanation");
     Checkpoint(s, run, "ray-move-acknowledged", "Black-to-move", "accepted", Bit(4U)|Bit(44U)|Bit(60U));
@@ -3305,14 +3682,21 @@ int main() {
     for (const bool firstP2 : {false, true})
         for (const bool rotated : {false, true}) AdjacentMoveTravelJourney(firstP2, rotated);
     EnPassantRemovalBeforeLandingJourney();
+    CapturePromotionLandingJourney();
+    for (bool minimal : {false, true}) {
+        for (bool rotated : {false, true}) {
+            for (bool firstP2 : {false, true}) VictimFirstCapturePromotionJourney(minimal, rotated, firstP2);
+        }
+    }
     for(bool rotate:{false,true})for(bool firstP2:{false,true})CaptureEdgeBlockedBracketJourney({rotate,firstP2,230U,0U});
     CaptureEdgeBlockedBracketJourney({false,false,256U,0U});
     CaptureEdgeBlockedBracketJourney({true,false,230U,80U});
     UndoLocalReturnJourney(false, false);
     UndoLocalReturnJourney(true, true);
     UndoLocalReturnJourney(false, false, true);
-    const std::array<CaptureCase, 6U> positions{{
-        {"CaptureFirstVisibleHint/completed-Classical", "4k3/8/8/8/3p4/8/3R4/4K3 w - - 0 1", Bit(4U)|Bit(35U)|Bit(51U)|Bit(60U), 35U, Bit(51U), 64U, true},
+    const std::array<CaptureCase, 7U> positions{{
+        {"CaptureFirstVisibleHint/completed-Classical", "4k3/8/8/8/3p4/8/3R4/4K3 w - - 0 1", Bit(4U)|Bit(35U)|Bit(51U)|Bit(60U), 35U, Bit(51U), 64U, true, HISTORICAL_HANDCRAFTED},
+        {"CaptureFirstVisibleHint/exposed-queen", "4k3/8/8/8/3q4/8/3R4/4K3 w - - 0 1", Bit(4U)|Bit(35U)|Bit(51U)|Bit(60U), 35U, Bit(51U), 64U, true},
         {"CaptureFirstWithoutCoaching/completed-Classical", "4k3/8/8/8/3p4/8/3R4/4K3 w - - 0 1", Bit(4U)|Bit(35U)|Bit(51U)|Bit(60U), 35U, Bit(51U), 64U},
         {"CaptureFirstWithoutCoaching/pinned-exclusion", "4r2k/8/8/8/8/8/4Rn2/4K1B1 w - - 0 1", Bit(4U)|Bit(7U)|Bit(52U)|Bit(53U)|Bit(60U)|Bit(62U), 53U, Bit(60U)|Bit(62U), 52U},
         {"CaptureFirstVisibleHint/EP-and-ordinary-union", "4k3/8/8/2PpP3/8/8/3R4/4K3 w - d6 0 1", Bit(4U)|Bit(26U)|Bit(27U)|Bit(28U)|Bit(51U)|Bit(60U), 27U, Bit(26U)|Bit(28U)|Bit(51U), 64U, true},
@@ -3324,6 +3708,10 @@ int main() {
     CompletedHintCpuTakeoverJourney();
     NoThinkingAnimationJourney(false);
     NoThinkingAnimationJourney(true);
+    CpuTurnToMoveJourney(36U, false, false, true);
+    CpuTurnToMoveJourney(420U, false, false, true);
+    CpuTurnToMoveJourney(36U, true, true, true);
+    CpuTurnToMoveJourney(36U, true, false, false);
     BeachballResultJourney(false);
     BeachballResultJourney(true);
     BeachballResultJourney(false,8U);
@@ -3331,6 +3719,7 @@ int main() {
     CaptureFirstOverlaySuppressionSupportingControl();
     EqualPaletteHeldLocatorSupportingControl();
     DirectedTravelUsesActualMoverPalette();
+    MappedDuckDetourAndPhaseTiming();
     RemovalFadeRefinementSupportingControl();
     PreflightChargesSearchWindow();
     FailedPreflightDeadlineAndWrap();

@@ -21,7 +21,7 @@
 extern "C" BaseType_t __wrap_xQueueGenericSend(QueueHandle_t, const void*, TickType_t, BaseType_t);
 extern "C" BaseType_t __wrap_xQueueGenericSendFromISR(QueueHandle_t, const void*, BaseType_t*, BaseType_t);
 extern "C" void __wrap_dcd_event_handler(const dcd_event_t*, bool);
-extern "C" void __wrap_dcd_init(uint8_t);
+extern "C" bool __wrap_dcd_init(uint8_t, const tusb_rhport_init_t*);
 extern "C" void __wrap_dcd_connect(uint8_t);
 extern "C" void __wrap_dcd_int_enable(uint8_t);
 extern "C" esp_err_t __wrap_esp_intr_alloc(int, int, intr_handler_t, void*, intr_handle_t*);
@@ -33,6 +33,8 @@ bool persistInit = false, failEnable = false, failDisable = false;
 bool injectRawAtConnect = false;
 TickType_t lastQueueWait = 0;
 std::mutex blockedMutex;
+std::recursive_mutex criticalMutex;
+const auto fixtureStart = std::chrono::steady_clock::now();
 std::condition_variable blockedCondition;
 bool blockStop = false, stopEntered = false, releaseStop = false;
 bool blockDriver = false, driverEntered = false, releaseDriver = false;
@@ -41,6 +43,7 @@ void* oldBarrierParameter = nullptr;
 void Noop(void*);
 intr_handler_t allocatedIrq = nullptr;
 void Drain();
+void ResetFixtureEndpoints();
 void Driver(void*) {
     ++driverCalls;
     if (blockDriver) {
@@ -52,6 +55,7 @@ void Driver(void*) {
     if (driverCleanup) {
         USB0.dcfg &= ~0x7F0U;
         USB0.daintmsk = 0x10001U;
+        ResetFixtureEndpoints();
     }
     if (drainRx)
         USB0.gintsts &= ~USB_RXFLVI_M;
@@ -66,6 +70,19 @@ unsigned failures = 0, arms = 0, completed = 0, detaches = 0, attaches = 0, stop
 bool connected = true, completeStops = true;
 std::array<unsigned char*, 16> buffers{};
 std::array<unsigned, 16> lengths{};
+struct FifoEndpoint {
+    bool open = false;
+    tu_fifo_t* fifo = nullptr;
+    uint16_t requested = 0;
+};
+std::array<FifoEndpoint, 2 * TUP_DCD_ENDPOINT_MAX> fifoEndpoints{};
+FifoEndpoint* FixtureEndpoint(uint8_t rhport, uint8_t address) {
+    const auto number = tu_edpt_number(address);
+    if (rhport != 0 || number == 0 || number >= TUP_DCD_ENDPOINT_MAX)
+        return nullptr;
+    return &fifoEndpoints[2 * number + tu_edpt_dir(address)];
+}
+void ResetFixtureEndpoints() { fifoEndpoints.fill({}); }
 void Check(bool b, const char* label) {
     if (!b) {
         ++failures;
@@ -73,6 +90,16 @@ void Check(bool b, const char* label) {
     }
 }
 extern "C" {
+void litch_fixture_task_enter_critical(void) { criticalMutex.lock(); }
+void litch_fixture_task_exit_critical(void) { criticalMutex.unlock(); }
+TaskHandle_t xTaskGetCurrentTaskHandle(void) {
+    thread_local int taskToken;
+    return &taskToken;
+}
+TickType_t xTaskGetTickCount(void) {
+    return static_cast<TickType_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - fixtureStart).count());
+}
 QueueHandle_t xQueueCreate(unsigned depth, unsigned size) {
     return new Queue{depth, size, {}};
 }
@@ -125,6 +152,7 @@ BaseType_t xQueueSendToBackFromISR(QueueHandle_t h, const void* p, BaseType_t* w
 UBaseType_t uxQueueMessagesWaiting(QueueHandle_t h) {
     return static_cast<Queue*>(h)->events.size();
 }
+void vQueueDelete(QueueHandle_t h) { delete static_cast<Queue*>(h); }
 BaseType_t xQueueReset(QueueHandle_t h) {
     static_cast<Queue*>(h)->events.clear();
     return 1;
@@ -144,11 +172,15 @@ BaseType_t xSemaphoreTake(SemaphoreHandle_t, TickType_t) {
 BaseType_t xSemaphoreGiveFromISR(SemaphoreHandle_t, BaseType_t*) {
     return 1;
 }
-void vTaskDelay(TickType_t) {}
+void vSemaphoreDelete(SemaphoreHandle_t) {}
+void vTaskDelay(TickType_t ticks) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(ticks));
+}
 void __real_dcd_connect(uint8_t);
-void __real_dcd_init(uint8_t p) {
+bool __real_dcd_init(uint8_t p, const tusb_rhport_init_t*) {
     ++initCalls;
     USB0.gintsts = 0;
+    ResetFixtureEndpoints();
     if (persistInit) {
         dcd_event_bus_reset(0, TUSB_SPEED_FULL, true);
         tusb_control_request_t request{};
@@ -157,9 +189,10 @@ void __real_dcd_init(uint8_t p) {
         dcd_event_setup_received(0, reinterpret_cast<uint8_t*>(&request), true);
     } else
         __real_dcd_connect(p);
+    return true;
 }
-void dcd_init(uint8_t p) {
-    __wrap_dcd_init(p);
+bool dcd_init(uint8_t p, const tusb_rhport_init_t* rh_init) {
+    return __wrap_dcd_init(p, rh_init);
 }
 void dcd_event_handler(const dcd_event_t* e, bool isr) {
     __wrap_dcd_event_handler(e, isr);
@@ -173,7 +206,7 @@ void __real_dcd_int_enable(uint8_t) {
 }
 esp_err_t __real_esp_intr_alloc(int, int, intr_handler_t h, void*, intr_handle_t* out) {
     allocatedIrq = h;
-    *out = reinterpret_cast<void*>(1);
+    *out = reinterpret_cast<intr_handle_t>(1);
     return ESP_OK;
 }
 esp_err_t esp_intr_disable(intr_handle_t) {
@@ -189,6 +222,7 @@ esp_err_t esp_intr_enable(intr_handle_t) {
     return ESP_OK;
 }
 void dcd_int_disable(uint8_t) {}
+void dcd_int_handler(uint8_t) { Driver(nullptr); }
 void __real_dcd_connect(uint8_t) {
     if (!connected)
         ++attaches;
@@ -210,19 +244,37 @@ void dcd_disconnect(uint8_t) {
 void dcd_set_address(uint8_t, uint8_t) {}
 void dcd_remote_wakeup(uint8_t) {}
 void dcd_sof_enable(uint8_t, bool) {}
-bool dcd_edpt_open(uint8_t, const tusb_desc_endpoint_t*) {
+bool dcd_edpt_open(uint8_t rhport, const tusb_desc_endpoint_t* desc) {
+    auto* endpoint = FixtureEndpoint(rhport, desc->bEndpointAddress);
+    if (!endpoint || tu_edpt_packet_size(desc) == 0)
+        return false;
+    *endpoint = FifoEndpoint{true, nullptr, 0};
     return true;
 }
-void dcd_edpt_close_all(uint8_t) {}
-void dcd_edpt_close(uint8_t, uint8_t) {}
+void dcd_edpt_close_all(uint8_t rhport) {
+    if (rhport == 0)
+        ResetFixtureEndpoints();
+}
+void dcd_edpt_close(uint8_t rhport, uint8_t address) {
+    if (auto* endpoint = FixtureEndpoint(rhport, address))
+        *endpoint = {};
+}
 bool dcd_edpt_iso_alloc(uint8_t, uint8_t, uint16_t) {
     return false;
 }
 bool dcd_edpt_iso_activate(uint8_t, const tusb_desc_endpoint_t*) {
     return false;
 }
-bool dcd_edpt_xfer_fifo(uint8_t, uint8_t, tu_fifo_t*, uint16_t) {
-    return false;
+bool dcd_edpt_xfer_fifo(uint8_t rhport, uint8_t address, tu_fifo_t* fifo,
+                        uint16_t requested, bool) {
+    auto* endpoint = FixtureEndpoint(rhport, address);
+    if (!endpoint || !endpoint->open || !fifo)
+        return false;
+    // The DWC2 driver schedules the transfer here. Only the simulated
+    // hardware completion may move the bytes and notify TinyUSB.
+    endpoint->fifo = fifo;
+    endpoint->requested = requested;
+    return true;
 }
 usbd_class_driver_t const* usbd_app_driver_get_cb(uint8_t* n) {
     *n = 0;
@@ -252,7 +304,7 @@ void tud_cdc_send_break_cb(uint8_t, uint16_t) {}
 
 void dcd_edpt_stall(uint8_t, uint8_t) {}
 void dcd_edpt_clear_stall(uint8_t, uint8_t) {}
-bool dcd_edpt_xfer(uint8_t, uint8_t ep, uint8_t* b, uint16_t n) {
+bool dcd_edpt_xfer(uint8_t, uint8_t ep, uint8_t* b, uint16_t n, bool) {
     buffers[tu_edpt_number(ep) + (tu_edpt_dir(ep) ? 8 : 0)] = b;
     lengths[tu_edpt_number(ep) + (tu_edpt_dir(ep) ? 8 : 0)] = n;
     if (ep == 0x84)
@@ -284,8 +336,8 @@ void tud_umount_cb() {
 extern "C" void __real_dcd_edpt_clear_stall(uint8_t p, uint8_t e) {
     dcd_edpt_clear_stall(p, e);
 }
-extern "C" bool __real_dcd_edpt_xfer(uint8_t p, uint8_t e, uint8_t* b, uint16_t n) {
-    return dcd_edpt_xfer(p, e, b, n);
+extern "C" bool __real_dcd_edpt_xfer(uint8_t p, uint8_t e, uint8_t* b, uint16_t n, bool is_isr) {
+    return dcd_edpt_xfer(p, e, b, n, is_isr);
 }
 extern "C" bool __real_tud_connect() {
     return tud_connect();
@@ -332,6 +384,22 @@ void Mount() {
     Setup(0x21, 0x22, 1, 0);
     Check(tud_mounted(), "actual USBD mounted");
     Check(tud_cdc_n_connected(0), "actual CDC DTR owned");
+    const auto* rx = FixtureEndpoint(0, 0x04);
+    Check(rx->fifo && rx->requested == 64, "actual CDC arms a packet on the S3 RX FIFO");
+}
+void CompleteCdcReply(const char* expected, uint16_t length) {
+    auto* tx = FixtureEndpoint(0, 0x84);
+    if (!tx->open || !tx->fifo || tx->requested != length) {
+        Check(false, "S3 CDC FIFO has the expected pending reply length");
+        return;
+    }
+    std::array<char, 64> bytes{};
+    const auto completed = tu_fifo_read_n(tx->fifo, bytes.data(), length);
+    Check(completed == length && std::memcmp(bytes.data(), expected, length) == 0,
+          "S3 CDC FIFO sends the recovered reply bytes");
+    tx->fifo = nullptr;
+    tx->requested = 0;
+    dcd_event_xfer_complete(0, 0x84, completed, XFER_RESULT_SUCCESS, true);
 }
 void Noop(void*) {}
 void Barrier(void*) {
@@ -342,7 +410,8 @@ int main() {
     Queue semaphore{1, 0, {}};
     xQueueGenericSend(&semaphore, nullptr, 37, 0);
     Check(lastQueueWait == 37, "unrelated null semaphore send retains caller wait");
-    tud_init(0);
+    const tusb_rhport_init_t init{TUSB_ROLE_DEVICE, TUSB_SPEED_FULL};
+    Check(tud_rhport_init(0, &init), "actual USBD initialization");
     Mount();
     const char reply[] = "version:Litch\n";
     tud_cdc_n_write(0, reply, sizeof(reply));
@@ -438,7 +507,7 @@ int main() {
     Check(tud_mounted() && tud_cdc_n_connected(0), "accepted fresh reset permits new actual CDC lifetime");
     Check(tud_cdc_n_write(0, reply, sizeof(reply)) == sizeof(reply), "recovered actual console reply accepted");
     Check(tud_cdc_n_write_flush(0) == sizeof(reply), "recovered actual console reply armed");
-    dcd_event_xfer_complete(0, 0x84, sizeof(reply), XFER_RESULT_SUCCESS, true);
+    CompleteCdcReply(reply, sizeof(reply));
     Drain();
     Check(!usbd_edpt_busy(0, 0x84), "recovered actual console reply completed");
 

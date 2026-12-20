@@ -85,6 +85,18 @@ void LitchSdkAclObserve(unsigned phase, uint32_t connectionFlags, int status,
 // Sequential scalar observations, not a transactionally coherent snapshot.
 void LitchSdkAclRead(struct LitchSdkAclSnapshot* output);
 
+// Boot-cumulative saturating TX failures, packed least-significant byte first:
+// L2CAP header ENOMEM, ACL header ENOMEM, VHCI timeout, other hard errors.
+enum LitchSdkAttTxErrorKind {
+    LITCH_SDK_ATT_TX_L2CAP_HEADER_ENOMEM,
+    LITCH_SDK_ATT_TX_ACL_HEADER_ENOMEM,
+    LITCH_SDK_ATT_TX_VHCI_TIMEOUT,
+    LITCH_SDK_ATT_TX_OTHER_HARD,
+    LITCH_SDK_ATT_TX_ERROR_COUNT
+};
+void LitchSdkAttTxError(unsigned error);
+uint32_t LitchSdkAttTxErrors(void);
+
 #ifdef __cplusplus
 }
 #if defined(LITCH_ESP32S3)

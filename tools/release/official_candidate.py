@@ -29,21 +29,15 @@ BUILD_INPUTS = (
     "LICENSE",
     "lib/litch-max/LICENSE",
     "lib/litch-max.snapshot.json",
-    "platformio.ini",
     VERSION_HEADER,
     INITIAL_NOTES,
-    "boards/litch_esp32s3.json",
     "tools/release/release_identity.py",
     ".github/workflows/firmware_candidate.yml",
     "tools/release/official_candidate.py",
     "tools/release/github_promotion.py",
     "tools/release/firmware_artifact.py",
     "tools/release/firmware_compliance.py",
-    "tools/release/firmware_license_manifest.json",
-    "tools/release/firmware_relink_sources.json",
     "tools/release/relink_firmware.py",
-    "tools/pio/capture_firmware_relink.py",
-    "tools/pio/verify_litch_max.py",
     "tools/release/firmware_publication.py",
     "tools/release/firmware_provenance.py",
     ".github/workflows/firmware_provenance.yml",
@@ -53,6 +47,35 @@ BUILD_INPUTS = (
     "tools/release/verify_release_artifacts.py",
     "tools/release/scan_tracked_secrets.py",
 )
+
+NATIVE_POLICY = "tools/release/firmware_native_sources.json"
+NATIVE_BUILD_INPUTS = (
+    NATIVE_POLICY,
+    "tools/release/build_native_candidate.sh",
+    "tools/release/native_firmware.py",
+    "tools/idf6/container-image.txt",
+    "tools/idf6/build.py",
+    "tools/idf6/audit_firmware.py",
+    "tools/idf6/capture_relink.py",
+    "tools/idf6/CMakeLists.txt",
+    "tools/idf6/main/CMakeLists.txt",
+    "tools/idf6/sdkconfig.defaults",
+    "tools/idf6/nimble_header_roots.cmake",
+    "tools/idf6/nvs-chunk-recovery.patch",
+    "tools/idf6/nvs-startup.patch",
+    "tools/idf6/tinyusb-reset-setup.patch",
+    "tools/partitions/partitions-8MB-ota-spiffs.csv",
+)
+
+MODERN_NATIVE_INPUTS = (
+    "tools/idf6/dependencies.json",
+    "tools/idf6/harden_nimble_repeat_pairing.py",
+    "tools/idf6/verify_litch_max.py",
+    "tools/idf6/verify_usb_identity.py",
+    "tools/idf6/litch_nimble_add_rollback.inc",
+    "tools/idf6/litch_nimble_security_store.inc",
+)
+
 
 def fail(message: str) -> None:
     raise artifact.ArtifactValidationError(message)
@@ -231,14 +254,21 @@ def _write_notes_draft(root: Path, expected_sha: str, base_sha: str,
     (output / "notes-context.json").write_text(artifact.render_manifest_json(context))
 
 
-def compliance_notice(descriptor: dict) -> bytes:
+def compliance_notice(descriptor: dict, public_base_url: str = PUBLIC_BASE_URL) -> bytes:
+    if descriptor.get("build_system") == "idf6":
+        return (
+            "\n\n## Firmware source and relinking\n\n"
+            "This ESP-IDF firmware includes the Arduino-ESP32 core under LGPL-2.1-or-later. "
+            "Download the matching firmware and engine source, third-party notices and "
+            f"[relinking materials]({public_base_url}/{descriptor['filename']}).\n"
+        ).encode()
     return (
         "\n\n## Firmware source and relinking\n\n"
         "This firmware includes the Arduino-ESP32 core under LGPL-2.1-or-later "
         "and NeoPixelBus under LGPL-3.0-or-later. "
         "Corresponding source, license notices and materials for relinking with "
         "modified versions of these libraries are available in the "
-        f"[firmware compliance bundle]({PUBLIC_BASE_URL}/{descriptor['filename']}).\n"
+        f"[firmware compliance bundle]({public_base_url}/{descriptor['filename']}).\n"
     ).encode()
 
 
@@ -341,11 +371,17 @@ def prepare(root: Path, firmware: Path, channel: str,
         fail("firmware changed during admission")
     if compliance_bundle is None:
         fail("new candidates require --compliance-bundle")
+    policy_sha = sha256(git(root, "show", f"{expected_sha}:{NATIVE_POLICY}"))
     compliance = firmware_compliance.inspect_bundle(
         compliance_bundle, firmware_info.sha256, expected_sha,
         expected_license_sha256=sha256(license_bytes),
         expected_litch_max_license_sha256=sha256(litch_max_license),
-        expected_litch_max_snapshot_sha256=sha256(litch_max_snapshot))
+        expected_litch_max_snapshot_sha256=sha256(litch_max_snapshot),
+        expected_native_source_policy_sha256=policy_sha)
+    if compliance.get("build_system") != "idf6":
+        fail("official builds require a native ESP-IDF source and relink bundle")
+    if compliance.get("native_source_policy_sha256") != policy_sha:
+        fail("native bundle does not match the source commit’s native source policy")
     notes_bytes = draft_notes(root, expected_sha, base_sha)
     manifest_source = series >= (1, 0, 2)
     if output.exists() or output.is_symlink():
@@ -357,7 +393,7 @@ def prepare(root: Path, firmware: Path, channel: str,
         write_payloads(stage, firmware_bytes, notes_bytes, channel, version,
                        compliance, compliance_bundle, separate_notice=True,
                        manifest_source=manifest_source)
-        inputs = BUILD_INPUTS
+        inputs = (*BUILD_INPUTS, *NATIVE_BUILD_INPUTS, *MODERN_NATIVE_INPUTS)
         if series >= (1, 0, 3):
             inputs = (*inputs, HISTORY_NOTES)
         receipt = {
@@ -548,6 +584,7 @@ def verify(candidate: Path, expected_sha: str, receipt_sha: str, *,
     license_sha = None
     litch_max_license_sha = None
     litch_max_snapshot_sha = None
+    native_policy = {}
     if receipt["schema_version"] >= 2:
         require_compliance(receipt)
         inputs = receipt.get("input_sha256")
@@ -565,7 +602,26 @@ def verify(candidate: Path, expected_sha: str, receipt_sha: str, *,
                 or not artifact.SHA256_PATTERN.fullmatch(litch_max_snapshot_sha)):
             fail("unsupported pre-extraction or incomplete candidate: Litch-Max snapshot hash "
                  "is required; create a fresh qualified build")
-        if (set(compliance) != {"filename", "size_bytes", "sha256", "firmware_sha256", "source_sha"}
+        relink_policy_sha = inputs.get("tools/release/firmware_relink_sources.json")
+        if compliance.get("build_system") != "idf6" and (
+                not isinstance(relink_policy_sha, str) or not artifact.SHA256_PATTERN.fullmatch(relink_policy_sha)):
+            fail("candidate requires its exact S3 source and relink policy identity")
+        fields = {"filename", "size_bytes", "sha256", "firmware_sha256", "source_sha"}
+        if compliance.get("build_system") == "idf6":
+            fields.update(("build_system", "native_source_policy_sha256"))
+            if inputs.get(NATIVE_POLICY) == firmware_compliance.ARCHIVED_NATIVE_POLICY:
+                # The archived receipt predates the relocation of the native build hooks.
+                required_inputs = (*NATIVE_BUILD_INPUTS, "tools/idf6/read_board_profile.py")
+            else:
+                required_inputs = (*NATIVE_BUILD_INPUTS, *MODERN_NATIVE_INPUTS)
+            for path in required_inputs:
+                digest = inputs.get(path)
+                if not isinstance(digest, str) or not artifact.SHA256_PATTERN.fullmatch(digest):
+                    fail(f"native candidate is missing a reviewed build input: {path}")
+            if compliance.get("native_source_policy_sha256") != inputs[NATIVE_POLICY]:
+                fail("invalid native firmware source policy binding")
+            native_policy["expected_native_source_policy_sha256"] = inputs[NATIVE_POLICY]
+        if (set(compliance) != fields
                 or not isinstance(compliance.get("sha256"), str)
                 or not artifact.SHA256_PATTERN.fullmatch(compliance["sha256"])
                 or compliance.get("filename") != f"firmware_compliance_{compliance['sha256']}.tar.gz"
@@ -618,7 +674,8 @@ def verify(candidate: Path, expected_sha: str, receipt_sha: str, *,
             candidate / bundle_relative, manifest["artifact"]["sha256"], expected_sha,
             expected_license_sha256=license_sha,
             expected_litch_max_license_sha256=litch_max_license_sha,
-            expected_litch_max_snapshot_sha256=litch_max_snapshot_sha)
+            expected_litch_max_snapshot_sha256=litch_max_snapshot_sha,
+            expected_relink_policy_sha256=relink_policy_sha, **native_policy)
         if inspected != compliance:
             fail("firmware compliance bundle does not match its receipt")
         if separate_notice:
@@ -665,6 +722,7 @@ def main() -> int:
     prepare_parser = commands.add_parser("prepare")
     prepare_parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     prepare_parser.add_argument("--local-validation-ref")
+    prepare_parser.add_argument("--require-native", action="store_true")
     prepare_parser.add_argument("--firmware", type=Path, required=True)
     prepare_parser.add_argument("--compliance-bundle", type=Path, required=True)
     prepare_parser.add_argument("--notes-base-sha", required=True)

@@ -3,9 +3,14 @@
 #if defined(LITCH_BLE) && defined(LITCH_HW_VARIANT_S3)
 #if defined(ARDUINO)
 #include <Arduino.h>
+#include <esp_idf_version.h>
 #endif
 #include <NimBLEDevice.h>
+#ifdef CONFIG_NIMBLE_CPP_IDF
+#include <nimble/nimble_port.h>
+#else
 #include <nimble/porting/nimble/include/nimble/nimble_port.h>
+#endif
 
 #include "firmware/settings_factory_task_storage.hpp"
 #include "foxie_embedded/millis.hpp"
@@ -294,9 +299,14 @@ bool BleService::ReleaseFactoryBleDutResources() {
     }
     const auto task = static_cast<TaskHandle_t>(m_factoryDutTask);
     // Only the lifecycle caller can notify this idle worker. A same-core,
-    // blocked task is freed synchronously by the pinned IDF4.4.7 SDK; foreign
+    // blocked task is freed synchronously by the pinned SDKs; foreign
     // callers retain ownership until the ordinary loop resumes on its core.
-    if (eTaskGetState(task) != eBlocked || xTaskGetAffinity(task) != xPortGetCoreID()) return false;
+#if ESP_IDF_VERSION_MAJOR >= 6
+    const auto taskCore = xTaskGetCoreID(task);
+#else
+    const auto taskCore = xTaskGetAffinity(task);
+#endif
+    if (eTaskGetState(task) != eBlocked || taskCore != xPortGetCoreID()) return false;
     if (state == FactoryDutJobState::CleanupQueued) {
         const auto result = m_factoryDutCleanupResult.load(std::memory_order_acquire);
         if (result == FactoryDutCleanupResult::Pending) return false;

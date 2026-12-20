@@ -17,10 +17,10 @@ void Check(const bool cond, const char* msg) {
     ++g_failures;
 }
 
-void TestCircleConfirmedEnPassant() {
+void TestEnPassantConfirmation(const bool instant, const bool cpu = false) {
     runtime::GameStateMachine stateMachine;
     stateMachine.Reset();
-    stateMachine.SetMoveConfirmPolicy(2000U, true);
+    stateMachine.SetMoveConfirmPolicy(instant ? 0U : 2000U, !instant);
     runtime::ChessPositionState position;
     position.occupiedMask = (1ULL << 28U) | (1ULL << 27U);
     position.moverOccupiedMask = 1ULL << 28U;
@@ -32,10 +32,19 @@ void TestCircleConfirmedEnPassant() {
     stateMachine.DebugSetPhysicalOccupancyMask(position.occupiedMask);
 
     // e5xd6: the mover reaches its destination before d5 is removed.
+    if (cpu) {
+        Check(stateMachine.QueueCpuMove(28U, 19U, true, 27U, '\0'), "CPU en passant plan accepted");
+    }
     stateMachine.HandleSensorChange(28U, false);
-    stateMachine.SetValidDestMask(1ULL << 19U);
+    if (!cpu) stateMachine.SetValidDestMask(1ULL << 19U);
     stateMachine.HandleSensorChange(19U, true);
+    Check(!stateMachine.HasCommittedMovePending(), "en passant waits for removal on d5");
     stateMachine.HandleSensorChange(27U, false);
+    if (instant) {
+        Check(stateMachine.HasCommittedMovePending() && !stateMachine.IsMoveSettlingActive(),
+              "instant en passant completes when the victim is removed");
+        return;
+    }
     Check(!stateMachine.HasHumanIllegal(),
           "Circle en passant accepts the required captured-pawn removal");
     Check(stateMachine.IsMoveSettlingActive() &&
@@ -188,6 +197,24 @@ void TestLiveConfirmationPolicyChanges() {
           "policy change preserves the accepted Circle one-second deadline");
 }
 
+void TestInstantCastle(const bool cpu) {
+    constexpr uint64_t king = 1ULL << 60U, rook = 1ULL << 63U;
+    runtime::GameStateMachine sm;
+    sm.Reset();
+    sm.SetMoveConfirmPolicy(0U, false);
+    sm.HandleInteractionPositionAcknowledged(king | rook, king, rook, king | rook, 0ULL);
+    sm.DebugSetPhysicalOccupancyMask(king | rook);
+    if (cpu) Check(sm.QueueCpuMove(60U, 62U, false, 0U, '\0'), "CPU castling plan accepted");
+    sm.HandleSensorChange(60U, false);
+    sm.HandleSensorChange(62U, true);
+    Check(!sm.HasCommittedMovePending(), "placing the king alone cannot finish instant castling");
+    sm.HandleSensorChange(63U, false);
+    sm.HandleSensorChange(61U, true);
+    runtime::PhysicalTransitionPlan move;
+    Check(sm.TryClaimPendingInteractionMove(move) && move.kind == runtime::PhysicalTransitionKind::Castling &&
+          !sm.IsMoveSettlingActive(), "placing the rook finishes instant castling on the same event");
+}
+
 void TestCircleCastleSettle(const bool confirmAfterAcknowledgement) {
     constexpr uint64_t BEFORE = (1ULL << 60U) | (1ULL << 63U);
     constexpr uint64_t AFTER = (1ULL << 62U) | (1ULL << 61U);
@@ -247,7 +274,11 @@ int main() {
     sm.Reset();
 
 #ifndef ARDUINO
-    TestCircleConfirmedEnPassant();
+    TestEnPassantConfirmation(false);
+    TestEnPassantConfirmation(true);
+    TestEnPassantConfirmation(true, true);
+    TestInstantCastle(false);
+    TestInstantCastle(true);
     TestCircleCorrectionCancellation(false);
     TestCircleCorrectionCancellation(true);
     TestCircleConfirmationDuringCorrection(false);

@@ -1,0 +1,24 @@
+[package]
+name = "litch_rust_bench"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+# Match the upstream S3 placement when using an ESP-IDF linker map for .rwtext.
+# The default keeps both sides' hot functions in mapped flash for the compiler comparison.
+upstream-iram = ["chess-engine/nnue-iram"]
+
+[dependencies]
+chess-engine = { path = "../upstream/crates/chess-engine", features = ["small-acc-stack", "nnue-simd"] }
+chess-core = { path = "../upstream/crates/chess-core" }
+nnue-core = { path = "../upstream/crates/nnue-core", features = ["simd-s3"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = 3
+panic = "abort"

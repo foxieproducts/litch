@@ -82,13 +82,15 @@ class FirmwareSizeSnapshotTests(unittest.TestCase):
         s3 = firmware_size.target_configuration("s3")
 
         self.assertEqual(c3["physical_flash_bytes"], 4194304)
-        self.assertEqual(c3["application_slot_bytes"], 1310720)
+        self.assertEqual(c3["application_slot_bytes"], 0x280000)
         self.assertEqual(c3["static_ram_bytes"], 327680)
-        self.assertIn("implicit Arduino", c3["application_slot_provenance"]["selector"])
+        self.assertEqual(c3["application_slot_provenance"]["selector"], "app0")
+        self.assertEqual(c3["application_slot_provenance"]["source"],
+                         "tools/partitions/partitions-4MB-c3-usb.csv")
         self.assertEqual(s3["physical_flash_bytes"], 8388608)
         self.assertEqual(s3["application_slot_bytes"], 0x330000)
-        self.assertEqual(s3["framework"], "arduino")
-        self.assertEqual(s3["platform"], "platformio/espressif32@6.12.0")
+        self.assertEqual(s3["build_system"], "esp-idf-6")
+        self.assertEqual(s3["framework_version"], "4.0.0")
         self.assertEqual(
             s3["application_slot_provenance"]["source"],
             "tools/partitions/partitions-8MB-ota-spiffs.csv",
@@ -130,25 +132,46 @@ class FirmwareSizeSnapshotTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[3]
         with tempfile.TemporaryDirectory() as directory:
             copied = Path(directory)
-            (copied / "boards").mkdir()
             (copied / "tools/partitions").mkdir(parents=True)
-            shutil.copy2(repo_root / "platformio.ini", copied / "platformio.ini")
-            for name in ("litch_esp32c3.json", "litch_esp32s3.json"):
-                shutil.copy2(repo_root / "boards" / name, copied / "boards" / name)
-            source_partition = (
-                repo_root / "tools/partitions/partitions-8MB-ota-spiffs.csv"
-            )
             partition = copied / "tools/partitions/partitions-8MB-ota-spiffs.csv"
-            partition.write_text(
-                source_partition.read_text(encoding="utf-8").replace(
-                    "ota_0,    0,    ota_0,   0x10000,  3264K,",
-                    "ota_0,0,ota_0,0x10000,1024K,",
-                ),
-                encoding="utf-8",
-            )
-
-            with self.assertRaisesRegex(ValueError, "partition.ota_0.size"):
+            shutil.copy2(repo_root / "tools/partitions/partitions-8MB-ota-spiffs.csv", partition)
+            original = partition.read_text(encoding="utf-8")
+            drifted = original.replace("ota_1,    0,    ota_1,  0x340000,  3264K,",
+                                       "ota_1,    0,    ota_1,  0x340000,  1024K,")
+            self.assertNotEqual(original, drifted)
+            partition.write_text(drifted, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "partition drift for ota_1"):
                 firmware_size.validate_repository_size_configuration(copied)
+
+    def test_native_idf_size_report_maps_ram_flash_and_toolchain(self) -> None:
+        report = {
+            "version": "1.0",
+            "target": "esp32s3",
+            "total_size": 130000,
+            "layout": [
+                {"name": "Flash Code", "used": 80000, "total": 0, "free": 0},
+                {"name": "Flash Data", "used": 30000, "total": 0, "free": 0},
+                {"name": "DIRAM", "used": 24000, "total": 180736, "free": 156736},
+                {"name": "IRAM", "used": 16000, "total": 16384, "free": 384},
+            ],
+        }
+        snapshot = firmware_size.create_firmware_size_snapshot(
+            target="s3", role="current", artifact_path=FIXTURES / "size_current.bin",
+            native_size_report=report,
+            native_size_source_path="/private/tmp/build/litch_esp32s3.map",
+            native_toolchain="xtensa-esp-elf-gcc (crosstool-NG esp-15.2.0_20251204) 15.2.0",
+            revision="abc123",
+        )
+        self.assertEqual(snapshot["configuration"]["static_ram_bytes"], 180736)
+        self.assertEqual(snapshot["linked_usage"]["source"]["kind"], "esp_idf_size_json2")
+        self.assertEqual(snapshot["linked_usage"]["ram"]["used_bytes"], 24000)
+        self.assertEqual(snapshot["linked_usage"]["flash"]["used_bytes"], 130000)
+        self.assertEqual(snapshot["linked_usage"]["flash"]["capacity_bytes"], 0x330000)
+        self.assertEqual(snapshot["linked_usage"]["source"]["path"], "litch_esp32s3.map")
+        self.assertEqual(snapshot["configuration"]["static_ram_provenance"]["field"], "DIRAM.total")
+        self.assertEqual(snapshot["linked_usage"]["toolchain"]["compiler"],
+                         "xtensa-esp-elf-gcc (crosstool-NG esp-15.2.0_20251204) 15.2.0")
+        firmware_size.validate_firmware_size_snapshot(snapshot)
 
     def test_snapshot_hashes_exact_artifact_and_keeps_linked_usage_separate(self) -> None:
         artifact = FIXTURES / "size_current.bin"
@@ -374,7 +397,7 @@ class FirmwareSizeSnapshotTests(unittest.TestCase):
             artifact_path=FIXTURES / "size_current.bin",
             platformio_log_text=(
                 "RAM: (used 100 bytes from 300000 bytes)\n"
-                "Flash: (used 1000 bytes from 1310720 bytes)\n"
+                "Flash: (used 1000 bytes from 2621440 bytes)\n"
             ),
         )
 
@@ -388,7 +411,7 @@ class FirmwareSizeSnapshotTests(unittest.TestCase):
             artifact_path=FIXTURES / "size_current.bin",
             platformio_log_text=(
                 "RAM: (used 100 bytes from 327680 bytes)\n"
-                "Flash: (used 1000 bytes from 1310720 bytes)\n"
+                "Flash: (used 1000 bytes from 2621440 bytes)\n"
             ),
         )
 
@@ -479,7 +502,7 @@ class FirmwareSizeComparisonTests(unittest.TestCase):
             "Flash: (used 1040 bytes from {flash_capacity} bytes)\n"
         )
 
-        for target, flash_capacity in (("c3", 1310720), ("s3", 0x330000)):
+        for target, flash_capacity in (("c3", 0x280000), ("s3", 0x330000)):
             with self.subTest(target=target):
                 baseline = self._snapshot(
                     target,

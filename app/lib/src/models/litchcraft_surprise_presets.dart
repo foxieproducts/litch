@@ -5,7 +5,7 @@ import 'litchcraft_foxie_raster.dart';
 
 /// Ordinary editable artwork; these functions only author semantic frames.
 enum LitchcraftSurprisePreset {
-  pocketSunrise(1, 'Pocket Sunrise', 32),
+  pocketSunrise(1, 'Pocket Sunrise', 80),
   foxWink(2, 'Fox Wink', 63),
   koiPond(4, 'Koi Pond', 97),
   fireflyGarden(5, 'Firefly Garden', 128),
@@ -22,7 +22,7 @@ enum LitchcraftSurprisePreset {
     for (var frame = 0; frame < frameCount; frame++)
       LitchcraftAnimationFrame(
         durationMs: switch (this) {
-          pocketSunrise => frame == 15 || frame == 31 ? 350 : 110,
+          pocketSunrise => 50,
           foxWink => frame >= 26 && frame <= 32 ? 120 : 70,
           koiPond => frame % 12 == 0 ? 90 : 60,
           fireflyGarden => frame % 16 == 0 ? 80 : 50,
@@ -53,7 +53,11 @@ enum LitchcraftSurprisePreset {
         if (t > 0.1 && t < 0.6) {
           final radius = (t - 0.1) * 12;
           final ray = _ring(x - 3.5, y - 3.5, radius, 0.85);
-          color = _mix(color, 0xff9340, ray * 0.85);
+          final envelope = math.min(
+            1.0,
+            math.min((t - 0.1) / 0.06, (0.6 - t) / 0.06),
+          );
+          color = _mix(color, 0xff9340, ray * envelope * 0.85);
         }
         if (y > 5.1) {
           final wave = math.sin(x * 1.6 + phase * 2 + y * 2);

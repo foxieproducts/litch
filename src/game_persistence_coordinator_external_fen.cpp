@@ -38,6 +38,9 @@ bool IsValidExternalFen(const char* value) {
 } // namespace
 
 bool GamePersistenceCoordinator::LoadExternalFen(const char* fen) {
+    if (GuidedResumeActive()) {
+        return false;
+    }
     // Validate the entire bounded input before requesting cancellation or
     // changing any queued move, Hint, history or persistence state.
     if (!IsValidExternalFen(fen)) {
@@ -62,49 +65,22 @@ bool GamePersistenceCoordinator::LoadExternalFen(const char* fen) {
     if (!m_engine.SetFen(fen)) {
         return false;
     }
-    ClearPendingCpuMoveSelection();
-    m_hintPendingStart = false;
-    m_cancelAllThinkingRequested = false;
-    m_stateMachine.SetHintDisplayRequested(false);
-    m_stateMachine.ClearHintMove();
-    ClearCachedHintResults();
-    m_hintLastSideToMoveValid = false;
-    m_hintPendingStart = false;
-
+    m_guidedImportedBranch = false;
+    SetGuidedPhase(guided_resume::Phase::Idle);
+    (void)m_settings.Doc().remove(guided_resume::HOLD_KEY);
+    (void)m_settings.Doc().remove(guided_resume::BRANCH_KEY);
     if (!SafeGetExternalFen(m_engine, m_cachedFen)) {
         logger::Warn(
             "engine: GetFen failed after SetFen(external); using provided FEN");
         (void)m_cachedFen.Assign(fen);
     }
 
-    m_gameVariant = GameVariant::Classic;
-    m_duckSquare = INVALID_DUCK_SQUARE;
-    m_duckTurnPhase = DuckTurnPhase::ChessMove;
-    m_variantOutcome = VariantOutcome{};
-    m_pendingDuckTurn = PendingDuckChessTurn{};
-    m_stagedDuckChessUndoPending = false;
-    m_externalizedDuckChessActionPending = false;
-    m_externalizedDuckRelocationActionPending = false;
-    m_externalizedDuckUndoActionPending = false;
-    m_externalizedDuckRedoActionPending = false;
-    m_externalizedDuckFixedActionValid = false;
-    m_externalizedDuckRedoStartPending = false;
-    m_externalizedDuckFrom = INVALID_DUCK_SQUARE;
-    m_externalizedDuckTo = INVALID_DUCK_SQUARE;
-    m_duckUndoRelocationPending = false;
-    m_duckRedoRelocationPending = false;
-    m_duckUndoRequestedCount = 0U;
-    m_variantDetectionArmed = false;
-
-    m_promotionPending = false;
-    m_restoredPromotionRequiresChoice = false;
-    m_stateMachine.ResetForExternalEngineMutation();
-    m_stateMachine.ClearMovedSquares();
-    ClearUndoHistory();
-    ClearFenHistory();
+    ResetImportedPositionRuntime(GameVariant::Classic, INVALID_DUCK_SQUARE);
     (void)BeginNewGameHistory(true);
-    m_halfmoveClockPlies = 0U;
     (void)m_undoBaseFen.Assign(fen);
+    // ClassicGame delegates FEN counters to this owner. Importing a position
+    // clears earlier moves, but must retain the supplied reversible count.
+    m_halfmoveClockPlies = ComputeHalfmoveClockPliesFromUndoHistory();
     m_undoBaseMovedSquaresMask = 0ULL;
     ApplyEngineFenToStateMachineExpected(m_cachedFen.CStr());
 
@@ -113,9 +89,9 @@ bool GamePersistenceCoordinator::LoadExternalFen(const char* fen) {
     }
     (void)m_stateMachine.TryEnterPlacementMode();
     m_engineDerived.RefreshFromEngine(m_engine);
+    ClearClockTerminalOutcome();
     SeedFenHistoryFromCurrentFen();
     RefreshDrawStateFromTracking();
-    ClearClockTerminalOutcome();
     m_cachedTimerSetting = UINT32_MAX;
     UpdateGameClock();
     RecordVariantTraceCheckpoint();

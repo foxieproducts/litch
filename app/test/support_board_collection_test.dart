@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:litch_mobile/src/models/support_board_collection.dart';
@@ -18,6 +20,9 @@ class _SupportService extends LitchBleService {
     : super(ble: board, pendingOtaStore: MemoryOtaTargetStore());
   bool ownerReady = true;
   bool quiescing = false;
+  String? otherOwner;
+  @override
+  String? get durableBoardIdentity => otherOwner ?? super.durableBoardIdentity;
   @override
   OwnerPairingSessionStatus? get ownerPairingStatus => quiescing
       ? const OwnerPairingSessionStatus(
@@ -28,6 +33,25 @@ class _SupportService extends LitchBleService {
       : super.ownerPairingStatus;
   @override
   bool get productReady => ownerReady && super.productReady;
+}
+
+class _CrashBoard extends SupportSessionBoard {
+  bool includeCrash = true;
+  bool otaActive = true;
+  @override
+  Uint8List incidentBytes(int request) {
+    if (!includeCrash) return super.incidentBytes(request);
+    final bytes = Uint8List(180)..setAll(0, super.incidentBytes(request));
+    ByteData.sublistView(bytes).setUint32(6, 4, Endian.little);
+    final ext = Uint8List.sublistView(bytes, 136);
+    ext.setAll(0, <int>[1, otaActive ? 0x53 : 0x43, 1, 4]);
+    final data = ByteData.sublistView(ext);
+    data.setUint32(4, 28, Endian.little);
+    data.setUint32(8, 0x42001234, Endian.little);
+    if (otaActive) data.setUint32(32, 12345, Endian.little);
+    ext[36] = 0xab;
+    return bytes;
+  }
 }
 
 Future<void> _flush(WidgetTester tester) async {
@@ -77,6 +101,85 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
+  test(
+    'only a changed-boot same-owner retry retains OTA crash clues',
+    () async {
+      const owner = '0102030405060708090a0b0c0d0e0f10';
+      SharedPreferences.setMockInitialValues({
+        'last_connected_board_id': 'board-1',
+        'owned_litch_boards_v1': jsonEncode({
+          owner: {
+            'aliases': ['board-1'],
+            'historyStorageKey': owner,
+          },
+        }),
+      });
+      final board = _CrashBoard()
+        ..capabilityMask = 671
+        ..state = 5
+        ..flags = 7
+        ..dropFirstVersionReply = false;
+      final service = _SupportService(board);
+      try {
+        await connectBoard(service, board);
+        expect(await service.ensureProductReady('board-1'), isTrue);
+        expect(service.durableBoardIdentity, owner);
+        Future<bool> retry(String previousBoot) => service
+            .prepareFirmwareRetryConnection(
+              deviceId: 'board-1',
+              ownerIdentity: owner,
+              isCurrent: () => true,
+              previousBootNonce: previousBoot,
+            )
+            .timeout(const Duration(seconds: 5));
+        expect(await retry('0000000000000002'), isTrue);
+        expect(board.requests.where((r) => r.$1 == 0x44), isEmpty);
+        expect(await retry('0000000000000001'), isTrue);
+        expect(service.earlierUpdateCrashForCurrentOwner?.otaReceived, 12345);
+        expect(
+          board.requests.where((r) => r.$1 == 0x44 && r.$2 == 1),
+          hasLength(1),
+        );
+        service.otherOwner = 'different-owner';
+        expect(service.earlierUpdateCrashForCurrentOwner, isNull);
+        service.otherOwner = null;
+        board.otaActive = false;
+        expect(await retry('0000000000000001'), isTrue);
+        expect(service.earlierUpdateCrashForCurrentOwner, isNull);
+        board.includeCrash = false;
+        expect(await retry('0000000000000001'), isTrue);
+        expect(service.earlierUpdateCrashForCurrentOwner, isNull);
+        board.silent.add((0x44, 1));
+        expect(
+          await retry('0000000000000001'),
+          isTrue,
+          reason: 'Missing crash evidence cannot block retry',
+        );
+        expect(service.earlierUpdateCrashForCurrentOwner, isNull);
+      } finally {
+        await disposeBoard(service, board);
+      }
+    },
+  );
+  testWidgets(
+    'private incident carries crash clues through the shared session',
+    (tester) async {
+      final board = _CrashBoard();
+      final service = await _start(tester, board);
+      addTearDown(() => _cleanup(tester, service, board));
+      SupportBoardCollection? result;
+      unawaited(
+        service
+            .collectSupportBoardDiagnostics(deviceId: 'board-1')
+            .then((value) => result = value),
+      );
+      await _until(tester, () => result != null);
+      expect(result!.incident.value?.crash?.pc, 0x42001234);
+      expect(result!.incident.value?.crash?.elfId, 'ab00000000000000');
+      expect(board.requests.last.$3 & 0xff000000, 0xd1000000);
+      expect(board.requests.last.$3 & 0xffffff, isNot(0));
+    },
+  );
   testWidgets(
     'SupportSnapshotSessionJourney: minimum MTU preserves public metrics and private20-action capsule',
     (tester) async {
@@ -101,6 +204,10 @@ void main() {
         (0x44, 0),
         (0x44, 1),
       ]);
+      expect(board.requests.last.$3 & 0xff000000, 0xd1000000);
+      expect(board.requests.last.$3 & 0xffffff, isNot(0));
+      expect(board.requests[0].$3 & 0xff000000, isNot(0xd1000000));
+      expect(board.requests[1].$3 & 0xff000000, isNot(0xd1000000));
       expect(board.firstOversizeNativeWrite, isNull);
     },
   );

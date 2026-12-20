@@ -32,7 +32,9 @@ class _RecoveryService extends LitchBleService {
   );
   final recoveryUpdates =
       StreamController<BoardStorageRecoverySnapshot>.broadcast(sync: true);
+  final readinessUpdates = StreamController<bool>.broadcast(sync: true);
   bool connected = true;
+  bool ready = true;
   bool savingIncident = true;
   bool unconfirmedSessionOnly = false;
   bool includeBoardHealth = true;
@@ -54,12 +56,20 @@ class _RecoveryService extends LitchBleService {
   @override
   bool get isConnected => connected;
   @override
+  bool get productReady =>
+      connected &&
+      ready &&
+      deviceCapabilities(connectedId ?? '').supportsConnectionSession &&
+      !deviceCapabilities(connectedId ?? '').recoveryOnly;
+  @override
   String? get connectedId => connected ? 'board-1' : null;
   @override
   int get connectionSessionToken => token;
   @override
   Stream<ConnectionStateUpdate> get connectionStream =>
       connectionUpdates.stream;
+  @override
+  Stream<bool> get productReadinessStream => readinessUpdates.stream;
   @override
   Stream<BoardStorageRecoverySnapshot> get boardStorageRecoveryStream =>
       recoveryUpdates.stream;
@@ -160,7 +170,9 @@ class _RecoveryService extends LitchBleService {
 
   void simulateDisconnect({bool anonymous = false}) {
     connected = false;
+    ready = false;
     token++;
+    readinessUpdates.add(false);
     connectionUpdates.add(
       ConnectionStateUpdate(
         deviceId: anonymous ? '' : 'board-1',
@@ -174,6 +186,7 @@ class _RecoveryService extends LitchBleService {
   Future<void> dispose() async {
     await connectionUpdates.close();
     await recoveryUpdates.close();
+    await readinessUpdates.close();
     await super.dispose();
   }
 }

@@ -99,6 +99,16 @@ unsigned RailLifecycleChecks() {
     const auto check = [&](bool ok, const char* why) {
         if (!ok) { ++failures; std::printf("FAIL: %s\n", why); }
     };
+    for (unsigned hz : {0U, 4861U, 4862U, 4882U, 4883U, 4902U, 4903U}) {
+        fixture::pwm::Reset();
+        fixture::pwm::state.reportedFrequency = hz;
+        firmware::PowerRail rail;
+        rail.Configure(hardware::BoardHardwareProfileFor(hardware::BoardRevision::V3_3S3));
+        rail.Begin();
+        const bool expected = hz >= 4862U && hz <= 4902U;
+        check(rail.Is5vEnabled() == expected && fixture::pwm::state.idle == unsigned(expected),
+              "5V enable accepts bounded timer variation and rejects absent or out-of-range PWM");
+    }
     for (bool split : {false, true}) {
         fixture::pwm::Reset();
         rail_fixture::FirmwareSystem sys(split); rail_fixture::system = &sys;

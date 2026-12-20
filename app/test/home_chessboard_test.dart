@@ -188,17 +188,13 @@ void main() {
               ),
             );
             await pumpBoard(tester, value: value, size: 320);
-            final String sourceName = algebraicSquare(
-              oppositeEnd ? 63 - source : source,
-            );
+            final String sourceName = algebraicSquare(source);
             expect(
               find.byKey(ValueKey<String>('assistance-from-$sourceName')),
               findsOneWidget,
             );
             for (final int destination in <int>[queenSide, kingSide]) {
-              final String name = algebraicSquare(
-                oppositeEnd ? 63 - destination : destination,
-              );
+              final String name = algebraicSquare(destination);
               final Finder marker = find.byKey(
                 ValueKey<String>('assistance-to-$name'),
               );
@@ -221,7 +217,7 @@ void main() {
             final Offset boardCenter = tester.getCenter(
               find.byKey(const ValueKey<String>('home-chessboard-surface')),
             );
-            final bool sourceAtTop = black != oppositeEnd;
+            final bool sourceAtTop = black != (rotated != oppositeEnd);
             expect(sourceCenter.dy < boardCenter.dy, sourceAtTop);
           }
         }
@@ -436,7 +432,7 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('screen follows BOARD_ROTATE independently of player assignment', (
+  testWidgets('screen follows the board pose and the assigned player end', (
     WidgetTester tester,
   ) async {
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -458,19 +454,11 @@ void main() {
           ),
           size: 320,
         );
-        final p1Y = tester
-            .getCenter(
-              find.byKey(ValueKey<String>(opposite ? 'piece-d8' : 'piece-e1')),
-            )
-            .dy;
-        final p2Y = tester
-            .getCenter(
-              find.byKey(ValueKey<String>(opposite ? 'piece-d1' : 'piece-e8')),
-            )
-            .dy;
+        final p1Y = tester.getCenter(find.byKey(const ValueKey('piece-e1'))).dy;
+        final p2Y = tester.getCenter(find.byKey(const ValueKey('piece-e8'))).dy;
         expect(
           p1Y > p2Y,
-          !opposite,
+          rotated == opposite,
           reason:
               'the phone must mirror the effective physical square orientation; '
               'rotation=$rotated opposite=$opposite',
@@ -511,7 +499,7 @@ void main() {
       expect(physical.squareRotated, isTrue);
       expect(
         tester.getCenter(find.byKey(const ValueKey<String>('piece-e1'))).dy,
-        greaterThan(
+        lessThan(
           tester.getCenter(find.byKey(const ValueKey<String>('piece-e8'))).dy,
         ),
         reason: 'Play must present BOARD_ROTATE exactly once',
@@ -610,7 +598,7 @@ void main() {
           final player = entry.key.endsWith('8') ? 'P1' : 'P2';
           expect(
             find.bySemanticsLabel(
-              '${oppositeEnd ? algebraicSquare(63 - tryParseAlgebraicSquare(entry.key)!) : entry.key}, $player ${entry.value}',
+              '${entry.key}, $player ${entry.value}',
             ),
             findsOneWidget,
           );

@@ -8,7 +8,35 @@
 #include "modules/litch_max_engine.hpp"
 #include "modules/async_think_worker.hpp"
 using namespace modules;
+int RunClassicCancelLatencyPanel();
 namespace {
+// Keep a real scored publication live long enough for a separate reader
+// to observe it, even if the worker otherwise completes in one host timeslice.
+struct HeldFullRoot {
+    ThinkCandidateObserver downstream;
+    std::atomic<bool> published{false};
+    std::atomic<bool> consumed{false};
+
+    ThinkCandidateObserver Observer() {
+        return {
+            [](void* context, const ThinkCandidate& candidate) {
+                auto& gate = *static_cast<HeldFullRoot*>(context);
+                gate.downstream.Publish(candidate);
+                if (candidate.rootKind == ThinkRootKind::ClassicFull && candidate.completedDepth == 5U) {
+                    gate.published.store(true, std::memory_order_release);
+                    while (!gate.consumed.load(std::memory_order_acquire)) std::this_thread::yield();
+                }
+            }, this,
+            [](void* context, const ThinkCandidate& candidate) {
+                static_cast<HeldFullRoot*>(context)->downstream.RootCompleted(candidate);
+            },
+            [](void* context, const ThinkProfile& profile) {
+                static_cast<HeldFullRoot*>(context)->downstream.ProfileResolved(profile);
+            }
+        };
+    }
+};
+
 void CheckDiagnosticCoherence() {
     fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
     fxe::ManualMillis::SetNowMs(0U);
@@ -129,25 +157,28 @@ int main() {
  stop=true;writer.join();assert(coherentCopies!=0);mailbox.PrepareCandidateObserver();assert(!mailbox.TryGetPublishedCandidate(out));
  LitchMaxEngine engine;engine.Reset();
  ThinkConfig cfg;cfg.continuousAnalysis=true;cfg.maxThinkMs=0;cfg.maxNodes=1800000;cfg.maxDepth=6;cfg.difficulty=1;
- cfg.candidateObserver=mailbox.PrepareCandidateObserver();cfg.progressObserver=mailbox.PrepareProgressObserver(cfg.continuousAnalysis);
- assert(engine.StartThink(cfg)&&mailbox.Start(engine));
- bool sawActive=false;uint32_t observedNodes=0;
- while(mailbox.IsActive()) {
-   if(mailbox.TryGetPublishedCandidate(out)) {assert(out.source==ThinkCandidateSource::Search&&out.completedDepth>=1&&out.completedDepth<=cfg.maxDepth);sawActive=true;observedNodes=mailbox.PublishedNodeCount();}
-   std::this_thread::yield();
- }
  uint8_t progress;UciMove best;uint32_t elapsed,nodes;
- assert(mailbox.GetResult(progress,best,elapsed,nodes)==ThinkState::Done);
- assert(sawActive&&observedNodes>0&&nodes>400&&mailbox.PublishedNodeCount()==nodes);
+ const auto readLiveRoot = [&](bool promotion) {
+     HeldFullRoot gate{mailbox.PrepareCandidateObserver()};
+     cfg.candidateObserver = gate.Observer();
+     cfg.progressObserver = mailbox.PrepareProgressObserver(cfg.continuousAnalysis);
+     assert(engine.StartThink(cfg) && mailbox.Start(engine));
+     while (!gate.published.load(std::memory_order_acquire) && mailbox.IsActive()) std::this_thread::yield();
+     assert(gate.published && mailbox.IsActive() && mailbox.TryGetPublishedCandidate(out));
+     assert(out.source == ThinkCandidateSource::Search && out.completedDepth == 5U && mailbox.PublishedNodeCount() > 0U);
+     if (promotion) assert(out.fromSquare == 8U && out.toSquare == 0U && out.promotion == 'q');
+     gate.consumed.store(true, std::memory_order_release);
+     while (mailbox.IsActive()) std::this_thread::yield();
+     assert(mailbox.GetResult(progress, best, elapsed, nodes) == ThinkState::Done);
+ };
+ readLiveRoot(false);
+ assert(nodes>400&&mailbox.PublishedNodeCount()==nodes);
  assert(mailbox.TryGetPublishedCandidate(out)&&out.source==ThinkCandidateSource::Search&&out.completedDepth>=1&&out.completedDepth<=cfg.maxDepth);
  printf("active publication PASS elapsed=%u nodes=%u completed_depth=%u\n",elapsed,nodes,out.completedDepth);
  assert(mailbox.CancelAndJoin(engine));assert(!mailbox.TryGetPublishedCandidate(out));
  assert(engine.SetFen("7k/P7/8/8/8/8/8/7K w - - 0 1"));
- cfg.candidateObserver=mailbox.PrepareCandidateObserver();cfg.progressObserver=mailbox.PrepareProgressObserver(cfg.continuousAnalysis);
- assert(engine.StartThink(cfg)&&mailbox.Start(engine));
- bool promotion=false;
- while(mailbox.IsActive()) {if(mailbox.TryGetPublishedCandidate(out)) {assert(out.source==ThinkCandidateSource::Search&&out.completedDepth>=1&&out.completedDepth<=cfg.maxDepth);if(out.fromSquare==8&&out.toSquare==0) {assert(out.promotion=='q');promotion=true;}}std::this_thread::yield();}
- assert(mailbox.GetResult(progress,best,elapsed,nodes)==ThinkState::Done);assert(promotion);
+ readLiveRoot(true);
+ assert(best.Equals("a7a8q"));
  assert(mailbox.CancelAndJoin(engine));engine.Reset();
  cfg.candidateObserver=mailbox.PrepareCandidateObserver();cfg.progressObserver=mailbox.PrepareProgressObserver(cfg.continuousAnalysis);cfg.maxThinkMs=90000;cfg.maxNodes=0;cfg.maxDepth=0;
  assert(engine.StartThink(cfg)&&mailbox.Start(engine));
@@ -186,5 +217,5 @@ int main() {
         diagnostic.finalNodes==1U && diagnostic.completedRootCount==0U && diagnostic.fullDepth==0U &&
         !diagnostic.firstPublicationValid && !diagnostic.firstFullRootValid && !diagnostic.firstAcceptedHintValid);
  puts("promotion, cancel, stale reset, CPU restart, bounded completed roots, internal Seed without Hint publication PASS");
- return 0;
+ return RunClassicCancelLatencyPanel();
 }

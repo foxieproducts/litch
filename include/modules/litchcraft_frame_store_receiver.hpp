@@ -25,6 +25,11 @@ inline constexpr uint8_t STORE_SNAPSHOT_CHUNK = 0x90U;
 inline constexpr uint8_t STORE_RESIDENTS_STATE = 0x92U;
 inline constexpr uint8_t RESIDENT_LISTING_PROBE = 7U;
 inline constexpr size_t STORE_RESPONSE_MAX_BYTES = 498U;
+inline constexpr size_t SNAPSHOT_RESPONSE_MIN_BYTES = 100U;
+
+uint16_t SnapshotResponseMaximum(uint16_t packetMaximum,
+                                 uint16_t reverseBodyMaximum,
+                                 uint8_t reverseCapacity);
 
 enum class WireStatus : uint8_t {
     Ok = 0U,
@@ -110,7 +115,11 @@ class StoreReceiver final {
     }
     bool ReadActive() const { return m_readRequest != 0U; }
     bool SavedReadActive() const { return ReadActive() && !m_liveCaptured; }
-    void SetSnapshotPacketMaximum(uint16_t packetMaximum);
+    void SetSnapshotResponseMaximum(uint16_t bytes) {
+        if (bytes >= SNAPSHOT_RESPONSE_MIN_BYTES && bytes <= STORE_RESPONSE_MAX_BYTES) {
+            m_snapshotResponseMaximum = bytes;
+        }
+    }
     // One Snapshot request streams a generation-fenced suffix through the
     // existing reverse Object owner. Its worker may prepare only as many
     // responses as that owner's bounded credit window can retain.

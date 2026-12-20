@@ -6,13 +6,22 @@
 #include <NimBLEDevice.h>
 #if (defined(ARDUINO) && defined(LITCH_ESP32S3)) || defined(LITCH_OWNER_NATIVE_TEST)
 #include <cstring>
+#ifdef CONFIG_NIMBLE_CPP_IDF
+#include <host/ble_gap.h>
+#include <host/ble_store.h>
+#else
 #include <nimble/nimble/host/include/host/ble_gap.h>
 #include <nimble/nimble/host/include/host/ble_store.h>
+#endif
 #endif
 #if defined(ARDUINO) && defined(LITCH_ESP32S3)
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#ifdef CONFIG_NIMBLE_CPP_IDF
+#include <host/ble_hs.h>
+#else
 #include <nimble/nimble/host/include/host/ble_hs.h>
+#endif
 #include "firmware/board_owner_persistence_runtime.hpp"
 extern "C" int LitchSdkReconcileEmptyPeerStore(void);
 extern "C" int LitchSdkClearPeerStore(void);
@@ -313,7 +322,7 @@ void BleService::DisconnectOwnerNativeLinks() {
 #endif
 }
 
-void BleService::ObserveOwnerNativePeer(uint16_t handle) {
+void BleService::ObserveOwnerNativePeer(uint16_t handle, bool atNativeConnect) {
 #if (defined(ARDUINO) && defined(LITCH_ESP32S3)) || defined(LITCH_OWNER_NATIVE_TEST)
     if (!OwnerPairingEnabled() || handle != m_ownerNativeHandle.load(std::memory_order_acquire)) return;
     BleOwnerSecurityEvent event{};
@@ -321,15 +330,30 @@ void BleService::ObserveOwnerNativePeer(uint16_t handle) {
     event.connHandle = handle;
     event.connectionEpoch = m_ownerNativeEpoch.load(std::memory_order_acquire);
     ReadNativePeerEvidence(event);
+    // The native connection owns these bits from creation to disconnect.
+    // Saved-key encryption can finish before NimBLE publishes CONNECT.
+    if (atNativeConnect && event.encrypted && event.bonded && event.peerMatches &&
+        m_ownerUnboundSecurityFailure.load(std::memory_order_acquire) == UnboundFailure::None) {
+        event.kind = BleOwnerSecurityEvent::Kind::SecuredAtConnect;
+    }
     OnOwnerSecurity(event);
 #else
-    (void)handle;
+    (void)handle; (void)atNativeConnect;
 #endif
 }
 
 void BleService::OnNativeEncryptionChange(uint16_t handle, int32_t nativeStatus) {
 #if (defined(ARDUINO) && defined(LITCH_ESP32S3)) || defined(LITCH_OWNER_NATIVE_TEST)
-    if (!OwnerPairingEnabled() || handle != m_ownerNativeHandle.load(std::memory_order_acquire)) return;
+    if (!OwnerPairingEnabled()) return;
+    if (handle != m_ownerNativeHandle.load(std::memory_order_acquire) ||
+        m_ownerNativeEpoch.load(std::memory_order_acquire) == 0U) {
+        // A failed refresh can leave the descriptor's earlier secure bits set.
+        // A later admitted link must use ordinary completion until the host is empty.
+        if (nativeStatus != 0) {
+            m_ownerUnboundSecurityFailure.store(UnboundFailure::Observed, std::memory_order_release);
+        }
+        return;
+    }
     BleOwnerSecurityEvent event{};
     event.connHandle = handle;
     event.connectionEpoch = m_ownerNativeEpoch.load(std::memory_order_acquire);

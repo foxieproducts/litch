@@ -142,6 +142,8 @@ class VirtualLitchSession::Impl final {
                 ? CONTROLS_PER_OWNER
                 : 0U;
         const uint8_t controlIndex = wireButton > 4U ? wireButton - 1U : wireButton;
+        if (session.GuidedPlacementOwnsButtons() && rawDown[ownerOffset + controlIndex] != down)
+            buttons.FeedEdge(ownerOffset + controlIndex, down, session.NowMs());
         rawDown[ownerOffset + controlIndex] = down;
         return PollButtons();
     }
@@ -164,7 +166,9 @@ class VirtualLitchSession::Impl final {
     virtual_litch_result Advance(const uint32_t deltaMs) {
         SyncOrientation();
         const bool testOwned = (session.IsFactoryBootOnly() || session.ManufacturingTest().IsActive());
-        const virtual_litch_result step = session.Advance(deltaMs);
+        const virtual_litch_result step = session.Advance(deltaMs, [](void* self) {
+            return static_cast<Impl*>(self)->PollButtons();
+        }, this);
         if (step != VIRTUAL_LITCH_OK) {
             return step;
         }
@@ -266,14 +270,13 @@ class VirtualLitchSession::Impl final {
         fxe::ScopedMillisProviderOverride timeOverride(
             &fxe::ManualMillisProvider);
         fxe::ManualMillis::SetNowMs(session.NowMs());
-        buttons.Update();
+        const bool timedPlacement = session.GuidedPlacementOwnsButtons();
+        if (timedPlacement) buttons.AdvanceTo(session.NowMs());
+        else buttons.Update();
         modules::ButtonEvent event;
-        while (buttons.TryReadButtonEvent(event)) {
+        while (timedPlacement ? buttons.TryReadQueuedEvent(event) : buttons.TryReadButtonEvent(event)) {
             const bool testOwned = (session.IsFactoryBootOnly() || session.ManufacturingTest().IsActive());
-            const virtual_litch_result result = session.DispatchNormalizedButton(
-                static_cast<uint8_t>(event.owner),
-                static_cast<uint8_t>(event.button),
-                static_cast<uint8_t>(event.event));
+            const virtual_litch_result result = session.DispatchPhysicalButton(event);
             if (result != VIRTUAL_LITCH_OK) {
                 return result;
             }
@@ -283,6 +286,7 @@ class VirtualLitchSession::Impl final {
                 break;
             }
         }
+        session.ServicePhysicalChordScan();
         return VIRTUAL_LITCH_OK;
     }
 

@@ -7,6 +7,7 @@
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/settings_store.hpp"
+#include "modules/vs_cpu_difficulty.hpp"
 #include "modules/vs_cpu_turn.hpp"
 #include "runtime/clock.hpp"
 #include "runtime/game_state_machine.hpp"
@@ -179,8 +180,9 @@ int main() {
     // Ensure board is still considered matched.
     sm.DebugSetPhysicalOccupancyMask(sm.GetExpectedOccupancyMask());
 
-    // After idle delay, coordinator should queue a CPU move.
-    clock.AdvanceMs(smCfg.cpuIdleDelayMs);
+    // In the quick profile the acknowledged, settled human move is enough
+    // to queue the reply before the normal idle token can fire.
+    clock.AdvanceMs(modules::CLASSIC_QUICK_LEVELS ? 1U : smCfg.cpuIdleDelayMs);
     sm.Tick();
     coord.Update();
 

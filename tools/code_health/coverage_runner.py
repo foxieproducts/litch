@@ -2,8 +2,8 @@
 """Tool-neutral native and Flutter coverage orchestration.
 
 The command builders keep generated state under a revision-scoped output
-directory, append instrumentation through PlatformIO's environment override,
-and never require a coverage-only ``platformio.ini`` environment.
+directory, append instrumentation to the host compiler and linker flags,
+and share the CMake project used for ordinary host tests.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import re
 import signal
 import shutil
 import subprocess
+import sys
 import threading
 from typing import Callable, Mapping, Optional, Sequence
 
@@ -44,7 +45,6 @@ MAX_CAPTURE_BYTES = 4 * 1024 * 1024
 MAX_LCOV_BYTES = 64 * 1024 * 1024
 MAX_COMMAND_SECONDS = 1_200
 PIPE_DRAIN_JOIN_SECONDS = 5.0
-PIO_COVERAGE_POST_SCRIPT = "post:tools/code_health/pio_coverage_toolchain.py"
 
 
 CommandExecutor = Callable[
@@ -153,24 +153,15 @@ class NativeCoveragePlan:
     appended_build_flags: tuple[str, ...]
     appended_link_flags: tuple[str, ...]
     build_environment: Mapping[str, str]
-    pio_core_dir: Path | None = None
     suite_manifest: Mapping[str, object] = dataclasses.field(default_factory=dict)
 
     @property
     def build_command(self) -> tuple[str, ...]:
-        return (
-            "pio",
-            "test",
-            "-e",
-            "native",
-            "-f",
-            self.suite_filter,
-            "--without-testing",
-        )
+        return (sys.executable, "tools/native/run.py", "--filter", self.suite_filter,
+                "--build-dir", str(self.build_dir), "--build-only")
 
     def program_candidates(self) -> tuple[Path, ...]:
-        environment_dir = self.build_dir / "native"
-        return environment_dir / "program", environment_dir / "program.exe"
+        return tuple(sorted((self.build_dir / "bin").glob(self.suite_filter)))
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -187,16 +178,10 @@ class NativeCoveragePlan:
             "output_dir": _relative_display(self.output_dir, self.repo_root),
             "build_flags_mode": "append",
             "appended_build_flags": list(self.appended_build_flags),
-            "link_flags_mode": "post-script append",
+            "link_flags_mode": "append",
             "appended_link_flags": list(self.appended_link_flags),
-            "toolchain_post_script": PIO_COVERAGE_POST_SCRIPT,
             "suite_manifest": dict(self.suite_manifest),
-            "build_command": list(self.build_command),
-            "pio_core_dir": (
-                None
-                if self.pio_core_dir is None
-                else _relative_display(self.pio_core_dir, self.repo_root)
-            ),
+            "build_command": [_scrub_argument(item, self.repo_root) for item in self.build_command],
         }
 
 
@@ -285,8 +270,8 @@ def plan_native_coverage(
     cc: str = "clang",
     cxx: str = "clang++",
     existing_build_flags: str = "",
-    existing_extra_scripts: str = "",
-    pio_core_dir: Path | str | None = None,
+    existing_c_flags: str = "",
+    existing_link_flags: str = "",
 ) -> NativeCoveragePlan:
     """Create a deterministic native coverage plan without running tools."""
 
@@ -296,11 +281,11 @@ def plan_native_coverage(
         raise ValueError("native coverage backend must be llvm or gcovr")
     if not revision.strip():
         raise ValueError("native coverage requires a non-empty revision")
-    if not re.fullmatch(r"[A-Za-z0-9_.+*/:-]+", suite_filter):
-        raise ValueError(f"unsafe PlatformIO test filter: {suite_filter!r}")
+    if not re.fullmatch(r"test_[A-Za-z0-9_*?]+", suite_filter):
+        raise ValueError(f"unsafe native test filter: {suite_filter!r}")
 
     revision_key = _revision_key(revision, backend, worktree_fingerprint)
-    build_dir = output / "pio" / revision_key
+    build_dir = output / "cmake" / revision_key
     profile_dir = output / "profiles" / revision_key
     if backend == "llvm":
         flags = (
@@ -316,35 +301,13 @@ def plan_native_coverage(
     combined_flags = " ".join(
         part for part in (existing_build_flags.strip(), " ".join(flags)) if part
     )
-    combined_extra_scripts = "\n".join(
-        part
-        for part in (existing_extra_scripts.strip(), PIO_COVERAGE_POST_SCRIPT)
-        if part
-    )
     environment = {
         "CC": cc,
         "CXX": cxx,
-        # The native platform discards shell CC/CXX and reloads gcc/g++.  The
-        # owned post-script reapplies the locally-probed compiler after that.
-        "CODE_HEALTH_CC": cc,
-        "CODE_HEALTH_CXX": cxx,
-        "CODE_HEALTH_LINK_FLAGS": " ".join(link_flags),
-        # PlatformIO appends this system override to platformio.ini build_flags.
-        # It does not replace -std=gnu++17 or LITCH_NATIVE in env:native.
-        "PLATFORMIO_BUILD_FLAGS": combined_flags,
-        "PLATFORMIO_BUILD_DIR": str(build_dir),
-        # PlatformIO appends this multi-value override to configured scripts,
-        # preserving both native aggregate generators from platformio.ini.
-        "PLATFORMIO_EXTRA_SCRIPTS": combined_extra_scripts,
-        "PLATFORMIO_SETTING_ENABLE_TELEMETRY": "no",
+        "CFLAGS": " ".join((existing_c_flags, *flags)).strip(),
+        "CXXFLAGS": combined_flags,
+        "LDFLAGS": " ".join((existing_link_flags, *link_flags)).strip(),
     }
-    resolved_core_dir: Path | None = None
-    if pio_core_dir is not None:
-        resolved_core_dir = Path(pio_core_dir)
-        if not resolved_core_dir.is_absolute():
-            resolved_core_dir = root / resolved_core_dir
-        resolved_core_dir = resolved_core_dir.resolve()
-        environment["PLATFORMIO_CORE_DIR"] = str(resolved_core_dir)
     return NativeCoveragePlan(
         repo_root=root,
         output_dir=output,
@@ -362,7 +325,6 @@ def plan_native_coverage(
         appended_build_flags=flags,
         appended_link_flags=link_flags,
         build_environment=environment,
-        pio_core_dir=resolved_core_dir,
         suite_manifest=_native_suite_manifest(root, suite_filter),
     )
 
@@ -398,7 +360,6 @@ def run_native_coverage(
     worktree_fingerprint: str | None = None,
     suite_filter: str = DEFAULT_NATIVE_FILTER,
     backend: str = "auto",
-    pio_core_dir: Path | str | None = None,
     executor: CommandExecutor | None = None,
     resolver: ToolResolver | None = None,
     inherited_environment: Mapping[str, str] | None = None,
@@ -407,10 +368,8 @@ def run_native_coverage(
 
     A gcovr/GCC backend is selected only when the complete LLVM toolchain is
     unavailable and gcovr, gcc, g++, and gcov are all locally available.
-    The runner never invokes an installer itself. PlatformIO can still resolve
-    missing declared packages unless the calling environment pre-provisions
-    them; that package-manager behavior is recorded as a build failure if it
-    cannot complete.
+    The host build fetches its pinned test dependencies if offline sources
+    are unavailable. Any dependency failure is recorded as a build failure.
     """
 
     if backend not in {"auto", "llvm", "gcovr"}:
@@ -428,20 +387,9 @@ def run_native_coverage(
     commands: list[RecordedCommand] = []
     tools: list[ToolProbe] = []
     diagnostics: list[str] = []
-    probe_environment = {"PLATFORMIO_SETTING_ENABLE_TELEMETRY": "no"}
-    resolved_core_dir: Path | None = None
-    if pio_core_dir is not None:
-        resolved_core_dir = Path(pio_core_dir)
-        if not resolved_core_dir.is_absolute():
-            resolved_core_dir = root / resolved_core_dir
-        resolved_core_dir = resolved_core_dir.resolve()
-        probe_environment["PLATFORMIO_CORE_DIR"] = str(resolved_core_dir)
-
-    pio = _probe_tool(
-        "pio", run, which, root, commands, environment=probe_environment
-    )
-    tools.append(pio)
-    if not pio.available:
+    cmake = _probe_tool("cmake", run, which, root, commands)
+    tools.append(cmake)
+    if not cmake.available:
         return _unavailable_native(
             root,
             output,
@@ -451,7 +399,7 @@ def run_native_coverage(
             backend,
             tools,
             commands,
-            [pio.diagnostic or "pio unavailable"],
+            [cmake.diagnostic or "cmake unavailable"],
         )
 
     clang = ToolProbe("clang", False, None, None, "clang probe not requested")
@@ -553,18 +501,17 @@ def run_native_coverage(
         suite_filter=suite_filter,
         cc=cc,
         cxx=cxx,
-        existing_build_flags=inherited.get("PLATFORMIO_BUILD_FLAGS", ""),
-        existing_extra_scripts=inherited.get("PLATFORMIO_EXTRA_SCRIPTS", ""),
-        pio_core_dir=resolved_core_dir,
+        existing_build_flags=inherited.get("CXXFLAGS", ""),
+        existing_c_flags=inherited.get("CFLAGS", ""),
+        existing_link_flags=inherited.get("LDFLAGS", ""),
     )
     plan.output_dir.mkdir(parents=True, exist_ok=True)
     plan.profile_dir.mkdir(parents=True, exist_ok=True)
     _remove_generated_profiles(plan.profile_dir)
 
-    build_argv = (pio.path or "pio",) + plan.build_command[1:]
     build = _invoke(
         "native-build",
-        build_argv,
+        plan.build_command,
         root,
         plan.build_environment,
         run,
@@ -689,7 +636,7 @@ def run_native_coverage(
             "--root",
             ".",
             "--object-directory",
-            str(plan.build_dir / "native"),
+            str(plan.build_dir),
             "--gcov-executable",
             gcov.path or "gcov",
             "--lcov",
@@ -1117,10 +1064,7 @@ def _scrub_environment_value(key: str, value: str, repo_root: Path) -> str:
     if key in {
         "CC",
         "CXX",
-        "CODE_HEALTH_CC",
-        "CODE_HEALTH_CXX",
         "GCOV",
-        "PLATFORMIO_CORE_DIR",
     } and Path(
         scrubbed
     ).is_absolute():
@@ -1132,24 +1076,9 @@ def _find_native_program(plan: NativeCoveragePlan) -> Path:
     direct = [candidate for candidate in plan.program_candidates() if candidate.is_file()]
     if len(direct) == 1:
         return direct[0]
-    discovered = sorted(
-        {
-            path
-            for pattern in ("program", "program.exe")
-            for path in plan.build_dir.rglob(pattern)
-            if path.is_file()
-        },
-        key=lambda path: (len(path.parts), path.as_posix()),
-    )
-    if len(discovered) == 1:
-        return discovered[0]
-    if not discovered:
-        raise FileNotFoundError(
-            "native coverage failed: PlatformIO build produced no native test program"
-        )
-    raise FileNotFoundError(
-        "native coverage failed: PlatformIO build produced multiple candidate test programs"
-    )
+    if not direct:
+        raise FileNotFoundError(f"native coverage build produced no executable for {plan.suite_filter}")
+    raise FileNotFoundError(f"native coverage filter matched multiple executables: {plan.suite_filter}")
 
 
 def _native_suite_manifest(repo_root: Path, suite_filter: str) -> dict[str, object]:
@@ -1166,7 +1095,7 @@ def _native_suite_manifest(repo_root: Path, suite_filter: str) -> dict[str, obje
             "name": "test_all_native",
             "source_root": repo_root / "test",
             "aggregate_dir_name": "test_all_native",
-            "generator": repo_root / "tools/pio/generate_test_all_native.py",
+            "generator": repo_root / "tools/native/generate.py",
             "entrypoint": repo_root / "test/test_all_native/test_main.cpp",
             "exclude_long_manual": True,
         },
@@ -1174,7 +1103,7 @@ def _native_suite_manifest(repo_root: Path, suite_filter: str) -> dict[str, obje
             "name": "test_all_native_foxie",
             "source_root": repo_root / "lib/foxie_embedded/tests",
             "aggregate_dir_name": "test_all_native",
-            "generator": repo_root / "tools/pio/generate_test_all_native_foxie.py",
+            "generator": repo_root / "tools/native/generate.py",
             "entrypoint": repo_root / "test/test_all_native_foxie/test_main.cpp",
             "exclude_long_manual": False,
         },

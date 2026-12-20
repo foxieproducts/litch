@@ -55,6 +55,8 @@ char WinnerToken(const GameWinner winner) {
             return 'w';
         case GameWinner::Black:
             return 'b';
+        case GameWinner::Draw:
+            return 'n'; // Internal Draw is projected through ClassicResult.
     }
     return '?';
 }

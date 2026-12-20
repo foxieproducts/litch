@@ -1,6 +1,7 @@
 #include "modules/game_persistence_coordinator.hpp"
 
 #include "logger.hpp"
+#include "modules/draw_rules.hpp"
 #include <litch_max/duck_chess_rules.hpp>
 
 namespace modules {
@@ -116,7 +117,10 @@ void GamePersistenceCoordinator::LatchClockTerminalOutcome(
     m_clockTerminalWinner =
         losingSide == runtime::ClockSide::White ? GameWinner::Black
                                                 : GameWinner::White;
+    if (!IsDuckGame() && IsProvenUnableToMate(m_cachedFen.CStr(), m_clockTerminalWinner == GameWinner::White))
+        m_clockTerminalWinner = GameWinner::Draw;
     m_clockTerminalStartMs = fxe::Millis();
+    RefreshDrawStateFromTracking();
     if (m_pendingDuckTurn.valid && !m_pendingDuckTurn.capturedKing &&
         !SetClockTerminalPresentation(m_pendingDuckTurn.uci.View(),
                                       m_pendingDuckTurn.afterFen)) {

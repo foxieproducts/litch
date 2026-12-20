@@ -2,6 +2,7 @@
 #include <cstdio>
 
 #include "foxie_embedded/millis.hpp"
+#include "modules/guided_resume.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/settings_store.hpp"
@@ -29,6 +30,91 @@ bool GenerateHistoryIdentity(
     outIdentity.bytes[0U] = g_nextHistoryIdentity++;
     outIdentity.bytes[15U] = 0xA5U;
     return true;
+}
+
+class RecordingThinkConfigEngine final : public modules::IEngine {
+public:
+    void Reset() override { m_engine.Reset(); }
+    bool SetFen(const char* fen) override { return m_engine.SetFen(fen); }
+    bool GetFen(char* fen, size_t size) const override { return m_engine.GetFen(fen, size); }
+    bool ApplyUciMove(const char* move) override { return m_engine.ApplyUciMove(move); }
+    modules::SideToMove GetSideToMove() const override { return m_engine.GetSideToMove(); }
+    bool IsInCheck(modules::SideToMove side) const override { return m_engine.IsInCheck(side); }
+    bool IsInCheckmate(modules::SideToMove side) const override {
+        return m_engine.IsInCheckmate(side);
+    }
+    bool IsInStalemate(modules::SideToMove side) const override {
+        return m_engine.IsInStalemate(side);
+    }
+    bool GetLegalDestinationsMask(uint8_t from, uint64_t& mask) override {
+        return m_engine.GetLegalDestinationsMask(from, mask);
+    }
+    bool StartThink(const modules::ThinkConfig& config) override {
+        lastConfig = config;
+        sawThink = true;
+        return false;
+    }
+    void CancelThink() override { m_engine.CancelThink(); }
+    modules::ThinkState PollThinkProgress(uint8_t& progress,
+                                          modules::UciMove& move) override {
+        return m_engine.PollThinkProgress(progress, move);
+    }
+    bool GetLastThinkStats(modules::ThinkStats& stats) const override {
+        return m_engine.GetLastThinkStats(stats);
+    }
+
+    modules::ThinkConfig lastConfig{};
+    bool sawThink = false;
+
+private:
+    modules::LitchMaxEngine m_engine;
+};
+
+void GuidedBranchIsRetiredByExternalReplacement() {
+    constexpr const char* replacementFen =
+        "8/8/8/8/8/8/3P4/4K2k b - - 0 1";
+
+    modules::SettingsStoreConfig config;
+    config.path = "build/test_external_fen_guided_branch.json";
+    config.deferredSaveDelayMs = 999999;
+    (void)std::remove(config.path);
+    runtime::GameStateMachineConfig stateConfig;
+    stateConfig.settleDurationMs = 10;
+    stateConfig.cpuIdleDelayMs = 0;
+    stateConfig.placementStableRequiredMs = 0;
+    runtime::GameStateMachine stateMachine(stateConfig);
+    stateMachine.Reset();
+    modules::SettingsStore settings(config);
+    Check(settings.Load(), "guided branch settings load");
+    // A committed guided import persists this marker so the imported root's
+    // FEN counters are not mistaken for an unobserved move prefix.
+    settings.Doc()[modules::guided_resume::BRANCH_KEY] = true;
+    settings.Doc()["VS_CPU_LEVEL"] = 1U;
+    settings.Doc()["VS_CPU_PLAYER"] = 2U;
+    RecordingThinkConfigEngine engine;
+    engine.Reset();
+    modules::GamePersistenceCoordinator coordinator(settings, engine, stateMachine);
+    coordinator.SetGameHistoryIdentityGenerator(&GenerateHistoryIdentity);
+    Check(coordinator.LoadOrInitialize(), "guided branch coordinator init");
+    const auto guidedHistory = coordinator.GetGameHistoryPersistenceState();
+
+    stateMachine.ApplyPhysicalOccupancySnapshot(0xffff00000000ffffULL);
+    stateMachine.Tick();
+    coordinator.Update();
+    Check(engine.SetFen(replacementFen), "external replacement changes guided position");
+    coordinator.Update();
+    const auto externalHistory = coordinator.GetGameHistoryPersistenceState();
+    Check(externalHistory.gameId != guidedHistory.gameId,
+          "external position replaces the imported guided branch");
+    stateMachine.ApplyPhysicalOccupancySnapshot((1ULL << 51U) |
+                                                (1ULL << 60U) |
+                                                (1ULL << 63U));
+    stateMachine.ExitPlacementMode();
+    stateMachine.Tick();
+    coordinator.Update();
+    Check(engine.sawThink &&
+              engine.lastConfig.reversibleHalfmoves == UINT16_MAX,
+          "external replacement no longer supplies guided clock authority to search");
 }
 
 } // namespace
@@ -142,6 +228,8 @@ int main() {
     Check(!sm.IsAllPiecesFlashActive(), "external mutation clears all-pieces flash");
     Check(!sm.IsKingQueenSwapPromptActive(), "external mutation clears king/queen swap prompt");
     Check(sm.TryEnterPlacementMode(), "external reset preserves immediate placement stability");
+
+    GuidedBranchIsRetiredByExternalReplacement();
 
     if (g_failures == 0) {
         std::puts("[EXTERNAL_FEN_CHANGE_DETECTION] ok");

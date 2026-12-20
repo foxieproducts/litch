@@ -2,12 +2,20 @@
 
 #include "foxie_embedded/millis.hpp"
 #include "modules/edge_led_cue.hpp"
+#include "modules/first_player_migration.hpp"
 #include "modules/initial_fen.hpp"
 #include "runtime/game_state_machine.hpp"
+#include "runtime/square_mapping.hpp"
 
 #include <string_view>
 
 namespace modules {
+namespace {
+// Both modes respect physical rotation. Only Play applies the selected player end.
+uint64_t MapBetweenPlayAndCraft(const SettingsStore& settings, uint64_t occupancy) {
+    return runtime::MapSquareMask(occupancy, first_player_migration::ReadFirstPlayerIsP2FromDoc(settings.Doc()));
+}
+} // namespace
 bool GamePersistenceCoordinator::TryBeginLitchcraftPresentation(
     const LitchcraftSession::PresentationAccess access) {
     if (access == LitchcraftSession::PresentationAccess::None ||
@@ -65,7 +73,8 @@ bool GamePersistenceCoordinator::IsLitchcraftEntryContextEligible(
     const bool requireEmptyBoard) const {
     // Empty/fresh setup is eligible, including its normal missing-piece cues.
     // Clock/history/FEN protect a running or resumable game even at idle input.
-    return m_stateMachine.GetChessInteractionModel().board.valid &&
+    return !GuidedResumeActive() &&
+           m_stateMachine.GetChessInteractionModel().board.valid &&
            (!requireEmptyBoard ||
             m_stateMachine.GetPhysicalOccupancyMask() == 0ULL) &&
            IsAnyInitialFen(GetAuthoritativeFen()) && !HasUndoHistory() &&
@@ -84,21 +93,90 @@ bool GamePersistenceCoordinator::CanEnterLitchcraft() const {
     return IsLitchcraftEntryContextEligible(true);
 }
 bool GamePersistenceCoordinator::CanEnterLitchcraftFromBoardControls() const {
-    // A board-local chord on an untouched game is an explicit mode choice.
-    // Physical entry requires the already-new game canvas to be empty. Any
-    // pieces in that untouched setup retain the existing amber correction cue.
-    // UpdateLitchcraft() also runs during early boot. Do not read FEN or
-    // occupancy authority until the interaction board has been initialized.
-    if (!IsLitchcraftEntryContextEligible(false)) {
-        return false;
+    using guided_resume::Phase;
+    return m_runtimeHealthClocksAllowed && m_stateMachine.GetChessInteractionModel().board.valid &&
+           m_stateMachine.GetPhysicalOccupancyMask() == 0U && !m_boardSettingsActive &&
+           !m_litchcraft.IsInitialStoreModePending() && !m_stateMachine.IsPromotionActive() &&
+           !m_stateMachine.IsUndoPromptActive() && !m_stateMachine.IsKingQueenSwapPromptActive() &&
+           !HasPendingUndoCommand() && m_heldDiscard == HeldDiscard::None &&
+           (m_guidedPhase == Phase::Idle || m_guidedPhase == Phase::Committed ||
+            m_guidedPhase == Phase::Setup || m_guidedPhase == Phase::Reconcile);
+}
+void GamePersistenceCoordinator::BeginPhysicalResetHold() {
+    m_resetHoldOccupancy = m_stateMachine.GetPhysicalOccupancyMask();
+    m_resetHoldHasSample = false;
+}
+bool GamePersistenceCoordinator::PhysicalResetHoldMatches() const {
+    return m_runtimeHealthClocksAllowed && m_resetHoldOccupancy != 0U && m_resetHoldHasSample &&
+           fxe::Millis() - m_resetHoldSampleMs <= 500U &&
+           m_stateMachine.GetPhysicalOccupancyMask() == m_resetHoldOccupancy;
+}
+void GamePersistenceCoordinator::ObservePhysicalChordScan(uint64_t occupancy) {
+    m_litchcraft.ObserveModeChordOccupancy(occupancy);
+    if (m_resetHoldOccupancy != 0U) {
+        if (m_resetHoldOccupancy != occupancy) EndPhysicalResetHold();
+        else {
+            m_resetHoldHasSample = true;
+            m_resetHoldSampleMs = fxe::Millis();
+        }
     }
-    return m_stateMachine.GetPhysicalOccupancyMask() == 0ULL;
+    if (!m_litchcraft.NeedsPhysicalModeScan()) return;
+    if (occupancy != 0U || !m_runtimeHealthClocksAllowed) {
+        (void)m_litchcraft.TakePhysicalModeScan(occupancy, fxe::Millis());
+        return;
+    }
+    const bool outerLease = m_litchcraftPresentationLease != 0U;
+    if (!TryBeginLitchcraftPresentation(LitchcraftSession::PresentationAccess::Control)) return;
+    if (m_litchcraft.TakePhysicalModeScan(occupancy, fxe::Millis())) {
+        if (m_litchcraft.IsActive()) {
+            m_litchcraft.Exit();
+            UpdateLitchcraft();
+        } else if (CanEnterLitchcraftFromBoardControls()) {
+            if (GuidedResumeActive()) {
+                (void)CommandGuidedResume(m_guidedRequest.id, guided_resume::Operation::Craft, 0U);
+            } else if (CanEnterLitchcraft()) {
+                m_litchcraft.EnterFromEmptyBoard();
+            } else {
+                const auto id = m_guidedRequest.id == UINT32_MAX ? 1U : m_guidedRequest.id + 1U;
+                (void)SuspendGameForCraft(id, true);
+            }
+        }
+    }
+    if (!outerLease) EndLitchcraftPresentation();
 }
 bool GamePersistenceCoordinator::IsLitchcraftEntryBlockedByOccupiedBoard() const {
     return !m_litchcraft.IsActive() &&
            m_stateMachine.GetPhysicalOccupancyMask() != 0ULL &&
            IsLitchcraftEntryContextEligible(false);
 }
+bool GamePersistenceCoordinator::EnterLitchcraftForResume() {
+    return SetLitchcraftForResume(true);
+}
+
+bool GamePersistenceCoordinator::ExitLitchcraftForResume() {
+    return SetLitchcraftForResume(false);
+}
+
+bool GamePersistenceCoordinator::SetLitchcraftForResume(const bool active) {
+    // This path is reached only after the guided owner has retained the game,
+    // suspended its clock and stopped search. Legacy Enter keeps its own gate.
+    if (!GuidedResumeInCraft()) return false;
+    const bool outerLease = m_litchcraftPresentationLease != 0U;
+    if (!TryBeginLitchcraftPresentation(LitchcraftSession::PresentationAccess::Control))
+        return false;
+    const bool applied = m_litchcraft.SetGuidedMode(
+        active, MapBetweenPlayAndCraft(m_settings, m_stateMachine.GetPhysicalOccupancyMask()));
+    if (applied) {
+        UpdateLitchcraft();
+        // Normally ConsumeExited hands off the last brush mask. If the canvas
+        // was already inactive, Hall observations belong to the game again.
+        if (!active && GuidedResumeInCraft() && !m_litchcraft.IsActive())
+            (void)OnGuidedLitchcraftExited(m_stateMachine.GetPhysicalOccupancyMask());
+    }
+    if (!outerLease) EndLitchcraftPresentation();
+    return applied && m_litchcraft.IsActive() == active;
+}
+
 void GamePersistenceCoordinator::HandleLitchcraftPacket(const uint8_t* bytes,
                                                         const size_t size,
                                                         const bool runtimeEligible) {
@@ -141,19 +219,25 @@ void GamePersistenceCoordinator::UpdateLitchcraft() {
     const bool admitted = alreadyAdmitted || TryBeginLitchcraftPresentation(
         m_litchcraft.UpdatePresentationAccess());
     if (admitted) {
+        // A reboot can restore an older persisted active canvas. A retained
+        // game's reconciliation owns input until the player confirms it.
+        if (GuidedResumeActive() && !GuidedResumeInCraft() && m_litchcraft.IsActive()) {
+            (void)m_litchcraft.SetGuidedMode(false, m_stateMachine.GetPhysicalOccupancyMask());
+        }
         m_litchcraft.Update();
         if (m_litchcraft.ConsumeOccupiedEntryRejected()) {
             m_occupiedBoardFeedbackPending = true;
         }
         if (m_litchcraft.ConsumeExited()) {
-            // Brush observations were intentionally never chess observations.
-            // Restore Setup authority before admitting any background save so the
-            // accepted Exit owns the very next render.
-            const uint64_t occupancy = m_litchcraft.Occupancy();
-            m_stateMachine.HandleRecoveryBoardObservation(
-                occupancy ^ m_stateMachine.GetPhysicalOccupancyMask(), occupancy,
-                fxe::Millis(), m_stateMachine.GetLastBoardObservationSequence() + 1U);
-            (void)m_stateMachine.ForceEnterPlacementMode();
+            const uint64_t occupancy = MapBetweenPlayAndCraft(m_settings, m_litchcraft.Occupancy());
+            if (!OnGuidedLitchcraftExited(occupancy)) {
+                // Standalone artwork entered from an empty setup retains its
+                // original placement handoff. Brush changes never become moves.
+                m_stateMachine.HandleRecoveryBoardObservation(
+                    occupancy ^ m_stateMachine.GetPhysicalOccupancyMask(), occupancy,
+                    fxe::Millis(), m_stateMachine.GetLastBoardObservationSequence() + 1U);
+                (void)m_stateMachine.ForceEnterPlacementMode();
+            }
         }
         if (!alreadyAdmitted) EndLitchcraftPresentation();
     }
@@ -178,6 +262,6 @@ void GamePersistenceCoordinator::ObserveLitchcraftButton(const ButtonEvent& even
 }
 void GamePersistenceCoordinator::ObserveLitchcraftButton(
     const ButtonEvent& event, const uint32_t eventTimeMs) {
-    m_litchcraft.ObserveButton(event, eventTimeMs);
+    m_litchcraft.ObserveButton(event, eventTimeMs, true);
 }
 } // namespace modules

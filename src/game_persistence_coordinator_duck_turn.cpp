@@ -75,6 +75,18 @@ void GamePersistenceCoordinator::UpdateInitialDuckObstructionRelocation() {
         runtime::DirectedMoveOrigin::Cpu);
 }
 
+uint8_t GamePersistenceCoordinator::FindDuckPlacementHint(const char* afterFen) const {
+    litch_max::DuckChessSearchConfig config;
+    config.maxNodes = 128U;
+    config.rngSeed = 1U;
+    config.difficulty = 11U;
+    litch_max::DuckChessSearchStats stats;
+    uint8_t destination = INVALID_DUCK_SQUARE;
+    (void)litch_max::FindBestDuckPlacement(
+        afterFen, m_duckSquare, config, destination, stats);
+    return destination;
+}
+
 bool GamePersistenceCoordinator::StageDuckChessMove(
     const runtime::PhysicalTransitionPlan& move,
     const char promotionSuffix) {
@@ -129,17 +141,13 @@ bool GamePersistenceCoordinator::StageDuckChessMove(
                        applied,
                        m_duckSquare,
                        hintedTurn->duckDestination)) {
-            pending.requiredDuckDestination =
-                hintedTurn->duckDestination;
-        } else {
-            litch_max::DuckChessSearchConfig config;
-            config.maxNodes = 128U;
-            config.rngSeed = 1U;
-            config.difficulty = 11U;
-            litch_max::DuckChessSearchStats stats;
-            (void)litch_max::FindBestDuckPlacement(
-                applied.resultingFen.CStr(), m_duckSquare, config,
-                pending.requiredDuckDestination, stats);
+            pending.requiredDuckDestination = hintedTurn->duckDestination;
+            pending.phonePlacement = HasAcceptedConnectedHint() && m_connectedPhase == 1U &&
+                m_connectedAcceptedUci.Equals(uci.View()) && m_duckHintTurn.duckDestination == hintedTurn->duckDestination;
+        } else if (move.source != runtime::PhysicalTransitionSource::Human || !ConnectedProviderReady() ||
+                   !m_connectedPositionsSubscribed) {
+            pending.requiredDuckDestination = FindDuckPlacementHint(applied.resultingFen.CStr());
+            pending.localPlacementTried = true;
         }
     }
     game_persistence_update_internal::BuildUndoPersistFieldsFromFen(

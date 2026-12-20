@@ -80,6 +80,16 @@ abstract interface class LitchGattSession {
   });
 }
 
+/// Optional notification readiness for callers that must wait for the native
+/// notification setup before sending commands.
+abstract interface class LitchGattNotificationSession {
+  Stream<List<int>> subscribeWithReady({
+    required Uuid serviceId,
+    required Uuid characteristicId,
+    required void Function() onReady,
+  });
+}
+
 /// Optional exact-instance fast path for one ordered write-without-response
 /// batch. Native mobile transports use one platform crossing and keep
 /// packet-sized native queue operations so normal-priority controls can
@@ -144,7 +154,11 @@ final class ReactiveBleGattSessionFactory implements LitchGattSessionFactory {
 }
 
 final class _ReactiveBleGattSession
-    implements LitchGattSession, LitchGattInventory, LitchGattBatchSession {
+    implements
+        LitchGattSession,
+        LitchGattInventory,
+        LitchGattBatchSession,
+        LitchGattNotificationSession {
   _ReactiveBleGattSession({
     required this.deviceId,
     required List<Service> services,
@@ -232,5 +246,17 @@ final class _ReactiveBleGattSession
       serviceId: serviceId,
       characteristicId: characteristicId,
     ).subscribe();
+  }
+
+  @override
+  Stream<List<int>> subscribeWithReady({
+    required Uuid serviceId,
+    required Uuid characteristicId,
+    required void Function() onReady,
+  }) {
+    return _characteristic(
+      serviceId: serviceId,
+      characteristicId: characteristicId,
+    ).subscribe(onReady: onReady);
   }
 }

@@ -6,6 +6,7 @@ import 'package:litch_mobile/src/services/connection_session.dart';
 import 'package:litch_mobile/src/services/connection_session_codec.dart';
 
 void main() {
+  _firmwareRecoveryTests();
   test(
     'activates, opens one bounded stream, and pipelines within its grant',
     () async {
@@ -122,7 +123,7 @@ void main() {
               body: identityBody,
             );
             packets.add(welcomeBytes!);
-            if (helloAttempts > 2) packets.add(identityBytes!);
+            if (helloAttempts > 3) packets.add(identityBytes!);
             break;
           case ConnectionSessionControl.ready:
             readyAttempts += 1;
@@ -342,6 +343,9 @@ void main() {
       final session = ConnectionSession(
         packets: packets.stream,
         send: send,
+        reopenNotifications: () => fail(
+          'Welcome already proved this subscription can deliver replies.',
+        ),
         clientNonce: clientNonce,
         packetMaximum: 512,
         recoveryProbeDelay: const Duration(milliseconds: 20),
@@ -351,7 +355,16 @@ void main() {
       final states = <ConnectionSessionPacket>[];
       final stateSubscription = session.states.listen(states.add);
       await session.activate();
-      expect(helloAttempts, 3);
+      var intentCurrent = true;
+      final cancelledIntent = session.sendOrdered(
+        30,
+        Uint8List.fromList([1, 1]),
+        canIssue: () => intentCurrent,
+      );
+      intentCurrent = false;
+      await expectLater(cancelledIntent, throwsStateError);
+      expect(sentActions, isEmpty);
+      expect(helloAttempts, 4);
       expect(session.connectionToken, 1);
       expect(session.streamToken, 2);
       expect(session.objectStreamToken, 3);
@@ -736,6 +749,33 @@ void main() {
       expect(session.heartbeat, throwsA(isA<StateError>()));
       await receiptSubscription.cancel();
       await stateSubscription.cancel();
+      await packets.close();
+    },
+  );
+
+  test(
+    'a retired link cannot reopen a silent notification subscription',
+    () async {
+      final cancelStarted = Completer<void>();
+      final cancelFinished = Completer<void>();
+      final packets = StreamController<List<int>>(
+        onCancel: () {
+          cancelStarted.complete();
+          return cancelFinished.future;
+        },
+      );
+      final session = ConnectionSession(
+        packets: packets.stream,
+        send: (_) async {},
+        reopenNotifications: () => fail('The link was already retired.'),
+        clientNonce: 1,
+        recoveryProbeDelay: const Duration(milliseconds: 5),
+      );
+      final activation = expectLater(session.activate(), throwsStateError);
+      await cancelStarted.future.timeout(const Duration(seconds: 1));
+      final disposal = session.dispose();
+      cancelFinished.complete();
+      await Future.wait([activation, disposal]);
       await packets.close();
     },
   );
@@ -1140,4 +1180,235 @@ int _crc32(Uint8List bytes) {
     }
   }
   return (~crc) & 0xffffffff;
+}
+
+void _firmwareRecoveryTests() {
+  test(
+    'firmware data survives delayed progress and repairs the exact head',
+    () async {
+      final peer = _FirmwareRecoveryPeer();
+      addTearDown(peer.close);
+      await peer.session.activate();
+      peer.dropFirst = true;
+      peer.replyToQueries = true;
+      await peer.session.sendObjectBatch([
+        (opcode: 0x31, body: Uint8List.fromList([42])),
+      ], firmwareData: true);
+      expect(peer.dataWrites.length, greaterThanOrEqualTo(2));
+      expect(
+        peer.dataWrites.every((p) => p.sequence == 1 && p.body.single == 42),
+        isTrue,
+      );
+      expect(peer.retirements, isEmpty);
+
+      peer.replyToQueries = false;
+      final work = peer.session.sendObjectBatch([
+        (opcode: 0x31, body: Uint8List.fromList([43])),
+      ], firmwareData: true);
+      await Future<void>.delayed(const Duration(milliseconds: 2300));
+      expect(peer.session.isActivated, isTrue);
+      peer.progress(2);
+      await work;
+      expect(peer.retirements, isEmpty);
+    },
+  );
+
+  test(
+    'firmware data stalls retire within eight seconds; ordinary data stays short',
+    () async {
+      final firmware = _FirmwareRecoveryPeer();
+      final ordinary = _FirmwareRecoveryPeer();
+      addTearDown(firmware.close);
+      addTearDown(ordinary.close);
+      await Future.wait([
+        firmware.session.activate(),
+        ordinary.session.activate(),
+      ]);
+      final firmwareFailure = expectLater(
+        firmware.session.sendObjectBatch([
+          (opcode: 0x31, body: Uint8List.fromList([1])),
+        ], firmwareData: true),
+        throwsA(
+          isA<TimeoutException>().having(
+            (e) => e.duration,
+            'deadline',
+            const Duration(seconds: 8),
+          ),
+        ),
+      );
+      final ordinaryFailure = expectLater(
+        ordinary.session.sendObject(0x31, Uint8List.fromList([1])),
+        throwsA(
+          isA<TimeoutException>().having(
+            (e) => e.duration,
+            'deadline',
+            const Duration(seconds: 2),
+          ),
+        ),
+      );
+      await Future.wait([firmwareFailure, ordinaryFailure]);
+      expect(firmware.retirements.single['cause'], 'object_deadline');
+      expect(ordinary.retirements.single['cause'], 'object_deadline');
+      expect(firmware.queries, greaterThan(1));
+    },
+  );
+
+  test('firmware recovery cannot be applied to a control Object', () async {
+    final peer = _FirmwareRecoveryPeer();
+    addTearDown(peer.close);
+    await peer.session.activate();
+    expect(
+      () => peer.session.sendObjectBatch([
+        (opcode: 0x32, body: Uint8List.fromList([1])),
+      ], firmwareData: true),
+      throwsArgumentError,
+    );
+    expect(peer.dataWrites, isEmpty);
+  });
+}
+
+// Minimal peer for Object admission and recovery. It can drop the first data
+// Object or withhold progress without changing the negotiated wire contract.
+class _FirmwareRecoveryPeer {
+  _FirmwareRecoveryPeer() {
+    session = ConnectionSession(
+      packets: packets.stream,
+      send: send,
+      clientNonce: 7,
+      packetMaximum: 244,
+      onRetired: retirements.add,
+    );
+  }
+
+  final packets = StreamController<List<int>>(sync: true);
+  late final ConnectionSession session;
+  final retirements = <Map<String, Object?>>[];
+  final dataWrites = <ConnectionSessionPacket>[];
+  Uint8List? hello, welcome, identity;
+  int accepted = 0, queries = 0;
+  bool dropFirst = false, replyToQueries = false;
+
+  Uint8List control(
+    int code, {
+    int token = 1,
+    int sequence = 0,
+    required Uint8List body,
+  }) => ConnectionSessionCodec.encode(
+    ConnectionSessionPacket(
+      kind: ConnectionSessionKind.control,
+      code: code,
+      token: token,
+      sequence: sequence,
+      body: body,
+    ),
+  );
+
+  void progress(int through) {
+    accepted = through;
+    final body = Uint8List(10);
+    ByteData.sublistView(body)
+      ..setUint32(0, through, Endian.little)
+      ..setUint32(4, through + 26, Endian.little);
+    packets.add(
+      control(
+        ConnectionSessionControl.progress,
+        token: 3,
+        sequence: through,
+        body: body,
+      ),
+    );
+  }
+
+  Future<void> send(Uint8List bytes) async {
+    final packet = ConnectionSessionCodec.decode(bytes)!;
+    if (packet.kind == ConnectionSessionKind.object) {
+      dataWrites.add(packet);
+      if (dropFirst && packet.sequence == 1) {
+        dropFirst = false;
+        return;
+      }
+      if (replyToQueries && packet.sequence == accepted + 1) {
+        progress(packet.sequence);
+      }
+      return;
+    }
+    if (packet.kind != ConnectionSessionKind.control) return;
+    switch (packet.code) {
+      case ConnectionSessionControl.hello:
+        hello = bytes;
+        final w = Uint8List(10);
+        ByteData.sublistView(w)
+          ..setUint64(0, 7, Endian.little)
+          ..setUint16(8, 244, Endian.little);
+        welcome = control(ConnectionSessionControl.welcome, body: w);
+        final i = Uint8List(10);
+        ByteData.sublistView(i)
+          ..setUint64(0, 9, Endian.little)
+          ..setUint16(8, 1 | 2 | 8 | 16, Endian.little);
+        identity = control(ConnectionSessionControl.identity, body: i);
+        packets
+          ..add(welcome!)
+          ..add(identity!);
+      case ConnectionSessionControl.ready:
+        final body = Uint8List(4);
+        ByteData.sublistView(body).setUint32(
+          0,
+          _crc32(Uint8List.fromList([...hello!, ...welcome!, ...identity!])),
+          Endian.little,
+        );
+        packets.add(control(ConnectionSessionControl.activated, body: body));
+        for (final lane in [0, 1]) {
+          packets.add(
+            control(
+              ConnectionSessionControl.open,
+              sequence: lane + 1,
+              body: Uint8List.fromList([
+                lane == 0 ? 1 : 2,
+                0,
+                1,
+                lane == 0 ? 36 : 8,
+                lane == 0 ? 10 : 234,
+                0,
+                40,
+                0,
+              ]),
+            ),
+          );
+        }
+      case ConnectionSessionControl.open:
+        final lane = packet.body[2];
+        final body = Uint8List(10);
+        ByteData.sublistView(body)
+          ..setUint32(0, lane == 0 ? 2 : 3, Endian.little)
+          ..setUint16(4, lane == 0 ? 10 : 234, Endian.little);
+        body[6] = lane == 0 ? 8 : 26;
+        body[7] = lane;
+        packets.add(
+          control(
+            ConnectionSessionControl.opened,
+            sequence: packet.sequence,
+            body: body,
+          ),
+        );
+        if (lane == 0) {
+          final grant = Uint8List(10);
+          ByteData.sublistView(grant).setUint32(4, 8, Endian.little);
+          packets.add(
+            control(ConnectionSessionControl.progress, token: 2, body: grant),
+          );
+        }
+      case ConnectionSessionControl.query:
+        if (packet.token == 3) {
+          queries++;
+          if (replyToQueries) progress(accepted);
+        }
+      default:
+        break;
+    }
+  }
+
+  Future<void> close() async {
+    await session.dispose();
+    await packets.close();
+  }
 }

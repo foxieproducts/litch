@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/game_archive.dart';
 import '../models/home_board_snapshot.dart';
+import '../models/litch_piece_color.dart';
 
 /// A paint-only saved-position preview that keeps long game lists inexpensive.
 class GamePositionThumbnail extends StatelessWidget {
@@ -27,6 +28,16 @@ class GamePositionThumbnail extends StatelessWidget {
             key: ValueKey<String>('game-thumbnail-${archive.libraryId}'),
             painter: _PositionThumbnailPainter(
               fen: position.fen,
+              whiteColor: archive.appearance == null
+                  ? const Color(0xFFF7F1E4)
+                  : litchWheelPreviewColor(
+                      archive.appearance!.wheelForSide(HomeSide.white),
+                    ),
+              blackColor: archive.appearance == null
+                  ? const Color(0xFF203342)
+                  : litchWheelPreviewColor(
+                      archive.appearance!.wheelForSide(HomeSide.black),
+                    ),
               pieces: parsed?.pieces ?? const <int, String>{},
               duckSquare: position.duckSquare,
             ),
@@ -40,18 +51,20 @@ class GamePositionThumbnail extends StatelessWidget {
 class _PositionThumbnailPainter extends CustomPainter {
   const _PositionThumbnailPainter({
     required this.fen,
+    required this.whiteColor,
+    required this.blackColor,
     required this.pieces,
     required this.duckSquare,
   });
 
   final String fen;
+  final Color whiteColor;
+  final Color blackColor;
   final Map<int, String> pieces;
   final int? duckSquare;
 
   static const Color _lightSquare = Color(0xFFE8EEF3);
   static const Color _darkSquare = Color(0xFF526980);
-  static const Color _p1Piece = Color(0xFFF7F1E4);
-  static const Color _p2Piece = Color(0xFF203342);
   static const Color _duck = Color(0xFFF4B942);
 
   @override
@@ -67,8 +80,8 @@ class _PositionThumbnailPainter extends CustomPainter {
 
       final String? piece = pieces[boardSquare];
       if (piece != null) {
-        final bool p1 = piece == piece.toUpperCase();
-        paint.color = p1 ? _p1Piece : _p2Piece;
+        final bool whitePiece = piece == piece.toUpperCase();
+        paint.color = whitePiece ? whiteColor : blackColor;
         canvas.drawCircle(
           origin + Offset(square / 2, square / 2),
           square * 0.37,
@@ -78,7 +91,7 @@ class _PositionThumbnailPainter extends CustomPainter {
           text: TextSpan(
             text: piece.toUpperCase(),
             style: TextStyle(
-              color: p1 ? _p2Piece : _p1Piece,
+              color: litchSwatchMarkColor(whitePiece ? whiteColor : blackColor),
               fontSize: square * 0.53,
               fontWeight: FontWeight.w800,
               height: 1,
@@ -106,5 +119,8 @@ class _PositionThumbnailPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_PositionThumbnailPainter oldDelegate) =>
-      oldDelegate.fen != fen || oldDelegate.duckSquare != duckSquare;
+      oldDelegate.fen != fen ||
+      oldDelegate.duckSquare != duckSquare ||
+      oldDelegate.whiteColor != whiteColor ||
+      oldDelegate.blackColor != blackColor;
 }

@@ -257,6 +257,7 @@ struct FirmwareSystem {
     } factoryProvisioning;
     struct {
         void RequestCancelAllThinking() {}
+        void OnDurableGuidedSnapshot(const JsonDocument&) {}
         void SetGameHistoryIdentityGenerator(
             bool (*)(void*, modules::game_history::GameId&), void*) {}
     } gamePersistence;
@@ -927,6 +928,44 @@ void RunCoalescedUndoFirstSnapshotJourney() {
     std::remove("build/t_current_game_coalesced_undo.json.bak");
     std::remove("build/t_current_game_coalesced_undo.json.tmp");
 }
+void CheckCurrentGamePublicationAcrossReconnect(firmware::CurrentGameSyncRuntime& sync) {
+    using Op = modules::current_game_sync::Opcode;
+    const auto settled = [] { fixture::Wait([] { return fixture::workerAtWait.load(); }); };
+    const auto begin = [&](const uint32_t epoch, const uint8_t id, const uint8_t width) {
+        const std::array<uint8_t, 20> request{{modules::game_history::FRAME_MAGIC, 1U,
+            static_cast<uint8_t>(Op::Begin), 0U, id}};
+        Check(sync.Admit(request.data(), request.size(), epoch, false, width), "worker admits current Begin");
+        settled();
+    };
+    std::array<uint8_t, 128> bytes{}, replay{};
+    size_t n = 0U;
+    uint32_t token = 0U;
+    const auto frame = [&](uint32_t epoch, Op op, uint8_t id, size_t width, bool accept) {
+        Check(sync.Peek(bytes.data(), bytes.size(), n, token, epoch) && n == width &&
+                  bytes[2] == static_cast<uint8_t>(op) && bytes[4] == id,
+              "current-game worker publishes the requested frame and owner");
+        if (accept) { sync.Accept(token, epoch); settled(); }
+    };
+    begin(20U, 10U, 20U);
+    for (Op op : {Op::State, Op::Bounds, Op::SegmentBegin}) frame(20U, op, 10U, 20U, true);
+    frame(20U, Op::Data, 10U, 20U, false);
+    const uint32_t oldToken = token;
+    begin(21U, 11U, 128U);
+    sync.Accept(oldToken, 20U);
+    Check(!sync.Peek(bytes.data(), bytes.size(), n, token, 20U), "retired epoch cannot read data");
+    Check(!sync.Peek(bytes.data(), bytes.size(), n, token, 21U), "new epoch retires the pending old DATA");
+    settled();
+    for (Op op : {Op::State, Op::Bounds, Op::SegmentBegin}) frame(21U, op, 11U, 20U, true);
+    Check(!sync.Peek(bytes.data(), 20U, n, token, 21U), "insufficient output capacity leaves large DATA retained");
+    frame(21U, Op::Data, 11U, 128U, false);
+    const uint32_t liveToken = token;
+    sync.Accept(oldToken, 21U);
+    Check(sync.Peek(replay.data(), replay.size(), n, token, 21U) && token == liveToken &&
+              n == bytes.size() && bytes == replay, "wrong token leaves exact worker publication retryable");
+    sync.Accept(liveToken, 21U);
+    settled();
+}
+
 // Input documents are supplied here; the deferral, worker, current-line
 // promotion and publication are production owners, with only SDK/flash scheduling held.
 void RunDurableLinePublicationOrdering() {
@@ -983,6 +1022,109 @@ void RunDurableLinePublicationOrdering() {
               "durable content revision advances even when availability and FEN stay unchanged");
         priorRevision = revision;
     }
+    CheckCurrentGamePublicationAcrossReconnect(sync);
+    { std::lock_guard<std::mutex> lock(fixture::mutex); fixture::stopping = true; fixture::changed.notify_all(); }
+    fixture::worker.join();
+}
+
+void RunDuckOpeningRebasePublicationOrdering() {
+    constexpr uint8_t DUCK_F5 = 29U, DUCK_H4 = 39U;
+    const char* const path = "build/t_duck_opening_rebase_publication.json";
+    for (const char* suffix : {"", ".bak", ".tmp", ".retry"})
+        std::filesystem::remove_all(std::string(path) + suffix);
+    fixture::now.store(0U); fixture::stopping = false; fixture::notified = false;
+    fixture::workerAtWait.store(false); fixture::hold.store(false); fixture::blocked.store(false);
+    fixture::holdRetry.store(false);
+    modules::SettingsStoreConfig config; config.path = path;
+    modules::SettingsStore seed(config);
+    modules::GamePersistenceState initial = CurrentLineState(0U, 1U);
+    modules::DuckGameDurableState duck;
+    duck.variant = modules::GameVariant::Duck;
+    duck.duckSquare = DUCK_F5;
+    char variantText[32U] = {};
+    Check(modules::EncodeDuckGameDurableState(duck, variantText, sizeof(variantText)) &&
+              initial.variantState.Assign(variantText) && seed.Load() &&
+              modules::WriteGamePersistenceState(seed.Doc(), initial) && seed.SaveNowBlocking(),
+          "Duck rebase fixture seeds a durable unplayed opening");
+    modules::SettingsStore settings(config);
+    Check(settings.Load(), "Duck rebase fixture reloads the saved opening");
+    hardware::PersistenceTestArbiter arbiter;
+    firmware::SettingsPersistenceWorker worker(config);
+    CurrentLineMemoryStorage storage;
+    firmware::CurrentGameLogService log(storage.Ops());
+    firmware::CurrentGameSyncRuntime sync(worker, log, storage.Ops(), settings);
+    worker.SetStorageAccessTestHook(&hardware::PersistenceTestArbiter::ObserveStorage, nullptr);
+    Check(sync.Configure(settings.Doc()) && worker.Begin(settings),
+          "Duck rebase fixture uses the production settings worker, log, and State-45 runtime");
+
+    uint32_t saved = worker.GetCompletedSaveCount();
+    Check(settings.SaveNow(), "initial opening enters the production persistence worker");
+    fixture::Wait([&] { return worker.GetCompletedSaveCount() > saved && fixture::workerAtWait.load(); });
+    const auto opening = log.CommittedPointer();
+    uint32_t publicationBefore = 0U;
+    std::array<uint8_t, 2U> publication{};
+    Check(opening.present && opening.currentPly == 0U && opening.lineRevision == 1U &&
+              sync.CopyLinePublication(publicationBefore, publication) && publication[1U] == 1U,
+          "durable Duck opening is announced as available");
+
+    duck.duckSquare = DUCK_H4;
+    Check(modules::EncodeDuckGameDurableState(duck, variantText, sizeof(variantText)) &&
+              initial.variantState.Assign(variantText) &&
+              modules::WriteGamePersistenceState(settings.Doc(), initial),
+          "same game and position prepare a relocated unplayed Duck base");
+    arbiter.ResetPause(true);
+    saved = worker.GetCompletedSaveCount();
+    Check(settings.SaveNow(), "relocated Duck base queues its real durable promotion");
+    fixture::Wait([] { return fixture::blocked.load(); });
+    uint32_t beforePromotion = 0U;
+    Check(sync.CopyLinePublication(beforePromotion, publication) &&
+              beforePromotion == publicationBefore &&
+              log.CommittedPointer().generation == opening.generation,
+          "State-45 remains on the prior base while storage promotion is blocked");
+    { std::lock_guard<std::mutex> lock(fixture::mutex); fixture::hold.store(false); }
+    fixture::changed.notify_all();
+    fixture::Wait([&] { return worker.GetCompletedSaveCount() > saved && fixture::workerAtWait.load(); });
+    const auto relocated = log.CommittedPointer();
+    uint32_t publicationAfter = 0U;
+    Check(relocated.present && relocated.gameId == opening.gameId &&
+              relocated.lineRevision == opening.lineRevision &&
+              relocated.currentPly == opening.currentPly &&
+              relocated.generation != opening.generation &&
+              sync.CopyLinePublication(publicationAfter, publication) &&
+              publicationAfter > publicationBefore && publication[1U] == 1U,
+          "durable same-ID same-revision Duck base replacement advances State-45");
+
+    if (relocated.generation == opening.generation) {
+        { std::lock_guard<std::mutex> lock(fixture::mutex); fixture::stopping = true; fixture::changed.notify_all(); }
+        fixture::worker.join();
+        return;
+    }
+    duck.outcome.reason = modules::VariantOutcomeReason::Resigned;
+    duck.outcome.winner = modules::GameWinner::White;
+    Check(modules::EncodeDuckGameDurableState(duck, variantText, sizeof(variantText)) &&
+              initial.variantState.Assign(variantText),
+          "terminal Duck outcome encodes for the exact same base");
+    modules::GameHistoryPersistenceState terminal = initial.gameHistory;
+    terminal.shouldSeal = true;
+    terminal.status = modules::game_history::ArchiveStatus::Completed;
+    terminal.outcome = modules::game_history::Outcome::Resignation;
+    terminal.winner = modules::game_history::Winner::White;
+    Check(modules::WriteGamePersistenceState(settings.Doc(), initial) &&
+              modules::WriteGameHistoryPersistenceState(settings.Doc(), terminal),
+          "same-position terminal seal is prepared without changing identity or revision");
+    saved = worker.GetCompletedSaveCount();
+    Check(settings.SaveNow(), "terminal seal enters the production persistence worker");
+    fixture::Wait([&] { return worker.GetCompletedSaveCount() > saved && fixture::workerAtWait.load(); });
+    uint32_t sealedPublication = 0U;
+    const auto sealed = log.CommittedPointer();
+    Check(sealed.present && sealed.gameId == relocated.gameId &&
+              sealed.lineRevision == relocated.lineRevision &&
+              sealed.currentPly == relocated.currentPly &&
+              sealed.byteLength > relocated.byteLength &&
+              sync.CopyLinePublication(sealedPublication, publication) &&
+              sealedPublication > publicationAfter,
+          "same-revision terminal seal advances State-45 when durable bytes change");
+
     { std::lock_guard<std::mutex> lock(fixture::mutex); fixture::stopping = true; fixture::changed.notify_all(); }
     fixture::worker.join();
 }
@@ -2156,6 +2298,7 @@ int main() {
     RunCoalescedUndoFirstSnapshotJourney();
     RunLongCurrentGameSnapshotJourney();
     RunDurableLinePublicationOrdering();
+    RunDuckOpeningRebasePublicationOrdering();
     RunBoardFirstNewGameArchiveJourney();
     RunRecoveryProtectionSnapshot();
     RunLateSaveAfterSessionFallback();

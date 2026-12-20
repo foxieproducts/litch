@@ -82,6 +82,15 @@ void LitchcraftSession::ObserveOccupancy(const uint64_t occupancy) {
     if (!m_active) {
         return;
     }
+    if (m_guidedEntry != GuidedEntry::Ready || IsExitHoldActive() || NeedsPhysicalModeScan()) {
+        // Pieces may move to previously empty squares while the board is
+        // being cleared. Every occupied square still belongs to setup.
+        if (m_occupancy != occupancy || NeedsGuidedEntryScan()) {
+            m_activity = true;
+            ResynchronizeOccupancy(occupancy);
+        }
+        return;
+    }
     if (m_restoreOccupancyPending || m_mutationsPaused ||
         (StoreIsSoleArtworkOwner() && m_frameStream == nullptr)) {
         m_restoreOccupancyPending = false;
@@ -204,6 +213,8 @@ void LitchcraftSession::ResynchronizeOccupancy(const uint64_t occupancy) {
     m_pickConfirmed = false;
     m_occupancy = occupancy;
     m_blockedOccupancy = occupancy;
+    if (m_guidedEntry != GuidedEntry::Ready)
+        m_guidedEntry = occupancy == 0U ? GuidedEntry::Ready : GuidedEntry::Clearing;
     Ack(0U);
     if (pickWasVisible) {
         PublishColorPickStatus();
@@ -212,17 +223,20 @@ void LitchcraftSession::ResynchronizeOccupancy(const uint64_t occupancy) {
 LitchcraftSession::ModeChordResult LitchcraftSession::ObserveEntryButton(
     const ButtonEvent& event, const uint32_t eventTimeMs,
     const bool eligible, const bool blockedByOccupancy,
-    const uint64_t occupancy) {
+    const uint64_t occupancy, const bool verifyOnScan) {
     if (m_mutationsPaused || m_active ||
         (!IsXButton(event.button) && !IsOButton(event.button))) {
         return ModeChordResult::Ignored;
     }
     if (event.event == fxe::Button::Event::Press) {
         if (!m_modeChordPending) {
+            m_modeChordReleasePending = false;
             m_modeChordEvent = event;
             m_modeChordPending = true;
             m_modeChordFormed = false;
             m_modeChordStartedMs = eventTimeMs;
+            m_modeChordFirstOccupancy = occupancy;
+            m_modeChordBoardChanged = false;
             return ModeChordResult::Pending;
         }
         const bool formed = event.owner == m_modeChordEvent.owner &&
@@ -230,6 +244,10 @@ LitchcraftSession::ModeChordResult LitchcraftSession::ObserveEntryButton(
                             eventTimeMs - m_modeChordStartedMs <=
                                 MODE_CHORD_PRIORITY_MS;
         if (!formed) return ModeChordResult::Replay;
+        if (m_modeChordBoardChanged || occupancy != m_modeChordFirstOccupancy) {
+            CancelEntryHold();
+            return ModeChordResult::Blocked;
+        }
         if (eligible) {
             m_modeChordFormed = true;
             return ModeChordResult::Pending;
@@ -249,8 +267,13 @@ LitchcraftSession::ModeChordResult LitchcraftSession::ObserveEntryButton(
         m_modeChordPending = false;
         m_modeChordFormed = false;
         m_modeChordReleasePending = false;
-        if (complete && eligible) {
-            EnterFromBoardControls(occupancy);
+        if (complete && eligible && !m_modeChordBoardChanged && occupancy == 0U) {
+            if (verifyOnScan) {
+                m_modeChordReleasePending = true;
+                m_modeChordStartedMs = fxe::Millis(); // start the scan deadline when ingress claims the release
+            } else {
+                EnterFromEmptyBoard();
+            }
             return ModeChordResult::Entered;
         }
         if (complete && blockedByOccupancy) {
@@ -263,6 +286,20 @@ LitchcraftSession::ModeChordResult LitchcraftSession::ObserveEntryButton(
         return ModeChordResult::Replay;
     }
     return ModeChordResult::Ignored;
+}
+void LitchcraftSession::ObserveModeChordOccupancy(uint64_t occupancy) {
+    if (!m_active && m_modeChordPending && occupancy != m_modeChordFirstOccupancy)
+        m_modeChordBoardChanged = true;
+}
+bool LitchcraftSession::TakePhysicalModeScan(uint64_t occupancy, uint32_t nowMs) {
+    if (!m_modeChordReleasePending) return false;
+    m_modeChordReleasePending = false;
+    return !m_mutationsPaused && occupancy == 0U && nowMs - m_modeChordStartedMs <= 500U;
+}
+void LitchcraftSession::EnterFromEmptyBoard() {
+    AdoptStreamedModeAuthority();
+    StartModeSession(0U);
+    Ack(0U);
 }
 bool LitchcraftSession::TryExpireEntryButton(
     const uint32_t nowMs, ButtonEvent& outEvent, uint32_t& outEventTimeMs) {
@@ -294,8 +331,39 @@ void LitchcraftSession::CancelEntryHold() {
     m_modeChordReleasePending = false;
     ResetPhysicalButtons();
 }
-void LitchcraftSession::EnterFromBoardControls(const uint64_t occupancy) {
+bool LitchcraftSession::SetGuidedMode(const bool active, const uint64_t occupancy) {
+    if (m_mutationsPaused || IsInitialStoreModePending()) return false;
+    const bool wasActive = m_active;
     AdoptStreamedModeAuthority();
+    if (active == m_active) {
+        // A stored active mode can arrive on the same tick as the handoff.
+        // Its canvas is authoritative, but the game's current Hall mask is
+        // the new brush baseline. An ordinary repeated Enter changes neither.
+        if (active && !wasActive) {
+            ResynchronizeOccupancy(occupancy);
+            m_guidedEntry = GuidedEntry::CheckHall;
+        }
+        return true;
+    }
+    if (!active) {
+        Exit();
+        return !m_active;
+    }
+    if (IsEntryHoldActive()) return false;
+    CancelBootArtwork();
+    StartModeSession(occupancy);
+    m_guidedEntry = GuidedEntry::CheckHall;
+    Ack(0U);
+    return true;
+}
+
+void LitchcraftSession::StartModeSession(const uint64_t occupancy) {
+    // Never deliver pending brush or snapshot traffic with a retired session ID.
+    m_queueCount = 0U;
+    m_queueHead = 0U;
+    m_priorityQueueOffset = 0xffU;
+    m_snapshotActive = false;
+    m_v2PendingRequest = 0U;
     ResetPhysicalStoreBatch();
     m_active = true;
     if (HasStreamedDocument()) ResetStreamedPlayback();
@@ -305,11 +373,11 @@ void LitchcraftSession::EnterFromBoardControls(const uint64_t occupancy) {
     if (m_session == 0U) m_session = ++m_nonce;
     m_occupancy = occupancy;
     m_blockedOccupancy = occupancy;
+    m_restoreOccupancyPending = false;
     m_exited = false;
     m_canvasInvalidated = true;
     ++m_revision;
     m_activity = true;
-    Ack(0U);
     WakeStreamedStorage();
 }
 void LitchcraftSession::Update() {
@@ -409,6 +477,7 @@ void LitchcraftSession::FinishExit() {
     ResetPhysicalStoreBatch();
     CloseQuickPalette();
     m_active = false;
+    m_guidedEntry = GuidedEntry::Ready;
     if (HasStreamedDocument()) WakeStreamedStorage();
     m_pickConfirmed = false;
     m_exited = true;

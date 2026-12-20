@@ -18,12 +18,19 @@ class AppUpgradeNoticePrompt extends StatefulWidget {
     this.service,
     this.startupReady = true,
     this.canPresent,
+    this.canContinueReading,
+    this.onStartupReadyForConnection,
   });
 
   final LitchBleService bleService;
   final AppUpgradeNoticeService? service;
   final bool startupReady;
   final bool Function()? canPresent;
+  final bool Function()? canContinueReading;
+
+  /// Discovery runs during lookup. Release the first automatic connection
+  /// when the notes have appeared or this launch has nothing to show.
+  final VoidCallback? onStartupReadyForConnection;
   final Widget child;
 
   @override
@@ -44,15 +51,17 @@ class _AppUpgradeNoticePromptState extends State<AppUpgradeNoticePrompt>
   bool _scheduled = false;
   int _activePointers = 0;
 
+  bool get _boardActionPending =>
+      widget.bleService.identifyConnectionActive ||
+      widget.bleService.pairingRecovery != null ||
+      widget.bleService.ownerPairingRefusedDeviceId != null ||
+      widget.bleService.pendingOtaVerification != null;
+
   bool get _ready =>
+      !_boardActionPending &&
       widget.startupReady &&
       widget.canPresent?.call() != false &&
-      widget.bleService.bleAvailability != BleAvailability.checking &&
       !widget.bleService.ownerPairingBusy &&
-      !widget.bleService.identifyConnectionActive &&
-      widget.bleService.pairingRecovery == null &&
-      widget.bleService.ownerPairingRefusedDeviceId == null &&
-      widget.bleService.pendingOtaVerification == null &&
       (!widget.bleService.isConnected || widget.bleService.productReady);
 
   @override
@@ -66,7 +75,6 @@ class _AppUpgradeNoticePromptState extends State<AppUpgradeNoticePrompt>
       widget.bleService.productReadinessStream,
       widget.bleService.ownerPairingStatusStream,
       widget.bleService.pairingRecoveryStream,
-      widget.bleService.availabilityStream,
     ]) {
       _subscriptions.add(stream.listen((_) => _scheduleNotice()));
     }
@@ -76,17 +84,44 @@ class _AppUpgradeNoticePromptState extends State<AppUpgradeNoticePrompt>
   Future<void> _loadNotice() async {
     try {
       final preferences = await SharedPreferences.getInstance();
+      if (!mounted) return;
+      final suppressed = preferences.getBool(_suppressFutureKey) ?? false;
+      if (suppressed) {
+        setState(() {
+          _preferences = preferences;
+          _suppressFuture = true;
+          _loading = false;
+        });
+        widget.onStartupReadyForConnection?.call();
+        // Continue observing the installed package for the next launch.
+        await _service.pendingNotice();
+        return;
+      }
       final notice = await _service.pendingNotice();
+      if (!mounted) return;
+      if (notice != null) {
+        // A locally saved firmware update owns its reconnect after a restart.
+        // This reads the existing update intent without opening Bluetooth.
+        try {
+          await widget.bleService.restorePendingOtaVerification();
+        } catch (_) {
+          // The update service retains its storage error for its normal UI.
+        }
+      }
       if (!mounted) return;
       setState(() {
         _preferences = preferences;
-        _suppressFuture = preferences.getBool(_suppressFutureKey) ?? false;
         _notice = notice;
         _loading = false;
       });
+      if (notice == null || widget.bleService.pendingOtaVerification != null) {
+        widget.onStartupReadyForConnection?.call();
+      }
       _scheduleNotice();
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (!mounted) return;
+      setState(() => _loading = false);
+      widget.onStartupReadyForConnection?.call();
     }
   }
 
@@ -117,8 +152,10 @@ class _AppUpgradeNoticePromptState extends State<AppUpgradeNoticePrompt>
       if (!mounted) return;
       final route = _dialogRoute;
       if (route != null) {
-        if ((!_ready || !_foreground) && route.isActive) {
-          // Resume this notice when a connection or lifecycle interruption ends.
+        final keepVisible =
+            !_boardActionPending && (widget.canContinueReading?.call() ?? _ready);
+        if ((!keepVisible || !_foreground) && route.isActive) {
+          // A pairing action, update or lifecycle interruption owns the screen.
           route.navigator?.removeRoute(route, false);
         }
         return;
@@ -175,6 +212,7 @@ class _AppUpgradeNoticePromptState extends State<AppUpgradeNoticePrompt>
           _ready &&
           _foreground) {
         appeared = true;
+        widget.onStartupReadyForConnection?.call();
         try {
           await _service.acknowledge(notice);
         } catch (_) {}
@@ -187,6 +225,9 @@ class _AppUpgradeNoticePromptState extends State<AppUpgradeNoticePrompt>
       _dialogRoute = null;
       if (appeared && result != false) _notice = null;
     });
+    if (_notice == null || _suppressFuture) {
+      widget.onStartupReadyForConnection?.call();
+    }
     _scheduleNotice();
   }
 

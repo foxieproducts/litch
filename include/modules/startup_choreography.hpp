@@ -59,32 +59,4 @@ inline void ApplyGrid(BoardLedFrame& frame, const uint16_t progress256) {
     }
 }
 
-constexpr uint8_t OccupiedOrdinal(const uint64_t occupied,
-                                  const uint8_t square) {
-    uint8_t ordinal = 0U;
-    for (uint8_t index = 0U; index < square; ++index) {
-        if ((occupied & (UINT64_C(1) << index)) != 0ULL) {
-            ++ordinal;
-        }
-    }
-    return ordinal;
-}
-
-constexpr uint8_t OccupiedCount(const uint64_t occupied) {
-    uint8_t count = 0U;
-    for (uint8_t index = 0U; index < 64U; ++index) {
-        if ((occupied & (UINT64_C(1) << index)) != 0ULL) {
-            ++count;
-        }
-    }
-    return count;
-}
-
-constexpr uint16_t PieceScale256(const uint16_t progress256,
-                                 const uint64_t occupied,
-                                 const uint8_t square) {
-    return StaggeredScale256(progress256, OccupiedOrdinal(occupied, square),
-                             OccupiedCount(occupied));
-}
-
 } // namespace modules::startup_choreography

@@ -25,11 +25,12 @@ class Leds final : public modules::ILedRenderer {
     std::array<modules::Rgb, hardware::MAX_PHYSICAL_LED_COUNT> pixels{};
     unsigned shows = 0U;
     bool transferCompletes = true, lastShowCompleted = false;
+    bool routingRestores = true;
     uint16_t GetLedCount() const override { return 288U; }
     void Clear() override { pixels.fill({}); }
     void SetLedRgb(uint16_t i, uint8_t r, uint8_t g, uint8_t b) override { pixels[i] = {r,g,b}; }
     void Show() override { ++shows; lastShowCompleted = transferCompletes; }
-    void RestoreOutputPinRouting() {}
+    bool RestoreOutputPinRouting() const { return routingRestores; }
     bool LastShowCompleted() const { return lastShowCompleted; }
 };
 // The existing controlled output sink completes owner commands synchronously;
@@ -196,6 +197,12 @@ int ComplianceProductionJourney(){
     send("5ven off");
     Check(!sys.powerRail.on && sys.ledAnimation.IsQuiescent() && out.find("OK") != std::string::npos,
           "real Console ingress accepts confirmed output-owner quiescence before rail off");
+    sys.leds.routingRestores = false;
+    send("5ven on");
+    Check(!sys.powerRail.on && sys.ledAnimation.IsQuiescent() &&
+              out.find("output handoff incomplete") != std::string::npos,
+          "failed pin restoration powers the rail down and keeps the renderer quiescent");
+    sys.leds.routingRestores = true;
     send("5ven on");
     Check(sys.powerRail.on && !sys.ledAnimation.IsQuiescent(),
           "real Console rail enable resumes the output owner");

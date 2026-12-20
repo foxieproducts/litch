@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../models/game_resume_position.dart';
+import 'game_resume_screen.dart';
 
 import '../widgets/compact_controls.dart';
 
@@ -33,6 +37,7 @@ class _FenPreviewScreenState extends State<FenPreviewScreen> {
     try {
       final chess = validatedStandardChessInitialPosition(
         _controller.text.trim(),
+        maximumInitialCounter: 0xffffffff,
       );
       setState(() {
         _validatedFen = chess.fen;
@@ -100,6 +105,19 @@ class _FenPreviewScreenState extends State<FenPreviewScreen> {
         const SizedBox(height: 8),
         Text(strings.fenPreviewIntro),
         const SizedBox(height: 18),
+        OutlinedButton.icon(
+          key: const ValueKey('fen-paste'),
+          onPressed: () async {
+            final value = await Clipboard.getData(Clipboard.kTextPlain);
+            if (!mounted || value?.text == null) return;
+            setState(() {
+              _controller.text = value!.text!;
+              _error = null;
+            });
+          },
+          icon: const Icon(Icons.content_paste),
+          label: Text(strings.resumePasteFen),
+        ),
         TextField(
           key: const ValueKey<String>('fen-preview-field'),
           controller: _controller,
@@ -192,6 +210,8 @@ class _FenPreviewScreenState extends State<FenPreviewScreen> {
         ),
         const SizedBox(height: 14),
         _FenMetadata(fen: fen),
+        const SizedBox(height: 16),
+        ResumePositionButton(position: () => GameResumePosition.fromFen(fen)),
         const SizedBox(height: 18),
         OutlinedButton.icon(
           key: const ValueKey<String>('fen-preview-edit-again'),

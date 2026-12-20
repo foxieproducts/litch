@@ -22,10 +22,6 @@ from .tool_requirements import (
 )
 
 
-ACTIVE_PORT_OVERRIDE_RE = re.compile(
-    r"^\s*(upload_port|monitor_port|test_port)\s*=", re.MULTILINE
-)
-PIO_VERSION_RE = re.compile(r"PlatformIO Core, version (?P<version>\d+(?:\.\d+){1,2})")
 ESPTOOL_VERSION_RE = re.compile(r"(?:esptool(?:\.py)?\s+v?|^)(?P<version>\d+\.\d+(?:\.\d+)?)", re.MULTILINE)
 
 
@@ -35,11 +31,6 @@ class Check:
     ok: bool
     detail: str
     remediation: str = ""
-
-
-def active_port_overrides(platformio_ini: Path) -> tuple[str, ...]:
-    content = platformio_ini.read_text(encoding="utf-8")
-    return tuple(match.group(1) for match in ACTIVE_PORT_OVERRIDE_RE.finditer(content))
 
 
 def _executable(name: str) -> Check:
@@ -75,35 +66,21 @@ def _host_check() -> Check:
     )
 
 
-def _platformio_check(workspace: Path, runner: Runner) -> Check:
-    executable = shutil.which("pio")
+def _compiler_check(workspace: Path, runner: Runner) -> Check:
+    name = "xtensa-esp32s3-elf-gcc"
+    remediation = "activate ESP-IDF 6.1.1 with Espressif esp-15.2.0_20251204"
+    executable = shutil.which(name)
     if executable is None:
-        return Check(
-            "platformio",
-            False,
-            "pio not found in PATH",
-            firmware_python_setup_remediation(),
-        )
+        return Check(name, False, "not found in PATH", remediation)
     try:
-        result = runner.run(
-            [executable, "--version"],
-            cwd=workspace,
-            timeout_seconds=10,
-            capture=True,
-        )
+        result = runner.run([executable, "--version"], cwd=workspace,
+                            timeout_seconds=10, capture=True)
     except DevError as error:
-        return Check("platformio", False, str(error), "repair the PlatformIO installation")
-    match = PIO_VERSION_RE.search(result.stdout + result.stderr)
-    if match is None:
-        return Check("platformio", False, "unrecognized version output", "install PlatformIO 6.x")
-    version = match.group("version")
-    ok = version.split(".", 1)[0] == "6"
-    return Check(
-        "platformio",
-        ok,
-        f"{version} ({Path(executable).resolve()})",
-        "install PlatformIO 6.x" if not ok else "",
-    )
+        return Check(name, False, str(error), remediation)
+    banner = result.stdout.splitlines()
+    first = banner[0] if banner else "empty compiler version"
+    valid = re.search(r"\besp-15\.2\.0_20251204\) 15\.2\.0\b", first) is not None
+    return Check(name, valid, first, "" if valid else remediation)
 
 
 def _flutter_check() -> Check:
@@ -207,18 +184,10 @@ def collect_checks(workspace: Path, scope: str, runner: Runner) -> list[Check]:
         requested.add("firmware")
 
     if "firmware" in requested:
-        checks.append(_platformio_check(workspace, runner))
+        checks.append(_compiler_check(workspace, runner))
+        checks.extend(_executable(name) for name in ("cmake", "ninja"))
         checks.append(_esptool_check(workspace, runner))
         checks.append(_module_check("serial", PYSERIAL_REQUIREMENT))
-        overrides = active_port_overrides(workspace / "platformio.ini")
-        checks.append(
-            Check(
-                "port-overrides",
-                not overrides,
-                "none" if not overrides else f"active settings: {', '.join(overrides)}",
-                "remove committed upload/monitor/test port overrides" if overrides else "",
-            )
-        )
         verifier = workspace / "tools" / "dev" / "verify_usb_configuration.py"
         try:
             result = runner.run(

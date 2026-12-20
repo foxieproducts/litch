@@ -13,12 +13,14 @@
 #include "modules/hint_button_gesture_controller.hpp"
 #include "modules/hint_button_policy.hpp"
 #include "modules/led_frame_composer_internal.hpp"
+#include "modules/new_game_guidance.hpp"
 #include "modules/physical_palette_shortcut.hpp"
 #include "modules/reset_hold_gesture_controller.hpp"
 #include "modules/vs_cpu_turn.hpp"
 #include "modules/white_squares_setting.hpp"
 #include "runtime/interaction_dispatcher.hpp"
 #include "runtime/interaction_domain_types.hpp"
+#include "runtime/interaction_model_snapshot_builder.hpp"
 namespace firmware_internal {
 namespace {
 
@@ -39,9 +41,11 @@ void ResetDispatchedButtonInput(FirmwareSystem& sys, const uint32_t nowMs) {
     // owner without fabricating a Release which could become Undo or Hint.
     sys.buttonInputQueue.Clear();
     sys.gamePersistence.ResetKingResignationInput();
+    sys.gamePersistence.ResetGuidedPlacementButtons();
     sys.gamePersistence.Litchcraft().CancelEntryHold();
     sys.gameResetHoldActive = false;
     sys.gameResetHoldStartMs = 0U;
+    sys.gameResetHoldDurationMs = modules::ResetHoldGestureControllerConfig::DEFAULT_HOLD_MS;
     sys.gameResetHoldOwner = modules::UiOwner::None;
     sys.gameResetHoldTriggered = false;
     sys.hintButtonController.Reset();
@@ -105,8 +109,10 @@ void PollButtonsAndDispatch() {
             !state.hint->IsHeld(modules::UiOwner::P1) && !state.hint->IsHeld(modules::UiOwner::P2);
     });
     const auto clearGameResetHold = [&]() {
+        if (sys.gameResetHoldActive) sys.gamePersistence.EndPhysicalResetHold();
         sys.gameResetHoldActive = false;
         sys.gameResetHoldStartMs = 0;
+        sys.gameResetHoldDurationMs = modules::ResetHoldGestureControllerConfig::DEFAULT_HOLD_MS;
         sys.gameResetHoldOwner = modules::UiOwner::None;
         sys.gameResetHoldTriggered = false;
     };
@@ -146,6 +152,7 @@ void PollButtonsAndDispatch() {
         // input and gesture state tagged with the previous owner mapping.
         sys.buttonInputQueue.Clear();
         sys.gamePersistence.ResetKingResignationInput();
+        sys.gamePersistence.ResetGuidedPlacementButtons();
         if (modules::OWNER_PAIRING_ENABLED && sys.ownerPairingPrepared)
             sys.boardOwnerPairing.ReseedPhysicalInput();
 #if defined(LITCH_BLE)
@@ -165,6 +172,7 @@ void PollButtonsAndDispatch() {
         }
         sys.buttonInputQueue.Clear();
         sys.gamePersistence.ResetKingResignationInput();
+        sys.gamePersistence.ResetGuidedPlacementButtons();
 #if defined(LITCH_BLE)
         sys.ble.ResetConnectionButtonState();
 #endif
@@ -206,7 +214,7 @@ void PollButtonsAndDispatch() {
     if (sys.buttonInputQueue.Size() == 0U && !sys.gpioUserInput.HasPendingButtonRelease()) {
         modules::ButtonEvent fallbackEvent;
         uint32_t fallbackTimeMs = 0U;
-        if (sys.gamePersistence.Litchcraft().TryExpireEntryButton(
+        if (!sys.stateMachine.IsGuidedSetupHold() && sys.gamePersistence.Litchcraft().TryExpireEntryButton(
                 physicalThroughMs, fallbackEvent, fallbackTimeMs)) {
             (void)sys.buttonInputQueue.EnqueueFront(runtime::ButtonInputEvent{
                 .tMs = fallbackTimeMs,
@@ -220,6 +228,14 @@ void PollButtonsAndDispatch() {
     }
 
     const auto advanceGameplayHolds = [&](const uint32_t throughMs) {
+        if (sys.stateMachine.IsGuidedSetupHold()) {
+            sys.gamePersistence.AdvanceGuidedPlacementButtons(throughMs);
+            clearGameResetHold();
+            resetHoldController.Reset();
+            hintButtonController.Reset();
+            sys.quickSettingsOverlayController.Reset();
+            return;
+        }
         const bool resetHoldStillEligible = modules::IsGameResetHoldEligible(
             {.menuVisualActive = false,
              .menuOverlayActive = sys.menuOverlay.IsActive(),
@@ -240,9 +256,12 @@ void PollButtonsAndDispatch() {
                                           "hold_reset");
                 }
 #endif
-                (void)RunBoardControlAction(
-                    sys,
-                    modules::ControlAction::NewGame);
+                if (sys.gamePersistence.PhysicalResetHoldMatches()) {
+                    (void)RunBoardControlAction(sys, modules::ControlAction::NewGame);
+                } else {
+                    sys.edgeCue.Show(modules::EdgeLedCueKind::Unavailable, resetTickAction.owner, throughMs);
+                }
+                sys.gamePersistence.EndPhysicalResetHold();
                 sys.gameResetHoldTriggered = true;
             }
         } else {
@@ -309,6 +328,7 @@ void PollButtonsAndDispatch() {
                 }
                 sys.gamePersistence.Litchcraft().CancelEntryHold();
                 sys.gamePersistence.ResetKingResignationInput();
+                sys.gamePersistence.ResetGuidedPlacementButtons();
                 clearGameResetHold();
                 resetHoldController.Reset();
                 hintButtonController.Reset();
@@ -348,6 +368,9 @@ void PollButtonsAndDispatch() {
             sys.quickSettingsOverlayController.Reset();
             continue;
         }
+        if (sys.gamePersistence.HandleGuidedPlacementButton(event)) {
+            continue;
+        }
         if (sys.gamePersistence.Litchcraft().OwnsButton(event)) {
             sys.gamePersistence.ObserveLitchcraftButton(event, eventTimeMs);
             clearGameResetHold(); hintButtonController.Reset(); resetHoldController.Reset();
@@ -369,6 +392,13 @@ void PollButtonsAndDispatch() {
             (modules::IsXButton(event.button) || modules::IsOButton(event.button)) &&
             (sys.gamePersistence.Litchcraft().IsEntryHoldActive() ||
              event.event == fxe::Button::Event::Press)) {
+            if (event.event == fxe::Button::Event::Press &&
+                modules::EvaluateNewGameGuidance(
+                    runtime::BuildInteractionModelSnapshot(sys)).active) {
+                sys.controlFeedback.Trigger(
+                    modules::ControlFeedbackAction::NewGameGuidancePulse,
+                    event.owner);
+            }
             const auto result =
                 sys.gamePersistence.ObserveLitchcraftEntryButton(
                     event, eventTimeMs);
@@ -442,12 +472,21 @@ void PollButtonsAndDispatch() {
             clearGameResetHold();
             resetHoldController.Reset();
         } else {
+            const bool facePress = event.event == fxe::Button::Event::Press &&
+                (modules::IsXButton(event.button) || modules::IsOButton(event.button));
+            const bool guidanceActive = facePress &&
+                modules::EvaluateNewGameGuidance(
+                    runtime::BuildInteractionModelSnapshot(sys)).active;
             modules::ResetHoldAction resetAction;
-            const bool consumedByResetHold = resetHoldController.HandleButtonEvent(event, resetAction, eventTimeMs);
+            const bool consumedByResetHold = resetHoldController.HandleButtonEvent(
+                event, resetAction, eventTimeMs,
+                guidanceActive ? 1000U : 0U);
             if (resetAction.type == modules::ResetHoldActionType::StartHold) {
                 clearGameResetHold();
+                sys.gamePersistence.BeginPhysicalResetHold();
                 sys.gameResetHoldActive = true;
                 sys.gameResetHoldStartMs = eventTimeMs;
+                sys.gameResetHoldDurationMs = resetAction.holdMs;
                 sys.gameResetHoldRejected = false;
                 sys.gameResetHoldOwner = resetAction.owner;
                 hintButtonController.Reset();
@@ -455,6 +494,7 @@ void PollButtonsAndDispatch() {
                 continue;
             }
             if (resetAction.type == modules::ResetHoldActionType::CancelHold) {
+                sys.gamePersistence.EndPhysicalResetHold();
                 clearGameResetHold();
                 hintButtonController.Reset();
                 sys.quickSettingsOverlayController.Reset();
@@ -521,8 +561,6 @@ void PollButtonsAndDispatch() {
                     sys.stateMachine.IsTextOverlayActive(),
                 .placementActive =
                     sys.stateMachine.IsPlacementModeActive(),
-                .kingQueenSwapActive =
-                    sys.stateMachine.IsKingQueenSwapPromptActive(),
                 .undoPromptActive =
                     sys.stateMachine.IsUndoPromptActive(),
                 .promotionActive =

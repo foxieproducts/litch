@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../controllers/board_actions_controller.dart';
+import '../controllers/game_resume_controller.dart';
 import '../localization/litch_strings.dart';
 import '../localization/presentation_strings.dart';
 import '../models/board_health_status.dart';
@@ -12,6 +13,7 @@ import '../models/home_assistance_state.dart';
 import '../models/local_player_profile.dart';
 import '../services/local_player_profile_store.dart';
 import '../widgets/home_player_name.dart';
+import '../widgets/game_resume_scope.dart';
 import '../widgets/orientation_workspace.dart';
 import '../widgets/litch_workspace_geometry.dart';
 import '../models/litch_clock_preset.dart';
@@ -22,6 +24,7 @@ import '../services/game_library_repository.dart';
 import '../services/litch_ble_service.dart';
 import '../theme/litch_theme.dart';
 import 'game_library_screen.dart';
+import 'game_resume_screen.dart';
 import '../widgets/cpu_thinking_robot.dart';
 import '../widgets/home_board_actions.dart';
 import '../widgets/home_chessboard.dart';
@@ -74,7 +77,10 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen>
-    with SingleTickerProviderStateMixin {
+    with
+        SingleTickerProviderStateMixin,
+        WidgetsBindingObserver,
+        GameResumeView<HomeScreen> {
   static const String _timerKey = 'TIMER';
   static const Map<int, String> _timerPresetLabels = LitchClockPresets.labels;
 
@@ -102,6 +108,20 @@ class _HomeScreenState extends State<HomeScreen>
       widget.bleService.connectedId == widget.boardId;
   bool get _canShowCurrentBoardGuidance =>
       _connectedToBoard && _feed.hasCurrentBoardState;
+  HomeBoardSnapshot get _guidanceSnapshot => _actionsController.canPresentHintGuidance
+      ? _snapshot
+      : _snapshot.copyWith(clearAssistance: true);
+
+  HomeSide? get _phoneMoveSide {
+    if (!_canShowCurrentBoardGuidance || _healthPausesPlay(_snapshot)) {
+      return null;
+    }
+    final receipt = widget.bleService.phoneMoveReceipt.value;
+    return receipt != null && receipt.appliesTo(_guidanceSnapshot)
+        ? receipt.side
+        : null;
+  }
+
   HomePromotionConfirmation? get _visiblePromotion {
     if (!_canShowCurrentBoardGuidance ||
         _healthPausesPlay(_snapshot) ||
@@ -267,8 +287,7 @@ class _HomeScreenState extends State<HomeScreen>
         : null,
   );
 
-  LocalPlayerChessSide get _topPlayer =>
-      _snapshot.physicalStatus?.p1AtOppositeEnd == true
+  LocalPlayerChessSide get _topPlayer => _snapshot.p1AtTop
       ? LocalPlayerChessSide.white
       : LocalPlayerChessSide.black;
   LocalPlayerChessSide get _bottomPlayer =>
@@ -494,10 +513,86 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Future<void> _refreshHome() async {
-    await Future.wait<void>(<Future<void>>[
+    final owner = resumeController;
+    final pending = owner?.pendingHeldDiscard;
+    await Future.wait([
       _feed.refresh(),
       _actionsController.refreshPlayerRolesIfNeeded(),
+      if (owner != null)
+        pending == null ? owner.refresh() : owner.reconcilePendingHeldDiscard(pending),
     ]);
+  }
+
+  Future<void> _startNewGameFromSetup(GameResumeBoardState held) async {
+    final owner = resumeController;
+    if (owner == null || owner.busy || owner.hasPendingHeldDiscard) return;
+    if (!await confirmBoardNewGame(context) || !mounted) return;
+    final current = _boardSetup;
+    if (owner != resumeController ||
+        current?.phase != held.phase ||
+        current?.requestId != held.requestId ||
+        current?.connectionEpoch != held.connectionEpoch) {
+      return;
+    }
+    final applied = await owner.discardHeldGame(
+      held,
+      confirmed: true,
+      allowOccupied: true,
+    );
+    if (!mounted ||
+        owner != resumeController ||
+        readyResumeSession != held.connectionEpoch) {
+      return;
+    }
+    if (applied) {
+      await _feed.refresh();
+      return;
+    }
+    final strings = litchStrings(context);
+    final message = switch (owner.state.reason) {
+      4 => strings.actionArchiveRequired,
+      6 => strings.newGameSetupMismatch,
+      _ when owner.hasPendingHeldDiscard => strings.resumeUncertain,
+      _ => strings.resumeActionRefused,
+    };
+    _notices.showNotice(context, SnackBar(content: Text(message)));
+  }
+
+  GameResumeBoardState? get _boardSetup {
+    final state = visibleResumeState;
+    if (!_connectedToBoard || state == null) return null;
+    return state.pending ||
+            state.phase == GameResumePhase.reconcile ||
+            state.phase == GameResumePhase.saving ||
+            state.phase == GameResumePhase.craft
+        ? state
+        : null;
+  }
+
+  Future<void> _openBoardSetup() async {
+    final owner = resumeController;
+    final state = _boardSetup;
+    if (owner == null || state == null || owner.busy) return;
+    if (owner.displayedPosition == null) await owner.refresh();
+    if (!mounted ||
+        resumeController != owner ||
+        _boardSetup?.requestId != state.requestId ||
+        _boardSetup?.connectionEpoch != state.connectionEpoch) {
+      return;
+    }
+    final target = owner.displayedPosition;
+    if (target == null) {
+      _notices.showNotice(
+        context,
+        SnackBar(content: Text(litchStrings(context).resumeUncertain)),
+      );
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => GameResumeScreen(position: target, returnToPlay: true),
+      ),
+    );
   }
 
   @override
@@ -506,6 +601,9 @@ class _HomeScreenState extends State<HomeScreen>
       onRefresh: _refreshHome,
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
+          final localSetup = resumeController?.hasPendingIntent == true
+              ? resumeController?.position
+              : null;
           const landscapeGap = LitchWorkspaceGeometry.landscapeGap;
           final window = MediaQuery.sizeOf(context);
           final tablet = LitchWorkspaceGeometry.isTabletWindow(window);
@@ -552,12 +650,59 @@ class _HomeScreenState extends State<HomeScreen>
                   ),
                 )
               : _playerName(side);
+          const portraitListTop = 4.0;
+          final portraitBoardSide = tablet
+              ? boardSlotSize
+              : LitchWorkspaceGeometry.portraitCanvasSide(constraints.maxWidth);
+          final roomAboveBoard =
+              constraints.maxHeight -
+              portraitListTop -
+              portraitBoardSide -
+              LitchWorkspaceGeometry.outerGap;
+          // A short viewport can scroll the whole opening section. Otherwise
+          // lay out the player at its natural height and share the remainder
+          // with the guidance card, keeping the full board above navigation.
+          final minimumHeaderRoom = MediaQuery.textScalerOf(
+            context,
+          ).scale(2 * kMinInteractiveDimension);
+          final portraitHeaderLimit = roomAboveBoard >= minimumHeaderRoom
+              ? roomAboveBoard
+              : double.infinity;
+          final guidanceCard = Padding(
+            padding: EdgeInsets.symmetric(horizontal: landscape ? 0 : 12),
+            child: Center(
+              heightFactor: 1,
+              child: SizedBox(
+                width: contentWidth,
+                child: AnimatedBuilder(
+                  animation: Listenable.merge([
+                    _actionsController,
+                    widget.bleService.phoneMoveReceipt,
+                  ]),
+                  builder: (BuildContext context, Widget? child) =>
+                      _GameSurface(
+                        viewportHeight: constraints.maxHeight,
+                        playerName: _playerForSide,
+                        connected: _connectedToBoard,
+                        currentBoardState: _feed.hasCurrentBoardState,
+                        promotionNotice: _visiblePromotion,
+                        phoneMoveSide: _phoneMoveSide,
+                        snapshot: _guidanceSnapshot,
+                        boardSetup: _boardSetup,
+                        onOpenSetup: resumeController?.busy == true
+                            ? null
+                            : _openBoardSetup,
+                      ),
+                ),
+              ),
+            ),
+          );
           final details = ListView(
             key: const ValueKey<String>('home-details-scroll'),
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.fromLTRB(
               landscape && !tablet ? landscapeGap : 0,
-              landscape ? landscapeBoardTop : 4,
+              landscape ? landscapeBoardTop : portraitListTop,
               landscape && !tablet ? landscapeGap : 0,
               landscape && !tablet
                   ? (widget.landscapeFooterClearance > 0
@@ -570,35 +715,23 @@ class _HomeScreenState extends State<HomeScreen>
             // scroll without changing the fixed landscape board ownership.
             cacheExtent: 5000,
             children: <Widget>[
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: landscape ? 0 : 12),
-                child: Center(
-                  child: SizedBox(
-                    width: contentWidth,
-                    child: AnimatedBuilder(
-                      animation: _actionsController,
-                      builder: (BuildContext context, Widget? child) =>
-                          _GameSurface(
-                            showBoard: false,
-                            playerName: _playerForSide,
-                            connected: _connectedToBoard,
-                            currentBoardState: _feed.hasCurrentBoardState,
-                            promotionNotice: _visiblePromotion,
-                            snapshot: _actionsController.canPresentHintGuidance
-                                ? _snapshot
-                                : _snapshot.copyWith(clearAssistance: true),
-                          ),
-                    ),
-                  ),
-                ),
-              ),
               if (landscape) ...[
+                guidanceCard,
                 _playerName(_topPlayer),
                 _playerName(_bottomPlayer),
-              ],
-              if (!landscape) ...<Widget>[
-                const SizedBox(height: LitchWorkspaceGeometry.outerGap),
-                playerAtBoardEdge(_topPlayer),
+              ] else ...[
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: portraitHeaderLimit),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Flexible(child: guidanceCard),
+                      const SizedBox(height: LitchWorkspaceGeometry.outerGap),
+                      playerAtBoardEdge(_topPlayer),
+                    ],
+                  ),
+                ),
                 Padding(
                   key: const ValueKey('home-board-breathing-space'),
                   padding: const EdgeInsets.symmetric(
@@ -607,44 +740,68 @@ class _HomeScreenState extends State<HomeScreen>
                   child: AnimatedBuilder(
                     animation: _actionsController,
                     builder: (context, _) => HomeChessboard(
+                      isPositionSetup: _boardSetup != null,
                       showCoordinates: true,
-                      liveGuidanceAvailable: _canShowCurrentBoardGuidance,
+                      liveGuidanceAvailable:
+                          _boardSetup == null && _canShowCurrentBoardGuidance,
                       promotionSquare: _promotionHighlightSquare,
                       promotionMotion: _steadyPromotion
                           ? null
                           : _promotionMotion,
-                      snapshot: _actionsController.canPresentHintGuidance
-                          ? _snapshot
-                          : _snapshot.copyWith(clearAssistance: true),
-                      maxSize: tablet
-                          ? boardSlotSize
-                          : LitchWorkspaceGeometry.portraitCanvasSide(
-                              constraints.maxWidth,
-                            ),
+                      snapshot: _guidanceSnapshot,
+                      maxSize: portraitBoardSide,
                     ),
                   ),
                 ),
                 playerAtBoardEdge(_bottomPlayer),
               ],
-              const SizedBox(height: 12),
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: landscape ? 0 : 12),
-                child: Center(
-                  key: const ValueKey<String>('home-board-actions-section'),
-                  child: SizedBox(
-                    width: contentWidth,
-                    child: HomeBoardActions(
-                      controller: _actionsController,
-                      clockControls: _HomeClockControls(
-                        snapshot: _snapshot,
-                        selectedPreset: _clockDraftPreset,
-                        writeInFlight: _clockWriteInFlight,
-                        onChanged: _writeClockPreset,
+              if (resumeController?.hasPendingHeldDiscard == true)
+                TextButton(
+                  onPressed: resumeController!.busy ? null : _refreshHome,
+                  child: Text(litchStrings(context).resumeRefresh),
+                )
+              else if (_boardSetup case final held? when
+                  held.phase == GameResumePhase.reconcile ||
+                  held.phase == GameResumePhase.setup)
+                TextButton.icon(
+                  key: const ValueKey('home-setup-new-game'),
+                  onPressed: resumeController!.busy || held.requestId == 0
+                      ? null
+                      : () => _startNewGameFromSetup(held),
+                  icon: const Icon(Icons.restart_alt),
+                  label: Text(litchStrings(context).newGame),
+                )
+              else if (_boardSetup == null) ...[
+                const SizedBox(height: 12),
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: landscape ? 0 : 12),
+                  child: Center(
+                    key: const ValueKey<String>('home-board-actions-section'),
+                    child: SizedBox(
+                      width: contentWidth,
+                      child: HomeBoardActions(
+                        controller: _actionsController,
+                        clockControls: _HomeClockControls(
+                          snapshot: _snapshot,
+                          selectedPreset: _clockDraftPreset,
+                          writeInFlight: _clockWriteInFlight,
+                          onChanged: _writeClockPreset,
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
+                if (localSetup case final target?)
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.checklist),
+                    label: Text(litchStrings(context).resumeReturnSetup),
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => GameResumeScreen(position: target),
+                      ),
+                    ),
+                  ),
+              ],
               const SizedBox(height: 12),
               Padding(
                 padding: EdgeInsets.symmetric(horizontal: landscape ? 0 : 12),
@@ -652,7 +809,13 @@ class _HomeScreenState extends State<HomeScreen>
                   key: const ValueKey<String>('home-moves-section'),
                   child: SizedBox(
                     width: contentWidth,
-                    child: _MoveHistoryPanel(snapshot: _snapshot),
+                    child: AnimatedBuilder(
+                      animation: widget.bleService.phoneMoveReceipt,
+                      builder: (context, _) => _MoveHistoryPanel(
+                        snapshot: _snapshot,
+                        phoneMoveSide: _phoneMoveSide,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -707,15 +870,15 @@ class _HomeScreenState extends State<HomeScreen>
                     animation: _actionsController,
                     builder: (context, _) => OrientationContentTurn(
                       child: HomeChessboard(
+                        isPositionSetup: _boardSetup != null,
                         showCoordinates: true,
-                        liveGuidanceAvailable: _canShowCurrentBoardGuidance,
+                        liveGuidanceAvailable:
+                            _boardSetup == null && _canShowCurrentBoardGuidance,
                         promotionSquare: _promotionHighlightSquare,
                         promotionMotion: _steadyPromotion
                             ? null
                             : _promotionMotion,
-                        snapshot: _actionsController.canPresentHintGuidance
-                            ? _snapshot
-                            : _snapshot.copyWith(clearAssistance: true),
+                        snapshot: _guidanceSnapshot,
                         maxSize: boardSlotSize,
                       ),
                     ),
@@ -749,30 +912,42 @@ class _HomeScreenState extends State<HomeScreen>
 
 class _GameSurface extends StatefulWidget {
   const _GameSurface({
+    required this.viewportHeight,
     required this.snapshot,
     required this.connected,
     required this.currentBoardState,
-    this.showBoard = true,
     this.playerName,
     this.promotionNotice,
+    this.phoneMoveSide,
+    this.boardSetup,
+    this.onOpenSetup,
   });
 
   final HomeBoardSnapshot snapshot;
+  final double viewportHeight;
   final bool connected;
   final bool currentBoardState;
-  final bool showBoard;
   final String Function(HomeSide)? playerName;
   final HomePromotionConfirmation? promotionNotice;
+  final HomeSide? phoneMoveSide;
+  final GameResumeBoardState? boardSetup;
+  final VoidCallback? onOpenSetup;
 
   @override
   State<_GameSurface> createState() => _GameSurfaceState();
 }
 
 class _GameSurfaceState extends State<_GameSurface> {
+  static const _cardPadding = EdgeInsets.symmetric(
+    horizontal: 14,
+    vertical: 11,
+  );
   HomeAssistanceState? _lastHint;
   HomeAssistanceState? _updatedFrom;
   String? _hintPosition;
-  late String _hintStatusSquareReservation;
+  late String _widestSquare;
+  double? _measuredGuidanceWidth;
+  double _guidanceFrameHeight = 90;
 
   HomeBoardSnapshot get snapshot => widget.snapshot;
   bool get connected => widget.connected;
@@ -794,7 +969,8 @@ class _GameSurfaceState extends State<_GameSurface> {
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
     );
-    _hintStatusSquareReservation = algebraicSquare(0);
+    _measuredGuidanceWidth = null;
+    _widestSquare = algebraicSquare(0);
     var widest = 0.0;
     for (var square = 0; square < 64; ++square) {
       final label = algebraicSquare(square);
@@ -802,10 +978,91 @@ class _GameSurfaceState extends State<_GameSurface> {
       painter.layout();
       if (painter.width > widest) {
         widest = painter.width;
-        _hintStatusSquareReservation = label;
+        _widestSquare = label;
       }
     }
     painter.dispose();
+  }
+
+  // All normal turn, Hint and CPU messages share one frame at this width,
+  // locale and text scale. Exceptional instructions scroll inside that frame.
+  double _guidanceHeight(double width) {
+    if (_measuredGuidanceWidth == width) return _guidanceFrameHeight;
+    final strings = litchStrings(context);
+    final theme = Theme.of(context).textTheme;
+    final title = theme.headlineSmall?.copyWith(fontWeight: FontWeight.w700);
+    final eyebrow = theme.labelMedium?.copyWith(
+      fontWeight: FontWeight.w800,
+      letterSpacing: 1.1,
+    );
+    final textWidth = math.max(1.0, width - _GuidanceHeader.railInset);
+    final painter = TextPainter(
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.localeOf(context),
+    );
+    double height(String text, TextStyle? style, [double inset = 0]) {
+      painter.text = TextSpan(text: text, style: style);
+      painter.layout(maxWidth: math.max(1.0, textWidth - inset));
+      return painter.height;
+    }
+
+    final square = _widestSquare;
+    final move = strings.hintMoveCoordinates(square, square);
+    final hint =
+        height(strings.playerToMove('P2'), title) +
+        4 +
+        height(
+          strings.hintMove(square, square),
+          theme.bodyMedium,
+          _PhoneMoveIcon.inset,
+        ) +
+        4 +
+        height(
+          '${strings.hintUpdated(move, move)} ${strings.hintAnalysing}',
+          theme.bodySmall,
+        );
+    final robotInset = _GuidanceHeader.robotInset(context, width);
+    final thinking =
+        height(strings.cpuIsThinking, title, robotInset) +
+        4 +
+        height(strings.cpuThinkingRemaining(60), theme.bodyMedium, robotInset);
+    final computerMove =
+        height(strings.computerMove, eyebrow) +
+        2 +
+        height(strings.computerMoveReady, title) +
+        4 +
+        math.max(
+          height(
+            strings.cpuMoveGuidance(square, square),
+            theme.bodyMedium,
+            _PhoneMoveIcon.inset,
+          ),
+          height(
+            strings.captureMove(square, square, square),
+            theme.bodyMedium,
+            _PhoneMoveIcon.inset,
+          ),
+        );
+    final correction =
+        height(strings.needsCorrection, eyebrow) +
+        2 +
+        height(strings.followBoardGuidance, title) +
+        4 +
+        height(
+          strings.pieceExpected(strings.playerKnight('P1'), square),
+          theme.bodyMedium,
+        );
+    painter.dispose();
+    _measuredGuidanceWidth = width;
+    _guidanceFrameHeight = [
+      90.0,
+      hint,
+      thinking,
+      computerMove,
+      correction,
+    ].reduce(math.max);
+    return _guidanceFrameHeight;
   }
 
   @override
@@ -815,7 +1072,7 @@ class _GameSurfaceState extends State<_GameSurface> {
   }
 
   void _observeHint() {
-    final hint = connected && currentBoardState
+    final hint = connected && currentBoardState && widget.boardSetup == null
         ? snapshot.visibleAssistance
         : null;
     // This is explanatory presentation only. Physical handling, a hidden Hint
@@ -856,8 +1113,63 @@ class _GameSurfaceState extends State<_GameSurface> {
         : strings.hintCompoundCoordinates(moveText(move), moveText(duck));
   }
 
+  double _frameHeight(double width) => math.min(
+    _guidanceHeight(width),
+    math.max(90.0, widget.viewportHeight / 2 - _cardPadding.vertical),
+  );
+
+  Widget _setupCard(GameResumeBoardState setup) {
+    final strings = litchStrings(context);
+    final checkingPieces = setup.phase == GameResumePhase.reconcile;
+    return InkWell(
+      key: const ValueKey('home-resume-setup'),
+      onTap: widget.onOpenSetup,
+      child: Padding(
+        padding: _cardPadding,
+        child: Row(
+          children: [
+            Expanded(
+              child: _GuidanceHeader(
+                eyebrow: checkingPieces
+                    ? strings.resumeGamePaused
+                    : strings.boardSetupEyebrow,
+                title: checkingPieces
+                    ? strings.resumeCheckPieces
+                    : strings.resumeReturnSetup,
+                guidance: checkingPieces && !setup.occupancyMatches
+                    ? strings.resumeOccupancyWaiting
+                    : null,
+                phoneGuidance: false,
+                quietContext: null,
+                quietContextWidget: null,
+                signal: Theme.of(context).colorScheme.primary,
+                liveRegion: true,
+                // Measure the same frame width as the ordinary guidance card.
+                heightForWidth: (width) => _frameHeight(width + 24),
+              ),
+            ),
+            const Icon(Icons.chevron_right, size: 24),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    return Material(
+      key: const ValueKey('home-game-surface'),
+      color: const Color(0xFF202A2C),
+      shape: LitchShapes.panel(),
+      clipBehavior: Clip.antiAlias,
+      child: switch (widget.boardSetup) {
+        final setup? => _setupCard(setup),
+        null => Padding(padding: _cardPadding, child: _playHeader(context)),
+      },
+    );
+  }
+
+  Widget _playHeader(BuildContext context) {
     final HomeChessPosition? position = snapshot.position;
     final HomeGameStatus? game = snapshot.gameStatus;
     final awaitingBoard = connected && !currentBoardState;
@@ -1009,106 +1321,78 @@ class _GameSurfaceState extends State<_GameSurface> {
     final updated = hint != null && previous != null
         ? strings.hintUpdated(_hintMoveText(previous), _hintMoveText(hint))
         : null;
-    final String? hintStatus = hint == null
-        ? null
-        : updated != null
+    final String? hintStatus = updated != null
         ? analysing
               ? '$updated ${strings.hintAnalysing}'
               : updated
         : analysing
-        ? strings.hintStillAnalysing
-        : strings.hintPlayable;
-    final reserveHintStatus =
-        hint != null ||
-        (connected &&
-            currentBoardState &&
-            !snapshot.watchdogRestart &&
-            snapshot.homeStateAction == HomeStateAction.idle &&
-            snapshot.visibleAssistance?.manualAvailable == true);
-    final reservedMove = strings.hintMoveCoordinates(
-      _hintStatusSquareReservation,
-      _hintStatusSquareReservation,
-    );
-    final reservedHint = game?.variant.toLowerCase() == 'duck'
-        ? strings.hintCompoundCoordinates(reservedMove, reservedMove)
-        : reservedMove;
-    final hintStatusReservations = reserveHintStatus
-        ? [
-            strings.hintPlayable,
-            strings.hintStillAnalysing,
-            '${strings.hintUpdated(reservedHint, reservedHint)} '
-                '${strings.hintAnalysing}',
-            ?hintStatus,
-          ]
-        : const <String>[];
-
-    return Material(
-      key: const ValueKey('home-game-surface'),
-      color: const Color(0xFF202A2C),
-      shape: LitchShapes.panel(),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            _GuidanceHeader(
-              eyebrow: promotionHasPrimarySlot
-                  ? strings.promotionEyebrow
-                  : eyebrow,
-              title: promotionHasPrimarySlot ? promotionTitle : title,
-              titleArtwork: selectionArtwork == null
-                  ? null
-                  : Image.asset(
-                      'assets/chess_pieces/cameos_v3/$selectionArtwork.png',
-                      key: ValueKey('promotion-selection-$selectionArtwork'),
-                      width: 40,
-                      height: 40,
-                      fit: BoxFit.contain,
-                      color: Colors.white,
-                      colorBlendMode: BlendMode.srcIn,
-                      excludeFromSemantics: true,
-                    ),
-              guidance: resolvedGuidance,
-              quietContext: promotionTitle != null ? null : quietContext,
-              hintStatus: hintStatus,
-              hintAnnouncement: updated,
-              hintStatusReservations: hintStatusReservations,
-              quietContextWidget: quietContext == null || promotionTitle != null
-                  ? null
-                  : _GameContext(snapshot: snapshot),
-              signal: signal,
-              liveRegion: connected && !snapshot.isGuidedKingQueenSwap,
-              thinking:
-                  promotionTitle == null &&
-                  connected &&
-                  !awaitingBoard &&
-                  snapshot.showsCpuThinking,
+        ? strings.hintAnalysing
+        : null;
+    return _GuidanceHeader(
+      eyebrow: promotionHasPrimarySlot
+          ? strings.promotionEyebrow
+          : eyebrow,
+      title: promotionHasPrimarySlot ? promotionTitle : title,
+      titleArtwork: selectionArtwork == null
+          ? null
+          : Image.asset(
+              'assets/chess_pieces/cameos_v3/$selectionArtwork.png',
+              key: ValueKey('promotion-selection-$selectionArtwork'),
+              width: 40,
+              height: 40,
+              fit: BoxFit.contain,
+              color: Colors.white,
+              colorBlendMode: BlendMode.srcIn,
+              excludeFromSemantics: true,
             ),
-            if (snapshot.refreshMessage != null) ...<Widget>[
-              const SizedBox(height: 8),
-              Text(
-                litchStrings(context).boardRefreshFailed,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: const Color(0xFFD6DEDD)),
-              ),
-            ],
-            if (widget.showBoard) ...[
-              Padding(
-                key: const ValueKey('home-board-breathing-space'),
-                padding: const EdgeInsets.all(LitchWorkspaceGeometry.outerGap),
-                child: HomeChessboard(
-                  showCoordinates: true,
-                  snapshot: snapshot,
-                  maxSize: 430,
-                  liveGuidanceAvailable: connected && currentBoardState,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
+      guidance: resolvedGuidance,
+      phoneGuidance:
+          guidance != null &&
+          widget.phoneMoveSide != null &&
+          widget.phoneMoveSide == position?.sideToMove,
+      quietContext: promotionTitle != null ? null : quietContext,
+      hintStatus: hintStatus,
+      hintAnnouncement: updated,
+      refreshNotice: snapshot.refreshMessage == null
+          ? null
+          : strings.boardRefreshFailed,
+      // Leave room to scroll the Play page even when a large-font
+      // message can also scroll inside the card.
+      heightForWidth: _frameHeight,
+      quietContextWidget: quietContext == null || promotionTitle != null
+          ? null
+          : _GameContext(snapshot: snapshot),
+      signal: signal,
+      liveRegion: connected && !snapshot.isGuidedKingQueenSwap,
+      thinking:
+          promotionTitle == null &&
+          connected &&
+          !awaitingBoard &&
+          snapshot.showsCpuThinking,
+    );
+  }
+}
+
+class _PhoneMoveIcon extends StatelessWidget {
+  const _PhoneMoveIcon({required this.show, required this.child});
+
+  static const double iconSize = 16;
+  static const double gap = 4;
+  static const double inset = iconSize + gap;
+
+  final bool show;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!show) return child;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(Icons.smartphone_outlined, size: iconSize),
+        const SizedBox(width: gap),
+        Flexible(child: child),
+      ],
     );
   }
 }
@@ -1118,6 +1402,7 @@ class _GuidanceHeader extends StatelessWidget {
     required this.eyebrow,
     required this.title,
     required this.guidance,
+    required this.phoneGuidance,
     required this.quietContext,
     required this.quietContextWidget,
     required this.signal,
@@ -1125,13 +1410,15 @@ class _GuidanceHeader extends StatelessWidget {
     this.titleArtwork,
     this.hintStatus,
     this.hintAnnouncement,
-    this.hintStatusReservations = const [],
+    this.refreshNotice,
+    required this.heightForWidth,
     this.thinking = false,
   });
 
   final String eyebrow;
   final String title;
   final String? guidance;
+  final bool phoneGuidance;
   final String? quietContext;
   final Widget? quietContextWidget;
   final Color signal;
@@ -1140,7 +1427,16 @@ class _GuidanceHeader extends StatelessWidget {
   final bool thinking;
   final String? hintStatus;
   final String? hintAnnouncement;
-  final List<String> hintStatusReservations;
+  final String? refreshNotice;
+  final double Function(double width) heightForWidth;
+
+  static const double railWidth = 5;
+  static const double railGap = 12;
+  static const double railInset = railWidth + railGap;
+  static bool compactRobot(BuildContext context, double width) =>
+      _usesLargeTextLayout(context) && width < 320;
+  static double robotInset(BuildContext context, double width) =>
+      compactRobot(context, width) ? 0 : 48;
 
   @override
   Widget build(BuildContext context) {
@@ -1158,175 +1454,156 @@ class _GuidanceHeader extends StatelessWidget {
       _spokenSideText(context, title),
       if (guidance case final String guidance)
         _spokenSideText(context, guidance),
+      if (phoneGuidance) litchStrings(context).moveCalculatedOnDevice,
       if (quietContext case final String quietContext) quietContext,
       if (hintAnnouncement case final String announcement) announcement,
     ].join('. ');
-    Widget reservedHintStatus() => ExcludeSemantics(
-      child: Opacity(
-        opacity: 0,
-        child: Stack(
-          alignment: AlignmentDirectional.topStart,
-          children: [
-            for (final text in hintStatusReservations)
-              RichText(
-                textScaler: MediaQuery.textScalerOf(context),
-                text: TextSpan(
-                  text: text,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-    // Hidden notes still reserve their complete height. Split that space
-    // around the visible guidance so it stays centered beside the rail.
-    Widget halfHintSpace() => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 1),
-      child: Align(
-        alignment: AlignmentDirectional.topStart,
-        heightFactor: 0.5,
-        child: reservedHintStatus(),
-      ),
-    );
-    final hiddenHintSpace =
-        hintStatus == null && hintStatusReservations.isNotEmpty;
-    return Semantics(
-      key: const ValueKey<String>('home-guidance-live-region'),
-      container: true,
-      // A changing estimate is available when explored, but only the stable
-      // thinking title is a live region. Ready/correction retain one announcement.
-      liveRegion: liveRegion && !thinking,
-      label: thinking ? null : semanticsLabel,
-      explicitChildNodes: !thinking,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 90),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final bool stackRobot =
-                thinking &&
-                _usesLargeTextLayout(context) &&
-                constraints.maxWidth < 320;
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: <Widget>[
-                Container(
-                  key: const ValueKey<String>('home-guidance-rail'),
-                  width: 5,
-                  height: guidance == null ? 40 : 56,
-                  decoration: BoxDecoration(
-                    color: signal,
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                if (thinking && !stackRobot) ...<Widget>[
-                  const CpuThinkingRobot(
-                    key: ValueKey<String>('cpu-thinking-robot'),
-                  ),
-                  const SizedBox(width: 12),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = compactRobot(context, constraints.maxWidth);
+        final frameHeight = constraints.constrainHeight(
+          heightForWidth(constraints.maxWidth),
+        );
+        final rail = Container(
+          key: const ValueKey<String>('home-guidance-rail'),
+          width: railWidth,
+          height: 40,
+          decoration: BoxDecoration(
+            color: signal,
+            borderRadius: BorderRadius.circular(99),
+          ),
+        );
+        const robot = CpuThinkingRobot(key: ValueKey('cpu-thinking-robot'));
+        final content = Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: <Widget>[
+            if (thinking && compact)
+              Stack(
+                alignment: Alignment.center,
+                clipBehavior: Clip.none,
+                children: [
+                  rail,
+                  const Positioned(width: 18, height: 18, child: robot),
                 ],
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      if (hiddenHintSpace) halfHintSpace(),
-                      if (stackRobot) ...<Widget>[
-                        const CpuThinkingRobot(
-                          key: ValueKey<String>('cpu-thinking-robot'),
-                        ),
-                        const SizedBox(height: 8),
-                      ],
-                      if (hasEyebrow) ...<Widget>[
-                        ExcludeSemantics(
-                          child: Text(
-                            eyebrow,
-                            textAlign: TextAlign.start,
-                            style: Theme.of(context).textTheme.labelMedium
-                                ?.copyWith(
-                                  color: signal,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 1.1,
-                                ),
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                      ],
-                      ExcludeSemantics(
-                        excluding: !thinking,
-                        child: Semantics(
-                          key: thinking
-                              ? const ValueKey<String>(
-                                  'cpu-thinking-announcement',
-                                )
-                              : null,
-                          container: thinking,
-                          liveRegion: thinking,
-                          child: titleArtwork == null
-                              ? titleText
-                              : Row(
-                                  children: [
-                                    titleArtwork!,
-                                    const SizedBox(width: 8),
-                                    Expanded(child: titleText),
-                                  ],
-                                ),
+              )
+            else
+              rail,
+            const SizedBox(width: railGap),
+            if (thinking && !compact) ...[
+              const SizedBox.square(dimension: 36, child: robot),
+              const SizedBox(width: 12),
+            ],
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  if (hasEyebrow) ...<Widget>[
+                    ExcludeSemantics(
+                      child: Text(
+                        eyebrow,
+                        textAlign: TextAlign.start,
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              color: signal,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 1.1,
+                            ),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                  ],
+                  ExcludeSemantics(
+                    excluding: !thinking,
+                    child: Semantics(
+                      key: thinking
+                          ? const ValueKey<String>('cpu-thinking-announcement')
+                          : null,
+                      container: thinking,
+                      liveRegion: thinking,
+                      child: titleArtwork == null
+                          ? titleText
+                          : Row(
+                              children: [
+                                titleArtwork!,
+                                const SizedBox(width: 8),
+                                Expanded(child: titleText),
+                              ],
+                            ),
+                    ),
+                  ),
+                  if (guidance case final String guidance) ...<Widget>[
+                    const SizedBox(height: 4),
+                    ExcludeSemantics(
+                      excluding: !thinking,
+                      child: _PhoneMoveIcon(
+                        show: phoneGuidance,
+                        child: Text(
+                          guidance,
+                          textAlign: TextAlign.start,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: const Color(0xFFD6DEDD)),
                         ),
                       ),
-                      if (guidance case final String guidance) ...<Widget>[
-                        const SizedBox(height: 4),
-                        ExcludeSemantics(
-                          excluding: !thinking,
-                          child: Text(
-                            guidance,
-                            textAlign: TextAlign.start,
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(color: const Color(0xFFD6DEDD)),
-                          ),
+                    ),
+                  ] else if (quietContextWidget
+                      case final Widget quietContextWidget) ...<Widget>[
+                    const SizedBox(height: 4),
+                    ExcludeSemantics(child: quietContextWidget),
+                  ],
+                  if (hintStatus case final String status) ...[
+                    const SizedBox(height: 4),
+                    Semantics(
+                      key: const ValueKey('home-hint-status-semantics'),
+                      container: true,
+                      liveRegion: false,
+                      label: status,
+                      excludeSemantics: true,
+                      child: Text(
+                        status,
+                        key: const ValueKey('home-hint-status'),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: const Color(0xFFD6DEDD),
                         ),
-                      ] else if (quietContextWidget
-                          case final Widget quietContextWidget) ...<Widget>[
-                        const SizedBox(height: 4),
-                        ExcludeSemantics(child: quietContextWidget),
-                      ],
-                      if (hiddenHintSpace) halfHintSpace(),
-                      if (hintStatus != null) ...[
-                        const SizedBox(height: 4),
-                        Stack(
-                          alignment: AlignmentDirectional.topStart,
-                          children: [
-                            if (hintStatusReservations.isNotEmpty)
-                              reservedHintStatus(),
-                            if (hintStatus case final String hintStatus)
-                              Semantics(
-                                key: const ValueKey(
-                                  'home-hint-status-semantics',
-                                ),
-                                container: true,
-                                liveRegion: false,
-                                label: hintStatus,
-                                excludeSemantics: true,
-                                child: Text(
-                                  hintStatus,
-                                  key: const ValueKey('home-hint-status'),
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(
-                                        color: const Color(0xFFD6DEDD),
-                                      ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
+                      ),
+                    ),
+                  ],
+                  if (refreshNotice case final String notice) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      notice,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: const Color(0xFFD6DEDD),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        );
+        return SizedBox(
+          height: frameHeight,
+          child: SingleChildScrollView(
+            // A fitting message leaves vertical drags to the Play page.
+            primary: false,
+            physics: const ClampingScrollPhysics(),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: frameHeight),
+              child: Semantics(
+                key: const ValueKey<String>('home-guidance-live-region'),
+                container: true,
+                // Screen readers announce the thinking title once. The
+                // estimate stays readable as it changes inside this group.
+                liveRegion: liveRegion && !thinking,
+                label: thinking ? null : semanticsLabel,
+                explicitChildNodes: !thinking,
+                child: content,
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -1976,15 +2253,19 @@ String _gameContextLabel(BuildContext context, HomeBoardSnapshot snapshot) {
 }
 
 class _MoveHistoryPanel extends StatelessWidget {
-  const _MoveHistoryPanel({required this.snapshot});
+  const _MoveHistoryPanel({required this.snapshot, required this.phoneMoveSide});
 
   final HomeBoardSnapshot snapshot;
+  final HomeSide? phoneMoveSide;
 
   @override
   Widget build(BuildContext context) {
     final ColorScheme colors = Theme.of(context).colorScheme;
     final int? moveNumber = snapshot.position?.fullmoveNumber;
     final HomeLastMoves? lastMoves = snapshot.lastMoves;
+    final completedPhoneSide = phoneMoveSide == snapshot.position?.sideToMove
+        ? null
+        : phoneMoveSide;
     final bool hasMoves = lastMoves?.white != null || lastMoves?.black != null;
     return Material(
       color: colors.surfaceContainerLow,
@@ -2026,6 +2307,7 @@ class _MoveHistoryPanel extends StatelessWidget {
                         from: algebraicSquare(move.fromSquare),
                         to: algebraicSquare(move.toSquare),
                         mostRecent: lastMoves?.mostRecent == HomeSide.white,
+                        fromPhone: completedPhoneSide == HomeSide.white,
                       ),
                     if (lastMoves?.black case final HomeMoveSquares move)
                       _LatestMove(
@@ -2033,6 +2315,7 @@ class _MoveHistoryPanel extends StatelessWidget {
                         from: algebraicSquare(move.fromSquare),
                         to: algebraicSquare(move.toSquare),
                         mostRecent: lastMoves?.mostRecent == HomeSide.black,
+                        fromPhone: completedPhoneSide == HomeSide.black,
                       ),
                   ];
                   if (stack) {
@@ -2081,24 +2364,30 @@ class _LatestMove extends StatelessWidget {
     required this.from,
     required this.to,
     required this.mostRecent,
+    required this.fromPhone,
   });
 
   final String side;
   final String from;
   final String to;
   final bool mostRecent;
+  final bool fromPhone;
 
   @override
   Widget build(BuildContext context) {
     final ColorScheme colors = Theme.of(context).colorScheme;
+    final strings = litchStrings(context);
+    final moveLabel = strings.latestMoveSemantics(
+      _spokenSideText(context, side),
+      from,
+      to,
+      mostRecent ? strings.mostRecentSuffix : '',
+    );
     return Semantics(
       container: true,
-      label: litchStrings(context).latestMoveSemantics(
-        _spokenSideText(context, side),
-        from,
-        to,
-        mostRecent ? litchStrings(context).mostRecentSuffix : '',
-      ),
+      label: fromPhone
+          ? '$moveLabel. ${strings.moveCalculatedOnDevice}'
+          : moveLabel,
       excludeSemantics: true,
       child: Material(
         color: mostRecent
@@ -2126,10 +2415,13 @@ class _LatestMove extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      '$from → $to',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
+                    _PhoneMoveIcon(
+                      show: fromPhone,
+                      child: Text(
+                        '$from → $to',
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ],

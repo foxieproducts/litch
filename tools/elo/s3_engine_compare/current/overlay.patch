@@ -1,0 +1,202 @@
+--- a/app/build_bench.py
++++ b/app/build_bench.py
+@@ -10,8 +10,8 @@
+ env.Append(CPPDEFINES=[("BENCH_DEVICE_SERIAL", env.StringifyMacro(serial))])
+ app = Path(env.subst("$PROJECT_DIR"))
+ source = (app / "boards").resolve().parent
+-frozen = "945f90dd2fa673a4e3337d355dfc0ce81942c487"
+-pin = "25c87bb57226b13ae3d5e205f980ccbe1eb419f0"
++frozen = "242b7744892343fa9757b022c9fe6f54b1e0c63a"
++pin = "370570d8d44170af8cd27925c209f3df967f64d3"
+ for repo, expected in ((source, frozen), (source / "lib/litch-max", pin)):
+     if subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip() != expected:
+         raise RuntimeError("wrong source pin: " + str(repo))
+--- a/app/include/bench.hpp
++++ b/app/include/bench.hpp
+@@ -32,6 +32,7 @@
+ void StartClock();
+ Metrics EndClock();
+ bool Run(const Job& job);
++bool SetPosition(const char* fen);
+ bool EnableRustPie();
+ bool RustPieEnabled();
+ uint32_t CppWorkspaceBytes();
+--- a/app/src/engine_bench.cpp
++++ b/app/src/engine_bench.cpp
+@@ -6,6 +6,9 @@
+ #include <freertos/task.h>
+ #include <algorithm>
+ #include <cstring>
++#include <cstdlib>
++#include <atomic>
++extern std::atomic<bool> stopRequested;
+ 
+ #include "classic_chess_fen.hpp"
+ #include "classic_chess_nnue.hpp"
+@@ -36,7 +39,10 @@
+     {"diag11_clock99", "4k3/8/4K3/4P3/8/8/8/8 b - - 99 1", "", 99},
+     {"diag11_qgd", "r2q1rk1/pbpnbpp1/1p2pn1p/3p4/2PP3B/2NBPN2/PP3PPP/R2Q1RK1 w - - 4 10", "", 4},
+ };
++char customFen[160]{};
++uint16_t customHalfclock = 0;
+ Fixture GetCase(unsigned id) {
++    if (id == 13) return {"uci_custom", customFen, "", customHalfclock};
+     if (id <= 6) {
+         const auto* c = modules::GetEngineBenchmarkCase(id);
+         return {c->name, c->fen, QUIET[id - 1U], c->reversibleHalfmoves};
+@@ -105,13 +111,17 @@
+     return digest;
+ }
+ bool Stop(void*) {
+-    return deadlineUs && esp_timer_get_time() >= deadlineUs;
++    return stopRequested.load() || (deadlineUs && esp_timer_get_time() >= deadlineUs);
+ }
+ void Cooperate(void*, uint32_t nodes) {
+     if ((nodes & 63U) == 0U) bench_cooperate();
+ }
+ bool CppSearch(const Job& job, uint16_t halfclock, BenchResult& out, uint32_t& stackLimited) {
++    deadlineUs = job.work == Work::Millis ? esp_timer_get_time() + 1000LL * job.limit : 0;
+     cc::SearchConfig cfg;
++    litch_max::ThinkCandidate seed{};
++    const bool haveSeed = IsProduct(job.arm) && workspace.FindImmediateCandidate(
++        root, seed, modules::ClassicEvaluationConfig(halfclock));
+     if (IsProduct(job.arm)) {
+         auto boardRequest = modules::MakeThinkConfigForVsCpuLevel(11, 0U);
+         boardRequest.reversibleHalfmoves = halfclock;
+@@ -128,7 +138,6 @@
+     if (job.work == Work::Depth) cfg.maxDepth = job.limit;
+     cfg.shouldStop = Stop;
+     cfg.cooperate = Cooperate;
+-    deadlineUs = job.work == Work::Millis ? esp_timer_get_time() + 1000LL * job.limit : 0;
+     const auto result = workspace.Run(root, cfg);
+     deadlineUs = 0;
+     stackLimited = result.stackLimitedNodes;
+@@ -137,6 +146,15 @@
+     out.score = result.score;
+     if (result.terminal && !result.available) {
+         std::strcpy(out.move, "0000");
++        return true;
++    }
++    if (!result.available && haveSeed && seed.IsAvailable()) {
++        const char seedMove[] = {static_cast<char>('a' + seed.fromSquare % 8U),
++                                 static_cast<char>('8' - seed.fromSquare / 8U),
++                                 static_cast<char>('a' + seed.toSquare % 8U),
++                                 static_cast<char>('8' - seed.toSquare / 8U), seed.promotion, '\0'};
++        std::strcpy(out.move, seedMove);
++        out.score = seed.score;
+         return true;
+     }
+     if (!result.available || (result.move.from & 0x88U) || (result.move.to & 0x88U)) return false;
+@@ -185,6 +203,20 @@
+     return true;
+ }
+ } // namespace
++bool SetPosition(const char* fen) {
++    if (!fen || std::strlen(fen) >= sizeof(customFen)) return false;
++    mcumax_struct parsed{};
++    mcumax_position pos{};
++    if (!cc::internal::TryParseFen(fen, parsed) || !mcumax_position_import(&pos, &parsed)) return false;
++    char placement[100], side[4], castle[8], ep[8];
++    unsigned half = 0, full = 0;
++    if (std::sscanf(fen, "%99s %3s %7s %7s %u %u", placement, side, castle, ep, &half, &full) != 6 ||
++        half > 65535U) return false;
++    std::strcpy(customFen, fen);
++    customHalfclock = static_cast<uint16_t>(half);
++    return true;
++}
++extern "C" uint32_t bench_should_stop() { return stopRequested.load() ? 1U : 0U; }
+ const char* Name(Arm a) { return ARM_NAMES[static_cast<unsigned>(a)]; }
+ const char* Name(Work w) { return WORK_NAMES[static_cast<unsigned>(w)]; }
+ uint32_t CppWorkspaceBytes() { return sizeof(workspace); }
+@@ -196,7 +228,7 @@
+     return rustPie;
+ }
+ bool Run(const Job& job) {
+-    if (job.caseId < 1U || job.caseId > 12U || xPortGetCoreID() != WORKER_CORE ||
++    if (job.caseId < 1U || job.caseId > 13U || xPortGetCoreID() != WORKER_CORE ||
+         getCpuFrequencyMhz() != 240U || !job.limit || !bench_rust_tables_bytes()) return false;
+     const bool kernel = job.work == Work::Refresh || job.work == Work::Forward || job.work == Work::Update || job.work == Work::SearchForward;
+     const bool search = !kernel && job.work != Work::Row;
+--- a/app/src/main.cpp
++++ b/app/src/main.cpp
+@@ -15,6 +15,7 @@
+ #include <cstring>
+ 
+ extern std::atomic<uint32_t> blockedStorage;
++std::atomic<bool> stopRequested{false};
+ namespace {
+ using namespace bench;
+ enum class Action { Run, Isolated, Suite, EnablePie };
+@@ -118,6 +119,7 @@
+ }
+ void Queue(const Command& cmd) {
+     if (!worker || !queue || busy.exchange(true)) { Serial.println("BENCH rejected busy-or-worker-unavailable"); return; }
++    stopRequested.store(false);
+     Serial.printf("BENCH accepted nonce=%08x\n",nonce);
+     if (xQueueSend(queue,&cmd,0) != pdTRUE) { busy.store(false); Serial.println("BENCH rejected queue"); }
+ }
+@@ -131,6 +133,26 @@
+     }
+     if (argc < 2 || std::strcmp(argv[0],"bench") != 0) return;
+     if (argc == 2 && !std::strcmp(argv[1],"status")) { Status(); return; }
++    if (argc == 2 && !std::strcmp(argv[1],"stop")) {
++        if (busy.load()) {
++            stopRequested.store(true);
++            Serial.println("BENCH stop requested");
++        } else {
++            Serial.println("BENCH stop idle");
++        }
++        return;
++    }
++    if (argc == 8 && !std::strcmp(argv[1],"position")) {
++        if (busy.load()) {
++            Serial.println("BENCH rejected busy");
++            return;
++        }
++        char fen[160]{};
++        std::snprintf(fen, sizeof(fen), "%s %s %s %s %s %s",
++                      argv[2], argv[3], argv[4], argv[5], argv[6], argv[7]);
++        Serial.println(bench::SetPosition(fen) ? "BENCH position ok" : "BENCH rejected position");
++        return;
++    }
+     if ((argc == 2 || argc == 3) && !std::strcmp(argv[1],"reboot-rom")) {
+         char expected[9];
+         snprintf(expected,sizeof(expected),"%08x",nonce);
+@@ -164,7 +186,7 @@
+         while (work < 8U && std::strcmp(argv[4],Name(static_cast<Work>(work)))) ++work;
+         if (arm >= 6U || work >= 8U) { Serial.println("BENCH rejected arm-or-work"); return; }
+         constexpr unsigned CAP[] = {4096,4096,4096,2000000,60000,12,100000,4096};
+-        if (!Number(argv[3],1,12,cmd.job.caseId) || !Number(argv[5],1,CAP[work],cmd.job.limit) ||
++        if (!Number(argv[3],1,13,cmd.job.caseId) || !Number(argv[5],1,CAP[work],cmd.job.limit) ||
+             (argc == 7 && (!Number(argv[6],320,1365,cmd.job.tt) ||
+              (cmd.job.tt != 320 && cmd.job.tt != 426 && cmd.job.tt != 1365)))) {
+             Serial.println("BENCH rejected case-limit-tt"); return;
+@@ -176,7 +198,7 @@
+     Serial.println("BENCH rejected syntax");
+ }
+ void Console(void*) {
+-    char line[160]{};
++    char line[256]{};
+     unsigned count = 0;
+     bool overflow = false;
+     for (;;) {
+--- a/bridge/src/lib.rs
++++ b/bridge/src/lib.rs
+@@ -7,6 +7,7 @@
+ unsafe extern "C" {
+     fn bench_now_us() -> u64;
+     fn bench_cooperate();
++    fn bench_should_stop() -> u32;
+     fn abort() -> !;
+ }
+ 
+@@ -142,8 +143,7 @@
+     fn now_ms(&self) -> u64 { unsafe { bench_now_us() / 1000 } }
+     fn check_interval(&self) -> u64 { 64 }
+     fn should_stop(&self) -> bool {
+-        unsafe { bench_cooperate() };
+-        false
++        unsafe { bench_cooperate(); bench_should_stop() != 0 }
+     }
+ }
+ 

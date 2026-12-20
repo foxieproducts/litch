@@ -6,7 +6,6 @@ import hashlib
 import io
 import json
 import os
-import struct
 import sys
 import tempfile
 import time
@@ -198,11 +197,11 @@ class SelectionAndAdapterTests(unittest.TestCase):
         factory.open.assert_called_once_with("/dev/cu.exact-app", baudrate=115200,
                                              read_timeout_seconds=0.1, dtr=True, rts=True)
 
-    def test_missing_esptool_points_to_the_pinned_installer(self) -> None:
+    def test_missing_esptool_points_to_the_supported_installer(self) -> None:
         with mock.patch.object(hardware, "resolve_esptool_argv", return_value=None):
             with self.assertRaisesRegex(
                 DevError,
-                r"\./litch bootstrap firmware.*esptool==4\.9\.0",
+                r"\./litch bootstrap firmware.*esptool>=5,<6",
             ):
                 hardware._esptool_argv()
 
@@ -232,21 +231,18 @@ class SelectionAndAdapterTests(unittest.TestCase):
                         pid=ESP32S3_ROM_PID,
                     )
 
-    def test_bound_runner_adds_cwd_capture_no_check_and_telemetry_policy(self) -> None:
+    def test_bound_runner_sets_cwd_timeout_capture_and_no_check(self) -> None:
         runner = FakeRunner()
         root = Path("/repo")
         bound = hardware._BoundCaptureRunner(runner, cwd=root)
-        bound.run(("pio", "device", "list"), timeout_seconds=2.0)
+        bound.run((sys.executable, "-m", "tools.dev.serial_inventory"), timeout_seconds=2.0)
         call = runner.calls[0]
         self.assertEqual(call["cwd"], root)
         self.assertEqual(call["timeout_seconds"], 2.0)
         self.assertTrue(call["capture"])
         self.assertFalse(call["check"])
         self.assertFalse(call["announce"])
-        self.assertEqual(
-            call["extra_env"],
-            {"PLATFORMIO_SETTING_ENABLE_TELEMETRY": "no"},
-        )
+        self.assertEqual(call["extra_env"], {})
 
     def test_factory_erase_uses_standard_tool_connection_defaults(self) -> None:
         runner = FakeRunner()
@@ -259,12 +255,11 @@ class SelectionAndAdapterTests(unittest.TestCase):
             bound.run(("esptool", command), timeout_seconds=120.0)
             self.assertNotIn("ESPTOOL_OPEN_PORT_ATTEMPTS", runner.calls[-1]["extra_env"])
 
-
     def test_bound_runner_verbose_mode_announces_commands(self) -> None:
         runner = FakeRunner()
         bound = hardware._BoundCaptureRunner(runner, cwd=Path("/repo"), verbose=True)
 
-        bound.run(("pio", "device", "list"), timeout_seconds=2.0)
+        bound.run((sys.executable, "-m", "tools.dev.serial_inventory"), timeout_seconds=2.0)
 
         self.assertTrue(runner.calls[0]["announce"])
 
@@ -465,7 +460,7 @@ class SelectionAndAdapterTests(unittest.TestCase):
                                 "ABC", "9-9", LITCH_APP_PID, "/dev/cu.other"
                             ),
                         ),
-                    )
+                )
                 ),
                 serial="ABC",
             )
@@ -499,7 +494,7 @@ class SelectionAndAdapterTests(unittest.TestCase):
             mock.patch.object(hardware, "LockManager", return_value=manager),
             mock.patch.object(
                 hardware,
-                "PioUsbInventory",
+                "SerialUsbInventory",
                 return_value=FakeInventory(((),)),
             ),
             mock.patch.object(
@@ -518,12 +513,9 @@ class SelectionAndAdapterTests(unittest.TestCase):
                     runner=FakeRunner(),
                     lock_timeout=0,
                     build_target=builds.append,
-                    platformio_core_dir=lambda: Path("/pio"),
                 )
         self.assertEqual(builds, [])
         flash.assert_not_called()
-
-
 
     def test_s3_app_build_failure_never_touches_rom_or_records_success(self) -> None:
         app = parent("ABC", "1-2", LITCH_APP_PID, "/dev/cu.app")
@@ -532,7 +524,7 @@ class SelectionAndAdapterTests(unittest.TestCase):
         with (
             mock.patch.dict(sys.modules, {"serial": SimpleNamespace(Serial=mock.Mock())}),
             mock.patch.object(hardware, "LockManager", return_value=FakeLockManager([])),
-            mock.patch.object(hardware, "PioUsbInventory", return_value=mock.sentinel.inventory),
+            mock.patch.object(hardware, "SerialUsbInventory", return_value=mock.sentinel.inventory),
             mock.patch.object(hardware, "admit_s3_usb_parent", return_value=app),
             mock.patch.object(hardware, "touch_s3_application_bootloader") as touch,
             mock.patch.object(hardware, "detect_esptool_dialect", return_value=mock.sentinel.dialect),
@@ -548,7 +540,6 @@ class SelectionAndAdapterTests(unittest.TestCase):
                     runner=FakeRunner(),
                     lock_timeout=0,
                     build_target=lambda _: (_ for _ in ()).throw(DevError("build failed")),
-                    platformio_core_dir=lambda: Path("/pio"),
                 )
         touch.assert_not_called()
         remember.assert_not_called()
@@ -572,7 +563,7 @@ class SelectionAndAdapterTests(unittest.TestCase):
                         workspace=FakeWorkspace(Path("/repo")), requested_target="s3",
                         usb_selector="ABC", ble_selector=ble_selector,
                         runner=runner, lock_timeout=0, build_target=builds,
-                        platformio_core_dir=lambda: Path("/pio"), **options,
+                        **options,
                     )
                 for action in (discovery, locks, flash, ble, builds):
                     action.assert_not_called()
@@ -613,7 +604,6 @@ class FlashSelectionTests(unittest.TestCase):
                                  usb_candidates=candidates, remembered=selected)
                 self.assertIn("rerun ./litch devices", str(rejected.exception))
 
-
     def test_port_path_factory_provision_dispatches_only_selected_board(self) -> None:
         candidates = hardware._usb_flash_candidates((
             parent("ABC", "1-1", LITCH_APP_PID, "/dev/cu.active"),
@@ -630,8 +620,7 @@ class FlashSelectionTests(unittest.TestCase):
                 workspace=FakeWorkspace(Path("/repo")), requested_target="s3",
                 usb_selector="/dev/cu.new", ble_selector=None,
                 runner=FakeRunner(), lock_timeout=0,
-                build_target=lambda _: None, platformio_core_dir=lambda: Path("/pio"),
-                factory_provision=True,
+                build_target=lambda _: None, factory_provision=True,
             )
         flash.assert_called_once()
         self.assertEqual(flash.call_args.kwargs["usb_identity"], "xyz")
@@ -641,7 +630,6 @@ class FlashSelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(DevError, "ambiguous"):
             self.resolve(requested_target="s3", usb_selector="/dev/cu.new",
                          usb_candidates=(candidates[1], candidates[1]))
-
 
     def test_port_path_monitor_selects_exact_board_without_ble(self) -> None:
         candidates = hardware._usb_flash_candidates((
@@ -663,13 +651,13 @@ class FlashSelectionTests(unittest.TestCase):
         self.assertEqual(monitor.call_args.kwargs["usb_identity"], "xyz")
         ble.assert_not_called()
 
-    def test_unique_short_usb_selector_and_c3_target_select_usb_only(self) -> None:
+    def test_unique_short_usb_selector_selects_the_s3_board(self) -> None:
         selected = self.resolve(
-            requested_target="c3",
+            requested_target="s3",
             usb_selector="123",
             usb_candidates=(self.usb,),
         )
-        self.assertEqual(selected, hardware.FlashTarget("c3", "usb", "ABC12345"))
+        self.assertEqual(selected, hardware.FlashTarget("s3", "usb", "ABC12345"))
 
     def test_esp32_mac_alias_selects_and_recalls_the_same_usb_board(self) -> None:
         usb = hardware.FlashCandidate(
@@ -710,7 +698,7 @@ class FlashSelectionTests(unittest.TestCase):
     def test_ambiguous_short_selector_lists_matching_candidates(self) -> None:
         with self.assertRaisesRegex(DevError, "ambiguous: USB ABC12345; USB ABC67890"):
             self.resolve(
-                requested_target="c3",
+                requested_target="s3",
                 usb_selector="ABC",
                 usb_candidates=(self.usb, self.other_usb),
             )
@@ -718,7 +706,7 @@ class FlashSelectionTests(unittest.TestCase):
     def test_blank_selector_is_rejected_before_it_can_match_every_board(self) -> None:
         with self.assertRaisesRegex(DevError, "must be non-empty"):
             self.resolve(
-                requested_target="c3",
+                requested_target="s3",
                 usb_selector=" ",
                 usb_candidates=(self.usb, self.other_usb),
             )
@@ -730,30 +718,13 @@ class FlashSelectionTests(unittest.TestCase):
             self.resolve(usb_selector="123", usb_candidates=(self.usb,))
 
     def test_c3_rejects_ble_and_s3_rejects_dual_transport_selectors(self) -> None:
-        with self.assertRaisesRegex(DevError, "C3 does not support BLE OTA"):
+        with self.assertRaisesRegex(DevError, "only the native ESP32-S3 firmware target is supported"):
             self.resolve(requested_target="c3", ble_selector="123", ble_candidates=(self.ble,))
         with self.assertRaisesRegex(DevError, "mutually exclusive"):
             self.resolve(
                 requested_target="s3", usb_selector="123", ble_selector="123",
                 usb_candidates=(self.usb,), ble_candidates=(self.ble,),
             )
-
-    def test_remembered_c3_requires_an_explicit_target(self) -> None:
-        remembered = hardware.FlashTarget("c3", "usb", "ABC12345")
-        with self.assertRaises(DevError) as raised:
-            self.resolve(
-                usb_candidates=(self.usb,),
-                ble_candidates=(self.ble,),
-                remembered=remembered,
-            )
-        self.assertNotIn("c3", str(raised.exception).casefold())
-
-        selected = self.resolve(
-            requested_target="c3",
-            usb_candidates=(self.usb,),
-            remembered=remembered,
-        )
-        self.assertEqual(selected, remembered)
 
     def test_multiple_discovery_requires_an_actionable_explicit_choice(self) -> None:
         with self.assertRaisesRegex(DevError, "multiple Litch boards are available") as raised:
@@ -862,9 +833,9 @@ class SerialProbeProcessTests(unittest.TestCase):
 
 
 class BleOtaCompletionTests(unittest.TestCase):
-    def test_ble_session_keeps_terminal_and_benchmark_methods(self) -> None:
+    def test_ble_session_keeps_ota_event_and_benchmark_methods(self) -> None:
         for method_name in (
-            "wait_for_terminal_ota_status",
+            "wait_for_ota_event",
             "_log_transfer_profile",
             "run_downlink_benchmark",
         ):
@@ -1036,11 +1007,11 @@ class HighLevelHardwareTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
-    def test_custom_usb_build_directory_writes_new_image_not_stale_default(self) -> None:
+    def test_usb_uses_native_generation_even_with_retired_build_override(self) -> None:
         from tools.dev.tests.test_rom_flash import DirectRunner
 
-        stale = self.workspace.root / ".pio" / "build" / "litch-esp32s3"
-        custom = self.workspace.root / "private-preview" / "litch-esp32s3"
+        stale = self.workspace.root / "private-preview" / "litch-esp32s3"
+        custom = self.workspace.root / ".cache" / "firmware" / "s3"
         for directory, payload in ((stale, b"STALE IMAGE"), (custom, b"PRIVATE IMAGE")):
             directory.mkdir(parents=True)
             (directory / "firmware.bin").write_bytes(payload)
@@ -1055,13 +1026,13 @@ class HighLevelHardwareTests(unittest.TestCase):
                     return CompletedCommand(tuple(argv), 0, f"MAC: {TEST_S3_MAC}", "")
                 return super().run(argv, timeout_seconds=kwargs["timeout_seconds"])
 
-        for override in (str(custom.parent), "private-preview"):
+        for override in (str(stale.parent), "private-preview"):
             runner = CliRunner()
             with (
                 self.subTest(override=override),
                 mock.patch.dict(os.environ, {"PLATFORMIO_BUILD_DIR": override}),
                 mock.patch.object(hardware, "LockManager", return_value=self.manager),
-                mock.patch.object(hardware, "PioUsbInventory", return_value=FakeInventory(((self.s3_rom,),))),
+                mock.patch.object(hardware, "SerialUsbInventory", return_value=FakeInventory(((self.s3_rom,),))),
                 mock.patch.object(hardware, "admit_s3_usb_parent", return_value=self.s3_rom),
                 mock.patch.object(hardware, "capture_exact_usb_parent", return_value=self.s3_rom),
                 mock.patch.object(hardware, "_esptool_argv", return_value=("esptool",)),
@@ -1070,12 +1041,11 @@ class HighLevelHardwareTests(unittest.TestCase):
                 hardware.flash_exact_device(
                     workspace=self.workspace, target="s3", usb_identity=TEST_S3_MAC, ble_identity=None,
                     runner=runner, lock_timeout=0, build_target=lambda _: None,
-                    platformio_core_dir=lambda: Path("/unused"),
                 )
             self.assertEqual(bytes(runner.flash[0x10000:0x1000D]), b"PRIVATE IMAGE")
 
-    def test_custom_ble_build_directory_uses_same_image_for_update_and_identity(self) -> None:
-        custom = self.workspace.root / "private-preview" / "litch-esp32s3" / "firmware.bin"
+    def test_ble_delivery_and_identity_use_the_same_native_image(self) -> None:
+        custom = self.workspace.root / ".cache" / "firmware" / "s3" / "firmware.bin"
         runner = mock.Mock()
         runner.run.return_value = CompletedCommand((), 0, "", "")
         with (
@@ -1093,44 +1063,8 @@ class HighLevelHardwareTests(unittest.TestCase):
         inspect.assert_called_once_with(custom)
         self.assertEqual(Path(runner.run.call_args.args[0][3]), custom)
 
-    def test_interpolated_build_path_rejects_before_flash_discovery_or_build(self) -> None:
-        with (
-            mock.patch.dict(os.environ, {"PLATFORMIO_BUILD_DIR": "${PROJECT_DIR}/preview"}),
-            mock.patch.object(hardware, "_discover_flash_targets") as discover,
-            mock.patch.object(hardware, "PioUsbInventory") as inventory,
-            mock.patch.object(hardware, "LockManager") as manager,
-        ):
-            build = mock.Mock()
-            runner = mock.Mock()
-            for entry in ("selected", "exact", "ble"):
-                with self.subTest(entry=entry):
-                    with self.assertRaisesRegex(DevError, "literal absolute or project-relative path"):
-                        if entry == "selected":
-                            hardware.flash_selected_target(
-                                workspace=self.workspace, requested_target="s3", usb_selector="ABC",
-                                ble_selector=None, runner=runner, lock_timeout=0, build_target=build,
-                                platformio_core_dir=lambda: Path("/unused"),
-                            )
-                        elif entry == "exact":
-                            hardware.flash_exact_device(
-                                workspace=self.workspace, target="s3", usb_identity="ABC",
-                                ble_identity=None, runner=runner, lock_timeout=0, build_target=build,
-                                platformio_core_dir=lambda: Path("/unused"),
-                            )
-                        else:
-                            hardware._flash_ble_ota(
-                                workspace=self.workspace,
-                                target=hardware.FlashTarget("s3", "ble", ble_identity="BLE-UUID"),
-                                runner=runner, lock_timeout=0, build_target=build,
-                            )
-                    discover.assert_not_called()
-                    inventory.assert_not_called()
-                    manager.assert_not_called()
-                    build.assert_not_called()
-                    runner.assert_not_called()
-
     def test_s3_already_in_rom_flashes_without_host_serial_or_runtime_proof(self):
-        build = self.workspace.root / ".pio" / "build" / "litch-esp32s3"
+        build = self.workspace.root / ".cache" / "firmware" / "s3"
         build.mkdir(parents=True)
         (build / "firmware.bin").write_bytes(b"built application bytes")
         for exit_code in (0, 2):
@@ -1143,7 +1077,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                 with (
                     mock.patch.dict(sys.modules, {"serial": None}),
                     mock.patch.object(hardware, "LockManager", return_value=self.manager),
-                    mock.patch.object(hardware, "PioUsbInventory", return_value=FakeInventory(((self.s3_rom,),))),
+                    mock.patch.object(hardware, "SerialUsbInventory", return_value=FakeInventory(((self.s3_rom,),))),
                     mock.patch.object(hardware, "admit_s3_usb_parent", return_value=self.s3_rom),
                     mock.patch.object(hardware, "capture_exact_usb_parent", return_value=self.s3_rom),
                     mock.patch.object(hardware, "_esptool_argv", return_value=("esptool",)),
@@ -1154,7 +1088,6 @@ class HighLevelHardwareTests(unittest.TestCase):
                         hardware.flash_exact_device(
                             workspace=self.workspace, target="s3", usb_identity=TEST_S3_MAC, ble_identity=None,
                             runner=runner, lock_timeout=0, build_target=lambda _: None,
-                            platformio_core_dir=lambda: self.fail("direct flash needs no framework bootstrap image"),
                         )
                     if exit_code:
                         with self.assertRaisesRegex(DevError, "USB disconnected"):
@@ -1166,7 +1099,7 @@ class HighLevelHardwareTests(unittest.TestCase):
 
     def test_s3_writer_uses_watchdog_exit_for_every_usb_entry(self):
         from tools.dev.tests.test_rom_flash import DirectRunner, partition_table
-        build = self.workspace.root / ".pio" / "build" / "litch-esp32s3"
+        build = self.workspace.root / ".cache" / "firmware" / "s3"
         build.mkdir(parents=True)
         firmware = b"built application bytes"
         (build / "firmware.bin").write_bytes(firmware)
@@ -1217,7 +1150,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                         before = bytes(runner.flash)
                         with (
                             mock.patch.object(hardware, "LockManager", return_value=self.manager),
-                            mock.patch.object(hardware, "PioUsbInventory", return_value=mock.sentinel.inventory),
+                            mock.patch.object(hardware, "SerialUsbInventory", return_value=mock.sentinel.inventory),
                             mock.patch.object(hardware, "admit_s3_usb_parent", return_value=initial),
                             mock.patch.object(hardware, "capture_exact_usb_parent", return_value=self.s3_rom),
                             mock.patch.object(hardware, "wait_for_exact_usb_parent", return_value=self.s3_rom),
@@ -1229,8 +1162,8 @@ class HighLevelHardwareTests(unittest.TestCase):
                             hardware.flash_exact_device(
                                 workspace=self.workspace, target="s3", usb_identity=TEST_S3_MAC, ble_identity=None,
                                 runner=runner, lock_timeout=0, build_target=lambda _: None,
-                                platformio_core_dir=lambda: Path("/unused"), factory_provision=factory,
-                            )
+                                factory_provision=factory,
+                        )
                         # Exercise the shipping CLI, writer and actual segment
                         # bytes after either software or manual ROM entry.
                         # Native USB needs esptool's full-system reset in every
@@ -1264,7 +1197,7 @@ class HighLevelHardwareTests(unittest.TestCase):
     def test_s3_rom_revalidation_waits_for_only_the_selected_board_before_factory_flash(self):
         from tools.dev.tests.test_rom_flash import partition_table
 
-        build = self.workspace.root / ".pio" / "build" / "litch-esp32s3"
+        build = self.workspace.root / ".cache" / "firmware" / "s3"
         build.mkdir(parents=True)
         (build / "firmware.bin").write_bytes(b"built application bytes")
         (build / "bootloader.bin").write_bytes(b"boot")
@@ -1279,14 +1212,14 @@ class HighLevelHardwareTests(unittest.TestCase):
         build_target = mock.Mock()
         with (
             mock.patch.object(hardware, "LockManager", return_value=self.manager),
-            mock.patch.object(hardware, "PioUsbInventory", return_value=inventory),
+            mock.patch.object(hardware, "SerialUsbInventory", return_value=inventory),
             mock.patch.object(hardware, "_esptool_argv", return_value=("esptool",)),
             contextlib.redirect_stdout(output := io.StringIO()),
         ):
             hardware.flash_exact_device(
                 workspace=self.workspace, target="s3", usb_identity=TEST_S3_MAC, ble_identity=None,
                 runner=runner, lock_timeout=0, build_target=build_target,
-                platformio_core_dir=lambda: Path("/unused"), factory_provision=True,
+                factory_provision=True,
                 expected_usb_identity=self.s3_rom.identity,
             )
         build_target.assert_called_once_with("s3")
@@ -1322,7 +1255,7 @@ class HighLevelHardwareTests(unittest.TestCase):
 
                 with (
                     mock.patch.object(hardware, "LockManager", return_value=self.manager),
-                    mock.patch.object(hardware, "PioUsbInventory", return_value=inventory),
+                    mock.patch.object(hardware, "SerialUsbInventory", return_value=inventory),
                     mock.patch.object(hardware, "wait_for_exact_usb_parent", side_effect=wait),
                     mock.patch.object(hardware, "_esptool_argv", return_value=("esptool",)),
                     contextlib.redirect_stdout(io.StringIO()),
@@ -1331,7 +1264,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                     hardware.flash_exact_device(
                         workspace=self.workspace, target="s3", usb_identity=TEST_S3_MAC, ble_identity=None,
                         runner=runner, lock_timeout=0, build_target=lambda _: None,
-                        platformio_core_dir=lambda: Path("/unused"), factory_provision=True,
+                        factory_provision=True,
                         expected_usb_identity=self.s3_rom.identity,
                     )
                 self.assertEqual([call["argv"][-1] for call in runner.calls], ["version"])
@@ -1357,7 +1290,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                 inventory = FakeInventory(((self.s3_rom,), (final_parent,)))
                 with (
                     mock.patch.object(hardware, "LockManager", return_value=self.manager),
-                    mock.patch.object(hardware, "PioUsbInventory", return_value=inventory),
+                    mock.patch.object(hardware, "SerialUsbInventory", return_value=inventory),
                     mock.patch.object(hardware, "admit_s3_usb_parent", return_value=self.s3_rom),
                     mock.patch.object(hardware, "_esptool_argv", return_value=("esptool",)),
                     contextlib.redirect_stdout(output := io.StringIO()),
@@ -1366,7 +1299,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                     hardware.flash_exact_device(
                         workspace=self.workspace, target="s3", usb_identity=TEST_S3_MAC, ble_identity=None,
                         runner=runner, lock_timeout=0, build_target=lambda _: None,
-                        platformio_core_dir=lambda: Path("/unused"), factory_provision=True,
+                        factory_provision=True,
                     )
                 self.assertEqual([call["argv"][-1] for call in runner.calls], ["version", "read-mac"])
                 self.assertNotIn("flash complete", output.getvalue())
@@ -1379,7 +1312,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                     failure = KeyboardInterrupt() if interrupted else DeviceInventoryError("console transport blocked")
                     with (
                         mock.patch.object(hardware, "LockManager", return_value=self.manager),
-                        mock.patch.object(hardware, "PioUsbInventory", return_value=mock.sentinel.inventory),
+                        mock.patch.object(hardware, "SerialUsbInventory", return_value=mock.sentinel.inventory),
                         mock.patch.object(hardware, "admit_s3_usb_parent", return_value=self.app),
                         mock.patch.object(hardware, "_esptool_argv", return_value=("esptool",)),
                         mock.patch.object(hardware, "detect_esptool_dialect"),
@@ -1392,7 +1325,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                         hardware.flash_exact_device(
                             workspace=self.workspace, target="s3", usb_identity="abc", ble_identity=None,
                             runner=FakeRunner(), lock_timeout=0, build_target=lambda _: None,
-                            platformio_core_dir=lambda: Path("/pio"), factory_provision=factory,
+                            factory_provision=factory,
                         )
                     text = out.getvalue() + err.getvalue() + str(rejected.exception)
                     self.assertIn("./litch flash s3 --device abc" + (" --factory" if factory else ""), text)
@@ -1425,7 +1358,7 @@ class HighLevelHardwareTests(unittest.TestCase):
 
     def test_factory_local_input_errors_never_erase(self):
         from tools.dev.tests.test_rom_flash import partition_table
-        build = self.workspace.root / ".pio" / "build" / "litch-esp32s3"
+        build = self.workspace.root / ".cache" / "firmware" / "s3"
         build.mkdir(parents=True)
         for fault in ("missing", "empty", "oversized"):
             with self.subTest(fault=fault):
@@ -1451,15 +1384,11 @@ class HighLevelHardwareTests(unittest.TestCase):
 
     def test_legacy_cli_writes_without_table_or_source_proof_and_keeps_saved_data(self):
         from tools.dev.tests.test_rom_flash import DirectRunner, partition_table, policy_firmware
-        build = self.workspace.root / ".pio" / "build" / "litch-esp32s3"
+        build = self.workspace.root / ".cache" / "firmware" / "s3"
         build.mkdir(parents=True)
         (build / "firmware.bin").write_bytes(policy_firmware(payload=b"NEW!"))
         (build / "bootloader.bin").write_bytes(b"boot")
         (build / "partitions.bin").write_bytes(partition_table())
-        core = self.workspace.root / "pio-core"
-        bootstrap = core / "packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"
-        bootstrap.parent.mkdir(parents=True)
-        bootstrap.write_bytes(b"initial metadata")
         header = self.workspace.root / hardware.FIRMWARE_VERSION_HEADER
         header.parent.mkdir(parents=True)
         header.write_text('FIRMWARE_VERSION = "0.9";\n')
@@ -1486,7 +1415,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                     before = bytes(runner.flash)
                     with (
                         mock.patch.object(hardware, "LockManager", return_value=self.manager),
-                        mock.patch.object(hardware, "PioUsbInventory", return_value=mock.sentinel.inventory),
+                        mock.patch.object(hardware, "SerialUsbInventory", return_value=mock.sentinel.inventory),
                         mock.patch.object(hardware, "admit_s3_usb_parent", return_value=self.s3_rom),
                         mock.patch.object(hardware, "capture_exact_usb_parent", return_value=self.s3_rom),
                         mock.patch.object(hardware, "wait_for_exact_usb_parent", return_value=self.s3_rom),
@@ -1497,7 +1426,6 @@ class HighLevelHardwareTests(unittest.TestCase):
                         hardware.flash_exact_device(
                             workspace=self.workspace, target="s3", usb_identity=TEST_S3_MAC, ble_identity=None,
                             runner=runner, lock_timeout=0, build_target=lambda _: None,
-                            platformio_core_dir=lambda: core,
                         )
                     self.assertEqual([call[-1] for call in runner.calls[:2]], ["version", "read-mac"])
                     self.assertEqual(len(runner.calls), 3)
@@ -1506,218 +1434,20 @@ class HighLevelHardwareTests(unittest.TestCase):
                     self.assertEqual(runner.flash[0x210000:], before[0x210000:])
                     self.assertIn("S3 USB flash complete", output.getvalue())
 
-
-
-
-
-
-    def write_c3_build_artifacts(self, *, firmware_size: int = 64) -> Path:
-        build = self.workspace.root / ".pio" / "build" / "litch-esp32c3"
-        build.mkdir(parents=True, exist_ok=True)
-        (build / "firmware.bin").write_bytes(b"\xe9" + bytes(firmware_size - 1))
-        entries = b"".join(
-            struct.pack("<HBBII16sI", 0x50AA, kind, subtype, offset, size, label, 0)
-            for kind, subtype, offset, size, label in (
-                (1, 2, 0x9000, 0x5000, b"nvs"),
-                (1, 0, 0xE000, 0x2000, b"otadata"),
-                (0, 0x10, 0x10000, 0x140000, b"app0"),
-                (0, 0x11, 0x150000, 0x140000, b"app1"),
-                (1, 0x82, 0x290000, 0x170000, b"spiffs"),
-            )
-        )
-        table = entries + b"\xeb\xeb" + b"\xff" * 14 + hashlib.md5(entries).digest()
-        (build / "partitions.bin").write_bytes(table + b"\xff" * (3072 - len(table)))
-        return build
-
-    def test_missing_pyserial_blocks_legacy_serial_workflow_before_device_access(self) -> None:
-        def missing_serial_at_verification(*_args, **_kwargs):
-            # Exercise the same runtime import that failed after the real C3
-            # upload. sys.modules below guarantees no serial port can open.
-            hardware.PySerialFactory().open(
-                "/dev/cu.fake", baudrate=115200, read_timeout_seconds=0.1
-            )
-
-        for target in ("c3",):
-            with self.subTest(target=target):
-                self.events.clear()
-                builds: list[str] = []
-                runner = FakeRunner()
-                inventory = FakeInventory(((self.rom,), (self.rom,)))
-                with (
-                    mock.patch.dict(sys.modules, {"serial": None}),
-                    mock.patch.object(hardware, "LockManager", return_value=self.manager),
-                    mock.patch.object(hardware, "PioUsbInventory", return_value=inventory) as discover,
-                    mock.patch.object(hardware, "admit_s3_usb_parent", return_value=self.rom),
-                    mock.patch.object(hardware, "capture_exact_usb_parent", return_value=self.rom),
-                    mock.patch.object(hardware, "read_firmware_header_version", return_value="0.8"),
-                    mock.patch.object(hardware, "_flash_s3_usb", return_value=mock.sentinel.context) as rom_flash,
-                    mock.patch.object(hardware, "_verify_c3_runtime", side_effect=missing_serial_at_verification),
-                    contextlib.redirect_stdout(io.StringIO()),
-                ):
-                    with self.assertRaisesRegex(DevError, "pyserial"):
-                        hardware.flash_exact_device(
-                            workspace=self.workspace,
-                            target=target,
-                            usb_identity="ABC",
-                            ble_identity=None,
-                            runner=runner,
-                            lock_timeout=0,
-                            build_target=builds.append,
-                            platformio_core_dir=lambda: Path("/pio"),
-                        )
-                    self.assertEqual(
-                        (builds, len(runner.calls), rom_flash.call_count), ([], 0, 0),
-                        "Missing verification dependency must prevent builds and both write paths",
-                    )
-                    discover.assert_not_called()
-                    rom_flash.assert_not_called()
-                    self.assertEqual(runner.calls, [])
-                    self.assertEqual(self.events, [])
-
-    def test_c3_post_upload_verification_failure_does_not_report_or_remember_success(self) -> None:
-        self.write_c3_build_artifacts()
+    def test_retired_c3_usb_is_rejected_before_discovery_or_build(self):
+        build = mock.Mock()
         runner = FakeRunner()
-        builds: list[str] = []
-        output = io.StringIO()
-        candidate = hardware.FlashCandidate("usb", "ABC", "C3 fixture", "c3")
-        with (
-            mock.patch.object(hardware, "_discover_flash_targets", return_value=((candidate,), ())),
-            mock.patch.object(hardware, "LockManager", return_value=self.manager),
-            mock.patch.object(hardware, "PioUsbInventory", return_value=FakeInventory(((self.rom,), (self.rom,)))),
-            mock.patch.object(hardware, "read_firmware_header_version", return_value="0.8"),
-            mock.patch.object(hardware, "_verify_c3_runtime", side_effect=RuntimeVerificationError("running version mismatch")),
-            mock.patch.object(hardware, "_remember_flash") as remember,
-            contextlib.redirect_stdout(output),
-        ):
-            with self.assertRaisesRegex(DevError, "running version mismatch"):
-                hardware.flash_selected_target(
-                    workspace=self.workspace,
-                    requested_target="c3",
-                    usb_selector="ABC",
-                    ble_selector=None,
-                    runner=runner,
-                    lock_timeout=0,
-                    build_target=builds.append,
-                    platformio_core_dir=lambda: Path("/pio"),
-                )
-        self.assertEqual(builds, ["c3"])
-        self.assertTrue(any("upload" in call["argv"] for call in runner.calls))
-        remember.assert_not_called()
-        self.assertNotIn("flash complete", output.getvalue())
-
-    def test_c3_builds_then_uploads_only_to_twice_captured_exact_port(self) -> None:
-        self.write_c3_build_artifacts()
-        runner = FakeRunner()
-        inventory = FakeInventory(((self.rom,), (self.rom,)))
-        builds: list[str] = []
-        with (
-            mock.patch.object(hardware, "LockManager", return_value=self.manager),
-            mock.patch.object(hardware, "PioUsbInventory", return_value=inventory),
-            mock.patch.object(
-                hardware,
-                "read_firmware_header_version",
-                return_value="0.7",
-            ),
-            mock.patch.object(hardware, "_verify_c3_runtime") as verify,
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            hardware.flash_exact_device(
-                workspace=self.workspace,
-                target="c3",
-                usb_identity="ABC",
-                ble_identity=None,
-                runner=runner,
-                lock_timeout=3.0,
-                build_target=builds.append,
-                platformio_core_dir=lambda: self.fail("C3 must not ask for PIO core"),
-        )
-
-        self.assertEqual(builds, ["c3"])
-        verify.assert_called_once()
-        self.assertEqual(
-            runner.calls[-1]["argv"],
-            (
-                "pio",
-                "run",
-                "-e",
-                "litch-esp32c3",
-                "-t",
-                "upload",
-                "--upload-port",
-                "/dev/cu.rom",
-            ),
-        )
-        self.assertEqual(
-            self.events,
-            [
-                "device:ABC:3.0",
-                "enter:device",
-                "lane:platformio:3.0",
-                "enter:lane",
-                "exit:lane",
-                "exit:device",
-            ],
-        )
-
-    def test_c3_upload_rejects_actual_oversized_binary_before_uploader(self) -> None:
-        # The escaped image passed PlatformIO's ELF section size check, but
-        # firmware.bin included .eh_frame and exceeded app0 by 1312 bytes.
-        self.write_c3_build_artifacts(firmware_size=1_312_032)
-        runner = FakeRunner()
-        with (
-            mock.patch.object(hardware, "read_firmware_header_version", return_value="0.7"),
-            mock.patch.object(hardware, "_platformio_upload") as upload,
-        ):
-            with self.assertRaisesRegex(DevError, "1312032.*1310720"):
-                hardware._upload_c3(
-                    self.workspace, runner, FakeInventory(((self.rom,),)), serial="ABC",
-                )
-        upload.assert_not_called()
-        self.assertEqual(runner.calls, [])
-
-    def test_c3_upload_accepts_exact_fit_and_rejects_one_byte_over_app0(self) -> None:
-        for size in (0x140000, 0x140001):
-            with self.subTest(firmware_size=size):
-                self.write_c3_build_artifacts(firmware_size=size)
-                runner = FakeRunner()
-                with (
-                    mock.patch.object(hardware, "read_firmware_header_version", return_value="0.7"),
-                    mock.patch.object(hardware, "_platformio_upload") as upload,
-                ):
-                    if size == 0x140000:
-                        hardware._upload_c3(
-                            self.workspace, runner, FakeInventory(((self.rom,),)), serial="ABC",
-                        )
-                        upload.assert_called_once_with(
-                            self.workspace, runner, target="c3", port=self.rom.port,
-                        )
-                    else:
-                        with self.assertRaisesRegex(DevError, "exceeds.*app0"):
-                            hardware._upload_c3(
-                                self.workspace, runner, FakeInventory(((self.rom,),)), serial="ABC",
-                            )
-                        upload.assert_not_called()
-
-    def test_c3_upload_rejects_missing_artifacts_before_uploader(self) -> None:
-        for name in ("firmware.bin", "partitions.bin"):
-            with self.subTest(missing=name):
-                build = self.write_c3_build_artifacts()
-                (build / name).unlink()
-                with (
-                    mock.patch.object(hardware, "read_firmware_header_version", return_value="0.7"),
-                    mock.patch.object(hardware, "_platformio_upload") as upload,
-                ):
-                    with self.assertRaisesRegex(DevError, name):
-                        hardware._upload_c3(
-                            self.workspace, FakeRunner(), FakeInventory(((self.rom,),)), serial="ABC",
-                        )
-                upload.assert_not_called()
+        with self.assertRaisesRegex(DevError, "unsupported hardware target"):
+            hardware.flash_exact_device(workspace=self.workspace, target="c3", usb_identity="ABC",
+                                        ble_identity=None, runner=runner, lock_timeout=0, build_target=build)
+        build.assert_not_called()
+        self.assertFalse(runner.calls)
 
     def test_s3_blank_usb_stops_before_build_or_device_access(self) -> None:
         builds: list[str] = []
         with (
             mock.patch.object(hardware, "LockManager") as locks,
-            mock.patch.object(hardware, "PioUsbInventory") as inventory,
+            mock.patch.object(hardware, "SerialUsbInventory") as inventory,
             mock.patch.object(hardware, "_flash_s3_usb") as flash,
             self.assertRaisesRegex(DevError, "exact USB serial"),
         ):
@@ -1729,7 +1459,6 @@ class HighLevelHardwareTests(unittest.TestCase):
                 runner=FakeRunner(),
                 lock_timeout=0,
                 build_target=builds.append,
-                platformio_core_dir=lambda: Path("/pio"),
             )
         self.assertEqual(builds, [])
         locks.assert_not_called()
@@ -1776,7 +1505,7 @@ class HighLevelHardwareTests(unittest.TestCase):
         self.assertLess(self.events.index("verified"), self.events.index("exit:lane"))
         command = tuple(str(value) for value in runner.run.call_args.args[0])
         self.assertEqual(command[1].endswith("tools/ble_update_firmware.py"), True)
-        self.assertEqual(command[2:4], ("update", str(self.workspace.root / ".pio" / "build" / "litch-esp32s3" / "firmware.bin")))
+        self.assertEqual(command[2:4], ("update", str(self.workspace.root / ".cache" / "firmware" / "s3" / "firmware.bin")))
         self.assertEqual(command[-2:], ("--device", "BLE-UUID"))
         self.assertEqual(runtime_verify.call_args.kwargs["ble_selector"], "BLE-UUID")
         self.assertEqual(runtime_verify.call_args.kwargs["expected_version"], "1.2.3")
@@ -1842,8 +1571,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                         hardware._flash_ble_ota(
                             workspace=self.workspace, target=selected, runner=runner,
                             lock_timeout=2.0, build_target=lambda _target: None,
-                        )
-
+                    )
                     if accepted:
                         update()
                     else:
@@ -1877,7 +1605,6 @@ class HighLevelHardwareTests(unittest.TestCase):
                 runner=FakeRunner(),
                 lock_timeout=0,
                 build_target=lambda _: None,
-                platformio_core_dir=lambda: Path("/pio"),
             )
         flash.assert_called_once()
         state_path = self.workspace.root / ".cache" / hardware.LOCAL_STATE_NAME
@@ -1904,7 +1631,6 @@ class HighLevelHardwareTests(unittest.TestCase):
                     runner=FakeRunner(),
                     lock_timeout=0,
                     build_target=lambda _: None,
-                    platformio_core_dir=lambda: Path("/pio"),
                 )
         self.assertFalse(state_path.exists())
 
@@ -1915,7 +1641,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                 "ABC",
                 None,
                 ((hardware.FlashCandidate("usb", "ABC", "C3", "c3"),), ()),
-                "factory-provision.*only valid for S3 USB",
+                "only the native ESP32-S3",
             ),
             (
                 "s3",
@@ -1943,7 +1669,6 @@ class HighLevelHardwareTests(unittest.TestCase):
                         runner=FakeRunner(),
                         lock_timeout=0,
                         build_target=lambda _: self.fail("must reject before build"),
-                        platformio_core_dir=lambda: Path("/pio"),
                         factory_provision=True,
                     )
 
@@ -1972,7 +1697,6 @@ class HighLevelHardwareTests(unittest.TestCase):
                 runner=FakeRunner(),
                 lock_timeout=0,
                 build_target=lambda _: None,
-                platformio_core_dir=lambda: Path("/pio"),
                 factory_provision=True,
             )
         self.assertTrue(flash.call_args.kwargs["factory_provision"])
@@ -2003,7 +1727,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                         workspace=self.workspace, requested_target=None, usb_selector=None,
                         ble_selector=None, runner=FakeRunner(), lock_timeout=0,
                         build_target=lambda _: self.fail("mocked dispatch owns build"),
-                        platformio_core_dir=lambda: Path("/pio"), interactive=True, factory_provision=True,
+                        interactive=True, factory_provision=True,
                     )
                 flash.assert_called_once()
                 prompt.assert_called_once()
@@ -2037,7 +1761,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                     workspace=self.workspace, requested_target=None, usb_selector=None,
                     ble_selector=None, runner=FakeRunner(), lock_timeout=0,
                     build_target=lambda _: self.fail("must not build"),
-                    platformio_core_dir=lambda: Path("/pio"), interactive=interactive, factory_provision=True,
+                    interactive=interactive, factory_provision=True,
                 )
             flash.assert_not_called()
             remember.assert_not_called()
@@ -2054,7 +1778,7 @@ class HighLevelHardwareTests(unittest.TestCase):
             hardware.flash_selected_target(
                 workspace=self.workspace, requested_target=None, usb_selector=None, ble_selector=None,
                 runner=FakeRunner(), lock_timeout=0, build_target=lambda _: self.fail("must not build"),
-                platformio_core_dir=lambda: Path("/pio"), interactive=True, factory_provision=True,
+                interactive=True, factory_provision=True,
             )
         flash.assert_not_called()
         prompt.assert_not_called()
@@ -2062,7 +1786,8 @@ class HighLevelHardwareTests(unittest.TestCase):
 
     def test_bare_flash_ignores_remembered_legacy_c3_target(self) -> None:
         state_path = self.workspace.root / ".cache" / hardware.LOCAL_STATE_NAME
-        hardware._remember_flash(state_path, hardware.FlashTarget("c3", "usb", "ABC"))
+        local_state.remember(state_path, "last_flash", "c3")
+        local_state.remember(state_path, "c3_firmware", {"transport": "usb", "usb_identity": "ABC"})
         candidate = hardware.FlashCandidate("usb", "ABC", "USB ABC", "c3")
         with (
             mock.patch.object(
@@ -2081,7 +1806,6 @@ class HighLevelHardwareTests(unittest.TestCase):
                     runner=FakeRunner(),
                     lock_timeout=0,
                     build_target=lambda _: None,
-                    platformio_core_dir=lambda: Path("/pio"),
                 )
         self.assertNotIn("c3", str(raised.exception).casefold())
         self.assertEqual(discover.call_count, 1)
@@ -2116,15 +1840,14 @@ class HighLevelHardwareTests(unittest.TestCase):
                 runner=FakeRunner(),
                 lock_timeout=0,
                 build_target=lambda _: None,
-                platformio_core_dir=lambda: Path("/pio"),
             )
-
         self.assertIn("override: ./litch flash s3 --ble-device <ble-address>", output.getvalue())
         self.assertIn(f"flash complete: S3 over BLE -> {TEST_BLE_UUID}", output.getvalue())
 
     def test_bare_monitor_ignores_remembered_c3_and_uses_s3_candidate(self) -> None:
         state_path = self.workspace.root / ".cache" / hardware.LOCAL_STATE_NAME
-        hardware._remember_flash(state_path, hardware.FlashTarget("c3", "usb", "ABC"))
+        local_state.remember(state_path, "last_flash", "c3")
+        local_state.remember(state_path, "c3_firmware", {"transport": "usb", "usb_identity": "ABC"})
         candidate = hardware.FlashCandidate("usb", "XYZ", "USB XYZ", "s3")
         output = io.StringIO()
 
@@ -2230,26 +1953,6 @@ class HighLevelHardwareTests(unittest.TestCase):
         self.assertNotIn("./litch monitor c3", output.getvalue())
         self.assertIn("./litch monitor s3 --device ABC", output.getvalue())
 
-    def test_noninteractive_explicit_c3_monitor_diagnostics_never_offer_s3(self) -> None:
-        candidate = hardware.FlashCandidate("usb", "ABC", "USB ABC")
-        with mock.patch.object(
-            hardware,
-            "_discover_usb_flash_candidates",
-            return_value=(candidate,),
-        ):
-            with self.assertRaises(DevError) as raised:
-                hardware.monitor_selected_target(
-                    workspace=self.workspace,
-                    requested_target="c3",
-                    usb_selector=None,
-                    runner=FakeRunner(),
-                    lock_timeout=0,
-                    interactive=False,
-                )
-
-        self.assertIn("./litch monitor c3 --device ABC", str(raised.exception))
-        self.assertNotIn("./litch monitor s3", str(raised.exception))
-
     def test_interactive_monitor_prompts_for_genuine_usb_ambiguity(self) -> None:
         s3_a = hardware.FlashCandidate("usb", "ABC", "USB ABC", "s3")
         s3 = hardware.FlashCandidate("usb", "XYZ", "USB XYZ", "s3")
@@ -2309,7 +2012,6 @@ class HighLevelHardwareTests(unittest.TestCase):
                         workspace=self.workspace, requested_target="s3" if route == "explicit" else None,
                         usb_selector="ABC" if route == "explicit" else None, ble_selector=None,
                         runner=FakeRunner(), lock_timeout=0, build_target=lambda _: None,
-                        platformio_core_dir=lambda: Path("/pio"),
                         interactive=route in ("interactive", "ambiguous_prompt", "stale_usb_prompt"),
                     )
                 usb_discovery.assert_called_once()
@@ -2344,7 +2046,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                     hardware.flash_selected_target(
                         workspace=self.workspace, requested_target=None, usb_selector=None, ble_selector=None,
                         runner=FakeRunner(), lock_timeout=0, build_target=lambda _: None,
-                        platformio_core_dir=lambda: Path("/pio"), interactive=interactive,
+                        interactive=interactive,
                     )
                 self.assertIn(expected_recovery, str(rejected.exception))
                 self.assertNotIn("BLE", str(rejected.exception))
@@ -2376,7 +2078,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                     hardware.flash_selected_target(
                         workspace=self.workspace, requested_target=None, usb_selector=None, ble_selector=None,
                         runner=FakeRunner(), lock_timeout=0, build_target=lambda _: None,
-                        platformio_core_dir=lambda: Path("/pio"), interactive=True,
+                        interactive=True,
                     )
                 selector = "--device" if transport == "usb" else "--ble-device"
                 self.assertIn(f"./litch flash s3 {selector} ABC", str(rejected.exception))
@@ -2408,7 +2110,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                     hardware.flash_selected_target(
                         workspace=self.workspace, requested_target=None,
                         usb_selector=None, ble_selector=None, runner=FakeRunner(), lock_timeout=0,
-                        build_target=lambda _: None, platformio_core_dir=lambda: Path("/pio"), interactive=True,
+                        build_target=lambda _: None, interactive=True,
                     )
                 usb.assert_called_once()
                 for action in (ble, flash, ota):
@@ -2436,7 +2138,6 @@ class HighLevelHardwareTests(unittest.TestCase):
                 runner=FakeRunner(),
                 lock_timeout=0,
                 build_target=lambda _: None,
-                platformio_core_dir=lambda: Path("/pio"),
                 interactive=True,
             )
 
@@ -2466,7 +2167,6 @@ class HighLevelHardwareTests(unittest.TestCase):
                     runner=FakeRunner(),
                     lock_timeout=0,
                     build_target=lambda _: None,
-                    platformio_core_dir=lambda: Path("/pio"),
                     interactive=False,
                 )
 
@@ -2515,8 +2215,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                         hardware.flash_selected_target(
                             workspace=self.workspace, requested_target=None,
                             usb_selector=None, ble_selector=None, runner=FakeRunner(), lock_timeout=0,
-                            build_target=lambda _: None, platformio_core_dir=lambda: Path("/pio"),
-                            interactive=interactive,
+                            build_target=lambda _: None, interactive=interactive,
                         )
                     if transport == "usb":
                         self.assertIn("./litch devices'", str(rejected.exception))
@@ -2564,7 +2263,7 @@ class HighLevelHardwareTests(unittest.TestCase):
 
     def test_invalid_c3_ble_request_does_not_start_discovery(self) -> None:
         with mock.patch.object(hardware, "_discover_flash_targets") as discover:
-            with self.assertRaisesRegex(DevError, "C3 does not support BLE OTA"):
+            with self.assertRaisesRegex(DevError, "only the native ESP32-S3 firmware target is supported"):
                 hardware.flash_selected_target(
                     workspace=self.workspace,
                     requested_target="c3",
@@ -2573,7 +2272,6 @@ class HighLevelHardwareTests(unittest.TestCase):
                     runner=FakeRunner(),
                     lock_timeout=0,
                     build_target=lambda _: None,
-                    platformio_core_dir=lambda: Path("/pio"),
                 )
         discover.assert_not_called()
 
@@ -2582,71 +2280,26 @@ class HighLevelHardwareTests(unittest.TestCase):
         with self.assertRaisesRegex(DevError, "exact USB serial"):
             hardware.flash_exact_device(
                 workspace=self.workspace,
-                target="c3",
+                target="s3",
                 usb_identity="   ",
                 ble_identity=None,
                 runner=FakeRunner(),
                 lock_timeout=0,
                 build_target=builds.append,
-                platformio_core_dir=lambda: Path("/pio"),
             )
         self.assertEqual(builds, [])
-
-
-
-
-
-
-
-
-
-
-
-
-    def test_c3_runtime_verifies_returned_exact_parent_and_version(self) -> None:
-        context = hardware._C3UploadContext(
-            FakeInventory(((self.rom,),)),
-            self.rom.identity,
-            "0.7",
-        )
-        with (
-            mock.patch.object(
-                hardware,
-                "wait_for_exact_usb_parent",
-                return_value=self.rom,
-            ) as wait_for_parent,
-            mock.patch.object(
-                hardware,
-                "_run_serial_version_probe",
-                return_value="0.7",
-            ) as verify_version,
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            hardware._verify_c3_runtime(
-                context,
-                workspace=self.workspace,
-                runner=mock.sentinel.runner,
-            )
-        self.assertEqual(wait_for_parent.call_args.kwargs["identity"], self.rom.identity)
-        self.assertEqual(wait_for_parent.call_args.kwargs["pid"], ESP32S3_ROM_PID)
-        self.assertEqual(verify_version.call_args.args, (self.workspace, mock.sentinel.runner))
-        self.assertEqual(verify_version.call_args.kwargs["port"], "/dev/cu.rom")
-        self.assertEqual(verify_version.call_args.kwargs["expected_version"], "0.7")
-        self.assertFalse(verify_version.call_args.kwargs["assert_dtr"])
-
 
     def test_direct_usb_adapter_rejects_ble_before_build_or_device_access(self) -> None:
         builds = mock.Mock()
         with (
             mock.patch.object(hardware, "LockManager") as locks,
-            mock.patch.object(hardware, "PioUsbInventory") as inventory,
+            mock.patch.object(hardware, "SerialUsbInventory") as inventory,
             mock.patch.object(hardware, "_flash_s3_usb") as flash,
             self.assertRaisesRegex(DevError, "mutually exclusive"),
         ):
             hardware.flash_exact_device(
                 workspace=self.workspace, target="s3", usb_identity="ABC", ble_identity=TEST_BLE_UUID,
                 runner=FakeRunner(), lock_timeout=0, build_target=builds,
-                platformio_core_dir=lambda: Path("/pio"),
             )
         for action in (locks, inventory, flash, builds):
             action.assert_not_called()
@@ -2657,7 +2310,7 @@ class HighLevelHardwareTests(unittest.TestCase):
             mock.patch.object(hardware, "LockManager", return_value=self.manager),
             mock.patch.object(
                 hardware,
-                "PioUsbInventory",
+                "SerialUsbInventory",
                 return_value=FakeInventory(((self.app,),)),
             ),
         ):
@@ -2670,54 +2323,19 @@ class HighLevelHardwareTests(unittest.TestCase):
             )
         self.assertEqual(
             runner.calls[-1]["argv"],
-            (
-                "pio",
-                "device",
-                "monitor",
-                "--port",
-                "/dev/cu.app",
-                "--baud",
-                "115200",
-                "--dtr",
-                "1",
-                "--rts",
-                "1",
-                "--filter",
-                "direct",
-                "--no-reconnect",
+            (sys.executable, "-m", "serial.tools.miniterm", "--raw",
+             "--dtr", "1", "--rts", "1", "/dev/cu.app", "115200",
             ),
         )
         self.assertTrue(runner.calls[-1]["interactive"])
         self.assertIsNone(runner.calls[-1]["timeout_seconds"])
-
-    def test_c3_monitor_leaves_dtr_inactive(self) -> None:
-        runner = FakeRunner()
-        with (
-            mock.patch.object(hardware, "LockManager", return_value=self.manager),
-            mock.patch.object(
-                hardware,
-                "PioUsbInventory",
-                return_value=FakeInventory(((self.rom,),)),
-            ),
-        ):
-            hardware.monitor_exact_device(
-                workspace=self.workspace,
-                target="c3",
-                usb_identity="ABC",
-                runner=runner,
-                lock_timeout=2.0,
-            )
-        command = runner.calls[-1]["argv"]
-        self.assertEqual(command[command.index("--dtr") + 1], "0")
-        self.assertEqual(command[command.index("--rts") + 1], "0")
-        self.assertEqual(command[command.index("--port") + 1], "/dev/cu.rom")
 
     def test_device_listing_prints_stable_serial_location_and_pid(self) -> None:
         with (
             mock.patch.object(hardware, "LockManager", return_value=self.manager),
             mock.patch.object(
                 hardware,
-                "PioUsbInventory",
+                "SerialUsbInventory",
                 return_value=FakeInventory(((self.rom, self.app),)),
             ),
         ):
@@ -2736,7 +2354,7 @@ class HighLevelHardwareTests(unittest.TestCase):
         failing_inventory.snapshot.side_effect = DeviceInventoryError("malformed inventory")
         with (
             mock.patch.object(hardware, "LockManager", return_value=self.manager),
-            mock.patch.object(hardware, "PioUsbInventory", return_value=failing_inventory),
+            mock.patch.object(hardware, "SerialUsbInventory", return_value=failing_inventory),
         ):
             with self.assertRaisesRegex(DevError, "malformed inventory"):
                 hardware.list_devices_for_cli(

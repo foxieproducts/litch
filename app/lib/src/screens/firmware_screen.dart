@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
@@ -30,6 +29,7 @@ import '../widgets/firmware_release_notes_card.dart';
 import '../widgets/firmware_update_card.dart';
 import '../widgets/litch_workspace_geometry.dart';
 import '../widgets/reading_pane.dart';
+import 'support_report_screen.dart';
 
 export '../models/firmware_release_snapshot.dart'
     show FirmwareUpdateAvailability;
@@ -83,14 +83,21 @@ class _FirmwareScreenState extends State<FirmwareScreen>
   StreamSubscription<ConnectionStateUpdate>? _connectionSub;
   StreamSubscription<bool>? _readinessSub;
   bool _hasVerificationStatus = false;
+  String? _terminalUploadFailureBoardId;
+  bool _showSupportAfterExhaustion = false;
+  bool get _canReplaceRoutineStatus =>
+      !_hasVerificationStatus && _terminalUploadFailureBoardId == null;
   String _versionDetails = '';
   String Function(AppLocalizations) _status = (strings) =>
       strings.updateInfoAuto;
   double _downloadProgress = 0;
   double _uploadProgress = 0;
+  bool _retryStatusVisible = false;
   bool _transferringFirmware = false;
+  bool _transferClockStarted = false;
+  Duration? _transferElapsedOrigin;
   final _transferEstimate = FirmwareTransferEstimate();
-  final _transferClock = Stopwatch()..start();
+  final _transferClock = Stopwatch();
   Timer? _transferUiTick;
   final _transferDisplayKey = GlobalKey();
   bool _transferRevealAttempted = false;
@@ -148,11 +155,21 @@ class _FirmwareScreenState extends State<FirmwareScreen>
     });
   }
 
-  Duration get _transferElapsed =>
-      widget.transferElapsed?.call() ?? _transferClock.elapsed;
+  Duration get _transferElapsed {
+    final injected = widget.transferElapsed?.call();
+    if (injected == null) return _transferClock.elapsed;
+    if (!_transferClockStarted) return Duration.zero;
+    final origin = _transferElapsedOrigin ?? injected;
+    return injected < origin ? Duration.zero : injected - origin;
+  }
 
   void _resetTransferPresentation() {
     _transferringFirmware = false;
+    _transferClockStarted = false;
+    _transferElapsedOrigin = null;
+    _transferClock
+      ..stop()
+      ..reset();
     _transferEstimate.reset();
     _transferUiTick?.cancel();
     _transferUiTick = null;
@@ -160,7 +177,6 @@ class _FirmwareScreenState extends State<FirmwareScreen>
 
   void _recordTransferProgress(double progress) {
     _transferEstimate.add(progress, _transferElapsed);
-    _transferringFirmware = progress.isFinite && progress > 0 && progress < 1;
     if (!_transferringFirmware) {
       _transferUiTick?.cancel();
       _transferUiTick = null;
@@ -171,6 +187,25 @@ class _FirmwareScreenState extends State<FirmwareScreen>
     // expires a stalled estimate even when no progress callback arrives.
     _transferUiTick ??= Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
+    });
+  }
+
+  void _acceptTransferStart(double confirmedProgress) {
+    if (!mounted || !_uploadFlowActive) return;
+    setState(() {
+      if (!_transferClockStarted) {
+        _transferElapsedOrigin = widget.transferElapsed?.call();
+        _transferClock
+          ..reset()
+          ..start();
+        _transferClockStarted = true;
+      }
+      _transferEstimate.reset();
+      _transferringFirmware = true;
+      _retryStatusVisible = false;
+      final progress = confirmedProgress.clamp(0.0, .99).toDouble();
+      _uploadProgress = progress;
+      _recordTransferProgress(confirmedProgress);
     });
   }
 
@@ -185,7 +220,6 @@ class _FirmwareScreenState extends State<FirmwareScreen>
   Future<void>? _connectedBoardRefresh;
   String? _connectedBoardRefreshProbe;
   String? _appVersion;
-  File? _downloadedFile;
   FirmwareReleaseSnapshot? _releaseSnapshot;
   int _releaseLoadGeneration = 0;
   FirmwareProvenance _provenance = FirmwareProvenance.offline;
@@ -271,6 +305,15 @@ class _FirmwareScreenState extends State<FirmwareScreen>
   @override
   void didUpdateWidget(covariant FirmwareScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_terminalUploadFailureBoardId != null &&
+        ((oldWidget.boardId != widget.boardId &&
+                widget.boardId != _terminalUploadFailureBoardId) ||
+            (oldWidget.bleService != widget.bleService &&
+                _targetBoardId != _terminalUploadFailureBoardId))) {
+      _terminalUploadFailureBoardId = null;
+      _showSupportAfterExhaustion = false;
+      _status = (strings) => strings.updateInfoAuto;
+    }
     if (oldWidget.bleService != widget.bleService ||
         oldWidget.boardId != widget.boardId) {
       unawaited(_connectionSub?.cancel());
@@ -320,7 +363,9 @@ class _FirmwareScreenState extends State<FirmwareScreen>
   void _onConnectionChanged(ConnectionStateUpdate update) {
     if (update.connectionState == DeviceConnectionState.disconnected) {
       _cancelProvenanceRefresh();
-      if (_transferringFirmware) setState(_resetTransferPresentation);
+      if (_transferringFirmware && !_uploadFlowActive) {
+        setState(_resetTransferPresentation);
+      }
       if (!widget.bleService.isConnected && !_isUpdateModal) {
         setState(() {
           _provenance = FirmwareProvenance.offline;
@@ -331,6 +376,14 @@ class _FirmwareScreenState extends State<FirmwareScreen>
       }
     }
     if (update.connectionState == DeviceConnectionState.connected) {
+      if (_terminalUploadFailureBoardId != null &&
+          update.deviceId != _terminalUploadFailureBoardId) {
+        setState(() {
+          _terminalUploadFailureBoardId = null;
+          _showSupportAfterExhaustion = false;
+          _status = (strings) => strings.updateInfoAuto;
+        });
+      }
       _cancelProvenanceRefresh();
       if (_pendingOtaVerification != null) {
         unawaited(_verifyPendingUpdate());
@@ -487,7 +540,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
       _loadingVersion = true;
       _releaseLoadFailed = false;
       _releaseSnapshot = null;
-      if (!_hasVerificationStatus) {
+      if (_canReplaceRoutineStatus) {
         _status = (strings) => strings.loadingUpdateDetails;
       }
     });
@@ -510,7 +563,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
         _versionDetails = markdown;
         _releaseSnapshot = snapshot;
         _websiteVersion = snapshot.manifest.version;
-        if (!_hasVerificationStatus) {
+        if (_canReplaceRoutineStatus) {
           _status = (strings) => _websiteVersion == null
               ? strings.updateDetailsLoaded
               : strings.latestVersionIs(_websiteVersion!);
@@ -523,7 +576,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
       setState(() {
         _releaseLoadFailed = true;
         _versionDetails = '';
-        if (!_hasVerificationStatus) {
+        if (_canReplaceRoutineStatus) {
           _status = (strings) => strings.updateLoadFailed;
         }
       });
@@ -657,8 +710,9 @@ class _FirmwareScreenState extends State<FirmwareScreen>
       _versionDetails = '';
       _websiteVersion = null;
       _boardVersion = null;
-      _downloadedFile = null;
       _releaseSnapshot = null;
+      _terminalUploadFailureBoardId = null;
+      _showSupportAfterExhaustion = false;
       _status = (strings) => strings.channelChanged(_releaseLabel(strings));
     });
   }
@@ -674,8 +728,9 @@ class _FirmwareScreenState extends State<FirmwareScreen>
       _versionDetails = '';
       _websiteVersion = null;
       _boardVersion = null;
-      _downloadedFile = null;
       _releaseSnapshot = null;
+      _terminalUploadFailureBoardId = null;
+      _showSupportAfterExhaustion = false;
       _status = (strings) => strings.channelChanged(_releaseLabel(strings));
     });
     final Future<void> versionLoad = _loadVersionDetails();
@@ -801,11 +856,19 @@ class _FirmwareScreenState extends State<FirmwareScreen>
     _transferRevealEpoch += 1;
     _transferRevealAttempted = false;
     final String boardId = _targetBoardId;
+    final service = widget.bleService;
+    final String? ownerIdentity = service.durableBoardIdentity;
+    bool sameBoard() =>
+        identical(service, widget.bleService) && _targetBoardId == boardId;
 
     try {
       setState(() {
         _resetTransferPresentation();
         _hasVerificationStatus = false;
+        _terminalUploadFailureBoardId = null;
+        _showSupportAfterExhaustion = false;
+        _retryStatusVisible = false;
+        _uploadProgress = 0;
         _downloadingFirmware = true;
         _status = (strings) => strings.preparingUpdate;
         _downloadProgress = 0;
@@ -837,43 +900,157 @@ class _FirmwareScreenState extends State<FirmwareScreen>
 
       setState(() {
         _downloadingFirmware = false;
-        _downloadedFile = prepared.file;
         _downloadProgress = 0;
         _uploadingFirmware = true;
-        _uploadProgress = 0;
+        _retryStatusVisible = false;
         _status = (strings) => strings.startingInstallation;
       });
 
       final FirmwareReleaseSnapshot selectedSnapshot = snapshot;
-      final OtaUploadResult upload = await widget.bleService.uploadFirmwareFile(
-        deviceId: boardId,
-        firmwareFile: _downloadedFile!,
-        manifest: selectedSnapshot.manifest,
-        onProgress: (double progress) {
-          if (!mounted) {
-            return;
+      bool retryContextCurrent() =>
+          mounted &&
+          _foreground &&
+          _uploadFlowActive &&
+          identical(service, widget.bleService) &&
+          (service.connectedId == null || service.connectedId == boardId) &&
+          _pendingOtaVerification == null &&
+          !service.otaVerificationStorageUnavailable;
+      late OtaUploadResult upload;
+      OtaResumeCheckpoint? checkpoint;
+      var uploadNumber = 0;
+      var consecutiveFailuresWithoutProgress = 0;
+      var lastVerifiedResumeOffset = 0;
+      while (true) {
+        late int attemptConnectionToken;
+        final readinessWait = Stopwatch()..start();
+        while (true) {
+          uploadNumber++;
+          attemptConnectionToken = service.connectionSessionToken;
+          var acceptedBegin = false;
+          upload = await service.uploadFirmwareFile(
+            deviceId: boardId,
+            firmwareFile: prepared.file,
+            manifest: selectedSnapshot.manifest,
+            checkpoint: checkpoint,
+            onProgress: (double progress) {
+              if (!mounted) {
+                return;
+              }
+              if (!acceptedBegin) {
+                acceptedBegin = true;
+                _acceptTransferStart(progress);
+                return;
+              }
+              setState(() {
+                // Transport completion is not post-boot success. Reserve 100% for
+                // the exact image and runtime acceptance verification below.
+                final double bounded = progress.clamp(0.0, .99).toDouble();
+                _uploadProgress = bounded;
+                _retryStatusVisible = false;
+                _recordTransferProgress(progress);
+                if (progress >= 1) {
+                  _status = (strings) => strings.installingUpdate;
+                }
+              });
+            },
+            onStatus: (String message) {
+              if (!mounted) {
+                return;
+              }
+              if (_retryStatusVisible) return;
+              setState(() {
+                _status = (strings) => localizedUsesEnglish(strings)
+                    ? simplifyFirmwareStatus(message)
+                    : strings.installingUpdate;
+              });
+            },
+          );
+          if (uploadNumber == 1 ||
+              upload is! OtaUploadFailed ||
+              !upload.retryableReadiness ||
+              ownerIdentity == null ||
+              ownerIdentity.isEmpty ||
+              !retryContextCurrent()) {
+            break;
           }
           setState(() {
-            // Transport completion is not post-boot success. Reserve 100% for
-            // the exact image and runtime acceptance verification below.
-            _uploadProgress = progress.clamp(0, .99);
-            _recordTransferProgress(progress);
-            if (progress >= 1) {
-              _status = (strings) => strings.installingUpdate;
-            }
+            _retryStatusVisible = true;
+            _transferEstimate.reset();
+            _status = (strings) => strings.firmwareReconnectingToRetry;
           });
-        },
-        onStatus: (String message) {
-          if (!mounted) {
-            return;
+          if (upload.detail == 'busy_digest') {
+            await Future<void>.delayed(const Duration(milliseconds: 750));
+            if (!retryContextCurrent()) break;
           }
-          setState(() {
-            _status = (strings) => localizedUsesEnglish(strings)
-                ? simplifyFirmwareStatus(message)
-                : strings.installingUpdate;
-          });
-        },
-      );
+          final remaining = const Duration(seconds: 25) - readinessWait.elapsed;
+          if (remaining <= Duration.zero) break;
+          final ready = await service
+              .prepareFirmwareRetryConnection(
+                deviceId: boardId,
+                ownerIdentity: ownerIdentity,
+                isCurrent: retryContextCurrent,
+              )
+              .timeout(remaining, onTimeout: () => false);
+          if (!ready ||
+              !retryContextCurrent() ||
+              !service.productReady ||
+              service.connectedId != boardId ||
+              service.durableBoardIdentity != ownerIdentity) {
+            break;
+          }
+          // No Begin was sent. Keep the same flash-attempt number.
+        }
+        if (upload is! OtaUploadFailed || !upload.retryableTransfer) break;
+        final resume = upload.checkpoint;
+        final acceptedResumeBytes = resume?.acceptedResumeBytes ?? 0;
+        if (acceptedResumeBytes > lastVerifiedResumeOffset &&
+            acceptedResumeBytes > 0 &&
+            resume!.confirmedRxBytes >= acceptedResumeBytes) {
+          lastVerifiedResumeOffset = acceptedResumeBytes;
+          consecutiveFailuresWithoutProgress = 0;
+        } else {
+          consecutiveFailuresWithoutProgress++;
+        }
+        if (consecutiveFailuresWithoutProgress >= 3) break;
+        if (!retryContextCurrent() ||
+            ownerIdentity == null ||
+            ownerIdentity.isEmpty) {
+          break;
+        }
+        checkpoint = upload.checkpoint;
+        setState(() {
+          _retryStatusVisible = true;
+          _transferEstimate.reset();
+          _status = (strings) => strings.firmwareReconnectingToRetry;
+        });
+        final ready = await service.prepareFirmwareRetryConnection(
+          deviceId: boardId,
+          ownerIdentity: ownerIdentity,
+          isCurrent: retryContextCurrent,
+          previousConnectionToken: attemptConnectionToken,
+          previousBootNonce: checkpoint?.sourceBootNonce,
+        );
+        if (!ready ||
+            !retryContextCurrent() ||
+            !service.productReady ||
+            service.connectedId != boardId ||
+            service.durableBoardIdentity != ownerIdentity) {
+          if (mounted) {
+            setState(() {
+              _uploadingFirmware = false;
+              if (!sameBoard()) return;
+              _terminalUploadFailureBoardId = boardId;
+              _showSupportAfterExhaustion = false;
+              _retryStatusVisible = false;
+              _transferringFirmware = false;
+              _transferUiTick?.cancel();
+              _transferUiTick = null;
+              _status = (strings) => strings.reconnectFailed;
+            });
+          }
+          return;
+        }
+      }
 
       if (upload is OtaUploadFinalized ||
           upload is OtaUploadPendingVerification) {
@@ -883,7 +1060,20 @@ class _FirmwareScreenState extends State<FirmwareScreen>
       } else if (mounted) {
         setState(() {
           _uploadingFirmware = false;
+          if (!sameBoard()) return;
+          _terminalUploadFailureBoardId = boardId;
+          _retryStatusVisible = false;
+          _transferringFirmware = false;
+          _transferUiTick?.cancel();
+          _transferUiTick = null;
+          _showSupportAfterExhaustion =
+              upload is OtaUploadFailed &&
+              upload.retryableTransfer &&
+              consecutiveFailuresWithoutProgress >= 3;
           _status = (strings) {
+            if (_showSupportAfterExhaustion) {
+              return strings.firmwareUpdateAttemptsExhausted;
+            }
             if (upload case OtaUploadFailed(:final String detail)) {
               switch (detail) {
                 case 'persist_failed':
@@ -912,6 +1102,13 @@ class _FirmwareScreenState extends State<FirmwareScreen>
         setState(() {
           _downloadingFirmware = false;
           _uploadingFirmware = false;
+          if (!sameBoard()) return;
+          _terminalUploadFailureBoardId = boardId;
+          _showSupportAfterExhaustion = false;
+          _retryStatusVisible = false;
+          _transferringFirmware = false;
+          _transferUiTick?.cancel();
+          _transferUiTick = null;
           _status = (strings) => localizedUpdateDetail(
             strings,
             strings.updateBeforeUploadFailed,
@@ -948,6 +1145,8 @@ class _FirmwareScreenState extends State<FirmwareScreen>
         _resetTransferPresentation();
         _uploadingFirmware = false;
         _verifyingFirmware = true;
+        _terminalUploadFailureBoardId = null;
+        _showSupportAfterExhaustion = false;
         _provenance = _unverifiedProvenanceFor(target.deviceId);
         _hasVerificationStatus = true;
         _status = (strings) => strings.waitingUpdateVerification;
@@ -1176,8 +1375,12 @@ class _FirmwareScreenState extends State<FirmwareScreen>
           uploadProgress: _uploadProgress,
           transferInProgress: benchmark == null && _transferringFirmware,
           progressKey: _transferDisplayKey,
-          estimatedRemaining: _transferringFirmware
+          elapsed: _transferClockStarted ? _transferElapsed : null,
+          estimatedRemaining: _transferringFirmware && !_retryStatusVisible
               ? _transferEstimate.remainingAt(_transferElapsed)
+              : null,
+          transferStatusLabel: _retryStatusVisible && _transferringFirmware
+              ? strings.firmwareReconnectingToRetry
               : null,
           verifying: _verifyingFirmware,
           status: benchmark == null
@@ -1189,6 +1392,17 @@ class _FirmwareScreenState extends State<FirmwareScreen>
               : null,
           onAllowBetaChanged: _setAllowBetaUpdates,
           onUpdate: _uploadFirmware,
+          onContactSupport:
+              _showSupportAfterExhaustion &&
+                  _terminalUploadFailureBoardId == _targetBoardId
+              ? () => unawaited(
+                  SupportReportScreen.open(
+                    context,
+                    bleService: widget.bleService,
+                    boardId: _terminalUploadFailureBoardId,
+                  ),
+                )
+              : null,
         ),
         if (_releaseLoadFailed && _pendingOtaVerification == null) ...<Widget>[
           const SizedBox(height: 8),

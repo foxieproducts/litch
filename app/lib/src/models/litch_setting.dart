@@ -20,4 +20,16 @@ class LitchSetting {
   final int? max;
   final List<String> options;
   final String description;
+
+  LitchSetting withOptions(List<String> updated) => LitchSetting(
+    key: key,
+    type: type,
+    category: category,
+    value: value,
+    defaultValue: defaultValue,
+    min: min,
+    max: max,
+    options: updated,
+    description: description,
+  );
 }

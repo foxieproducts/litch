@@ -11,9 +11,9 @@ Prefer the explicit prefix:
 
 For binary protocols, include `#include "foxie_embedded/byte_order.hpp"`.
 
-## PlatformIO
+## Firmware integration
 
-Place the library at `lib/foxie_embedded`. PlatformIO will discover it automatically when located under the `lib/` folder.
+The [Litch S3 component](../../tools/idf6/main/CMakeLists.txt) compiles the library sources and adds `lib/foxie_embedded/include` to its include paths.
 
 ## Console setup
 

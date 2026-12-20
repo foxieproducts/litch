@@ -1,0 +1,708 @@
+{
+  "schema_version": 1,
+  "title": "Litch and Litch-Max correctness qualification",
+  "campaign_date_local": "2026-12-03",
+  "timezone": "America/Chicago",
+  "target": {
+    "litch_app_firmware": "1.0.6",
+    "litch_max": "1.1.0",
+    "status": "local candidate; external publication on hold; not release-binary attestation"
+  },
+  "baseline": {
+    "litch": "5cc7b6a5",
+    "litch_max": "24778c29",
+    "app_version_label": "1.0.4+55"
+  },
+  "counting": {
+    "source_entries": 92,
+    "distinct_source_urls": 89,
+    "search_rounds": 42,
+    "records": 80,
+    "record_kinds": {
+      "historical_issue": 71,
+      "negative_control": 4,
+      "failure_class": 1,
+      "duplicate_report": 1,
+      "reference_position": 2,
+      "rules_profile": 1
+    },
+    "historical_reports_including_duplicate": 72,
+    "unique_historical_issues": 71,
+    "historical_input_evidence": {
+      "exact": 15,
+      "generalized": 27,
+      "reconstructed": 9,
+      "incomplete": 20
+    },
+    "new_scenario_ids": {
+      "engine": 37,
+      "rules_including_color_reversal": 62,
+      "firmware": 32,
+      "total_engine_rules_firmware": 131,
+      "app_receipt_test_bodies": 10
+    },
+    "existing_unmodified_suites_verified": {
+      "native": 351,
+      "engine_ctest": 25,
+      "note": "356 native wrapper suites include 2 new and 3 modified suites; PlatformIO reported 406 test cases. These units are not interchangeable with assertions or app test bodies."
+    },
+    "observed_pre_fix_new_passing_cases": {
+      "engine_state": 27,
+      "native_adjudication_initial": 7,
+      "native_physical_initial": 13,
+      "total_observed": 53,
+      "remaining": "No claim for cases without pre-fix baseline execution.",
+      "app_receipt_controls": 6
+    },
+    "corrected_deficiencies": 5,
+    "deficiency_families": 4,
+    "historical_reproduction_warning": "Source exactness is not executed behavior coverage. All80 records are mapped in coverage.json; catalog-linked39 records have only their named scope verified. Remaining41 have related tests or unsupported/unverified scope. No claim that all71 historical defects were reproduced.",
+    "observed_pre_fix_new_product_failing_cases": {
+      "engine_metadata": 8,
+      "native_import_counters": 2,
+      "native_fresh_restore": 1,
+      "app_receipt": 4,
+      "total_observed": 15,
+      "excludes": "Malformed source-metadata admission fixture,7physical test-policy errors, stale existing fixtures and a test-only Dart compilation error."
+    },
+    "url_count_note": "The follow-up normalized the FIDE Handbook URL case, revealing two source entries for the same URL. The current corpus has 89 distinct URL strings in 92 source entries; the previous 90 was a case-sensitive count before normalization."
+  },
+  "source_bound_gate": {
+    "started_utc": "2026-12-04T00:47:21.116037+00:00",
+    "finished_utc": "2026-12-04T00:50:38.685111+00:00",
+    "litch": {
+      "content_sha256": "c9297cf1b73468daa214d41ce6d83d025a6796bcf4524672045810befacb6f4e",
+      "dirty": false,
+      "revision": "c184d8473e7153fd2c35e4b7a9c3292f31d86676"
+    },
+    "litch_max": {
+      "content_sha256": "69839bf3c4138c449a60385b206d37e680d55f07c316e659ea862d05248fc25c",
+      "dirty": false,
+      "revision": "333021e2e70852da1021ac144b1e11dbf585d29b"
+    },
+    "corpus_version": "1.0.0",
+    "corpus_sha256": "a6db27a88c1d02c8b2b7892926d47e3120e1cbd776d423f29dc7decde58df7ee",
+    "source_unchanged": true,
+    "counts": {
+      "passed": 75
+    },
+    "reference": {
+      "chess": "1.11.2",
+      "module_sha256": "1fde6a8e932508d14b31f6a584497b49c2969fc3c7cdc675347f819f0d667a5b",
+      "python_chess": "1.999"
+    },
+    "host_build": {
+      "cmake": "cmake version 4.2.1",
+      "configuration": "Release; C++17; existing classic_move_oracle.build_bridge",
+      "cxx": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+      "environment": {
+        "CC": null,
+        "CFLAGS": null,
+        "CXX": null,
+        "CXXFLAGS": null,
+        "LDFLAGS": null
+      }
+    },
+    "native_build": {
+      "build_flags": "-std=gnu++17 -DLITCH_NATIVE=1 -Itest/include -Itest/test_current_game_log_render_lease/sdk -DLITCH_CLASSIC_NNUE=1 -DLITCH_CLASSIC_QUICK_LEVELS=1 -DLITCH_CLASSIC_SEARCH_1_1=1 -DLITCH_CLASSIC_REVERSE_FUTILITY=1 -DLITCH_CLASSIC_RUST_SEARCH=1 -DLITCH_CLASSIC_MATE_THREAT=1 -DLITCH_MAX_ENABLE_S3_PIE=1",
+      "command": [
+        "pio",
+        "test",
+        "-e",
+        "native",
+        "-f",
+        "test_all_native",
+        "--without-testing"
+      ],
+      "platformio_version": "PlatformIO Core, version 6.2.0"
+    },
+    "native_source_binding": "built during this invocation",
+    "native_binary_sha256": "19251fada558bfd9067714e3a94738ae0dff87eaef450d783fcfec5d56ac9034",
+    "classic_bridge_sha256": "2fc3d0c01a99528cef499a4b06537e6f55fb1fc570d13193e84d24331f5dd5eb",
+    "duck_bridge_sha256": "4a147bdf68cb6b8bc9f0b7cbcad6195dc820d2d5cd78b203f15d22d798f4e563"
+  },
+  "gate_observations": {
+    "command": "python3 tools/qa/historical_regressions.py --build-native --require-complete",
+    "classic_rows": 46,
+    "duck_rows": 16,
+    "native_suite_rows": 13,
+    "required_individual_native_cases": 32,
+    "rule_positions": 984,
+    "legal_moves_compared": 19126,
+    "duck_successors": 202,
+    "invalid_input_rejections": 2,
+    "status": "passed",
+    "limits": "Host build with production search-policy defines. PIE uses host fallback; not Xtensa or physical timing. Check output scopes in coverage.json; native aggregate rows are not extra scenario IDs."
+  },
+  "wider_qualification": {
+    "engine": {
+      "revision": "333021e2e70852da1021ac144b1e11dbf585d29b",
+      "command": "cmake -S lib/litch-max -B \"$scratch/engine\" -DCMAKE_BUILD_TYPE=Release; cmake --build \"$scratch/engine\"; ctest --test-dir \"$scratch/engine\" --output-on-failure",
+      "passed_suites": 27,
+      "failed": 0,
+      "duration_seconds": 4.63
+    },
+    "native": {
+      "source_revision": "c184d8473e7153fd2c35e4b7a9c3292f31d86676",
+      "command": "pio test -e native -f test_all_native",
+      "configuration": "default native handcrafted Classic policy; separate production-policy catalog gate above",
+      "passed_suites": 356,
+      "failed": 0,
+      "duration_seconds": 90.21,
+      "platformio_reported_test_cases": 406,
+      "count_audit": "Retained original log has 356 completed wrapper-suite summaries, all rc=0, and a PlatformIO summary of 406 test cases. Previous documentation mislabeled that 406 as suites; no rerun was needed."
+    },
+    "new_firmware_focus": {
+      "physical": {
+        "cases": 20,
+        "assertions": 155
+      },
+      "adjudication": {
+        "cases": 12,
+        "assertions": 200
+      },
+      "status": "passed",
+      "note": "Subsets of aggregate and source-bound gate, not additional scenarios."
+    },
+    "classic_random": {
+      "command": "python3 tools/qa/classic_move_oracle.py --seed 20261203 --games 1000",
+      "status": "passed",
+      "summary": {
+        "bridge_sha256": "94f050fe8e9d50cb6e95ccac1962c9a5b808fb0cf9815c2047917a6d2fe527f5",
+        "counts": {
+          "castles": 84,
+          "checkmate": 158,
+          "en_passant": 17,
+          "fifty_moves": 217,
+          "games": 1000,
+          "insufficient_material": 540,
+          "legal_moves_compared": 7631543,
+          "positions": 339002,
+          "promote_bishop": 668,
+          "promote_knight": 633,
+          "promote_queen": 646,
+          "promote_rook": 630,
+          "stalemate": 62,
+          "threefold_repetition": 23
+        },
+        "engine": "333021e2e70852da1021ac144b1e11dbf585d29b",
+        "python_chess": "1.11.2",
+        "seed": 20261203,
+        "source_dirty": false,
+        "start_game": 0
+      }
+    },
+    "duck_random": {
+      "command": "python3 tools/qa/duck_move_oracle.py --seed 20261203 --games 1000",
+      "status": "passed",
+      "summary": {
+        "counts": {
+          "captures": 14409,
+          "castles": 80,
+          "en_passant": 10,
+          "games": 1000,
+          "king_captured": 1000,
+          "max_plies": 851,
+          "plies": 118428,
+          "positions": 118428,
+          "promotions": 496,
+          "relocations": 117428,
+          "winner_black": 500,
+          "winner_white": 500
+        },
+        "engine": "333021e2e70852da1021ac144b1e11dbf585d29b",
+        "first_game": 0,
+        "path_sha256": "a992e084695c81e1e8d5bccaebed95d235bd36f553c32c70b4f5ec2d8d329545",
+        "python_chess": "1.11.2",
+        "seed": 20261203
+      }
+    },
+    "app_baseline": {
+      "source_revision": "c7b85c0",
+      "engine_revision": "333021e2e70852da1021ac144b1e11dbf585d29b",
+      "command": "python3 tools/qa/interactive_sync.py --profile full",
+      "files": 142,
+      "passed_bodies": 4212,
+      "failed": 0,
+      "skipped": 0,
+      "duration_seconds": 632.436,
+      "configuration": "Allfive required native/VirtualLitch/history/artwork/current+v1ABI backends; default bridge before counter correction. Does not qualify later app/firmware changes."
+    },
+    "app_affected_batch": {
+      "status": "passed",
+      "tested_app_commit": "a559266a41bf8b4f02c26f5fc41c1d47e11232ef",
+      "firmware_bridge_source_revision": "c184d8473e7153fd2c35e4b7a9c3292f31d86676",
+      "engine_revision": "333021e2e70852da1021ac144b1e11dbf585d29b",
+      "configuration": "Existing Virtual Litch bridge built with the production-policy flags in source_bound_gate.native_build; host PIE fallback. Current and v1 C ABI, native aggregate, history and artwork backends supplied.",
+      "command_prefix": "python3 tools/qa/interactive_sync.py --profile focused",
+      "selected_tests": [
+        "test/game_resume_position_test.dart",
+        "test/virtual_litch_current_game_freshness_test.dart",
+        "test/virtual_litch_connected_engine_journey_test.dart",
+        "test/native_connected_engine_test.dart",
+        "test/game_history_native_rebase_test.dart",
+        "test/phone_move_receipt_test.dart",
+        "test/home_state_wire_codec_test.dart",
+        "test/home_board_snapshot_test.dart",
+        "test/connected_engine_codec_test.dart",
+        "test/connection_session_codec_test.dart",
+        "test/litchcraft_native_interop_test.dart"
+      ],
+      "command_note": "Pass each selected test with a separate --test argument. Flutter uses --no-pub --concurrency=1 --reporter json.",
+      "passed_bodies": 80,
+      "files": 11,
+      "failed": 0,
+      "skipped": 0,
+      "execution_batches": [
+        {
+          "files": 10,
+          "passed_bodies": 71,
+          "note": "These files passed in the combined11-file batch. The remaining journey failed compilation before its bodies executed."
+        },
+        {
+          "files": 1,
+          "passed_bodies": 9,
+          "duration_seconds": 13.141,
+          "note": "Only connected journey rerun after test-only type error was replaced with a real rendered attribution assertion. Allother passing results retained."
+        }
+      ],
+      "receipt_unit_before": {
+        "passed": 6,
+        "failed": 4
+      },
+      "receipt_unit_after": {
+        "passed": 10,
+        "failed": 0
+      },
+      "app_file_sha256": {
+        "app/lib/src/models/phone_move_receipt.dart": "12fe17b8fab2be97072b8e9ecfd22026cd73748159cd923f2c9b33a251f6a49d",
+        "app/test/phone_move_receipt_test.dart": "1f1aa4e147fd6ae3fb8e0d735fc107a4c9505ebf3be840a0988ddce59f750086",
+        "app/test/virtual_litch_connected_engine_journey_test.dart": "dda4dc70cb766f0316f9c9f076b6ba3675b4eab6e26a158458af48d3684e97b0"
+      },
+      "source_note": "Runs started at c184d84 with these app edits uncommitted. Concurrent metadata/hash-only commits advanced HEAD to016a12c; app content unchanged. The subsequent a559266 commit contains the tested app content. Firmware/engine executables were reused, not rebuilt."
+    },
+    "runner_integrity": {
+      "commit": "016a12c",
+      "unit_tests_passed": 5,
+      "validation": "passed",
+      "corpus_sha256": "da8f4430fa3de0aa81f0ee6759a8e502e1bdc9558549498f6ca5dea7cd1dbe50",
+      "scope": "Only corpus input selection changed after full gate; execution code and catalog unchanged. Result and coverage documents are excluded from input digest."
+    }
+  },
+  "corrections": [
+    {
+      "id": "LITCHMAX-DUCK-EP-METADATA",
+      "repo": "litch-max",
+      "commit": "6a5d95fda93b7a8d00b49eac824e4c5065200dd5",
+      "root_cause": "Permissive custom metadata could authorize EP onto a friendly occupied square or from the wrong rank.",
+      "correction": "Require empty EP target on the proper rank while preserving ordinary captures and Duck obstruction.",
+      "before": "4 synthetic cases failed, both colors; actual apply and destination queries.",
+      "after": "10-case metadata suite and full27suite CTest pass after both Duck fixes.",
+      "limits": "No legal-play reachability established; no allocations or stored-state changes; S3 measurement outstanding."
+    },
+    {
+      "id": "LITCHMAX-DUCK-CASTLE-OWNERSHIP",
+      "repo": "litch-max",
+      "commit": "333021e2e70852da1021ac144b1e11dbf585d29b",
+      "root_cause": "Castle pattern used a rights bit without binding it to moving side.",
+      "correction": "Intersect pattern rights with the moving color.",
+      "before": "4 synthetic cases with displaced kings/rooks and opposite-side rights failed.",
+      "after": "Metadata guards and full27suite CTest pass.",
+      "limits": "Inconsistent custom setup only; Duck castling through attack remains allowed."
+    },
+    {
+      "id": "LITCH-CLASSIC-IMPORTED-COUNTERS",
+      "repo": "litch",
+      "commit": "a8b91fa",
+      "root_cause": "Import retained a FENbase but reset adjudicator halfmove count; ordinary Classic Home emitted normalized engine counter.",
+      "correction": "Initialize runtime from retained base; project Classic counters from existing history authority.",
+      "before": "Mate100/fifty100 cases exposed missing count; false terminal behavior for nonmating quiet move after99.",
+      "after": "12adjudication cases/200assertions, 356 native suites (406 reported cases) and production-policy gate pass.",
+      "tests": [
+        "STATE-MATE-100",
+        "STATE-FIFTY-100",
+        "STATE-COUNTER-LIFECYCLE"
+      ],
+      "limits": "Bounded retained-history scan, fixed buffers, no persistence format change. Physical latency/memory still unmeasured."
+    },
+    {
+      "id": "LITCH-CLASSIC-FRESH-RESTORE",
+      "repo": "litch",
+      "commit": "a8b91fa",
+      "root_cause": "Fresh owner computed restored counter before installing persisted root. Reusing an owner masked the ordering defect.",
+      "correction": "Restore undo base before calculating runtime counter.",
+      "before": "STATE-COUNTER-FRESH-RESTORE failed2assertions for zero-move checkpoints99/100.",
+      "after": "Same8assertions pass, plus fullnative and source-bound gate.",
+      "tests": [
+        "STATE-COUNTER-FRESH-RESTORE"
+      ]
+    },
+    {
+      "id": "LITCH-APP-PHONE-ATTRIBUTION",
+      "repo": "litch",
+      "commit": "a559266a41bf8b4f02c26f5fc41c1d47e11232ef",
+      "root_cause": "State49 hashes exact requestFEN; Home can project authoritative counters, causing false CRC mismatch and hidden source attribution.",
+      "correction": "Match exact Home first, then only samefirst4fields with literal0/1; retain Duck identity, side, prompt, assistance and lifecycle guards. Wire unchanged.",
+      "before": "4of10 focused tests failed for3purposes andDuck projection.",
+      "after": "10 focused receipt tests and9 Virtual Litch connected journey bodies pass; real Home UI shows phone attribution before physical CPU acknowledgment. Combined affected batch80 bodies/11 files passes.",
+      "tests": [
+        "app/test/phone_move_receipt_test.dart",
+        "app/test/virtual_litch_connected_engine_journey_test.dart"
+      ]
+    }
+  ],
+  "non_defect_corrections": [
+    {
+      "commit": "9848ae1f139aab15a36d03a63c1c597c75eaed51",
+      "description": "Stale ConnectionSession fixture35 changed to existing37capacity; verifies38th rejection and replacement."
+    },
+    {
+      "commit": "a8173149362a54af695cbdd432bad9a5c5b078df",
+      "description": "Three stale journey halfmove expectations changed from normalized0 to independently verified1."
+    },
+    {
+      "description": "Initial castlejourneys assumed delay before commitment; existing compoundmove policy commits complete castles immediately. Inadequate displaced-victim intent requires correction/replay, not guessed capture."
+    },
+    {
+      "description": "Source Stockfish EP FEN counter7 does not match the immediately preceding pawn double push. Litch strict import rejects it, while python-chess accepts the metadata; original source and admission difference are preserved. Replay explicitly reconstructs counter0. A separate seventeenth-piece editor fixture was corrected to a relocation."
+    },
+    {
+      "description": "App requestFEN retains engine0/1; Home projects1/1 after quiet move. Imported-root connected-search reversible clock correctly remains unknown until retained history establishes it."
+    },
+    {
+      "description": "Duck GAME_FEN is an engine-position cache with normalized counters; durable history reconstructs counters separately. Existing rolling-tail persistence regression covers the distinction. Counterdifference alone is not a defect; no private player data retained."
+    }
+  ],
+  "post_gate_changes": {
+    "corpus_metadata_only": [
+      "BOARD-001 exact to incomplete: missing original fullposition/eventtimings",
+      "BOARD-008 exact to incomplete: missing APIeventsequence",
+      "LIB-019 description g2piece corrected queen to knight; originalFEN unchanged"
+    ],
+    "catalog_and_executable_rule_inputs": "unchanged since testedc184",
+    "runner": "016a12c limits input hash to four fragments and catalog, excluding result JSON;5focused integrity tests and validation passed. Executors unchanged, no gameplay rerun required.",
+    "app": "Only phone receiptmodel and scoped tests; reuse c184 productionbridge.",
+    "corpus_metadata_commit": "f0cb8fc",
+    "current_input_corpus_sha256": "da8f4430fa3de0aa81f0ee6759a8e502e1bdc9558549498f6ca5dea7cd1dbe50",
+    "catalog_sha256": "bb278c50fdf50e6759a43d09b6655fcb5951d44667c9c9ff88436e95fa25446b"
+  },
+  "limitations": [
+    "No physicalboard access; coordinator owns S3 and frozenbenchmark images.",
+    "Later hardware window: sensor/debounce and movement feedback, radio/reconnect timing, flash interruption/durability, power/reset, embedded latency, stack/memory/power impact.",
+    "Classic automatic threefold/100-halfmove policy differs from FIDE claims/fivefold/75moves; material and fixed-pawn proofs do not recognize every dead position. See follow_up for new outcome and recovery coverage.",
+    "Gaviota DTM, foreign privateAPIs, tournamentoperator workflow and pieceidentity hardware cannot be inferred from rules/recovery checks.",
+    "No exhaustive census or current-product comparison; inaccessible/deleted/image-only and incomplete sources remain limited.",
+    "Actual observed Duck archive/Home/cache surface discrepancy needs exact surface/build provenance before concluding a display bug; rawplayerdata andidentifiers excluded."
+  ],
+  "artifact_policy": "Requested source corpus, coverage and compact qualification summary retained. Incidental downloads, raw logs, binaries and traces remain temporary. No push or externalpublication.",
+  "independent_references": {
+    "classic": {
+      "chess": "1.11.2",
+      "module_sha256": "1fde6a8e932508d14b31f6a584497b49c2969fc3c7cdc675347f819f0d667a5b",
+      "python_chess": "1.999"
+    },
+    "duck": {
+      "path": "tools/qa/duck_move_oracle.py",
+      "revision": "c184d8473e7153fd2c35e4b7a9c3292f31d86676",
+      "sha256": "9eb968a63b333acc6d89a5fe0e0c940915d306fa1309d395d411b468cd310365"
+    },
+    "rules_sources": [
+      "https://handbook.fide.com/chapter/e012023",
+      "https://duckchess.com/",
+      "https://www.pychess.org/variants/duck"
+    ]
+  },
+  "follow_up": {
+    "title": "Duck placement recovery and Classic outcomes",
+    "status": "passed within the stated host and conservative-rule scope; local only",
+    "source": {
+      "litch": "998762f967ea508552ae027885a02cf292226719",
+      "litch_max": "333021e2e70852da1021ac144b1e11dbf585d29b",
+      "engine_gitlink_changed": false,
+      "production_revision": "93b13eb72c6ac7fe66fb5c37642628123669cebc",
+      "binding_note": "Production and engine were clean when bound at 93b13eb; 998762f adds only the release coordinator's five-suite takeback compatibility tests. Final documentation edits do not alter executable source.",
+      "production_and_engine_clean_at_binding": true
+    },
+    "commits": {
+      "private_history_probe": "81c56884f853031bd56dfcc937ae757d35b58dcb",
+      "timeout_resignation": "d02dd484fc3cafe013430679d05d1c8ee2e5e4b7",
+      "fixed_pawn_proof": "327c3817537f745e06ed04dc1162c91661755826",
+      "duck_restore": "93b13eb72c6ac7fe66fb5c37642628123669cebc",
+      "takeback_compatibility": {
+        "local": "998762f967ea508552ae027885a02cf292226719",
+        "original": "50f3d691069281d41f6a541cf4fe3720b5b442a1",
+        "scope": "Coordinator-owned test-only changes; no settings-default or production change."
+      }
+    },
+    "scope_note": "Additional local synthetic regressions, separate from the historical census of 80 records / 71 issues and its 131 scenario IDs. No new external-product defect claim or physical-board measurement.",
+    "classic_outcome_cases": [
+      {
+        "id": "white_queen_bare_black",
+        "fen": "7k/8/8/8/8/8/Q7/K7 b - - 0 1",
+        "first_move": "h8h7",
+        "losing_side": "white",
+        "triggers": [
+          "timeout",
+          "resignation"
+        ],
+        "expected": "draw"
+      },
+      {
+        "id": "black_queen_bare_white",
+        "fen": "k7/q7/8/8/8/8/8/7K w - - 0 1",
+        "first_move": "h1h2",
+        "losing_side": "black",
+        "triggers": [
+          "timeout",
+          "resignation"
+        ],
+        "expected": "draw"
+      },
+      {
+        "id": "two_knights_can_mate",
+        "fen": "7k/8/8/8/8/8/8/KN1N4 w - - 0 1",
+        "first_move": "b1c3",
+        "losing_side": "black",
+        "triggers": [
+          "timeout",
+          "resignation"
+        ],
+        "expected": "white wins; forcing mate is not required"
+      },
+      {
+        "id": "opposite_bishops_can_mate",
+        "fen": "2b4k/8/8/8/8/8/8/K1B5 w - - 0 1",
+        "first_move": "c1d2",
+        "losing_side": "black",
+        "triggers": [
+          "timeout",
+          "resignation"
+        ],
+        "expected": "white wins; opposing blockers can permit mate"
+      },
+      {
+        "id": "knight_with_enemy_pawn",
+        "fen": "7k/7p/8/8/8/8/8/KN6 w - - 0 1",
+        "first_move": "b1c3",
+        "losing_side": "black",
+        "triggers": [
+          "timeout",
+          "resignation"
+        ],
+        "expected": "white wins; opposing pawn can permit mate"
+      }
+    ],
+    "classic_outcome_method": {
+      "source_url": "https://handbook.fide.com/chapter/e012023",
+      "articles": [
+        "5.1.2",
+        "6.9"
+      ],
+      "reference": "Conservative per-side material classes checked against pinned chess 1.11.2; false means unproven, not a forced win.",
+      "native_suite": "test_classic_outcome_adjudication",
+      "observations": [
+        "real Hall first move and clock expiry or lifted-king/Circle resignation",
+        "unchanged committed FEN/history",
+        "immediate and fresh-restored Home draw",
+        "existing durable Draw archive representation",
+        "actual encoded Home decoded by current Dart codec",
+        "two synthetic legacy completed timeout seals retained at the same revision and reconciled idempotently"
+      ],
+      "before_fix": {
+        "bare_opponent_journeys_failing": 4,
+        "outcome_archive_restore_assertions_failing": 12,
+        "possible_mate_control_journeys_passing": 6
+      },
+      "legacy_regression_caught_before_commit": {
+        "journeys": 2,
+        "failing_assertions": 6,
+        "resolution": "Preserve explicit completed results; infer from position only when no completed seal exists."
+      }
+    },
+    "fixed_pawn_proof": {
+      "fen": "7k/8/8/1p1p1p1p/1P1P1P1P/p1p1p1p1/P1P1P1P1/K7 w - - 0 1",
+      "expected": "immediate Classic draw, distinct DeadPosition reason",
+      "source_url": "https://handbook.fide.com/chapter/e012023",
+      "article": "5.2.2",
+      "native_suite": "test_dead_position_proof",
+      "method": "Every pawn is blocked by a pawn, no pawn captures or en passant can occur, and an overapproximation of each king's reach cannot reach the first unprotected enemy pawn capture. Therefore no structure can change and no legal sequence can produce mate.",
+      "independent_static_review": "No counterexample found; essential pawn-only blocker guard and 64-square queue bound reviewed separately.",
+      "before_fix": "Production admission passed, but Home did not report a draw.",
+      "negative_controls": 10,
+      "negative_control_scope": [
+        "movable king blocker releasing promotion",
+        "open pawn advance",
+        "reachable first pawn capture",
+        "en passant metadata",
+        "additional knight",
+        "diagonal pawn capture",
+        "current pawn check",
+        "back-rank pawn",
+        "adjacent kings",
+        "missing king"
+      ],
+      "general_solver": false
+    },
+    "duck_restore_case": {
+      "fen": "4k3/3p4/8/8/8/8/4P3/4K3 w - - 0 1",
+      "duck_square_a8_zero": 24,
+      "chess_move": "e2e3",
+      "steps": [
+        "stage the real Hall chess move",
+        "verify visible placement hint",
+        "save and reset while Duck relocation remains pending",
+        "observe actual origin-present or Duck-held occupancy",
+        "request Hint or enable Coaching",
+        "verify Home, semantic LEDs and mapped V3.3 LEDs",
+        "return duck, Undo the staged chess move and replay it"
+      ],
+      "dimensions": {
+        "presentation": [
+          "manual Hint",
+          "Coaching"
+        ],
+        "duck_at_restart": [
+          "origin",
+          "held"
+        ]
+      },
+      "native_suite": "test_async_engine_ownership",
+      "focused_environment": {
+        "LITCH_DUCK_PLACEMENT_PANEL": "1"
+      },
+      "before_fix": {
+        "restore_cases_failing": 4,
+        "required_destination_after_restore": 255,
+        "undo_replay_recovery_cases": 4
+      },
+      "async_controls": {
+        "schedule_count": 3,
+        "visibility_modes": 3,
+        "total_cases": 9,
+        "result_before_fix": "all passed; real production cancellation fence prevents staging while worker owns the engine"
+      },
+      "fix": "Regenerate human advisory placement with the existing 128-node fallback and install its render tuple; preserve physical plan, history, request latch and fixed CPU/Undo destinations.",
+      "original_incident_cause": "Unconfirmed: archives do not retain per-gesture, hint or reboot events.",
+      "physical_timing_evidence": false
+    },
+    "private_history_audit": {
+      "inputs": "Two temporary Duck archives; all personal positions and identifiers excluded from source.",
+      "turns": 110,
+      "baseline_visits": 440,
+      "baseline_dimensions": [
+        "manual Hint",
+        "Coaching",
+        "continuous game",
+        "fresh session"
+      ],
+      "baseline_failures": 0,
+      "baseline_terminal_exemptions": 0,
+      "baseline_search": "Existing bounded production Hint fixture: 4,096 Duck nodes, minimumCalculationMs 0; synchronous virtual clock.",
+      "scope": "Ordinary recorded positions passed. This cannot reconstruct the original unrecorded event ordering.",
+      "adapter": "tools/qa/duck_hint_history.py",
+      "native_suite": "test_duck_hint_history_manual",
+      "final_prior_hint_batch": {
+        "status": "passed",
+        "source_revision": "998762f967ea508552ae027885a02cf292226719",
+        "manual_binary_sha256": "0f26fbbcb535845075936ad5474597cf147de569f53684ffdc4828c4ab42ce03",
+        "command": "python3 tools/qa/duck_hint_history.py --program <separately-built-manual-program> --prime prior <temporary-history-files>",
+        "turns": 110,
+        "position_visits": 440,
+        "placement_checks": 440,
+        "failures": 0,
+        "king_capture_exemptions": 0,
+        "timing_evidence": false,
+        "note": "Additional prior-chess-Hint/deviation coverage; manual and Coaching, continuous and fresh sessions. Private inputs remain excluded."
+      }
+    },
+    "validation": {
+      "native_configuration": "Default env:native, C++17 debug, LITCH_NATIVE=1; existing bounded/gated Hint fixtures. Not Xtensa or physical timing.",
+      "focused_filters": [
+        "test_classic_outcome_adjudication",
+        "test_dead_position_proof",
+        "test_async_engine_ownership (LITCH_DUCK_PLACEMENT_PANEL=1)",
+        "test_special_move_virtual_litch_journeys"
+      ],
+      "focused_result": "all four passed",
+      "focused_binary_sha256": "714775779831eaf92b816e71eb69518ffbc5a16724eeee84d3413a512f328a30",
+      "initial_app_checks": {
+        "files": [
+          "test/classic_outcome_native_wire_test.dart",
+          "test/home_state_wire_codec_test.dart"
+        ],
+        "bodies_passed": 9,
+        "actual_immediate_restored_Home_frames_decoded": 8
+      },
+      "final_batch": {
+        "status": "passed",
+        "registered_native_wrapper_suites": 358,
+        "unique_native_wrapper_suites_verified": 358,
+        "failed": 0,
+        "skipped": 0,
+        "method": "Reuse one complete aggregate invocation with repo fixtures: 355/358 passed. Retain the 353 suites unaffected by the coordinator's five-suite test-only compatibility commit, then verify all five affected suites on 998762f. No repeat of the unrelated passing suites.",
+        "baseline_aggregate_binary_sha256": "714775779831eaf92b816e71eb69518ffbc5a16724eeee84d3413a512f328a30",
+        "baseline_aggregate_source_revision": "93b13eb72c6ac7fe66fb5c37642628123669cebc",
+        "final_affected_binary_sha256": "0fbfea76a088b25b02cd2adab36b3d11775cb7f0026b05c96de2c0673a5a5185",
+        "final_affected_source_revision": "998762f967ea508552ae027885a02cf292226719",
+        "affected_filters": [
+          "test_duck_coordinator_integration",
+          "test_duck_hint_settling_virtual_litch_journey",
+          "test_historical_physical_journeys",
+          "test_post_settle_takeback_grace",
+          "test_settings_state_wire_codec"
+        ],
+        "command": "From repository root: LITCH_NATIVE_TEST_FILTER=<suite> <preserved-aggregate-program>; unset LITCH_DUCK_PLACEMENT_PANEL. Manual history uses its separately built target.",
+        "fixture_cwd_correction": "The settings wire suite was retried once from repository root with the unchanged binary after a wrong working directory hid its shared CSV fixture.",
+        "app_bodies_passed": 9,
+        "app_files": 2
+      },
+      "unchanged_engine_evidence": "Engine 333021e remains the tested gitlink; prior 27 CTest suites and independent Classic/Duck campaigns were not rerun for firmware-only changes.",
+      "historical_count_audit": {
+        "retained_log_wrapper_suites": 356,
+        "platformio_reported_test_cases": 406,
+        "unmodified_wrappers": 351,
+        "new_wrappers": 2,
+        "modified_existing_wrappers": 3,
+        "tests_rerun": false,
+        "correction": "Earlier documentation called 406 reported test cases suites. Actual historical wrapper count is 356; current registry has 358."
+      },
+      "final_app": {
+        "status": "passed",
+        "source_revision": "93b13eb72c6ac7fe66fb5c37642628123669cebc",
+        "native_binary_sha256": "714775779831eaf92b816e71eb69518ffbc5a16724eeee84d3413a512f328a30",
+        "passed_bodies": 9,
+        "files": 2,
+        "actual_Home_frames_decoded": 8,
+        "skipped": 0,
+        "command": "LITCH_NATIVE_TEST_RUNNER=<qualified-native-program> flutter test test/classic_outcome_native_wire_test.dart test/home_state_wire_codec_test.dart",
+        "configuration": "Temporary app snapshot includes the existing shared Home CSV fixture; tests use the same production code as998762f."
+      },
+      "corpus_metadata": {
+        "status": "passed",
+        "command": "python3 tools/qa/historical_regressions.py --validate",
+        "corpus_sha256": "09ac82c4b01aa3d85e1292ecd0ded0194653efdecca2236820edd78fcf61af17",
+        "records": 80,
+        "unique_historical_issues": 71,
+        "distinct_source_urls": 89,
+        "search_rounds": 42,
+        "note": "Metadata validation only; no gameplay tests repeated."
+      }
+    },
+    "non_product_trial_errors": [
+      "Initial timer setter fixture treated Noop as failure and skipped FEN admission; corrected before baseline red.",
+      "One app attempt used the preserved pre-fix executable instead of current runner; path/hash mismatch established, corrected nine-body batch passed.",
+      "Temporary app snapshot initially omitted existing shared CSV fixture; copied only into temporary validation tree.",
+      "Final aggregate was initially started outside the repository and could not find shared fixtures; preserve passing suites and finish affected or unexecuted suites from the documented repository working directory.",
+      "Prior-hint adapter attempt received the aggregate executable instead of its manual protocol target; it produced no valid history visits. Native suite output from that invocation is audited separately, never counted as history coverage."
+    ],
+    "compatibility_and_limits": [
+      "Home and archive protocols use their existing draw representation; no new wire winner value.",
+      "New internal persisted Classic resignation-draw value is rejected by older firmware; downgrade of that terminal state is not qualified.",
+      "Existing completed historical results are preserved rather than silently rewritten.",
+      "Material classes and fixed-pawn proof are conservative; other dead positions or directional inability-to-mate cases can remain unrecognized.",
+      "Physical S3 window still needed for pending-Duck power-cycle/manual Hint/Coaching and timeout/resignation presentation; no physical device accessed or flashed.",
+      "Occupancy-only input supports lifts and placements, not touch detection or hand-use enforcement. Casual automatic threefold / 100-halfmove rules and existing takeback/settle settings remain unchanged."
+    ],
+    "publication": "No push, release-branch checkout change, physical-board flash or external publication."
+  }
+}

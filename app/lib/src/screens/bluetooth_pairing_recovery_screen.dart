@@ -97,6 +97,7 @@ class BluetoothPairingRecoveryScreen extends StatefulWidget {
     required this.onRetry,
     required this.onOpenSettings,
     required this.onExit,
+    this.onBack,
     this.support,
   });
 
@@ -106,6 +107,7 @@ class BluetoothPairingRecoveryScreen extends StatefulWidget {
   final Future<bool> Function() onRetry;
   final Future<bool> Function() onOpenSettings;
   final VoidCallback onExit;
+  final VoidCallback? onBack;
   final Widget? support;
 
   @override
@@ -205,14 +207,14 @@ class _BluetoothPairingRecoveryScreenState
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) widget.onExit();
+        if (!didPop) (widget.onBack ?? widget.onExit)();
       },
       child: Scaffold(
         key: const ValueKey('bluetooth-pairing-recovery'),
         appBar: LitchCompactAppBar(
           child: AppBar(
             toolbarHeight: LitchCompactControls.toolbarHeightOf(context),
-            leading: BackButton(onPressed: widget.onExit),
+            leading: BackButton(onPressed: widget.onBack ?? widget.onExit),
             title: Text(
               strings.pairingRecoveryTitle,
               softWrap: true,

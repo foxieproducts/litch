@@ -10,6 +10,7 @@
 #include <NimBLEDevice.h>
 
 #include "logger.hpp"
+#include "modules/move_confirm_setting.hpp"
 #include "modules/settings_registry.hpp"
 
 namespace modules::ble_settings_enumerate {
@@ -137,7 +138,10 @@ size_t AppendDescriptor(PayloadWriter& writer,
         case fxe::SettingType::Enum: {
             fieldCount += 2U;
             const char* defaultStr = descriptor.defaultStr != nullptr ? descriptor.defaultStr : "";
-            writer.AppendField(",\"v\":", settings.ReadValue(descriptor.key, defaultStr));
+            const char* current = settings.ReadValue(descriptor.key, defaultStr);
+            const bool moveConfirm = std::strcmp(descriptor.key, move_confirm_setting::KEY_MOVE_CONFIRM) == 0;
+            writer.AppendField(",\"v\":", moveConfirm && std::strcmp(current, move_confirm_setting::VALUE_NO_SETTLING) == 0
+                ? defaultStr : current);
             writer.AppendField(",\"df\":", defaultStr);
             if (descriptor.type == fxe::SettingType::Enum &&
                 descriptor.allowedValues != nullptr && descriptor.allowedCount > 0U) {
@@ -147,12 +151,18 @@ size_t AppendDescriptor(PayloadWriter& writer,
                 for (size_t index = 0U; index < descriptor.allowedCount; ++index) {
                     const char* option = descriptor.allowedValues[index];
                     if (option == nullptr) continue;
+                    if (moveConfirm && std::strcmp(option, move_confirm_setting::VALUE_NO_SETTLING) == 0) continue;
                     ++optionCount;
                     if (!firstOption) writer.AppendRaw(",");
                     writer.AppendScalar(option);
                     firstOption = false;
                 }
                 writer.AppendRaw("]");
+                if (moveConfirm) {
+                    // A deployed app enumerates only the choices its binary codec can write.
+                    writer.AppendField(",\"extra\":", move_confirm_setting::VALUE_NO_SETTLING);
+                    ++fieldCount;
+                }
             }
             break;
         }

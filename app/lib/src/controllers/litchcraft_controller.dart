@@ -7,6 +7,9 @@ import 'package:flutter/foundation.dart'
     show debugPrint, kReleaseMode, listEquals;
 import 'package:flutter/widgets.dart';
 
+import 'game_resume_controller.dart';
+import 'app_chess_game_session.dart' show standardChessInitialFen;
+import '../models/board_physical_input_state.dart';
 import '../models/litchcraft_state.dart';
 import '../models/litchcraft_animation.dart';
 import '../models/litchcraft_animation_codec.dart';
@@ -167,6 +170,13 @@ typedef _StoreStrokeAcceptance = ({
   ConnectionSession session,
 });
 
+typedef _EarlyOccupiedSetup = ({
+  int intent,
+  int epoch,
+  String deviceId,
+  int revision,
+});
+
 final class _StoreEffectClockBinding {
   _StoreEffectClockBinding({
     required this.generation,
@@ -253,8 +263,10 @@ class _KnownFrameStoreResident {
   final LitchcraftFrameStoreResident resident;
 }
 
-/// A Store resident needs an explicit artwork source choice. Keep that
-/// decision pending while the chooser obtains or reuses a verified preview.
+enum HeldDiscardReceipt { confirmed, pending, noPendingRequest }
+
+enum _CraftAdmission { legacy, ordinary, suspended, alreadyInCraft, stopped }
+
 class _GameEntryChoice {
   _GameEntryChoice(
     this.deviceId,
@@ -379,13 +391,15 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     );
     _home = bleService.homeStateStream.listen((_) {
       _retryEmptyBoard();
+      if (_waitingForOrdinarySetupClear) _notify();
       final choice = _gameEntryChoice;
       final home = bleService.latestHomeState;
       if (choice != null &&
           home != null &&
           (home.position.fen != choice.home.position.fen ||
               home.freshSetup ||
-              home.physicalStatus.occupiedSquares != BigInt.zero)) {
+              home.physicalStatus.occupiedSquares !=
+                  choice.home.physicalStatus.occupiedSquares)) {
         _gameEntryChoice = null;
         _notify();
       }
@@ -1207,9 +1221,269 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
   int? _snapshotReplySession;
   Future<void> _tail = Future<void>.value();
   Future<void>? _entering;
+  GameResumeController? _entryGame;
+  bool Function()? _craftPageCurrent;
+  bool get _selectedGameNeedsAdmission =>
+      !_boardActive && _entryGame != null && _craftPageCurrent?.call() != false;
+  int? _checkingCraftGame;
+  bool _craftStatusUnconfirmed = false;
+  ({int intent, int epoch, bool occupiedAtEntry})? _ordinaryCraftSetup;
+  _EarlyOccupiedSetup? _earlyOccupiedSetup;
+  _EarlyOccupiedSetup? _timedCraftEntryHold;
+  StreamSubscription<BoardPhysicalInputState>? _earlyOccupiedInputSubscription;
+  bool get _waitingForOrdinarySetupClear =>
+      _status == LitchcraftStatus.boardNotEmpty &&
+      _ordinaryCraftSetup?.intent == _selectionIntent &&
+      _ordinaryCraftSetup?.epoch == bleService.connectionSessionToken &&
+      bleService.isConnected && _selected;
+  bool get preparingGameForCraft =>
+      (_checkingCraftGame == _selectionIntent || _craftStatusUnconfirmed ||
+          (_waitingForOrdinarySetupClear &&
+              bleService.latestHomeState?.physicalStatus.occupiedSquares == BigInt.zero)) &&
+      _selected &&
+      bleService.isConnected;
+  bool _guidedClear = false;
+  ({int intent, int epoch, String deviceId})? _guidedClearAppOnly;
+  ({int intent, String deviceId})? _guidedEntryCleared;
+
+  void _observeGuidedClear(ConnectionSessionPacket packet) {
+    final id = _deviceId;
+    if (!_selected ||
+        id == null ||
+        !bleService.isConnected ||
+        bleService.connectedId != id ||
+        bleService.connectionSessionToken != _linkToken ||
+        packet.sequence < _connectionStateRevision) {
+      return;
+    }
+    // Only an active, completed Hall scan can finish entry. Once the canvas
+    // opens, later magnetic edits must not reopen the prompt on this visit.
+    final visit = (intent: _selectionIntent, deviceId: id);
+    final status = packet.body[4] & 0x61;
+    if (status == 0x01) _guidedEntryCleared = visit;
+    _guidedClear = status == 0x21 && _guidedEntryCleared != visit;
+    if (!_guidedClear) {
+      _guidedClearAppOnly = null;
+      _appOnlyChoiceNeedsRetry = false;
+    } else if (!_gameEntryAppOnly && !_appOnlyGuidedTransition) {
+      _guidedClearAppOnly = (
+        intent: _selectionIntent,
+        epoch: _linkToken,
+        deviceId: id,
+      );
+    }
+  }
+
+  bool get _currentGuidedClearAppOnly {
+    final witness = _guidedClearAppOnly;
+    return witness != null &&
+        _guidedClear &&
+        _boardActive &&
+        _selected &&
+        bleService.isConnected &&
+        bleService.connectedId == witness.deviceId &&
+        bleService.connectionSessionToken == witness.epoch &&
+        _selectionIntent == witness.intent;
+  }
+
+  bool get clearingBoardForCraft =>
+      _currentEarlyOccupiedSetup ||
+      (_waitingForOrdinarySetupClear &&
+          (bleService.latestHomeState?.physicalStatus.occupiedSquares ?? BigInt.zero) != BigInt.zero) ||
+      (_guidedClear &&
+          _boardActive &&
+          _selected &&
+          _linkUsable &&
+          bleService.isConnected &&
+          _linkToken == bleService.connectionSessionToken);
+  bool get canUseAppOnlyForOccupiedSetup =>
+      _currentEarlyOccupiedSetup ||
+      (_ordinaryCraftSetup?.occupiedAtEntry == true &&
+          _waitingForOrdinarySetupClear &&
+          !_guidedClear &&
+          !_boardActive &&
+          (bleService.latestHomeState?.physicalStatus.occupiedSquares ??
+                  BigInt.zero) !=
+              BigInt.zero) ||
+      _currentGuidedClearAppOnly;
+
+  // Only a physical sample from this connection can skip the admission
+  // round trip. Home may still describe an earlier visit or connection.
+  BoardPhysicalInputState? get _occupiedInput {
+    final physical = bleService.latestBoardPhysicalInputState;
+    if (physical == null || physical.revision <= 0 || physical.occupancyMask == 0) {
+      return null;
+    }
+    return physical;
+  }
+
+  bool get _currentEarlyOccupiedSetup {
+    final pending = _earlyOccupiedSetup;
+    return pending != null &&
+        _earlyOccupiedSetupSessionCurrent(pending) &&
+        _craftPageCurrent?.call() == true &&
+        _occupiedInput != null;
+  }
+
+  /// Whether this occupied choice came from an early Play-to-Craft entry.
+  /// Existing Craft sessions have their own held-game recovery path and must
+  /// not wait for a second clock snapshot before exposing that choice.
+  bool get needsTimedEntryClockProtection => _currentEarlyOccupiedSetup;
+
+  bool _earlyOccupiedSetupSessionCurrent(_EarlyOccupiedSetup pending) =>
+      !_disposed &&
+      !_gameEntryAppOnly &&
+      _selected &&
+      pending.intent == _selectionIntent &&
+      pending.epoch > 0 &&
+      pending.epoch == bleService.connectionSessionToken &&
+      bleService.isConnected &&
+      bleService.productReady &&
+      bleService.connectedId == pending.deviceId &&
+      ((_timedCraftEntryHold == pending) ||
+          (!_boardActive && inspectedBoardActive != true));
+
+  /// Keeps an occupied Play choice attached while the app asynchronously
+  /// pauses a running game before the user decides how to continue.
+  bool beginTimedCraftEntryHold({
+    required String deviceId,
+    required int connectionEpoch,
+  }) {
+    final pending = _earlyOccupiedSetup;
+    final physical = _occupiedInput;
+    if (pending == null ||
+        pending.deviceId != deviceId ||
+        pending.epoch != connectionEpoch ||
+        pending.intent != _selectionIntent ||
+        _disposed ||
+        _gameEntryAppOnly ||
+        !_selected ||
+        _craftPageCurrent?.call() != true ||
+        physical == null ||
+        !bleService.isConnected ||
+        !bleService.productReady ||
+        bleService.connectedId != deviceId ||
+        bleService.connectionSessionToken != connectionEpoch) {
+      return false;
+    }
+    _timedCraftEntryHold = pending;
+    return true;
+  }
+
+  void endTimedCraftEntryHold({
+    required String deviceId,
+    required int connectionEpoch,
+  }) {
+    final held = _timedCraftEntryHold;
+    if (held?.deviceId == deviceId && held?.epoch == connectionEpoch) {
+      _timedCraftEntryHold = null;
+    }
+  }
+
+  bool _holdEarlyOccupiedSetupForEntry() {
+    final pending = _earlyOccupiedSetup;
+    if (pending == null) return false;
+    // A retained page must not start admission behind another tab.
+    if (_earlyOccupiedSetupSessionCurrent(pending) &&
+        (_craftPageCurrent?.call() != true || _occupiedInput != null)) {
+      return true;
+    }
+    _retireEarlyOccupiedSetup();
+    return false;
+  }
+
+  bool _showEarlyOccupiedSetupChoice() {
+    final id = bleService.connectedId;
+    final physical = _occupiedInput;
+    if (id == null ||
+        physical == null ||
+        _gameEntryChoice != null ||
+        _craftPageCurrent?.call() != true) {
+      return false;
+    }
+    final pending = (
+      intent: _selectionIntent,
+      epoch: bleService.connectionSessionToken,
+      deviceId: id,
+      revision: physical.revision,
+    );
+    if (!_earlyOccupiedSetupSessionCurrent(pending)) return false;
+    _retireEarlyOccupiedSetup();
+    _earlyOccupiedSetup = pending;
+    _earlyOccupiedInputSubscription = bleService.boardPhysicalInputStateStream
+        .listen((state) => _observeEarlyOccupiedSetup(pending, state));
+    if (!_currentEarlyOccupiedSetup) {
+      _retireEarlyOccupiedSetup();
+      return false;
+    }
+    _gameEntryFailed = false;
+    _checkingCraftGame = null;
+    _craftStatusUnconfirmed = false;
+    _status = LitchcraftStatus.offline;
+    _errorMessage = null;
+    _notify();
+    return true;
+  }
+
+  void _observeEarlyOccupiedSetup(
+    _EarlyOccupiedSetup pending,
+    BoardPhysicalInputState state,
+  ) {
+    if (_earlyOccupiedSetup != pending ||
+        !_earlyOccupiedSetupSessionCurrent(pending) ||
+        _craftPageCurrent?.call() != true ||
+        !identical(bleService.latestBoardPhysicalInputState, state) ||
+        !isNewerHomeStateSequence(state.revision, pending.revision)) {
+      return;
+    }
+    if (state.occupancyMask != 0) return;
+    _retireEarlyOccupiedSetup();
+    // The first complete physical clear resumes the ordinary protected game
+    // admission path. Intermediate piece lifts never touch the game owner.
+    unawaited(_beginGameEntry());
+  }
+
+  void _retireEarlyOccupiedSetup() {
+    _earlyOccupiedSetup = null;
+    _timedCraftEntryHold = null;
+    unawaited(_earlyOccupiedInputSubscription?.cancel());
+    _earlyOccupiedInputSubscription = null;
+  }
+
+  void _retargetTimedCraftEntryHoldForPhysicalEntry() {
+    final pending = _earlyOccupiedSetup;
+    if (pending == null ||
+        _timedCraftEntryHold != pending ||
+        pending.deviceId != bleService.connectedId ||
+        pending.epoch != bleService.connectionSessionToken) {
+      return;
+    }
+    final updated = (
+      intent: _selectionIntent,
+      epoch: pending.epoch,
+      deviceId: pending.deviceId,
+      revision: pending.revision,
+    );
+    _earlyOccupiedSetup = _timedCraftEntryHold = updated;
+    unawaited(_earlyOccupiedInputSubscription?.cancel());
+    _earlyOccupiedInputSubscription = bleService.boardPhysicalInputStateStream
+        .listen((state) => _observeEarlyOccupiedSetup(updated, state));
+  }
+
+  bool get appOnlyForCurrentVisit =>
+      _appOnlyGuidedTransition ||
+      (_gameEntryAppOnly && _selected && !_boardActive);
+  bool _appOnlyChoiceBusy = false;
+  bool get appOnlyChoiceBusy => _appOnlyChoiceBusy;
+  bool _appOnlyChoiceNeedsRetry = false;
+  bool get appOnlyChoiceNeedsRetry => _appOnlyChoiceNeedsRetry;
+  bool _appOnlyGuidedTransition = false;
   _GameEntryChoice? _gameEntryChoice, _gameEntryResetChoice;
   bool _gameEntryAppOnly = false, _gameEntryFailed = false;
   Future<bool>? _gameEntryResetWork;
+  _GameEntryChoice? _gameEntrySetupProofChoice;
+  int? _gameEntrySetupProofAfterSequence;
+  Future<HeldDiscardReceipt> Function()? _readHeldDiscardReceipt;
 
   bool _currentGameEntryChoice(_GameEntryChoice choice) =>
       !_disposed &&
@@ -1223,6 +1497,9 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
       _gameEntryChoice != null && _currentGameEntryChoice(_gameEntryChoice!)
       ? _gameEntryChoice
       : null;
+
+  bool get gameEntryBoardEmpty =>
+      _gameEntryChoice?.home.physicalStatus.occupiedSquares == BigInt.zero;
 
   bool get gameEntryRecoveryRequired =>
       _gameEntryFailed &&
@@ -1238,7 +1515,163 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     _notify();
   }
 
-  Future<bool> discardGameAndEnter(Object choice) {
+  Future<void> useAppOnlyForOccupiedSetup() async {
+    if (!canUseAppOnlyForOccupiedSetup || _appOnlyChoiceBusy) return;
+    _appOnlyChoiceBusy = true;
+    _notify();
+    try {
+      final timedEntry =
+          _timedCraftEntryHold != null &&
+          _timedCraftEntryHold == _earlyOccupiedSetup &&
+          _boardActive &&
+          _currentGuidedClearAppOnly;
+      final timedEntryPending =
+          _timedCraftEntryHold != null &&
+          _timedCraftEntryHold == _earlyOccupiedSetup;
+      if (_currentEarlyOccupiedSetup && !timedEntryPending) {
+        _retireEarlyOccupiedSetup();
+        _gameEntryAppOnly = true;
+        _gameEntryFailed = false;
+        _status = LitchcraftStatus.offline;
+        _errorMessage = null;
+        return;
+      }
+      if (timedEntryPending && !timedEntry) {
+        _appOnlyChoiceNeedsRetry = true;
+        return;
+      }
+      if (_ordinaryCraftSetup?.occupiedAtEntry == true &&
+          _waitingForOrdinarySetupClear &&
+          !_guidedClear &&
+          !_boardActive) {
+        _gameEntryAppOnly = true;
+        _ordinaryCraftSetup = null;
+        _emptyAdmissionSequence = null;
+        _recoveryTimer?.cancel();
+        _recoveryTimer = null;
+        _status = LitchcraftStatus.offline;
+        _errorMessage = null;
+        return;
+      }
+
+      // The board is already in the initial guided clear state. Its held-game
+      // details can still be arriving, so refresh them before returning the
+      // game owner. No discard, reset, or Resume operation is issued.
+      final witness = _guidedClearAppOnly;
+      final game = _entryGame;
+      _appOnlyChoiceNeedsRetry = false;
+      if (witness == null || !_currentGuidedClearAppOnly) {
+        return;
+      }
+      if (game == null) {
+        _appOnlyChoiceNeedsRetry = true;
+        return;
+      }
+      final initial = game.state;
+      final expectedId = initial.phase == GameResumePhase.craft &&
+              initial.connectionEpoch == witness.epoch &&
+              initial.requestId != 0
+          ? initial.requestId
+          : null;
+      bool sameChoice() =>
+          _currentGuidedClearAppOnly &&
+          _guidedClearAppOnly == witness &&
+          bleService.connectionSessionToken == witness.epoch &&
+          bleService.connectedId == witness.deviceId &&
+          (expectedId == null || game.state.requestId == expectedId);
+      await game.waitUntilIdle();
+      if (!sameChoice()) {
+        if (_currentGuidedClearAppOnly) _appOnlyChoiceNeedsRetry = true;
+        return;
+      }
+      var held = game.state;
+      if (held.phase != GameResumePhase.craft ||
+          held.requestId == 0 ||
+          held.connectionEpoch != witness.epoch) {
+        await game.refresh();
+        if (!sameChoice()) {
+          if (_currentGuidedClearAppOnly) _appOnlyChoiceNeedsRetry = true;
+          return;
+        }
+        held = game.state;
+      }
+      if (held.phase != GameResumePhase.craft ||
+          held.requestId == 0 ||
+          held.connectionEpoch != witness.epoch) {
+        _appOnlyChoiceNeedsRetry = true;
+        return;
+      }
+      _appOnlyGuidedTransition = true;
+      try {
+        await leave(
+          guidedReturn: () async {
+            final confirmed = await game.returnFromCraft(
+              held: held,
+              stillCurrent: () =>
+                  !_disposed &&
+                  bleService.isConnected &&
+                  bleService.productReady &&
+                  bleService.connectedId == witness.deviceId &&
+                  bleService.connectionSessionToken == witness.epoch &&
+                  game.state.requestId == held.requestId &&
+                  game.state.connectionEpoch == held.connectionEpoch,
+            );
+            if (!confirmed) {
+              throw StateError('Held game return was not confirmed.');
+            }
+          },
+        );
+      } catch (_) {
+        final state = game.state;
+        if (!_disposed &&
+            bleService.isConnected &&
+            bleService.connectedId == witness.deviceId &&
+            bleService.connectionSessionToken == witness.epoch &&
+            _boardActive &&
+            state.requestId == held.requestId &&
+            state.connectionEpoch == witness.epoch) {
+          _guidedClear = true;
+          _guidedClearAppOnly = (
+            intent: _selectionIntent,
+            epoch: witness.epoch,
+            deviceId: witness.deviceId,
+          );
+          _appOnlyChoiceNeedsRetry = true;
+        }
+        return;
+      }
+      final state = game.state;
+      if (_disposed ||
+          !bleService.isConnected ||
+          bleService.connectedId != witness.deviceId ||
+          bleService.connectionSessionToken != witness.epoch ||
+          !state.confirmsCraftExit(
+            requestId: held.requestId,
+            epoch: witness.epoch,
+          ) ||
+          state.requestId != held.requestId ||
+          state.connectionEpoch != witness.epoch ||
+          _boardActive) {
+        return;
+      }
+      _selected = true;
+      _gameEntryAppOnly = true;
+      _guidedClear = false;
+      _guidedClearAppOnly = null;
+      _appOnlyChoiceNeedsRetry = false;
+      _status = LitchcraftStatus.offline;
+    } finally {
+      _appOnlyGuidedTransition = false;
+      _appOnlyChoiceBusy = false;
+      _notify();
+    }
+  }
+
+  Future<bool> discardGameAndEnter(
+    Object choice, {
+    Future<bool> Function()? discardHeld,
+    Future<HeldDiscardReceipt> Function()? readHeldReceipt,
+  }) {
     if (identical(choice, _gameEntryResetChoice) &&
         _gameEntryResetWork != null) {
       return _gameEntryResetWork!;
@@ -1248,18 +1681,27 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     _gameEntryChoice = null;
     _gameEntryResetChoice = pending;
     late final Future<bool> work;
-    work = _discardGameAndEnter(pending).whenComplete(() {
-      if (identical(_gameEntryResetWork, work)) {
-        _gameEntryResetWork = null;
-        _gameEntryResetChoice = null;
-        _notify();
-      }
-    });
+    work =
+        _discardGameAndEnter(
+          pending,
+          discardHeld: discardHeld,
+          readHeldReceipt: readHeldReceipt,
+        ).whenComplete(() {
+          if (identical(_gameEntryResetWork, work)) {
+            _gameEntryResetWork = null;
+            _gameEntryResetChoice = null;
+            _notify();
+          }
+        });
     _gameEntryResetWork = work;
     return work;
   }
 
-  Future<bool> _discardGameAndEnter(_GameEntryChoice choice) async {
+  Future<bool> _discardGameAndEnter(
+    _GameEntryChoice choice, {
+    Future<bool> Function()? discardHeld,
+    Future<HeldDiscardReceipt> Function()? readHeldReceipt,
+  }) async {
     bool current() =>
         identical(choice, _gameEntryResetChoice) &&
         _currentGameEntryChoice(choice);
@@ -1279,25 +1721,33 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
           before.physicalStatus.occupiedSquares != BigInt.zero) {
         throw StateError('Game or occupancy changed before discard');
       }
-      final result = await bleService.dispatchControlAction(
-        deviceId: choice.deviceId,
-        action: LitchControlAction.newGame,
-      );
+      if (discardHeld == null) {
+        final result = await bleService.dispatchControlAction(
+          deviceId: choice.deviceId,
+          action: LitchControlAction.newGame,
+        );
+        if (!current()) return false;
+        if (!result.isSuccess) {
+          throw StateError('New game was not acknowledged');
+        }
+      } else if (!await discardHeld()) {
+        if (!current()) return false;
+        if (readHeldReceipt != null) {
+          _gameEntrySetupProofChoice = choice;
+          _gameEntrySetupProofAfterSequence = before.sequence;
+          _readHeldDiscardReceipt = readHeldReceipt;
+        }
+        throw StateError('Held game discard was not confirmed');
+      }
       if (!current()) return false;
-      if (!result.isSuccess) throw StateError('New game was not acknowledged');
-      final confirmed = await bleService.requestCurrentHomeStateSnapshot(
-        choice.deviceId,
-      );
+      _gameEntrySetupProofChoice = choice;
+      _gameEntrySetupProofAfterSequence = before.sequence;
+      final after = await _readDiscardedSetupProof(choice, before.sequence);
       if (!current()) return false;
-      final after = bleService.latestHomeState;
-      if (!confirmed ||
-          after == null ||
-          !isNewerHomeStateSequence(after.sequence, before.sequence) ||
-          !after.freshSetup ||
-          after.physicalStatus.placementMode != true ||
-          after.physicalStatus.occupiedSquares != BigInt.zero) {
+      if (after == null) {
         throw StateError('Empty Setup was not confirmed after new game');
       }
+      _clearDiscardedSetupProof();
       _gameEntryAppOnly = false;
       await _startEnter();
       if (current() && !_boardActive) {
@@ -1306,16 +1756,110 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
       return current() && _boardActive;
     } catch (error) {
       if (current()) {
-        // A missing acknowledgement or Setup proof cannot claim that either
-        // the old game or the requested reset is authoritative.
-        _gameEntryFailed = true;
-        _gameEntryAppOnly = true;
-        _status = LitchcraftStatus.error;
-        _errorMessage = error.toString();
-        _notify();
+        _gameEntryUnconfirmed(error.toString());
       }
       return false;
     }
+  }
+
+  void _gameEntryUnconfirmed(String message) {
+    _gameEntryFailed = true;
+    _gameEntryAppOnly = true;
+    _status = LitchcraftStatus.error;
+    _errorMessage = message;
+    _notify();
+  }
+
+  HomeStateNotification? _confirmedDiscardedSetup(int afterSequence) {
+    final home = bleService.latestHomeState;
+    if (home == null ||
+        !isNewerHomeStateSequence(home.sequence, afterSequence) ||
+        !home.freshSetup ||
+        home.physicalStatus.occupiedSquares != BigInt.zero) {
+      return null;
+    }
+    return home;
+  }
+
+  bool _currentDiscardedSetupProof(_GameEntryChoice choice) =>
+      identical(choice, _gameEntrySetupProofChoice) &&
+      _currentGameEntryChoice(choice);
+
+  Future<HomeStateNotification?> _readDiscardedSetupProof(
+    _GameEntryChoice choice,
+    int afterSequence,
+  ) async {
+    // The control ACK and the Home snapshot can arrive on separate firmware
+    // paths. Keep polling the same owner/session for a short bounded window;
+    // never issue NewGame again to recover a late Home publication.
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final refreshed = await bleService.requestCurrentHomeStateSnapshot(
+        choice.deviceId,
+      );
+      if (!_currentDiscardedSetupProof(choice)) return null;
+      final confirmed = _confirmedDiscardedSetup(afterSequence);
+      if (refreshed && confirmed != null) return confirmed;
+      if (attempt < 2) {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        if (!_currentDiscardedSetupProof(choice)) return null;
+      }
+    }
+    return null;
+  }
+
+  void _clearDiscardedSetupProof() {
+    _gameEntrySetupProofChoice = null;
+    _gameEntrySetupProofAfterSequence = null;
+    _readHeldDiscardReceipt = null;
+  }
+
+  Future<void> _retryDiscardedSetupProof() async {
+    final choice = _gameEntrySetupProofChoice;
+    final sequence = _gameEntrySetupProofAfterSequence;
+    if (choice == null ||
+        sequence == null ||
+        !_currentDiscardedSetupProof(choice)) {
+      return;
+    }
+    _status = LitchcraftStatus.connecting;
+    _notify();
+    try {
+      final readReceipt = _readHeldDiscardReceipt;
+      if (readReceipt != null) {
+        final receipt = await readReceipt();
+        if (!_currentDiscardedSetupProof(choice)) return;
+        switch (receipt) {
+          case HeldDiscardReceipt.noPendingRequest:
+            _clearDiscardedSetupProof();
+            await _beginGameEntry(refreshHome: true);
+            return;
+          case HeldDiscardReceipt.pending:
+            _gameEntryUnconfirmed(
+              'Held game discard is awaiting board confirmation.',
+            );
+            return;
+          case HeldDiscardReceipt.confirmed:
+            _readHeldDiscardReceipt = null;
+        }
+      }
+      final setup = await _readDiscardedSetupProof(choice, sequence);
+      if (!_currentDiscardedSetupProof(choice)) return;
+      if (setup == null) {
+        _gameEntryUnconfirmed(
+          'Empty Setup is still awaiting board confirmation.',
+        );
+        return;
+      }
+    } catch (error) {
+      if (_currentDiscardedSetupProof(choice)) {
+        _gameEntryUnconfirmed(error.toString());
+      }
+      return;
+    }
+    _clearDiscardedSetupProof();
+    _gameEntryFailed = false;
+    _gameEntryAppOnly = false;
+    await _startEnter();
   }
 
   Future<bool> _offerGameEntryChoice(
@@ -1329,7 +1873,6 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     if (_boardActive ||
         (!refused &&
             (prior == null ||
-                prior.physicalStatus.occupiedSquares != BigInt.zero ||
                 prior.clockStatus?.setupState !=
                     HomeClockSetupState.gameStarted))) {
       return false;
@@ -1351,7 +1894,6 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     if (!fresh ||
         home == null ||
         home.freshSetup ||
-        home.physicalStatus.occupiedSquares != BigInt.zero ||
         (!refused &&
             home.clockStatus?.setupState != HomeClockSetupState.gameStarted)) {
       return false;
@@ -1483,6 +2025,9 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _recordInspectedMode(bool active) {
+    if (active && _timedCraftEntryHold != _earlyOccupiedSetup) {
+      _retireEarlyOccupiedSetup();
+    }
     final deviceId = _deviceId;
     if (deviceId == null) return;
     _inspectedBoardMode = (
@@ -3960,7 +4505,9 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     _cancelEntryDraftWait();
     final connected = bleService.isConnected;
     if (!connected) {
+      _retireEarlyOccupiedSetup();
       _gameEntryChoice = _gameEntryResetChoice = null;
+      _clearDiscardedSetupProof();
       _gameEntryFailed = false;
       cancelBrushColorPreview();
       _cancelNotificationRepair();
@@ -4032,7 +4579,13 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
           _linkToken == bleService.connectionSessionToken) {
         return;
       }
-      await _startEnter(resuming: true);
+      if (_selectedGameNeedsAdmission && _showEarlyOccupiedSetupChoice()) {
+        return;
+      }
+      await _startEnter(
+        resuming: true,
+        offerGameChoice: _selectedGameNeedsAdmission,
+      );
     }
   }
 
@@ -4071,7 +4624,10 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     final active = _entering;
     if (active != null) return active;
     if (_status != LitchcraftStatus.live) {
-      return _startEnter(resuming: true);
+      return _startEnter(
+        resuming: true,
+        offerGameChoice: _selectedGameNeedsAdmission,
+      );
     }
     // Refresh shares the command lane with paint, so an older snapshot cannot
     // reconcile over taps made while another app surface was visible.
@@ -4106,27 +4662,46 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     await _pullSnapshot(inspect: true);
   }
 
-  Future<void> enter({Future<void>? draftReady}) =>
-      _beginGameEntry(draftReady: draftReady);
+  Future<void> enter({
+    Future<void>? draftReady,
+    GameResumeController? game,
+    bool Function()? pageCurrent,
+  }) {
+    _entryGame = game;
+    _craftPageCurrent = pageCurrent;
+    return _beginGameEntry(draftReady: draftReady);
+  }
 
   /// Register the local restoration barrier before retained reconnect work can
   /// reach artwork reconciliation. This does not acquire board mode.
   void setDraftReadiness(Future<void> ready) => _draftReady = ready;
 
-  Future<void> retryGameEntry() => gameEntryRecoveryRequired
-      ? _beginGameEntry(refreshHome: true)
-      : Future.value();
+  Future<void> retryGameEntry() {
+    if (!gameEntryRecoveryRequired) return Future.value();
+    if (_craftStatusUnconfirmed && _boardActive) {
+      return _startEnter(resuming: true, activeOnly: true);
+    }
+    return _beginGameEntry(refreshHome: true);
+  }
 
   Future<void> _beginGameEntry({
     Future<void>? draftReady,
     bool refreshHome = false,
   }) async {
+    if (_gameEntryAppOnly && !_boardActive && !refreshHome) return;
+    final setupProofChoice = _gameEntrySetupProofChoice;
+    if (setupProofChoice != null &&
+        _currentDiscardedSetupProof(setupProofChoice)) {
+      await _retryDiscardedSetupProof();
+      return;
+    }
     final resetting = _gameEntryResetChoice;
     if (resetting != null && _currentGameEntryChoice(resetting)) {
       await _gameEntryResetWork;
       return;
     }
     if (gameEntryChoice != null) return;
+    if (_holdEarlyOccupiedSetupForEntry()) return;
     if (_selected && _entering != null && _adopting == null) {
       await _entering;
       return;
@@ -4143,6 +4718,7 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     _recoveryTimer?.cancel();
     _recoveryTimer = null;
     _exitOnReconnect = null;
+    _retireEarlyOccupiedSetup();
     if (_adopting != null) {
       // A connection-time, read-only mode probe must never sit in front of an
       // explicit user admission. Retire its generation and let it unwind in
@@ -4152,6 +4728,9 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
       _entering = null;
     }
     if (!_selected || _disposed) return;
+    if (!refreshHome && _showEarlyOccupiedSetupChoice()) {
+      return;
+    }
     await _startEnter(
       draftReady: draftReady,
       offerGameChoice: true,
@@ -4159,12 +4738,26 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     );
   }
 
+  /// Attach only after the guided game owner has confirmed suspension.
+  /// This path inspects existing Craft authority and never sends legacy Enter.
+  Future<bool> adoptGuidedBoard({GameResumeController? game}) async {
+    if (_disposed || !bleService.isConnected) return false;
+    if (game != null) _entryGame = game;
+    _gameEntryChoice = _gameEntryResetChoice = null;
+    _clearDiscardedSetupProof();
+    _gameEntryAppOnly = _gameEntryFailed = false;
+    _selected = true;
+    await _startEnter(resuming: true, activeOnly: true);
+    return _boardActive;
+  }
+
   /// Adopts a Litchcraft session that the connected board already owns.
   ///
   /// This probe never sends Enter for an inactive board. It lets navigation
   /// follow physical board authority without turning an ordinary Play
   /// connection into Litchcraft as a side effect.
-  Future<bool> adoptActiveBoard() async {
+  Future<bool> adoptActiveBoard({GameResumeController? game}) async {
+    if (game != null) _entryGame = game;
     final String? deviceId = bleService.connectedId;
     if (!bleService.isConnected || deviceId == null) return false;
     final String probe = '$deviceId:${bleService.connectionSessionToken}';
@@ -4229,6 +4822,10 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
   /// subscription, then inspect the retained board authority before deciding
   /// whether any artwork transfer is necessary.
   Future<void> retryConnection() async {
+    if (gameEntryRecoveryRequired) {
+      await retryGameEntry();
+      return;
+    }
     final entering = _entering;
     if (_selected && entering != null && _adopting == null) {
       final selectionIntent = _selectionIntent;
@@ -4282,6 +4879,7 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     bool refreshHome = false,
     Future<void>? draftReady,
   }) {
+    if (_holdEarlyOccupiedSetupForEntry()) return Future<void>.value();
     final active = _entering;
     if (active != null) return active;
     late final Future<void> entering;
@@ -4313,6 +4911,126 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
 
+  Future<_CraftAdmission> _prepareGameForCraft(
+    GameResumeController game,
+    String deviceId,
+    int epoch,
+    int intent,
+    HomeStateNotification? verifiedHome,
+  ) async {
+    bool current() =>
+        !_disposed &&
+        _selected &&
+        intent == _selectionIntent &&
+        _craftPageCurrent?.call() != false &&
+        bleService.productReady &&
+        bleService.connectedId == deviceId &&
+        bleService.connectionSessionToken == epoch;
+    _CraftAdmission unconfirmed(String reason) {
+      _gameEntryUnconfirmed(reason);
+      return _CraftAdmission.stopped;
+    }
+
+    await game.waitUntilIdle();
+    if (!current()) return _CraftAdmission.stopped;
+    await game.refresh();
+    if (!current()) return _CraftAdmission.stopped;
+    if (epoch == 0 ||
+        game.state.connectionEpoch != epoch ||
+        game.state.phase == GameResumePhase.unknown ||
+        game.state.phase == GameResumePhase.disconnected) {
+      return unconfirmed('The board has not confirmed its game state.');
+    }
+    if (game.state.phase == GameResumePhase.unavailable) {
+      return _CraftAdmission.legacy;
+    }
+    try {
+      final supportsClear = await game.transport.supportsGuidedCraftClear(
+        epoch,
+      );
+      if (!current()) return _CraftAdmission.stopped;
+      if (!supportsClear) return _CraftAdmission.legacy;
+    } catch (_) {
+      if (!current()) return _CraftAdmission.stopped;
+      return unconfirmed('The board has not confirmed guided Craft support.');
+    }
+    var state = game.state;
+
+    // An existing hold takes precedence over both Home and the clock. For an
+    // ordinary fresh setup only the artwork protocol owns empty-board admission.
+    if (state.phase == GameResumePhase.idle ||
+        state.phase == GameResumePhase.committed) {
+      final fresh =
+          verifiedHome != null ||
+          await bleService.requestCurrentHomeStateSnapshot(deviceId);
+      if (!current()) return _CraftAdmission.stopped;
+      // Home snapshot delivery is asynchronous. A scoped status refresh may
+      // finish while it is in flight and reveal a held game that was not part
+      // of the earlier Idle observation. Drain that read and base admission
+      // on the newest authoritative phase before allowing ordinary Craft.
+      await game.waitUntilIdle();
+      if (!current()) return _CraftAdmission.stopped;
+      state = game.state;
+      if (state.connectionEpoch != epoch ||
+          state.phase == GameResumePhase.unknown ||
+          state.phase == GameResumePhase.disconnected) {
+        return unconfirmed('The board has not confirmed its game state.');
+      }
+      if (state.phase == GameResumePhase.unavailable) {
+        return _CraftAdmission.legacy;
+      }
+      final home = verifiedHome ?? bleService.latestHomeState;
+      if (!fresh || home == null) {
+        return unconfirmed('The board has not confirmed its position.');
+      }
+      if (state.phase == GameResumePhase.idle && _untouchedOpening(home)) {
+        // Home is a fresh, scoped snapshot here. Remember whether pieces were
+        // physically present at entry so later magnetic edits cannot create
+        // an app-only prompt in an already-open session.
+        _ordinaryCraftSetup = (
+          intent: intent,
+          epoch: epoch,
+          occupiedAtEntry: home.physicalStatus.occupiedSquares != BigInt.zero,
+        );
+        // A prior guided-clear bit belongs to its old Craft session. An
+        // authoritative idle setup starts a new ordinary entry.
+        _guidedClear = false;
+        _guidedClearAppOnly = null;
+        return _CraftAdmission.ordinary;
+      }
+    }
+    if (state.phase != GameResumePhase.craft) {
+      final granted = await game.suspendToCraft(
+        held:
+            state.phase == GameResumePhase.reconcile ||
+                state.phase == GameResumePhase.setup
+            ? state
+            : null,
+        expectedState: state,
+        stillCurrent: current,
+      );
+      if (!current()) return _CraftAdmission.stopped;
+      if (!granted) {
+        return unconfirmed('The board has not confirmed the pause.');
+      }
+    }
+    final held = game.state;
+    if (held.phase != GameResumePhase.craft ||
+        held.requestId == 0 ||
+        held.connectionEpoch != epoch) {
+      return unconfirmed('The board has not confirmed Litchcraft.');
+    }
+    return state.phase == GameResumePhase.craft
+        ? _CraftAdmission.alreadyInCraft
+        : _CraftAdmission.suspended;
+  }
+
+  bool _untouchedOpening(HomeStateNotification home) =>
+      home.clockStatus?.setupState == HomeClockSetupState.available ||
+      (home.freshSetup &&
+          home.clockStatus?.setupState != HomeClockSetupState.gameStarted &&
+          home.position.fen == standardChessInitialFen);
+
   Future<void> _enter({
     required bool resuming,
     bool activeOnly = false,
@@ -4321,6 +5039,7 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     bool refreshHome = false,
     Future<void>? draftReady,
   }) async {
+    if (_holdEarlyOccupiedSetupForEntry()) return;
     final elapsed = Stopwatch()..start();
     if (!bleService.isConnected) {
       _status = LitchcraftStatus.offline;
@@ -4340,6 +5059,9 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     var generation = ++_generation;
     final selectionIntent = _selectionIntent;
     final connectionToken = bleService.connectionSessionToken;
+    final previousCraftState = _linkToken == connectionToken
+        ? _connectionStateRevision
+        : 0;
     _shakeEraseSupported = false;
     final resumingActiveSession = resuming && _boardActive && _deviceId == id;
     final previousSession = _sessionId;
@@ -4354,6 +5076,10 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     _errorMessage = null;
     final prerequisites = Completer<void>();
     _entryDraftWaitCancellation = prerequisites;
+    if (_entryGame != null &&
+        (activeOnly || resuming || offerGameChoice && !_boardActive)) {
+      _checkingCraftGame = selectionIntent;
+    }
     _notify();
     try {
       HomeStateNotification? retryHome;
@@ -4374,6 +5100,29 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
           _status = LitchcraftStatus.error;
           _notify();
           return;
+        }
+      }
+      final game = _entryGame;
+      var guardedAdmission = false;
+      var newSuspension = false;
+      if (offerGameChoice && !_boardActive && game != null) {
+        final admission = await _prepareGameForCraft(
+          game,
+          id,
+          connectionToken,
+          selectionIntent,
+          retryHome,
+        );
+        if (admission == _CraftAdmission.stopped) return;
+        newSuspension = admission == _CraftAdmission.suspended;
+        guardedAdmission =
+            newSuspension || admission == _CraftAdmission.alreadyInCraft;
+        if (!guardedAdmission) _checkingCraftGame = null;
+        offerGameChoice = admission == _CraftAdmission.legacy;
+        if (guardedAdmission) {
+          // The game owner entered Craft. Only inspect its artwork session.
+          resuming = true;
+          activeOnly = true;
         }
       }
       if (offerGameChoice &&
@@ -4497,6 +5246,63 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
         if (generation != _generation || !_selected) return;
         if (advancedSupported) {
           _documentClient ??= LitchcraftV2DocumentClient(_link!);
+        }
+      }
+      final inspectedActive =
+          passiveInspection?.active == true ||
+          (passiveStaticInspection != null &&
+              (passiveStaticInspection.payload[1] &
+                      LitchcraftProtocol.stateActive) !=
+                  0);
+      if (game != null && resuming && (guardedAdmission || inspectedActive)) {
+        bool currentVisit() =>
+            !_disposed &&
+            _selected &&
+            generation == _generation &&
+            selectionIntent == _selectionIntent &&
+            bleService.connectedId == id &&
+            connectionToken == bleService.connectionSessionToken;
+        try {
+          if (inspectedActive &&
+              !guardedAdmission &&
+              (game.state.connectionEpoch != connectionToken ||
+                  game.state.phase == GameResumePhase.unknown ||
+                  game.state.phase == GameResumePhase.disconnected)) {
+            await game.waitUntilIdle();
+            if (!currentVisit()) return;
+            await game.refresh();
+            if (!currentVisit()) return;
+          }
+          if (guardedAdmission ||
+              await game.transport.supportsGuidedCraftClear(connectionToken)) {
+            final session = _orderedSession;
+            if (!currentVisit()) return;
+            if (session == null) throw StateError('No Craft status stream.');
+            final initialCraftState = await session.readState(
+              code: ConnectionSession.litchcraftStateCode,
+              earliestSequence: newSuspension ? previousCraftState + 1 : 0,
+              accept: (packet) =>
+                  packet.body.length == 10 &&
+                  packet.body[5] > 0 &&
+                  packet.body[5] <= 15 &&
+                  (packet.body[4] & 0x41) == 1,
+            );
+            if (!currentVisit()) return;
+            _observeGuidedClear(initialCraftState);
+          }
+          if (!currentVisit()) return;
+          _craftStatusUnconfirmed = false;
+          _checkingCraftGame = null;
+          _gameEntryFailed = false;
+          _notify();
+        } catch (_) {
+          if (currentVisit()) {
+            _craftStatusUnconfirmed = true;
+            _gameEntryUnconfirmed(
+              'The board has not confirmed its current Craft scan.',
+            );
+          }
+          return;
         }
       }
       // Page admission is a minimum-MTU control request. Orientation and
@@ -4790,12 +5596,12 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     } on LitchcraftRejected catch (error) {
       if (generation != _generation) return;
       if (offerGameChoice &&
-          error.status == 1 &&
+          (error.status == 1 || error.status == 8) &&
           await _offerGameEntryChoice(
             id,
             connectionToken,
             selectionIntent,
-            refused: true,
+            refused: error.status == 1,
           )) {
         return;
       }
@@ -4820,6 +5626,7 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     } catch (error) {
       if (generation == _generation) _transportFailed(error);
     } finally {
+      if (_checkingCraftGame == selectionIntent) _checkingCraftGame = null;
       if (identical(_entryDraftWaitCancellation, prerequisites)) {
         _entryDraftWaitCancellation = null;
       }
@@ -6121,14 +6928,16 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     return _status == LitchcraftStatus.live;
   }
 
-  Future<void> leave() {
+  Future<void> leave({Future<void> Function()? guidedReturn}) {
     _interruptedStoreReplacement = null;
     final active = _exiting;
     if (active != null) return active;
     late final Future<void> leaving;
-    leaving = _leave()
+    leaving = _leave(guidedReturn: guidedReturn)
         .catchError((Object error) {
-          _transportFailed(error);
+          if (guidedReturn == null) {
+            _transportFailed(error);
+          }
           throw StateError('Board exit was not acknowledged: $error');
         })
         .whenComplete(() {
@@ -6137,8 +6946,13 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     return _exiting = leaving;
   }
 
-  Future<void> _leave() async {
+  Future<void> _leave({Future<void> Function()? guidedReturn}) async {
+    _retireEarlyOccupiedSetup();
+    _craftStatusUnconfirmed = false;
+    final device = bleService.connectedId;
+    final epoch = bleService.connectionSessionToken;
     _gameEntryChoice = _gameEntryResetChoice = null;
+    _clearDiscardedSetupProof();
     _gameEntryFailed = false;
     cancelBrushColorPreview();
     _cancelPendingStoreCommit();
@@ -6176,12 +6990,46 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     _entering = null;
     _artworkDeliveryTimer?.cancel();
     _artworkDeliveryTimer = null;
-    if (_boardActive) _exitOnReconnect = _deviceId;
-    if (_boardActive && _link == null && bleService.isConnected) {
-      await _bindLink(bleService.connectedId!, ++_generation);
-    }
-    if (_link != null && _boardActive) {
-      await (() async {
+    if (guidedReturn != null) {
+      if (device == null) {
+        throw StateError('Guided Craft connection changed.');
+      }
+      final artworkSession = _sessionId;
+      bool current() =>
+          !_disposed &&
+          bleService.isConnected &&
+          bleService.productReady &&
+          bleService.connectedId == device &&
+          bleService.connectionSessionToken == epoch &&
+          (_deviceId == null || _deviceId == device) &&
+          _sessionId == artworkSession;
+      if (!current()) {
+        throw StateError('Guided Craft connection changed.');
+      }
+      _exitOnReconnect = null;
+      await guidedReturn();
+      if (!current()) {
+        throw StateError('Guided Craft connection changed.');
+      }
+      // The game owner confirms physical mode only. Artwork revisions and
+      // unsent local changes still belong to the artwork protocol.
+      _clearTrustedExit();
+      _boardActive = false;
+      _inspectedBoardMode = (
+        active: false,
+        connectionToken: epoch,
+        deviceId: device,
+      );
+      _appTrace?.record(
+        'litchcraft.exit_acknowledged',
+        fields: {'elapsed_ms': elapsed.elapsedMilliseconds, 'source': 'guided'},
+      );
+    } else {
+      if (_boardActive) _exitOnReconnect = _deviceId;
+      if (_boardActive && _link == null && bleService.isConnected) {
+        await _bindLink(bleService.connectedId!, ++_generation);
+      }
+      if (_link != null && _boardActive) {
         // Retain local edits for reconciliation; mode authority outranks
         // queued artwork and never needs a departure snapshot.
         final coherent =
@@ -6189,32 +7037,33 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
             _snapshotDone == null &&
             _sameArtwork(_canvas, _board);
         final ack = await _link!.send(LitchcraftProtocol.exit, _sessionId);
+        final acknowledgedRevision = ack.revision;
         _appTrace?.record(
           'litchcraft.exit_acknowledged',
           fields: <String, Object?>{
             'elapsed_ms': elapsed.elapsedMilliseconds,
-            'revision': ack.revision,
+            'revision': acknowledgedRevision,
           },
         );
         // Exit advances the session revision but cannot mutate artwork. Consume
         // that acknowledged successor here so generic State handling does not
         // force a full canvas read on the next deliberate entry.
-        _revision = ack.revision;
-        _stateRevision = ack.revision;
+        _revision = acknowledgedRevision;
+        _stateRevision = acknowledgedRevision;
         _needsResync = false;
         if (coherent) {
           _trustedExitCanvas = _board;
           _trustedExitBoardId = _deviceId;
           _trustedExitLinkToken = _linkToken;
-          _trustedExitRevision = ack.revision;
+          _trustedExitRevision = acknowledgedRevision;
         } else {
           _clearTrustedExit();
         }
         _boardActive = false;
         _exitOnReconnect = null;
-      })();
-    } else if (_boardActive && bleService.isConnected) {
-      await _startPendingExit();
+      } else if (_boardActive && bleService.isConnected) {
+        await _startPendingExit();
+      }
     }
     if (_boardActive && bleService.isConnected) {
       throw StateError('Board exit was not acknowledged');
@@ -6222,6 +7071,9 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     // Retain board ownership until Exit is confirmed. A failed departure keeps
     // its exit token so background recovery retries without reopening the mode.
     _selected = false;
+    _gameEntryAppOnly = false;
+    _guidedClearAppOnly = null;
+    _appOnlyChoiceNeedsRetry = false;
     _frameStoreReadPending = false;
     if (_status != LitchcraftStatus.error) _status = LitchcraftStatus.offline;
     _notify();
@@ -6265,6 +7117,9 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     await _connectionState?.cancel();
     _connectionState = null;
     _connectionStateRevision = 0;
+    _guidedClear = false;
+    _guidedClearAppOnly = null;
+    _appOnlyChoiceNeedsRetry = false;
     _connectionStateObservedAt = 0;
     _connectionPlaybackStateRevision = 0;
     _physicalStoreEditRevision = 0;
@@ -9801,6 +10656,7 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
     _waitingForLift = (flags & 8) != 0;
+    _observeGuidedClear(packet);
     _projectConfirmedBrush();
     _notify();
   }
@@ -13673,8 +14529,22 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
     _recoveryTimer = null;
     _recoveryAttempt = 0;
     ++_selectionIntent;
+    _retargetTimedCraftEntryHoldForPhysicalEntry();
     _selected = true;
     _boardActive = true;
+    final timedSetup = _earlyOccupiedSetup;
+    if (timedSetup != null &&
+        _timedCraftEntryHold == timedSetup &&
+        timedSetup.epoch == bleService.connectionSessionToken &&
+        timedSetup.deviceId == bleService.connectedId) {
+      _guidedClear = true;
+      _guidedClearAppOnly = (
+        intent: _selectionIntent,
+        epoch: timedSetup.epoch,
+        deviceId: timedSetup.deviceId,
+      );
+    }
+    if (_entryGame != null) _checkingCraftGame = _selectionIntent;
     _boardAuthorityLinkToken = _linkToken;
     _recordInspectedMode(true);
     _detached = _canvas;
@@ -13764,8 +14634,7 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
       _status = LitchcraftStatus.offline;
       cancelBrushColorPreview();
       _clearPhysicalColorPick();
-      _selected =
-          false; // Deliberate board exit must not be undone by auto-entry.
+      _selected = false; // Deliberate board exit must not be undone by auto-entry.
       // Exit advances the revision but cannot alter artwork. Consume that
       // authoritative successor so returning later does not invent a canvas
       // resynchronization requirement.
@@ -14112,7 +14981,13 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _retryEmptyBoard() {
+    if (appOnlyForCurrentVisit) return;
     final home = bleService.latestHomeState;
+    bool emptySetup(HomeStateNotification value) =>
+        value.physicalStatus.occupiedSquares == BigInt.zero &&
+        (_waitingForOrdinarySetupClear
+            ? _untouchedOpening(value)
+            : value.freshSetup && value.physicalStatus.placementMode == true);
     // A rejected empty snapshot is not a new removal event merely because a
     // heartbeat has a newer sequence. Re-arm after actual occupied evidence.
     if (home != null && home.physicalStatus.occupiedSquares != BigInt.zero) {
@@ -14124,10 +14999,8 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
         _entering != null ||
         !bleService.isConnected ||
         home == null ||
-        !home.freshSetup ||
         _emptyAdmissionSequence != null ||
-        home.physicalStatus.placementMode != true ||
-        home.physicalStatus.occupiedSquares != BigInt.zero) {
+        !emptySetup(home)) {
       return;
     }
     _recoveryTimer?.cancel();
@@ -14139,9 +15012,7 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
           !bleService.isConnected ||
           _status != LitchcraftStatus.boardNotEmpty ||
           latest == null ||
-          !latest.freshSetup ||
-          latest.physicalStatus.placementMode != true ||
-          latest.physicalStatus.occupiedSquares != BigInt.zero) {
+          !emptySetup(latest)) {
         return;
       }
       unawaited(_startEnter());
@@ -14166,6 +15037,7 @@ class LitchcraftController extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void dispose() {
     if (_disposed) return;
+    _retireEarlyOccupiedSetup();
     _cancelNotificationRepair();
     _cancelPendingStoreCommit();
     _disposed = true;

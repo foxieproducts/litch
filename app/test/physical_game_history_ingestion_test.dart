@@ -124,6 +124,126 @@ void main() {
   );
 
   testWidgets(
+    'reconnect updates the same provisional Duck setup with the verified Classic first move',
+    (tester) async {
+      const gameId = '101112131415161718191a1b1c1d1e1f';
+      final oldBase = GameHistoryLineBaseRecord(
+        outboxSequence: 1,
+        boardGameId: gameId,
+        lineRevision: 1,
+        variant: GameVariant.duck,
+        position: ArchivedPosition(
+          ply: 0,
+          fen: (_ongoingClassic(gameId).first as GameHistoryLineBaseRecord)
+              .position
+              .fen,
+          duckSquare: 39,
+        ),
+      );
+      bleService.installLine([oldBase]);
+      await _emitAndDrain(tester, ingestion, bleService.emitConnect);
+      expect(bleService.archiveAcknowledgements, 1);
+      final old = (await tester.runAsync(repository.load))!.games.single;
+      final boardKey = (await tester.runAsync(
+        () => bleService.historyStorageIdentity('board-1'),
+      ))!;
+      final appearance = ArchivedGameAppearance(
+        boardIdentity: boardKey,
+        gameId: gameId,
+        lineRevision: 1,
+        settingsRevision: 1,
+        observedAt: old.updatedAt,
+        firstPlayer: 1,
+        p1EndPieceWheel: 138,
+        p2EndPieceWheel: 249,
+      );
+      final named = GameArchive.fromJson({
+        ...old.toJson(),
+        'displayName': 'Club game',
+        'whitePlayer': const ArchivedPlayerAttribution.guest().toJson(),
+        'appearance': appearance.toJson(),
+      });
+      await tester.runAsync(() => repository.save(named));
+
+      final opening = _ongoingClassic(gameId);
+      final first = opening[1] as GameHistoryCommittedPlyRecord;
+      final incoming = [
+        GameHistoryLineBaseRecord(
+          outboxSequence: 1,
+          boardGameId: gameId,
+          lineRevision: 7,
+          variant: GameVariant.classic,
+          position: (opening.first as GameHistoryLineBaseRecord).position,
+        ),
+        GameHistoryCommittedPlyRecord(
+          outboxSequence: 2,
+          boardGameId: gameId,
+          lineRevision: 8,
+          position: first.position,
+          transition: first.transition,
+        ),
+      ];
+      await _emitAndDrain(tester, ingestion, bleService.emitDisconnect);
+      bleService.installLine(incoming, publish: false);
+      await _emitAndDrain(tester, ingestion, bleService.emitConnect);
+      expect(bleService.archiveAcknowledgements, 2);
+      final updated = (await tester.runAsync(repository.load))!.games.single;
+      expect(updated.libraryId, old.libraryId);
+      expect(updated.gameId, old.gameId);
+      expect(updated.createdAt, old.createdAt);
+      expect(updated.displayName, named.displayName);
+      expect(updated.whitePlayer.kind, named.whitePlayer.kind);
+      expect(updated.appearance?.toJson(), appearance.toJson());
+      expect(updated.variant, GameVariant.classic);
+      expect(updated.lineRevision, 8);
+      expect(updated.positions.map((p) => p.fen), [
+        oldBase.position.fen,
+        first.position.fen,
+      ]);
+      expect(updated.positions.every((p) => p.duckSquare == null), isTrue);
+      expect(updated.transitions.single, isA<ArchivedTransition>());
+      await _emitAndDrain(tester, ingestion, bleService.emitDisconnect);
+      await _emitAndDrain(tester, ingestion, bleService.emitConnect);
+      expect(bleService.archiveAcknowledgements, 3);
+      expect(
+        (await tester.runAsync(repository.load))!.games.single.toJson(),
+        updated.toJson(),
+      );
+    },
+  );
+
+  testWidgets(
+    'a complete sealed Classic game replaces only its provisional Duck setup',
+    (tester) async {
+      const gameId = '4142434445464748494a4b4c4d4e4f50';
+      bleService.installLine(_completedDuck(gameId).take(1).toList());
+      await _emitAndDrain(tester, ingestion, bleService.emitConnect);
+      expect(bleService.archiveAcknowledgements, 1);
+      await _emitAndDrain(tester, ingestion, bleService.emitDisconnect);
+
+      bleService.installLine([
+        ..._ongoingClassic(gameId).take(2),
+        const GameHistorySealRecord(
+          outboxSequence: 3,
+          boardGameId: gameId,
+          lineRevision: 2,
+          status: GameArchiveStatus.completed,
+          outcome: GameOutcome.resignation,
+          winner: GameWinner.white,
+        ),
+      ], publish: false);
+      await _emitAndDrain(tester, ingestion, bleService.emitConnect);
+      expect(bleService.archiveAcknowledgements, 2);
+      final completed = (await tester.runAsync(repository.load))!.games.single;
+      expect(completed.variant, GameVariant.classic);
+      expect(completed.currentPly, 1);
+      expect(completed.status, GameArchiveStatus.completed);
+      expect(completed.outcome, GameOutcome.resignation);
+      expect(completed.winner, GameWinner.white);
+    },
+  );
+
+  testWidgets(
     'captured continuous physical play survives NewGame without reconnect or terminal outcome',
     (WidgetTester tester) async {
       const String previousId = '808182838485868788898a8b8c8d8e8f';
@@ -376,6 +496,68 @@ void main() {
       expect(bleService.archiveAcknowledgements, 2);
     },
   );
+
+  for (final openBeforeMove in [false, true]) {
+    test(
+      'visible history recovers a missing line notice, open first = $openBeforeMove',
+      () async {
+        final line = _ongoingClassic('101112131415161718191a1b1c1d1e1f');
+        bleService.installLine(line.take(2).toList(), publish: false);
+        bleService.emitConnect();
+        await ingestion.idle;
+        bleService.emitCurrentHomeState();
+        await ingestion.idle;
+        final old = (await repository.load()).games.single;
+        expect(old.currentPly, 1);
+        if (openBeforeMove) ingestion.openHistoryView();
+        bleService.installLine(line, publish: false);
+        bleService.emitCurrentHomeState();
+        await ingestion.idle;
+        if (!openBeforeMove) ingestion.openHistoryView();
+        await Future<void>.delayed(const Duration(milliseconds: 750));
+        await ingestion.idle;
+        final saved = (await repository.load()).games.single;
+        expect(saved.gameId, old.gameId);
+        expect(saved.currentPly, 2);
+        expect(saved.lineRevision, greaterThan(old.lineRevision));
+        expect(
+          saved.positions.last.fen,
+          (line.last as GameHistoryCommittedPlyRecord).position.fen,
+        );
+        final reads = bleService.capabilityReads;
+        for (var i = 0; i < 6; i++) {
+          bleService.emitCurrentHomeState(null, true);
+        }
+        ingestion.closeHistoryView();
+        ingestion.openHistoryView();
+        await Future<void>.delayed(const Duration(milliseconds: 750));
+        await ingestion.idle;
+        expect(bleService.capabilityReads, reads);
+        ingestion.closeHistoryView();
+      },
+    );
+  }
+
+  test('leaving Games or the foreground cancels a pending fallback', () async {
+    final line = _ongoingClassic('202122232425262728292a2b2c2d2e2f');
+    bleService.installLine(line.take(2).toList(), publish: false);
+    bleService.emitConnect();
+    await ingestion.idle;
+    ingestion.openHistoryView();
+    bleService.installLine(line, publish: false);
+    bleService.emitCurrentHomeState();
+    await ingestion.idle;
+    ingestion.closeHistoryView();
+    ingestion.openHistoryView();
+    ingestion.setForegroundActive(false);
+    await Future<void>.delayed(const Duration(milliseconds: 750));
+    expect(bleService.capabilityReads, 1);
+    expect((await repository.load()).games.single.currentPly, 1);
+    ingestion.setForegroundActive(true);
+    await ingestion.idle;
+    expect((await repository.load()).games.single.currentPly, 2);
+    ingestion.closeHistoryView();
+  });
 
   testWidgets(
     'Home ahead of a deferred save waits for durable line publication',
@@ -1033,7 +1215,10 @@ class _HistoryBleService extends LitchBleService {
     ),
   );
 
-  void emitCurrentHomeState([List<GameHistoryRecord>? liveRecords]) {
+  void emitCurrentHomeState([
+    List<GameHistoryRecord>? liveRecords,
+    bool varyHalfmove = false,
+  ]) {
     final records =
         liveRecords ??
         GameHistoryCodec.decodeSegment(_line!.bytes, _line!.descriptor);
@@ -1043,14 +1228,21 @@ class _HistoryBleService extends LitchBleService {
       GameHistoryCommittedPlyRecord record => record.position,
       _ => throw StateError('Ongoing fixture contains a seal.'),
     };
+    final fields = position.fen.split(' ');
+    if (varyHalfmove) fields[4] = '17';
     final state = HomeStateNotification.tryParse(
       '{"event":"home_state","v":1,"seq":${++_homeSequence},"a":"idle",'
-      '"fen":"${position.fen}","occ":"0000000000000000",'
+      '"fen":"${fields.join(' ')}","occ":"0000000000000000",'
       '"g":"c","duck":"--","out":"n","win":"n",'
       '"rot":0,"white":1,"pm":0,"fs":0}',
     )!;
+    _latestHome = state;
     _home.add(state);
   }
+
+  HomeStateNotification? _latestHome;
+  @override
+  HomeStateNotification? get latestHomeState => _latestHome;
 
   int _homeSequence = 1;
 

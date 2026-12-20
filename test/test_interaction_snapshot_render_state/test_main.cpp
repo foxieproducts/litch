@@ -30,6 +30,39 @@ bool RgbEq(const modules::Rgb lhs, const modules::Rgb rhs) {
     return lhs.r == rhs.r && lhs.g == rhs.g && lhs.b == rhs.b;
 }
 
+void TestTurnRetargetContinuity() {
+    using Turn = runtime::TurnIndicatorPresentation;
+    fxe::ManualMillis::SetNowMs(UINT32_MAX - 350U);
+    Turn turn;
+    turn.Request(Turn::Cue::Turn, false);
+    fxe::ManualMillis::AdvanceMs(300U);
+    Check(turn.Sample(fxe::Millis()).motion == 256U, "initial turn reaches full motion");
+    const uint32_t originalMotionStart = turn.motion.StartMs();
+    turn.Request(Turn::Cue::Turn, true);
+    Check(turn.SampleOther(fxe::Millis()).motion == 256U &&
+          turn.otherMotion.StartMs() == originalMotionStart,
+          "handoff retains outgoing intensity and motion phase");
+    fxe::ManualMillis::AdvanceMs(140U);
+    const auto incoming = turn.Sample(fxe::Millis());
+    const auto outgoing = turn.SampleOther(fxe::Millis());
+    Check(incoming.motion > 0U && outgoing.motion > 0U,
+          "both motion layers are visible halfway across rollover");
+    const uint32_t incomingStart = turn.motion.StartMs();
+    turn.Request(Turn::Cue::Turn, false);
+    Check(turn.Sample(fxe::Millis()).motion == outgoing.motion &&
+          turn.SampleOther(fxe::Millis()).motion == incoming.motion &&
+          turn.motion.StartMs() == originalMotionStart &&
+          turn.otherMotion.StartMs() == incomingStart,
+          "rapid retarget preserves both levels and motion phases");
+    fxe::ManualMillis::AdvanceMs(280U);
+    Check(turn.Sample(fxe::Millis()).motion == 256U &&
+          turn.SampleOther(fxe::Millis()).motion == 0U,
+          "retarget finishes with only the selected side");
+    turn.Request(Turn::Cue::Turn, false);
+    Check(turn.Sample(fxe::Millis()).motion == 256U,
+          "same-side subturn does not restart the transition");
+}
+
 void TestPublishedCaptureHintOnLastMove() {
     constexpr uint8_t VICTIM = 27U; // d5: CPU last move and White's capture target.
     constexpr uint64_t VICTIM_BIT = UINT64_C(1) << VICTIM;
@@ -295,6 +328,7 @@ int main() {
     std::puts("[INTERACTION_SNAPSHOT_RENDER_STATE] start");
 
     fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    TestTurnRetargetContinuity();
     TestAllPiecesFlashUptimeWrap();
     TestPublishedCaptureHintOnLastMove();
     TestHintRemovalClockAcrossRefinements();

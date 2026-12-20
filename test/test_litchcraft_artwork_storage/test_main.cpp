@@ -5970,7 +5970,16 @@ void RunFramePlaybackWorkerLane() {
     Check(worker.IsLitchcraftBulkTransferActive(),
           "actual admitted Begin remains bulk between incoming chunks");
     transferJourney.Litchcraft().SetBulkTransferActive(worker.IsLitchcraftBulkTransferActive());
+    // Suspending playback wakes the worker. Park it after that pass so the
+    // single nonblocking save below tests upload admission, not mutex timing.
+    worker_fixture::holdTimedFallback.store(true);
+    const auto beforeSuspend = worker_fixture::waitEntries.load();
     worker.SetLitchcraftPlaybackSuspended(true);
+    worker_fixture::Wait([&] {
+        return worker_fixture::waitEntries.load() > beforeSuspend &&
+            worker_fixture::atWait.load() && !worker_fixture::notified;
+    }, "playback suspension consumed during replacement upload");
+    worker_fixture::holdTimedFallback.store(false);
     const auto heldElapsed = transferJourney.Litchcraft().AnimationElapsedMs();
     const auto heldPhase = transferJourney.Litchcraft().AnimationFrameElapsedMs();
     const uint32_t savesBeforeUploadPreference = worker.GetCompletedSaveCount();

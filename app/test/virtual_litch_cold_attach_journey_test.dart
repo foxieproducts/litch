@@ -710,8 +710,20 @@ void main() {
                 .enabled,
             isFalse,
           );
-          await until(
-            () => find.text('Preparing artwork…').evaluate().isNotEmpty,
+          final canvas = find.byType(LitchcraftCanvasView);
+          final canvasElement = tester.element(canvas);
+          final initialCanvasBounds = tester.getRect(canvas);
+          await tester.pump(const Duration(milliseconds: 600));
+          expect(find.text('Preparing artwork…'), findsNothing,
+              reason: 'Waiting for initial draft data has no generic status page.');
+          expect(identical(tester.element(canvas), canvasElement), isTrue,
+              reason: 'The disabled editor remains the same element while data loads.');
+          expect(tester.getRect(canvas), initialCanvasBounds,
+              reason: 'Waiting must not relayout the cold editor.');
+          expect(
+            tester.widget<LitchcraftCanvasView>(canvas).enabled,
+            isFalse,
+            reason: 'Canvas input stays disabled until real prerequisites arrive.',
           );
           draftGate.complete(store);
           await until(() => service.orientationReads == 1);
@@ -722,6 +734,8 @@ void main() {
                 .enabled,
             isFalse,
           );
+          expect(identical(tester.element(canvas), canvasElement), isTrue,
+              reason: 'Data arrival must not replace the existing canvas element.');
           expect(
             sameLitchcraftDocument(
               controller.documentSession.document,

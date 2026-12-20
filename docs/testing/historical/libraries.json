@@ -1,0 +1,1007 @@
+{
+  "sources": [
+    {
+      "id": "SRC-LIB-001",
+      "url": "https://github.com/jhlywa/chess.js/issues/574",
+      "title": "forceEnpassantSquare option doesn't work because _epSquare is set to EMPTY for two-square pawn moves without adjacent enemy pawns",
+      "date": "2025-11-19",
+      "access_status": "accessible",
+      "notes": "Open chess.js issue. Reporter provides runnable move sequence and expected/actual FEN. The report explains the documented option reads _epSquare, which is left EMPTY if no adjacent enemy pawn exists. No maintainer confirmation/fix appears in issue activity reviewed. Evidence supports an exact reported option mismatch, not an independently verified present-day behavior."
+    },
+    {
+      "id": "SRC-LIB-002",
+      "url": "https://github.com/lichess-org/lila/issues/19199",
+      "title": "FENs that are illegal because they have an impossible en passant square set crash stockfish",
+      "date": "2026-01-23",
+      "access_status": "accessible",
+      "notes": "Lichess Lila issue gives exact illegal FEN and analysis-board reproduction. Reporter says enabling Stockfish caused a crash; a contributor called it a regression on 2026-01-30, and maintainer niklasf marked fixed via commit 6ab88c6 on 2026-09-06. Current behavior not rechecked."
+    },
+    {
+      "id": "SRC-LIB-003",
+      "url": "https://github.com/niklasf/chessops/blob/main/CHANGELOG.md",
+      "title": "chessops changelog",
+      "date": null,
+      "access_status": "accessible",
+      "notes": "Maintainer-authored project changelog documents historical fixes: v0.7.3 pawn-capture SAN bxc6 parsed as bishop move and king-moves-two-squares castling rejected by Position.isLegal; v0.3.4 default castling paths led to illegal king moves; v0.12.3 X-FEN black file-notation castling parser bug found by fuzzing; v0.12.1 Antichess en-passant fix. Changelog has no date per entry or exact positions; do not infer those details."
+    },
+    {
+      "id": "SRC-LIB-004",
+      "url": "https://github.com/niklasf/python-chess/issues/66",
+      "title": "FEN generation doesn't handle en passant",
+      "date": "2016-03-06",
+      "access_status": "accessible",
+      "notes": "Issue reports python-chess omitting e6 from FEN after 1.e4 e5. Maintainer response (issue discussion) describes omission when no legal en-passant capture exists as a conscious convention. Retained as a false-positive/design-boundary source, not counted as a confirmed defect. FEN serialization modes differ across libraries; verify the intended mode before comparing outputs."
+    },
+    {
+      "id": "SRC-LIB-005",
+      "url": "https://github.com/jhlywa/chess.js/issues/294",
+      "title": "Two square pawn moves generate fen with en passant square even when no pawn can capture.",
+      "date": "2021-08-26",
+      "access_status": "accessible",
+      "notes": "Issue title sounds like a defect, but discussion cites the FEN specification allowing the target square whether or not a pawn can capture. This is a standards/serialization choice, not included as a confirmed defect."
+    },
+    {
+      "id": "SRC-LIB-006",
+      "url": "https://github.com/lichess-org/lila/issues/7009",
+      "title": "Claiming draw for threefold repetition from custom position",
+      "date": "2020-07-18",
+      "access_status": "accessible",
+      "notes": "Exact custom FEN and move history. Reporter contrasts a successful draw claim from standard initial position with a missing claim from custom initial position after repetition. A later project specification says this was traced to scalachess and fixed, but that is secondary attribution; no fix commit identified on this issue page."
+    },
+    {
+      "id": "SRC-LIB-007",
+      "url": "https://github.com/dlbbld/ashlar-chess/blob/main/specification.md",
+      "title": "ashlar-chess specification historical bug references",
+      "date": null,
+      "access_status": "accessible",
+      "notes": "Secondary project specification says python-chess #634 had insufficient-material bug for same-color bishops on both sides and Lichess #7009 custom-start threefold claim was traced to scalachess and fixed. Use primary issue/change records for adjudication; this source alone is not sufficient to establish affected versions."
+    },
+    {
+      "id": "SRC-LIB-008",
+      "url": "https://github.com/niklasf/python-chess/blob/master/CHANGELOG-OLD.rst",
+      "title": "python-chess changelog through v1.0.0",
+      "date": null,
+      "access_status": "accessible",
+      "notes": "Maintainer-authored historical changelog documents a v0.28.1 fix to Board.is_irreversible() when capturing a rook with castling rights; v0.29.0 fix for Atomic castling rights after king explosion; v1.0.0 same-color bishop insufficient-material fix; v1.0.0 claim-ahead clarification/fix for threefold and fifty-move claim handling. No exact position for these entries in the changelog."
+    },
+    {
+      "id": "SRC-LIB-009",
+      "url": "https://github.com/niklasf/python-chess/releases",
+      "title": "python-chess release notes, v1.11.2",
+      "date": "2025-02-25",
+      "access_status": "accessible",
+      "notes": "Release notes state PythonTablebase in chess.gaviota did not properly resolve positions where en-passant captures are the best move and record the v1.11.2 fix. No exact FEN is provided in release note."
+    },
+    {
+      "id": "SRC-LIB-010",
+      "url": "https://github.com/jhlywa/chess.js/issues/577",
+      "title": "BigInt error when generating moves for pawns on edge ranks",
+      "date": "2026-01-17",
+      "access_status": "accessible",
+      "notes": "Chess.js issue gives exact API reproduction with a pawn manually placed on h8, plus a later comment with an exact FEN containing castling rights unsupported by the board. Collaborator questioned whether back-rank pawn positions should be supported; a linked Aug 16 2026 commit is titled \u201cSkip move generation for pawns on the back ranks.\u201d Do not treat the edge-rank pawn as a legal reachable chess position. Current fix scope for the FEN/castling-rights report is unclear."
+    },
+    {
+      "id": "SRC-LIB-011",
+      "url": "https://github.com/niklasf/python-chess/issues/634",
+      "title": "Insufficient material when both bishops on same colour square",
+      "date": "2020-09-24",
+      "access_status": "accessible",
+      "notes": "Exact two FENs, wrong reported return value, maintainer acknowledgement, fix commit 969f4d5, and reporter verification. Fix included in python-chess v1.0.0."
+    },
+    {
+      "id": "SRC-LIB-012",
+      "url": "https://github.com/jhlywa/chess.js/pull/585",
+      "title": "Fix put/remove always clearing the en passant square",
+      "date": "2026-08-26",
+      "access_status": "accessible",
+      "notes": "Open pull request with exact FEN and reproduction: legal exf6 disappears after unrelated put() at h3. Author documents sparse array undefined-vs-null root cause, links original PR #398 that introduced the faulty guard, and adds tests. PR remains open in reviewed page as of 2026-12-03, so proposed fix is not confirmed merged."
+    },
+    {
+      "id": "SRC-LIB-013",
+      "url": "https://github.com/niklasf/chessops/issues/194",
+      "title": "Racing Kings: king move giving a discovered check is offered as legal",
+      "date": "2026-07-12",
+      "access_status": "accessible",
+      "notes": "Exact FEN and assertion show Racing Kings king move c6-d7 incorrectly appears legal though it gives discovered check. Maintainer closed issue as completed in PR #195 on same day. Changelog v0.15.1 also records Racing Kings discovered-check move-generation fix."
+    },
+    {
+      "id": "SRC-LIB-014",
+      "url": "https://github.com/lichess-org/lila/issues/11151",
+      "title": "Game clock and mini-game clock out of sync",
+      "date": "2022-07-08",
+      "access_status": "accessible",
+      "notes": "Lichess issue reports a spectator mini-game hover clock displays a stale value while the main game clock continues. Exact interaction is hover a player name while the game clock is ticking. Closed as not planned; this is UI clock display, not proof of server game-clock corruption."
+    },
+    {
+      "id": "SRC-LIB-015",
+      "url": "https://www.chess.com/forum/view/help-support/clock-freezing-56049124",
+      "title": "clock freezing",
+      "date": "2020-12-28",
+      "access_status": "accessible",
+      "notes": "Chess.com forum users report both clocks and move input freezing in blitz until timeout; several commenters report app restart/reconnect as workaround. No game IDs, logs, device/version, staff acknowledgment, or confirmed cause are supplied. Treat as user allegation only, not a confirmed Chess.com defect."
+    },
+    {
+      "id": "SRC-LIB-016",
+      "url": "https://github.com/niklasf/python-chess/issues/1132",
+      "title": "Position where chess.gaviota.PythonTablebase misses en passant",
+      "date": "2025-01-08",
+      "access_status": "accessible",
+      "notes": "Exact FEN `8/8/7k/8/1pP5/7K/8/8 b - c3 0 1`. Maintainer-authored issue says NativeTablebase correctly returns DTM 19 while PythonTablebase incorrectly returns DTM 27 as though EP were unavailable. Issue closed; v1.11.2 release notes document the fix for PythonTablebase failing positions where EP is best."
+    },
+    {
+      "id": "SRC-LIB-017",
+      "url": "https://github.com/niklasf/python-chess/issues/265",
+      "title": "Bug about threefold repetition",
+      "date": "2018-03-15",
+      "access_status": "accessible",
+      "notes": "Reporter gives exact FEN, promotion, and 16-ply loop showing threefold claim missed only while the promoted rook identity remains in in-memory promoted mask. Re-imported FEN board yields correct claim. Report says python-chess 0.22.1; page is closed, but no maintainer resolution/fix detail was visible."
+    },
+    {
+      "id": "SRC-LIB-018",
+      "url": "https://github.com/niklasf/python-chess/issues/290",
+      "title": "Gaviota tablebases when there are two possible en passant captures",
+      "date": null,
+      "access_status": "accessible",
+      "notes": "Reporter gives exact FENs and Python 0.23.5 traceback IndexError in Gaviota probe when two EP captures are possible. Reporter explicitly says uncertain whether python-chess or Gaviota table files; classify incomplete/alleged, not confirmed library defect."
+    },
+    {
+      "id": "SRC-LIB-019",
+      "url": "https://github.com/niklasf/python-chess/issues/162",
+      "title": "Board.fen() doesn\u2019t output correct en passant square",
+      "date": "2017-09-05",
+      "access_status": "accessible",
+      "notes": "Issue alleges python-chess FEN is wrong when no legal EP capture exists. Maintainer says existing behavior follows legal/X-FEN choice and closed the issue after adding selectable `en_passant=\"legal\"`, `\"fen\"`, and `\"xfen\"` modes. Retain as serialization-mode boundary, not confirmed core defect."
+    },
+    {
+      "id": "SRC-LIB-020",
+      "url": "https://github.com/jhlywa/chess.js/issues/32",
+      "title": "Damn subtle bug",
+      "date": "2013-04-10",
+      "access_status": "accessible",
+      "notes": "Original chess.js issue includes a reproducible FEN and move; reporter explains a bishop on a8 was mistaken for a rook and toggled queenside castling rights. Maintainer acknowledges defect and says fix plus regression test will follow. No release/commit link is in the issue body or comments reviewed; current implementation status not independently established."
+    },
+    {
+      "id": "SRC-LIB-021",
+      "url": "https://github.com/jhlywa/chess.js/issues/250",
+      "title": "game_over() cancel previous put() actions",
+      "date": "2020-11-18",
+      "access_status": "accessible",
+      "notes": "Reporter says querying game_over() after put() undoes a manually replaced promoted queen. An early comment links this to documented put/remove caveat about not adjusting en-passant/castling flags; later comment says fixed in recent versions, but gives no version or commit. No exact FEN/action fixture is in the issue."
+    },
+    {
+      "id": "SRC-LIB-022",
+      "url": "https://github.com/jhlywa/chess.js/issues/341",
+      "title": "BUG: Single Square Move Generation",
+      "date": "2022-07-29",
+      "access_status": "accessible",
+      "notes": "Reporter supplies FEN with KQkq rights but a queen on a1 and knight on h1, then sees O-O/O-O-O in king moves. Maintainer says the stale castling flags in the malformed FEN make the library allow castling and recommends correcting rights to kq; this is invalid-input handling / validation behavior, not evidence that it incorrectly preserves rights on a legal game path."
+    },
+    {
+      "id": "SRC-LIB-023",
+      "url": "https://github.com/lichess-org/lila/issues/6665",
+      "title": "BOARD API: Game is still active after opponent's time is up",
+      "date": "2020-05-20",
+      "access_status": "accessible",
+      "notes": "Board API user posts a gameFull event with btime=0 and status=started after an exact move history; says it remains active even after disconnect/reconnect 30 minutes later. Issue closed completed three days later, but visible discussion does not identify a fix or confirm the original report resolved. A later unrelated timeout report was redirected to a new issue. Treat the observed API inconsistency as an allegation; do not infer a rules-engine defect or current behavior."
+    },
+    {
+      "id": "SRC-LIB-024",
+      "url": "https://github.com/lichess-org/scalachess/issues/203",
+      "title": "Threefold repetition not including initial position",
+      "date": "2020-08-15",
+      "access_status": "accessible",
+      "notes": "Primary scalachess issue explicitly moves Lila #7009 here to submit a fix. It identifies initial-position `positionHashes` as empty in normal Game/Board initialization and points to a commented broken test. Linked proposed fix PR #204 says it adds the current situation hash for the first move, but explicitly says author is unsure it resolves custom-position report #7009. Thus it is strong root-cause/fix evidence for initial-position omissions, not proof custom-FEN case was fixed."
+    },
+    {
+      "id": "SRC-LIB-025",
+      "url": "https://github.com/lichess-org/scalachess/pull/204",
+      "title": "fix: threefold on initial position",
+      "date": null,
+      "access_status": "accessible",
+      "notes": "Search result body says PR fixes #203, restores a test and adds current Situation hash on first move; author says uncertain whether this also solves original custom-position Lila #7009. Merge/release status and date not established from fetched record."
+    }
+  ],
+  "issues": [
+    {
+      "id": "LIB-001",
+      "source_ids": [
+        "SRC-LIB-001"
+      ],
+      "product": "chess.js",
+      "affected_version": null,
+      "report_date": "2025-11-19",
+      "description": "Reporter says fen({forceEnpassantSquare:true}) still omits the target square when a pawn makes a two-square move and the opponent has no adjacent pawn. This is specifically an option behavior report; it does not establish that legal move generation or repetition identity is wrong.",
+      "categories": [
+        "FEN serialization",
+        "en-passant state"
+      ],
+      "classification": "exact",
+      "reproduction": {
+        "fen": null,
+        "moves": [
+          "e4"
+        ],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "After 1.e4 from the initial position, forceEnpassantSquare:true serializes ... b KQkq e3 0 1.",
+      "observed": "Issue reports serialization as ... b KQkq - 0 1.",
+      "acknowledgement": "No maintainer acknowledgement or fix found in the issue activity reviewed; issue remained open.",
+      "correctness_sources": [],
+      "confidence": "medium",
+      "related_issues": [
+        "SRC-LIB-004",
+        "SRC-LIB-005"
+      ],
+      "coverage": [],
+      "verification_status": "reported_unverified",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-002",
+      "source_ids": [
+        "SRC-LIB-002"
+      ],
+      "product": "Lichess analysis board (lila) / Stockfish handoff",
+      "affected_version": null,
+      "report_date": "2026-01-23",
+      "description": "A position with an impossible en-passant target square was reportedly forwarded from Lichess analysis to Stockfish, resulting in an engine crash. A contributor characterized this as a regression from prior sanitization. Maintainer later marked it fixed; exact deployed versions and engine build are not in the issue.",
+      "categories": [
+        "FEN validation",
+        "en-passant state",
+        "engine handoff"
+      ],
+      "classification": "exact",
+      "reproduction": {
+        "fen": "k7/8/8/3pP3/8/7n/5K2/8 w - d6 0 1",
+        "moves": [],
+        "physical_sequence": null,
+        "timing": "Enable the analysis-board engine after loading the FEN."
+      },
+      "expected": "Reject the invalid FEN before engine handoff or sanitize the impossible en-passant field; no crash.",
+      "observed": "Reporter says Stockfish crashed after receiving the FEN.",
+      "acknowledgement": "Contributor ddugovic described it as a regression on 2026-01-30. Maintainer niklasf marked fixed via commit 6ab88c6 on 2026-09-06. These comments acknowledge/fix the Lichess handoff path; they do not independently establish which Stockfish builds crash.",
+      "correctness_sources": [],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "maintainer_marked_fixed",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-003",
+      "source_ids": [
+        "SRC-LIB-003"
+      ],
+      "product": "chessops",
+      "affected_version": "Before v0.7.3 (exact first affected version unknown)",
+      "report_date": null,
+      "description": "The project changelog says parseSan() was fixed to interpret bxc6 as a pawn capture rather than a bishop move, and that Position.isLegal() was fixed to accept king-moves-two-squares castling encoding. No FEN, move history, or issue/commit reference is recorded in the changelog.",
+      "categories": [
+        "SAN parsing",
+        "castling move encoding"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": [
+          "bxc6 (notation example only; required position unavailable)"
+        ],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Parse bxc6 as a pawn capture when the notation and position support that capture; accept supported king-two-square castling move encoding.",
+      "observed": "Historical changelog confirms both behaviors required fixes; exact faulty outputs and boundary cases are unavailable.",
+      "acknowledgement": "Maintainer-authored changelog records fixes in v0.7.3.",
+      "correctness_sources": [],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "historical_fix_documented_reproduction_unavailable",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-004",
+      "source_ids": [
+        "SRC-LIB-003"
+      ],
+      "product": "chessops",
+      "affected_version": "Before v0.3.4 (exact first affected version unknown)",
+      "report_date": null,
+      "description": "The project changelog says default Castles.default() and Chess.default() castling paths were fixed because they led to illegal king moves. It provides no exact setup or reproduction.",
+      "categories": [
+        "castling legality",
+        "default position construction"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": [],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Default castling paths must not allow a king to move through or into an illegal square.",
+      "observed": "Historical changelog confirms default castling paths had caused illegal king moves; exact position and path are not recorded.",
+      "acknowledgement": "Maintainer-authored changelog records fix in v0.3.4.",
+      "correctness_sources": [],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "historical_fix_documented_reproduction_unavailable",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-005",
+      "source_ids": [
+        "SRC-LIB-003"
+      ],
+      "product": "chessops",
+      "affected_version": "Before v0.12.3 (exact first affected version unknown)",
+      "report_date": null,
+      "description": "X-FEN parsing with file-notation castling rights for Black was fixed. Changelog states fuzz testing discovered the bug but does not provide the failing FEN or incorrect parse result.",
+      "categories": [
+        "FEN parsing",
+        "castling rights",
+        "Chess960/X-FEN"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": [],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Parse Black's file-notation X-FEN castling rights into the corresponding rook-square rights.",
+      "observed": "Historical changelog confirms a parser fix; exact failing input and result unavailable.",
+      "acknowledgement": "Maintainer-authored changelog records fix in v0.12.3 and says new fuzz-testing suite discovered it.",
+      "correctness_sources": [],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "historical_fix_documented_reproduction_unavailable",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-006",
+      "source_ids": [
+        "SRC-LIB-003"
+      ],
+      "product": "chessops (Antichess variant)",
+      "affected_version": "Before v0.12.1 (exact first affected version unknown)",
+      "report_date": null,
+      "description": "The changelog documents a fix for en passant in Antichess. No exact position, move sequence, or failure behavior is given, so this is a variant-specific general failure class rather than a replayable case.",
+      "categories": [
+        "en-passant legality",
+        "variant rules"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": [],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Antichess en-passant handling follows that variant's rules.",
+      "observed": "Historical changelog confirms a fix but does not specify the faulty behavior.",
+      "acknowledgement": "Maintainer-authored changelog records fix in v0.12.1.",
+      "correctness_sources": [],
+      "confidence": "low",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "historical_fix_documented_reproduction_unavailable",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-007",
+      "source_ids": [
+        "SRC-LIB-006",
+        "SRC-LIB-007",
+        "SRC-LIB-024",
+        "SRC-LIB-025"
+      ],
+      "product": "Lichess / scalachess repetition claim",
+      "affected_version": null,
+      "report_date": "2020-07-18",
+      "description": "Reporter says a threefold repetition draw claim works from the standard initial position but fails from the supplied custom position. A separate project specification later attributes this to scalachess and says it was fixed there; no primary fix reference was identified in the reviewed issue page.",
+      "categories": [
+        "threefold repetition",
+        "custom starting position",
+        "historical state"
+      ],
+      "classification": "exact",
+      "reproduction": {
+        "fen": "4k3/8/8/8/8/4P3/8/4K3 w - - 0 1",
+        "moves": [
+          "Kd2",
+          "Kd7",
+          "Ke1",
+          "Ke8",
+          "Kf2",
+          "Kf7",
+          "Ke1",
+          "Ke8"
+        ],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "The current position is eligible for a threefold repetition claim if the custom initial position and intervening occurrences are counted per the applicable repetition rule.",
+      "observed": "Issue says White gets no draw claim after this sequence; reporter says the standard-start comparison does yield a claim.",
+      "acknowledgement": "Primary scalachess issue #203 explicitly moved Lila #7009 for a fix and identifies missing initial-position hashes; proposed PR #204 restores a test and adds a first-move hash, while its author explicitly says they are unsure this resolves the custom-FEN report. No evidence reviewed confirms the custom-start example was fixed or released.",
+      "correctness_sources": [],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "exact_report_fix_scope_uncertain",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-008",
+      "source_ids": [
+        "SRC-LIB-008"
+      ],
+      "product": "python-chess",
+      "affected_version": "Before v0.28.1 (exact first affected version unknown)",
+      "report_date": null,
+      "description": "Historical changelog states Board.is_irreversible() failed to account correctly for capturing a rook that had castling rights. This concerns irreversible-move classification/history semantics; changelog supplies no position or sequence.",
+      "categories": [
+        "castling rights",
+        "irreversible move classification",
+        "history/repetition state"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": [],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Capturing a rook that has castling rights is classified with the appropriate irreversible-state consequences.",
+      "observed": "Historical changelog confirms a fix to Board.is_irreversible() for this case; exact prior return value is not recorded.",
+      "acknowledgement": "Maintainer-authored changelog records fix in v0.28.1.",
+      "correctness_sources": [],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "historical_fix_documented_reproduction_unavailable",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-009",
+      "source_ids": [
+        "SRC-LIB-009"
+      ],
+      "product": "python-chess Gaviota PythonTablebase",
+      "affected_version": "Before v1.11.2 (exact first affected version unknown)",
+      "report_date": null,
+      "description": "Release notes state Gaviota PythonTablebase did not properly resolve positions where an en-passant capture is the best move. No FEN or expected tablebase result is included in the release note.",
+      "categories": [
+        "en-passant",
+        "tablebase probing",
+        "best-move resolution"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": [],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Resolve the tablebase result correctly when the best move is an en-passant capture.",
+      "observed": "Historical release note confirms a bug fix but does not state the wrong output.",
+      "acknowledgement": "Maintainer release note records the fix in v1.11.2.",
+      "correctness_sources": [],
+      "confidence": "medium",
+      "related_issues": [
+        "LIB-016"
+      ],
+      "coverage": [],
+      "verification_status": "historical_fix_documented_reproduction_unavailable",
+      "duplicate_of": "LIB-016",
+      "deduplication_note": "Release-note lead resolved to exact primary issue LIB-016. Retained ID/provenance; excluded from unique issue counts.",
+      "record_kind": "duplicate_report",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-010",
+      "source_ids": [
+        "SRC-LIB-010"
+      ],
+      "product": "chess.js",
+      "affected_version": "Before commit c395cfc (exact released version unknown)",
+      "report_date": "2026-01-17",
+      "description": "Move generation reportedly throws a BigInt TypeError when a pawn is manually placed on the back rank and verbose moves are requested. A later commenter gives a FEN with castling rights unsupported by the position and says this also triggers the issue. The first example is an illegal/unreachable position; second case demonstrates defensive behavior around semantically invalid FEN state but has no stack trace.",
+      "categories": [
+        "move generation robustness",
+        "promotion/back-rank setup",
+        "FEN castling rights"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": "1k1nr3/1pp5/p4p2/3p2p1/PP1P4/2P2QPp/5P1P/4R2K b KQkq - 0 1",
+        "moves": [],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "Invalid or unreachable setup should be rejected clearly or handled without an uncaught type error during move generation.",
+      "observed": "Issue commenter reports `c.moves()` triggers the same BigInt error for the supplied FEN; original exact call sequence is `chess.put({ type: 'p', color: 'w' }, 'h8'); chess.moves({ square: 'h8', verbose: true })` and produces TypeError in move/SAN construction.",
+      "acknowledgement": "Collaborator discussed scope and linked commit c395cfc (Aug 16, 2026) titled \u201cSkip move generation for pawns on the back ranks.\u201d No evidence found that this commit fixes the separate FEN/castling-rights example.",
+      "correctness_sources": [],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "reported_with_partial_fix_reference_current_behavior_unverified",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-011",
+      "source_ids": [
+        "SRC-LIB-011"
+      ],
+      "product": "python-chess",
+      "affected_version": "Before v1.0.0 (fix commit 969f4d5)",
+      "report_date": "2020-09-24",
+      "description": "is_insufficient_material() reportedly returned False for king+bishop versus king+bishop when both bishops are on same-color squares; such positions cannot produce checkmate under standard chess rules.",
+      "categories": [
+        "insufficient material",
+        "terminal/draw classification"
+      ],
+      "classification": "exact",
+      "reproduction": {
+        "fen": "5K2/8/8/1B6/8/k7/6b1/8 w - - 0 39",
+        "moves": [],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "True for the supplied KBvKB position. A second reporter case is `8/8/8/4k3/5b2/3K4/8/2B5 w - - 0 33`, also expected True.",
+      "observed": "Reporter says the method returned False for both same-color bishop configurations.",
+      "acknowledgement": "Maintainer said this had likely regressed, closed as fixed in 969f4d5 on 2020-09-24, reporter confirmed it looked correct, and maintainer said the fix shipped in v1.0.0.",
+      "correctness_sources": [],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "maintainer_fixed_reporter_verified",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-012",
+      "source_ids": [
+        "SRC-LIB-012"
+      ],
+      "product": "chess.js",
+      "affected_version": "After PR #398 (merged 2023-04-23) and before proposed PR #585 fix; exact released range unknown",
+      "report_date": "2026-08-26",
+      "description": "An unrelated put() or remove() call clears a legal en-passant opportunity because _updateEnPassantSquare compares sparse-array entries with null although empty slots are undefined. PR #585 provides a concrete reproducer and a proposed fix, but is still open in the reviewed source.",
+      "categories": [
+        "en-passant state",
+        "board editing",
+        "move generation",
+        "repetition/hash state"
+      ],
+      "classification": "exact",
+      "reproduction": {
+        "fen": "rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3",
+        "moves": [],
+        "physical_sequence": null,
+        "timing": "Call moves() and check exf6, then put a white knight on h3; check moves() again."
+      },
+      "expected": "`exf6` remains legal after unrelated board editing; FEN retains f6.",
+      "observed": "PR author reports `moves()` includes exf6 before put(), excludes it after put(..., h3), and FEN changes to EP `-`.",
+      "acknowledgement": "PR author provides root cause and failing tests; reports the defect was introduced by #398. Proposed PR #585 includes fix and regression tests but remains open, so upstream fix is not confirmed merged.",
+      "correctness_sources": [],
+      "confidence": "high",
+      "related_issues": [
+        "SRC-LIB-012"
+      ],
+      "coverage": [],
+      "verification_status": "exact_report_proposed_fix_unmerged",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-013",
+      "source_ids": [
+        "SRC-LIB-013"
+      ],
+      "product": "chessops (Racing Kings variant)",
+      "affected_version": "Before PR #195 / chessops v0.15.1",
+      "report_date": "2026-07-12",
+      "description": "Racing Kings forbids giving check. A king move may uncover a discovered check; chessops RacingKings.dests reportedly returned that move as legal because king destinations bypassed discovered-check filtering.",
+      "categories": [
+        "variant legality",
+        "discovered check",
+        "move generation"
+      ],
+      "classification": "exact",
+      "reproduction": {
+        "fen": "8/8/1rk4K/8/8/8/8/8 b - -",
+        "moves": [],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "From c6, d7 must not be in destinations.",
+      "observed": "Issue assertion `!pos.dests(parseSquare('c6')).has(parseSquare('d7'))` fails: Kd7+ is offered as legal.",
+      "acknowledgement": "Maintainer closed issue as completed in PR #195 on 2026-07-12; v0.15.1 changelog records discovered-check move-generation fix.",
+      "correctness_sources": [],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "maintainer_fixed_exact_reproduction",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-014",
+      "source_ids": [
+        "SRC-LIB-014"
+      ],
+      "product": "Lichess spectator mini-game clock display",
+      "affected_version": null,
+      "report_date": "2022-07-08",
+      "description": "Issue reporter says the mini-game hover clock starts from the timestamp of the last move instead of matching the live game clock when first hovered during active play. Reporter notes it remains synchronized if hover is maintained while moves occur.",
+      "categories": [
+        "clock display",
+        "asynchronous UI state"
+      ],
+      "classification": "exact",
+      "reproduction": {
+        "fen": null,
+        "moves": [],
+        "physical_sequence": null,
+        "timing": "During an active game, hover a player name to display the mini-game; compare its clock with the game clock."
+      },
+      "expected": "Both displayed clock values are synchronized.",
+      "observed": "Reporter saw main clock at 3:58 while hover mini-game began at 4:17.",
+      "acknowledgement": "Issue closed as not planned. This is a spectator display report and does not establish gameplay timekeeping error.",
+      "correctness_sources": [],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "reported_exact_ui_only",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-015",
+      "source_ids": [
+        "SRC-LIB-015"
+      ],
+      "product": "Chess.com live chess app (user forum reports)",
+      "affected_version": null,
+      "report_date": "2020-12-28",
+      "description": "Forum posters report blitz gameplay becoming unresponsive: clocks stop or appear frozen, moves cannot be made, then timeout occurs. Other posters describe closing and restarting the app to recover. No diagnostic evidence distinguishes client, network, or server behavior.",
+      "categories": [
+        "clock",
+        "input responsiveness",
+        "disconnect/reconnect",
+        "asynchronous session state"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": [],
+        "physical_sequence": null,
+        "timing": "Forum reporter says a blitz game froze, neither clock appeared to run, input failed for about two minutes, then the reporter lost on timeout."
+      },
+      "expected": "The client should permit recovery or communicate connection state, and reported clock/game state should reconcile after reconnect.",
+      "observed": "Forum user alleges a freeze and timeout loss; other users suggest reconnect/restart.",
+      "acknowledgement": "No staff response or independently confirmed defect in the thread reviewed. Preserve as an unverified user report, not a confirmed product defect.",
+      "correctness_sources": [],
+      "confidence": "low",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "user_allegation_unverified",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-016",
+      "source_ids": [
+        "SRC-LIB-016",
+        "SRC-LIB-009"
+      ],
+      "product": "python-chess Gaviota PythonTablebase",
+      "affected_version": "Before v1.11.2 (exact first affected version unknown)",
+      "report_date": "2025-01-08",
+      "description": "PythonTablebase returns an incorrect distance-to-mate for a position where the best move is an en-passant capture. A native GaviotaTablebase returns the correct DTM on the same position.",
+      "categories": [
+        "en-passant",
+        "tablebase probing",
+        "position outcome"
+      ],
+      "classification": "exact",
+      "reproduction": {
+        "fen": "8/8/7k/8/1pP5/7K/8/8 b - c3 0 1",
+        "moves": [],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "chess.gaviota.PythonTablebase reports DTM 19, matching NativeTablebase.",
+      "observed": "Issue reports PythonTablebase returns DTM 27, as if en passant were unavailable.",
+      "acknowledgement": "Issue was opened by maintainer niklasf and is closed. v1.11.2 release notes record a fix for PythonTablebase positions where en-passant captures are best moves; exact fix commit not identified in examined release text.",
+      "correctness_sources": [],
+      "confidence": "high",
+      "related_issues": [
+        "LIB-009"
+      ],
+      "coverage": [],
+      "verification_status": "maintainer_reported_fixed_release_note",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-017",
+      "source_ids": [
+        "SRC-LIB-017"
+      ],
+      "product": "python-chess",
+      "affected_version": "0.22.1",
+      "report_date": "2018-03-15",
+      "description": "In standard chess, repetition identity was reportedly sensitive to the internal promoted-piece marker even though standard FEN and repetition identity do not distinguish a promoted rook from an otherwise identical rook. The report gives a promotion plus a repeated rook loop for which claim detection depends on whether the same position was loaded back from FEN.",
+      "categories": [
+        "threefold repetition",
+        "position identity/hash",
+        "underpromotion/promotion history"
+      ],
+      "classification": "exact",
+      "reproduction": {
+        "fen": "5R2/3P4/8/8/7r/7r/7k/K7 w - - 0 1",
+        "moves": [
+          "d8=R",
+          "Rg4",
+          "Rf6",
+          "Rgh4",
+          "Rdf8",
+          "Rg4",
+          "Rd6",
+          "Rgh4",
+          "Rdd8",
+          "Rg4",
+          "Rf6",
+          "Rgh4",
+          "Rdf8",
+          "Rg4",
+          "Rd6",
+          "Rgh4",
+          "Rdd8"
+        ],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "After the reported repeated loop, can_claim_threefold_repetition() should be True; a FEN-reloaded board of the same position should have the same repetition identity.",
+      "observed": "Reporter says original in-memory board returns False while board reconstructed from its FEN returns True.",
+      "acknowledgement": "Issue is closed; no resolution comment or fix commit was visible in the reviewed issue text. Treat issue as a reported historical defect, not verified fix attribution.",
+      "correctness_sources": [],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "exact_report_fix_unconfirmed",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-018",
+      "source_ids": [
+        "SRC-LIB-018"
+      ],
+      "product": "python-chess Gaviota tablebase integration (reported; tablebase cause uncertain)",
+      "affected_version": "0.23.5",
+      "report_date": null,
+      "description": "Reporter describes Gaviota probing raising IndexError when two legal en-passant captures are possible. Reporter explicitly could not determine whether the bug was in python-chess or the Gaviota data/library, so treat as an unconfirmed failure lead rather than a confirmed python-chess defect.",
+      "categories": [
+        "en-passant",
+        "multiple legal captures",
+        "tablebase probing"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": "8/8/8/8/5pPp/8/5K1k/8 b - g3 0 61",
+        "moves": [],
+        "physical_sequence": null,
+        "timing": "Call PythonTablebase.probe_dtm() or get_dtm() with a Gaviota tablebase configured."
+      },
+      "expected": "Tablebase probing should return a result or a clear unsupported-position error without raising IndexError.",
+      "observed": "Reporter saw IndexError: list assignment index out of range in gaviota.py removepiece while probing the supplied two-EP position.",
+      "acknowledgement": "No maintainer response or fix evidence found in reviewed source. Report mentions v0.23.5, Python 3.6, Windows 10.",
+      "correctness_sources": [],
+      "confidence": "medium",
+      "related_issues": [
+        "LIB-016"
+      ],
+      "coverage": [],
+      "verification_status": "reported_exact_cause_uncertain",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-019",
+      "source_ids": [
+        "SRC-LIB-020"
+      ],
+      "product": "chess.js",
+      "affected_version": null,
+      "report_date": "2013-04-10",
+      "description": "In the supplied position, a black bishop on a8 captures the white knight on g2. The library then adds black queenside castling right (`q`), because the a8 bishop is mistaken for the queenside rook when updating castling state. Reporter says castling rights can be spuriously restored; maintainer acknowledges the bug and promises a fix and regression test.",
+      "categories": [
+        "castling rights",
+        "piece identity",
+        "state update"
+      ],
+      "classification": "exact",
+      "reproduction": {
+        "fen": "b3k2r/5p2/4p3/1p5p/6p1/2PR2P1/BP3qNP/6QK b k - 2 28",
+        "moves": [
+          "a8g2"
+        ],
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": "After the bishop capture, black must not gain a queenside castling right; moving a non-rook from a8 cannot create a rook's unmoved status.",
+      "observed": "Issue's printed post-move FEN is `4k2r/5p2/4p3/1p5p/6p1/2PR2P1/BP3qbP/6QK w kq - 0 29`, changing rights from `k` to `kq`.",
+      "acknowledgement": "Maintainer jhlywa replied that it was a good find and said a fix and regression tests would follow. No exact merged commit or release evidence was located in the issue record.",
+      "correctness_sources": [],
+      "confidence": "high",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "maintainer_acknowledged_fix_unverified",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix",
+      "editorial_correction": "Final consistency audit corrected the captured piece name from the supplied FEN; original FEN, move, expected rights and executable input unchanged."
+    },
+    {
+      "id": "LIB-020",
+      "source_ids": [
+        "SRC-LIB-021"
+      ],
+      "product": "chess.js",
+      "affected_version": null,
+      "report_date": "2020-11-18",
+      "description": "A caller replaces a promoted queen with a rook using put(); a subsequent game_over() query reportedly cancels the most recent put() board change. This is a make/unmake or state-query side effect report; no exact initial FEN or move sequence is given.",
+      "categories": [
+        "make/unmake",
+        "manual board edits",
+        "state query"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": "After promoting to a queen, replace it with put(), inspect board, then call game_over() and inspect again."
+      },
+      "expected": "Calling game_over() should not discard a board edit made by put().",
+      "observed": "Reporter says the last put() action is cancelled. Issue commenter notes put/remove do not adjust EP/castling flags; a later commenter says fixed in recent versions without identifying a version or commit.",
+      "acknowledgement": "Issue closed in 2025; comments include a maintainer-side caveat reference and later unversioned statement that the issue is fixed. No matching code commit/release was verified.",
+      "correctness_sources": [],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "fix_claim_unverified",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "LIB-021",
+      "source_ids": [
+        "SRC-LIB-023"
+      ],
+      "product": "Lichess Board API (Lila)",
+      "affected_version": null,
+      "report_date": "2020-05-20",
+      "description": "A Board API client reports receiving a gameFull state after the posted game history in which black's remaining time is zero but status remains `started`; the game allegedly remained active across a 30-minute disconnect/reconnect. The issue was closed as completed but the visible evidence does not establish a specific fix.",
+      "categories": [
+        "clock",
+        "terminal state",
+        "Board API",
+        "reconnect"
+      ],
+      "classification": "exact",
+      "reproduction": {
+        "fen": null,
+        "moves": [
+          "e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 f1b5 c8d7 b5d7 b8d7 e1g1 g7g6 f1e1 f8g7 b1c3 e8g8 a2a3 a8c8 a1b1 d7c5 c1e3 c5e4 c3e4 f6e4 d4f3 a7a6 a3a4 f8e8 a4a5 d8c7 e3b6 c7c2 e1e2 c2d1 b1d1 e4c5 b2b4 c5d7 b6d4 g7d4 f3d4 c8c4 d4c2 e8c8 c2a3 c4b4 e2e7 b4a4 e7d7 a4a3 d7d6 a3a5 f2f3 a5c5 d6b6"
+        ],
+        "physical_sequence": null,
+        "timing": "10+0 rapid; posted game event has `btime:0`, `status:'started'`; reporter says still active after 30-minute disconnect/reconnect."
+      },
+      "expected": "When the opponent's clock reaches zero under the reported conditions, the API should emit the appropriate terminal timeout result rather than continue reporting a started game.",
+      "observed": "Reporter provides a gameFull/gameState payload with black time 0 and status started; no independently observed payload or event log available.",
+      "acknowledgement": "Issue carried bug/wanted labels and was closed completed on 2020-05-23, but the four visible comments do not document a diagnosis or say what fixed it. A second timeout allegation in comments was explicitly asked to be filed separately.",
+      "correctness_sources": [],
+      "confidence": "medium",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "reported_closed_resolution_unspecified",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    }
+  ],
+  "search_log": [
+    {
+      "query": "GitHub issues chess.js en passant FEN option; python-chess FEN en-passant issue; chessops changelog SAN/castling/en-passant fixes",
+      "result": "Found exact chess.js forceEnpassantSquare report; python-chess FEN issue was a documented convention; chessops changelog records parser/castling/variant fixes.",
+      "boundary": "Reviewed primary GitHub issue pages and maintainer changelog. Changelog does not give exact cases for several older fixes."
+    },
+    {
+      "query": "Lichess lila impossible en-passant FEN Stockfish crash",
+      "result": "Found Lila #19199 with an exact FEN, analysis-board steps, regression comment, and maintainer-reported fix commit.",
+      "boundary": "Reported crash not independently reproduced; affected deployed versions and Stockfish build are unspecified."
+    },
+    {
+      "query": "Chess.js FEN phantom en-passant target issue #294",
+      "result": "Issue discussion indicates target-square inclusion without an eligible capturer follows a permissive FEN interpretation; not counted as a defect.",
+      "boundary": "Did not adjudicate FEN standard semantics beyond project discussion; preserve as a boundary note."
+    },
+    {
+      "query": "site:github.com/lichess-org/lila/issues/7009 custom position threefold claim",
+      "result": "Found exact custom FEN and eight-ply move history for reported missing repetition claim; secondary source attributes it to scalachess and says fixed.",
+      "boundary": "Primary issue did not expose a maintainer acknowledgement or fix commit in the reviewed content; current behavior and affected version not established."
+    },
+    {
+      "query": "python-chess changelog castling rights irreversible, en passant tablebase best move",
+      "result": "Found maintainer release note for rook-capture irreversibility classification and v1.11.2 Gaviota tablebase en-passant best-move defect.",
+      "boundary": "Changelogs do not preserve a FEN or exact return value for either defect; no executable exact reproduction extracted."
+    },
+    {
+      "query": "site:github.com/jhlywa/chess.js/issues BigInt error edge rank pawns castling FEN",
+      "result": "Found #577 exact illegal setup API reproduction, a second FEN with unsupported castling rights, and linked commit for skipping back-rank pawn move generation.",
+      "boundary": "Original reproduction uses a pawn on the back rank and is not a legal reachable position; whether the linked commit fixes the second invalid-FEN report is unclear."
+    },
+    {
+      "query": "site:github.com/niklasf/python-chess/issues/634 insufficient material same color bishops",
+      "result": "Found exact pair of FENs, wrong return value, maintainer acknowledgment, fix hash 969f4d5, and reporter verification.",
+      "boundary": "Affected pre-fix release version before 1.0.0, exact first faulty version unknown."
+    },
+    {
+      "query": "site:github.com/jhlywa/chess.js/pull/585 put remove en passant",
+      "result": "Found exact FEN/API reproducer for legal EP disappearing after unrelated put(), sparse-array root cause, coverage gap, and open proposed fix.",
+      "boundary": "PR #585 was still open in reviewed source; current mainline behavior cannot be inferred as fixed."
+    },
+    {
+      "query": "site:github.com/niklasf/chessops/issues Racing Kings discovered check king",
+      "result": "Found issue #194 exact FEN/assertion and owner closure in PR #195; changelog records v0.15.1 fix.",
+      "boundary": "Racing Kings variant-specific, not orthodox chess."
+    },
+    {
+      "query": "Lichess mini-game clock out of sync; Chess.com app clock freezes",
+      "result": "Found Lichess issue #11151 spectator mini-clock UI report and Chess.com forum reports of blitz input/clock freeze followed by timeout.",
+      "boundary": "Lichess issue closed not planned and concerns display; Chess.com forum provides unverified user reports without logs or staff confirmation."
+    },
+    {
+      "query": "python-chess Gaviota en passant tablebase exact issue #1132 and #290",
+      "result": "Found maintainer issue #1132 with exact DTM mismatch and v1.11.2 fix note, plus separate report #290 with exact two-EP FEN and Gaviota probe IndexError.",
+      "boundary": "#290 author could not distinguish python-chess implementation from Gaviota data/library as cause; retained as incomplete lead."
+    },
+    {
+      "query": "python-chess threefold repetition promoted rook FEN issue #265",
+      "result": "Found exact promotion and repeated rook move sequence where reported can_claim_threefold_repetition differs between live board and equivalent FEN-reloaded board.",
+      "boundary": "Issue is closed but reviewed issue page exposed no fix attribution; historical affected version stated as 0.22.1."
+    },
+    {
+      "query": "python-chess FEN en passant no legal capture issue #162",
+      "result": "Maintainer discussion confirms selectable legal/FEN/X-FEN serialization modes; issue is a format expectation disagreement, not a rules engine defect.",
+      "boundary": "Do not use differing default FEN strings alone as evidence of faulty repetition identity or EP legality."
+    },
+    {
+      "query": "repo:j hlywa/chess.js castling (issues #32, #341, #250); repo:lichess-org/lila BOARD API status started btime 0 reconnect",
+      "result": "Found one maintainer-acknowledged false castling-right regression (#32), one malformed-FEN/castling-right validation report (#341), one make/unmake side-effect allegation (#250), and one exact Board API zero-clock/nonterminal-state report (#6665).",
+      "boundary": "#341 is invalid FEN with rights inconsistent with pieces, so excluded as a rules defect. #250 lacks exact FEN/moves and fix version. #6665 is an allegation with no issue-level resolution details; closure does not prove the defect was fixed."
+    },
+    {
+      "query": "repo:lichess-org/scalachess threefold repetition initial position custom FEN issues and PRs",
+      "result": "Found scalachess #203 moving Lila #7009 to scalachess and identifying initial-position hash omission; linked PR #204 adds current situation hash on first move.",
+      "boundary": "PR author explicitly questions whether the first-move patch also resolves the original custom-position report. Do not mark LIB-007 fixed based on this PR alone."
+    }
+  ],
+  "schema_version": 1,
+  "researched_on": "2026-12-03"
+}

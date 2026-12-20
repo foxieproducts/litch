@@ -44,6 +44,7 @@ bool GameStateMachine::BeginDuckRelocation(
     ClearValidDestMask();
     if (m_chessInteractionModel.phase.tag == ChessInteractionPhase::Settling) {
         StartSettling(m_chessInteractionModel.phase.plan.moveTo);
+        if (m_instantMoveConfirmation) (void)FinishExpiredMoveSettling();
     }
     return true;
 }

@@ -13,6 +13,7 @@
 #include "foxie_embedded/millis.hpp"
 #include "modules/async_think_worker.hpp"
 #include "modules/coach_insight.hpp"
+#include "modules/connected_hint_protocol.hpp"
 #include "modules/control_mutation_service.hpp"
 #include "modules/cpu_thinking.hpp"
 #include "modules/cpu_ponder.hpp"
@@ -21,7 +22,9 @@
 #include "modules/engine_benchmark.hpp"
 #include "modules/engine_derived_state.hpp"
 #include "modules/game_persistence.hpp"
+#include "modules/game_reset_hold_policy.hpp"
 #include "modules/game_variant.hpp"
+#include "modules/guided_resume.hpp"
 #include "modules/game_variant_state.hpp"
 #include "modules/home_assistance_projection.hpp"
 #include "modules/settings_store.hpp"
@@ -60,7 +63,7 @@ class GamePersistenceCoordinator final {
   public:
     using GameHistoryIdentityGenerator = bool (*)(
         void* context, game_history::GameId& outIdentity);
-    enum class ReplacementKind : uint8_t { NewGame, ExternalFen };
+    enum class ReplacementKind : uint8_t { NewGame, ExternalFen, GuidedBranch, HeldNewGame };
     using ReplacementAdmissionCallback = ControlCoordinatorResult (*)(
         void* context, const GameHistoryPersistenceState& current,
         ReplacementKind kind);
@@ -156,6 +159,46 @@ class GamePersistenceCoordinator final {
     // External engine mutation: set engine to the given FEN, abandon in-flight
     // state, clear undo history, and queue a snapshot save.
     bool LoadExternalFen(const char* fen);
+    // Applied only before creating a new durable setup/Craft hold. Recovery
+    // of an existing hold and ordinary game/Craft controls remain available.
+    using GuidedHoldAdmissionCallback = bool (*)(void* context);
+    void SetGuidedHoldAdmissionCallback(GuidedHoldAdmissionCallback callback,
+                                       void* context) {
+        m_guidedHoldAdmissionCallback = callback;
+        m_guidedHoldAdmissionContext = context;
+    }
+    void OnDurableGuidedSnapshot(const JsonDocument& document);
+    bool PrepareGuidedResume(const uint8_t* bytes, size_t length);
+    guided_resume::Reason CommandGuidedResume(uint32_t request,
+                                               guided_resume::Operation op,
+                                               uint8_t flags);
+    std::array<uint8_t, 10> GuidedResumeState() const;
+    uint32_t GuidedResumeRevision() const { return m_guidedRevision; }
+    bool GuidedResumeActive() const {
+        return m_guidedPhase == guided_resume::Phase::Setup ||
+               m_guidedPhase == guided_resume::Phase::Reconcile ||
+               m_guidedPhase == guided_resume::Phase::Craft ||
+               m_guidedPhase == guided_resume::Phase::Saving;
+    }
+    bool GuidedResumeInCraft() const { return m_guidedPhase == guided_resume::Phase::Craft; }
+    // Display-only lighting remains adjustable in stable held phases. Saving
+    // is intentionally excluded because its marker transition is atomic.
+    bool GuidedResumeAllowsDisplaySettings() const {
+        return m_guidedPhase == guided_resume::Phase::Setup ||
+               m_guidedPhase == guided_resume::Phase::Reconcile ||
+               m_guidedPhase == guided_resume::Phase::Craft;
+    }
+    const game_history::Position* GetStagedGuidedPlacement() const;
+    bool HandleGuidedPlacementButton(const ButtonEvent& event);
+    void AdvanceGuidedPlacementButtons(uint32_t throughMs);
+    bool PresentGuidedResetHold(EdgeLedIntent& intent, EdgeLedCueController& cue, uint32_t nowMs);
+    bool GuidedPlacementNeedsScan() const;
+    bool HeldDiscardNeedsScan() const { return m_heldDiscard == HeldDiscard::AwaitingScan; }
+    void ResetGuidedPlacementButtons();
+    bool EnterLitchcraftForResume();
+    bool ExitLitchcraftForResume();
+    bool OnGuidedLitchcraftExited(uint64_t occupancy);
+
 
     // External engine mutation: reset engine to initial position, abandon
     // in-flight state, clear undo history, and queue a snapshot save. Returns
@@ -173,6 +216,32 @@ class GamePersistenceCoordinator final {
     bool IsDuckUndoRelocationPending() const { return m_duckUndoRelocationPending; }
     bool HasPendingUndoCommand() const;
     void RequestHintToggle();
+
+    // Optional authenticated phone provider. Called only by the frame owner;
+    // BLE callbacks enqueue ordered commands before reaching these methods.
+    void SetConnectedHintAuthority(bool (*valid)(void*), void* context);
+    void SetConnectedHintProvider(bool ready, uint8_t version = connected_hint_wire::VERSION,
+                                  bool subscribePositions = false);
+    bool ConnectedPositionsSubscribed() const { return m_connectedPositionsSubscribed; }
+    bool PeekConnectedHintObject(uint8_t* bytes, size_t capacity, size_t& length) const;
+    void AcceptConnectedHintObject(uint32_t id, uint8_t kind);
+    bool SubmitConnectedHint(uint32_t id, uint8_t from, uint8_t to,
+                             uint8_t promotion, uint8_t duckDestination,
+                             connected_hint_wire::Action action = connected_hint_wire::Action::Result,
+                             uint8_t completedDepth = 0U, bool fullRoot = false);
+    bool DeclineConnectedHint(uint32_t id, bool packetTooSmall = false);
+    const char* ConnectedHintLastEvent() const;
+    uint16_t ConnectedHintLastEventMs() const { return m_connectedEventMs; }
+    uint8_t ConnectedPhoneDepth() const { return m_connectedDepth; }
+    uint8_t ConnectedFloorDepth() const { return m_connectedFloorDepth; }
+    uint8_t ConnectedHintReceiptFlags() const { return m_connectedReceiptFlags; }
+    uint32_t LastPhoneAcceptance(std::array<uint8_t, 10>& body) const {
+        body = m_phoneAcceptance;
+        return m_phoneAcceptanceRevision;
+    }
+    uint32_t ConnectedHintAcceptedCount() const { return m_connectedAcceptedCount; }
+    uint32_t ConnectedHintRequestId() const { return m_connectedRequestId; }
+
 
     // Typed control-mutation seam. These methods preserve the existing ordered
     // reducer ingress while exposing stable policy results to transports.
@@ -277,7 +346,13 @@ class GamePersistenceCoordinator final {
         return m_litchcraft.ObserveEntryButton(
             event, eventTimeMs, CanEnterLitchcraftFromBoardControls(),
             IsLitchcraftEntryBlockedByOccupiedBoard(),
-            m_stateMachine.GetPhysicalOccupancyMask());
+            m_stateMachine.GetPhysicalOccupancyMask(), true);
+    }
+    void BeginPhysicalResetHold();
+    bool PhysicalResetHoldMatches() const;
+    void EndPhysicalResetHold() { m_resetHoldOccupancy = 0U; }
+    bool PhysicalChordNeedsScan() const {
+        return m_litchcraft.NeedsPhysicalModeScan() || m_resetHoldOccupancy != 0U;
     }
 
     bool IsRestoredClockResumeAuthorizationPending() const {
@@ -346,6 +421,7 @@ class GamePersistenceCoordinator final {
         uint64_t logicalPhysicalOccupancy) const;
     void MarkInitialVariantValidationPending();
     bool IsInitialVariantValidationPending() const;
+    bool HasCompletedOpeningPlacement() const { return m_standardSetupWasComplete; }
     bool IsInitialVariantSelectionReversible() const;
     bool IsInitialDuckRetirementObservation() const;
     // Capture before the boot scan can advance a restored physical plan.
@@ -383,6 +459,9 @@ class GamePersistenceCoordinator final {
     }
     bool IsBenchmarkActive() const { return m_benchmarkActive; }
     bool StartBenchmark(uint8_t caseId, uint8_t level);
+#if defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
+    bool StartBenchmark(uint8_t caseId, uint8_t level, bool fixedLevel11Work);
+#endif
     void StopBenchmark();
     bool TryGetBenchmarkStatus(EngineBenchmarkStatus& out) const;
     bool IsEngineLaneActive() const;
@@ -414,8 +493,12 @@ class GamePersistenceCoordinator final {
     CpuPonderStatus GetPonderStatus() const;
 
   private:
+#if defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
+    bool IsCalibrationPositionStable() const;
+#endif
 #if defined(LITCH_NATIVE)
     friend struct DiagnosticSnapshotTestAccess;
+    friend struct ConnectedSearchTestAccess;
 #endif
     bool IsLitchcraftEntryContextEligible(bool requireEmptyBoard) const;
     void EndLitchcraftPresentation(uint32_t lease);
@@ -484,6 +567,7 @@ class GamePersistenceCoordinator final {
         const runtime::PhysicalTransitionPlan& move);
     bool StageDuckChessMove(const runtime::PhysicalTransitionPlan& move,
                             char promotionSuffix);
+    uint8_t FindDuckPlacementHint(const char* afterFen) const;
     bool CommitDuckRelocation(
         const runtime::PhysicalTransitionPlan& relocation);
     bool CommitInitialDuckObstructionRelocation(
@@ -574,6 +658,28 @@ class GamePersistenceCoordinator final {
     bool BuildCachedLegalDestinationsForCurrentPosition();
     bool TryGetCachedLegalDestinationsMask(const uint8_t fromSquare, uint64_t& outDestMask64) const;
 
+    bool BeginConnectedHint(uint8_t purpose, const ThinkConfig& config,
+                            uint8_t selectedLevel);
+    bool ConnectedHintContextValid() const;
+    bool ConnectedProviderReady() const;
+    bool DeferLocalSearch() const;
+    bool ConnectedCpuFallbackDue(uint32_t selectedLevel) const;
+    bool IsConnectedDuckPlacementStable() const;
+    void UpdateConnectedDuckPlacement();
+    bool ConnectedHintFenMatches(const FenString& fen) const;
+    bool ValidateConnectedHintMove(uint8_t from, uint8_t to, uint8_t promotion,
+                                   uint8_t duckDestination) const;
+    bool UpdateConnectedHint();
+    bool DrainConnectedCpuCleanup();
+    void OfferConnectedSearchIfReady(bool cpuTurn, uint32_t level);
+    void CapturePhoneDecision();
+    void ClearPhoneUse();
+    void ClearPhoneReceipt();
+    void RetirePriorCpuReceipt();
+    void PublishVisiblePhoneHint();
+    void NoteConnectedEvent(connected_hint_wire::SearchEvent event);
+    void CancelConnectedHint(connected_hint_wire::SearchEvent reason = connected_hint_wire::SearchEvent::Changed);
+    bool HasAcceptedConnectedHint() const;
     void ClearCachedHintResults();
     void CacheHintMoveForCurrentPosition(uint8_t fromSquare, uint8_t toSquare);
     void CaptureHintForCancelUndoRestore();
@@ -586,6 +692,11 @@ class GamePersistenceCoordinator final {
     bool IsCpuRetryReady() const;
     ThinkConfig MakeHintThinkConfig() const;
     void FillChessKnowledgeContext(ThinkConfig& config) const;
+    static bool BuildClassicRepetitionHistory(
+        const void* context, litch_max::classic_chess::RepetitionHistory& out,
+        size_t maxKeys);
+    bool CopyClassicRepetitionHistory(
+        litch_max::classic_chess::RepetitionHistory& out, size_t maxKeys) const;
     uint8_t NextHintDifficulty() const;
     bool IsCurrentHintAnalysisPosition() const;
     void BeginHintSearch(ThinkConfig& config);
@@ -615,6 +726,8 @@ class GamePersistenceCoordinator final {
         bool capturedKing = false;
         GameWinner winner = GameWinner::None;
         uint8_t requiredDuckDestination = INVALID_DUCK_SQUARE;
+        bool phonePlacement = false;
+        bool localPlacementTried = false;
         runtime::PhysicalTransitionSource source =
             runtime::PhysicalTransitionSource::Human;
         runtime::DirectedMoveOrigin directedOrigin =
@@ -638,6 +751,7 @@ class GamePersistenceCoordinator final {
     ControlCoordinatorResult CheckReplacementAdmission(ReplacementKind kind) const;
     bool ResetEngineInternal(bool resetKqPromptTracking);
     bool BeginNewGameHistory(bool captureIncomplete = false);
+    bool MakeNewGameHistory(GameHistoryPersistenceState& state, bool captureIncomplete) const;
     void RecordGameHistoryPlyMutation(bool appended);
     void RestoreGameHistoryIdentity(const GamePersistenceState& persisted);
     void CaptureGameHistoryPersistenceState(GamePersistenceState& snapshot) const;
@@ -750,6 +864,60 @@ class GamePersistenceCoordinator final {
     static runtime::ClockSide ToClockSide(SideToMove side);
 
     uint32_t m_cachedTimerSetting = UINT32_MAX;
+    GuidedHoldAdmissionCallback m_guidedHoldAdmissionCallback = nullptr;
+    void* m_guidedHoldAdmissionContext = nullptr;
+    guided_resume::Request m_guidedRequest{};
+    guided_resume::Phase m_guidedPhase = guided_resume::Phase::Idle;
+    guided_resume::Phase m_guidedReturnPhase = guided_resume::Phase::Reconcile;
+    guided_resume::Reason m_guidedReason = guided_resume::Reason::None;
+    uint32_t m_guidedRevision = 1;
+    bool m_guidedWasPaused = false;
+    bool m_guidedRequestRetired = false;
+    bool m_guidedImportedBranch = false;
+    bool m_guidedReady = false;
+    uint16_t m_guidedOwnedButtons = 0U;
+    uint16_t m_guidedResetBlockedFaces = 0U;
+    ResetHoldGestureController m_guidedResetHold;
+    UiOwner m_guidedResetOwner = UiOwner::None;
+    uint32_t m_guidedResetStartedMs = 0U;
+    UiOwner m_guidedResetRefusal = UiOwner::None;
+    bool m_guidedAutomaticSetup = false;
+    bool m_guidedAutoRetryPending = false;
+    bool m_guidedSnapshotPending = false;
+    fxe::ElapsedTime m_guidedRetryElapsed;
+    std::atomic<uint32_t> m_guidedSaveGeneration{0};
+    std::atomic<uint32_t> m_guidedDurableGeneration{0};
+    guided_resume::Phase m_guidedSavedPhase = guided_resume::Phase::Idle;
+    enum class HeldDiscard : uint8_t { None, AwaitingScan, Prepare, Saving };
+    HeldDiscard m_heldDiscard = HeldDiscard::None;
+    uint64_t m_heldDiscardOccupancy = 0U;
+    ReplacementKind m_heldDiscardKind = ReplacementKind::NewGame;
+    UiOwner m_heldDiscardButtonOwner = UiOwner::None;
+    guided_resume::Phase m_heldDiscardSource = guided_resume::Phase::Reconcile;
+    std::atomic<uint32_t> m_heldDiscardRequest{0};
+    std::atomic<uint32_t> m_heldDiscardDurableGeneration{0};
+    guided_resume::Reason CommandHeldDiscard(uint32_t request, uint8_t flags);
+    guided_resume::Reason CheckHeldDiscardAdmission(uint64_t occupancy, ReplacementKind kind) const;
+    bool StageHeldDiscardSnapshot();
+    void UpdateHeldDiscard();
+    bool SaveGuidedMarker(guided_resume::Phase next);
+    bool SetLitchcraftForResume(bool active);
+    uint64_t m_guidedReturnOccupancy = 0;
+    bool FreezeGuidedResume(bool physicalEmpty = false);
+    guided_resume::Reason SuspendGameForCraft(uint32_t request, bool physicalEmpty);
+    void ObservePhysicalChordScan(uint64_t occupancy);
+    uint64_t m_resetHoldOccupancy = 0U;
+    uint32_t m_resetHoldSampleMs = 0U;
+    bool m_resetHoldHasSample = false;
+    void RestoreGuidedResume();
+    bool ApplyGuidedPosition();
+    void ResetImportedPositionRuntime(GameVariant variant, uint8_t duckSquare);
+    guided_resume::Reason CheckGuidedReplacementAdmission(const guided_resume::Request& request);
+    void UpdateGuidedResume();
+    void ObserveGuidedPlacementScan(uint64_t occupancy);
+    guided_resume::Reason CompleteGuidedPlacement();
+    void SetGuidedPhase(guided_resume::Phase phase,
+                        guided_resume::Reason reason = guided_resume::Reason::None);
     uint32_t m_clockSessionId = 0U;
     uint32_t m_clockDurableEpoch = 0U;
     bool m_clockSessionStarted = false;
@@ -926,6 +1094,7 @@ class GamePersistenceCoordinator final {
     void UpdateLastMovePulseFromUndoHistory();
     void OverlayPendingDuckMovePulse();
 
+    uint32_t ComputeAuthoritativeHalfmoveClock(uint16_t moveCount = UINT16_MAX) const;
     uint16_t ComputeHalfmoveClockPliesFromUndoHistory() const;
 
     void RefreshDrawStateFromTracking();
@@ -952,6 +1121,7 @@ class GamePersistenceCoordinator final {
     bool m_initialVariantValidationPending = false;
     uint8_t m_setupDuckCandidateSquare = INVALID_DUCK_SQUARE;
     uint8_t m_pendingSetupPresentationEvents = 0U;
+    void QueueSetupReady();
     uint32_t m_setupPresentationEventObservationSequence = 0U;
     bool m_standardSetupWasComplete = false;
     bool m_initialDuckObstructionRelocationPending = false;
@@ -1023,6 +1193,53 @@ class GamePersistenceCoordinator final {
 
     // Human hints expose a legal seed immediately and retain completed
     // refinements through one 90-second background search.
+    // One bounded external search and one cancellation receipt. IDs are never
+    // reused during this coordinator lifetime, including reconnects.
+    bool (*m_connectedAuthorityValid)(void*) = nullptr;
+    void* m_connectedAuthorityContext = nullptr;
+    uint8_t m_connectedProviderVersion = 0U;
+    bool m_connectedPositionsSubscribed = false;
+    bool m_connectedRefreshUsed = false;
+    bool m_connectedOfferOnArrival = false;
+    bool m_connectedAttempted = false;
+    bool m_connectedPendingHintUse = false;
+    bool m_connectedHintCleanupPending = false;
+    bool m_connectedFinalResult = false;
+    uint8_t m_connectedUpdateCount = 0U;
+    uint8_t m_connectedCancelVersion = 1U;
+    connected_hint_wire::SearchEvent m_connectedEvent = connected_hint_wire::SearchEvent::Idle;
+    uint8_t m_connectedReceiptFlags = 0U;
+    uint8_t m_connectedDepth = 0U;
+    uint8_t m_connectedFloorDepth = 0U;
+    uint16_t m_connectedEventMs = 0U;
+    uint32_t m_phoneDecisionRevision = 0U;
+    std::array<uint8_t, 10> m_phoneDecision{};
+    uint32_t m_phoneAcceptanceRevision = 0U;
+    std::array<uint8_t, 10> m_phoneAcceptance{};
+    bool m_connectedManualHintPending = false;
+    bool m_connectedRequestActive = false;
+    bool m_connectedRequestSent = false;
+    bool m_connectedResultPending = false;
+    bool m_connectedCpuCleanupPending = false;
+    uint32_t m_connectedRequestId = 0U;
+    uint32_t m_connectedCancelId = 0U;
+    uint32_t m_connectedRequestAtMs = 0U;
+    uint32_t m_connectedBudgetMs = 0U;
+    uint8_t m_connectedPurpose = 0U;
+    uint8_t m_connectedPhase = 0U;
+    uint8_t m_connectedSelectedLevel = 0U;
+    uint8_t m_connectedDuckSquare = INVALID_DUCK_SQUARE;
+    uint64_t m_connectedPositionRevision = 0U;
+    uint8_t m_connectedRequestBytes[190]{};
+    uint8_t m_connectedRequestLength = 0U;
+    uint8_t m_connectedFrom = 255U;
+    uint8_t m_connectedTo = 255U;
+    uint8_t m_connectedPromotion = 0U;
+    uint8_t m_connectedDuckDestination = 255U;
+    bool m_connectedHintAccepted = false;
+    UciMove m_connectedAcceptedUci;
+    uint32_t m_connectedAcceptedCount = 0U;
+
     bool m_hintThinking = false;
     bool m_hintPendingStart = false;
     bool m_hintInitialSetupObservedComplete = false;

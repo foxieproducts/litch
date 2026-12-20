@@ -8,11 +8,9 @@ import time
 from pathlib import Path
 
 from .batch_input import BatchInput
-from .build_paths import platformio_build_directory
+from .build_paths import firmware_build_directory
 from .hardware import (
-    TARGET_ENVIRONMENTS,
     BuildTarget,
-    CoreDirectory,
     discover_possible_usb_boards,
     flash_exact_device,
 )
@@ -50,13 +48,12 @@ def flash_batch(
     runner: Runner,
     lock_timeout: float,
     build_target: BuildTarget,
-    platformio_core_dir: CoreDirectory,
     verbose: bool = False,
     factory_provision: bool = False,
 ) -> None:
     """Wait for each distinct exact USB serial and stop on a flash failure."""
 
-    build_dir = platformio_build_directory(workspace.root, TARGET_ENVIRONMENTS["s3"])
+    build_dir = firmware_build_directory(workspace.root)
     print(
         "litch: S3 USB factory batch will erase and provision every admitted board"
         if factory_provision else "litch: S3 USB flash batch",
@@ -68,7 +65,7 @@ def flash_batch(
         flush=True,
     )
     print("litch: building S3 once for this batch", flush=True)
-    with LockManager(workspace, argv=sys.argv).lane("platformio", timeout=lock_timeout):
+    with LockManager(workspace, argv=sys.argv).lane("firmware", timeout=lock_timeout):
         build_target("s3")
         built_hashes = _flash_file_hashes(build_dir)
 
@@ -110,7 +107,6 @@ def flash_batch(
                     runner=runner,
                     lock_timeout=lock_timeout,
                     build_target=verify_build,
-                    platformio_core_dir=platformio_core_dir,
                     verbose=verbose,
                     factory_provision=factory_provision,
                     expected_usb_identity=identity,

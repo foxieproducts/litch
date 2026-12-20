@@ -40,15 +40,17 @@ class FactoryImageTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.build = self.root / "S3 build with spaces"
         self.build.mkdir()
+        (self.build / "bootloader").mkdir()
+        (self.build / "partition_table").mkdir()
         self.output = self.root / "output with spaces/factory.bin"
         bootloader = bytearray(make_esp32s3_image(b"factory-bootloader"))
         bootloader[2:4] = bytes((2, 0x3F))
         bootloader[-32:] = hashlib.sha256(bootloader[:-32]).digest()
         self.bootloader = bytes(bootloader)
         self.firmware = application_image()
-        (self.build / "bootloader.bin").write_bytes(self.bootloader)
-        (self.build / "partitions.bin").write_bytes(PARTITIONS)
-        (self.build / "firmware.bin").write_bytes(self.firmware)
+        (self.build / "bootloader/bootloader.bin").write_bytes(self.bootloader)
+        (self.build / "partition_table/partition-table.bin").write_bytes(PARTITIONS)
+        (self.build / "litch_esp32s3.bin").write_bytes(self.firmware)
         self.version = "esptool v5.3.1"
         self.resolve = mock.patch.object(factory, "resolve_esptool_argv", return_value=("esptool",))
         self.resolve.start()
@@ -100,7 +102,7 @@ class FactoryImageTests(unittest.TestCase):
         for image in (application_image(1), make_esp32s3_image(),
                       application_image(3), application_image(schema=2)):
             with self.subTest(image_sha256=hashlib.sha256(image).hexdigest()):
-                (self.build / "firmware.bin").write_bytes(image)
+                (self.build / "litch_esp32s3.bin").write_bytes(image)
                 self.tool.reset_mock()
                 with self.assertRaisesRegex(rom_flash.RomFlashError, "epoch 2"):
                     factory.prepare_factory_image(self.build, self.output)
@@ -109,12 +111,12 @@ class FactoryImageTests(unittest.TestCase):
 
     def test_rejects_missing_corrupt_or_incompatible_inputs_before_merging(self) -> None:
         cases = (
-            ("firmware.bin", None, "missing build input"),
-            ("firmware.bin", self.firmware[:-1], "exact size"),
-            ("bootloader.bin", self.firmware, "DIO"),
-            ("bootloader.bin", b"x" * 0x8001, "invalid size"),
-            ("partitions.bin", PARTITIONS[:-1], "current 8 MiB"),
-            ("partitions.bin", PARTITIONS[:84] + b"\x01" + PARTITIONS[85:], "current 8 MiB"),
+            ("litch_esp32s3.bin", None, "missing build input"),
+            ("litch_esp32s3.bin", self.firmware[:-1], "exact size"),
+            ("bootloader/bootloader.bin", self.firmware, "DIO"),
+            ("bootloader/bootloader.bin", b"x" * 0x8001, "invalid size"),
+            ("partition_table/partition-table.bin", PARTITIONS[:-1], "current 8 MiB"),
+            ("partition_table/partition-table.bin", PARTITIONS[:84] + b"\x01" + PARTITIONS[85:], "current 8 MiB"),
         )
         for name, content, message in cases:
             with self.subTest(name=name, message=message):
@@ -137,7 +139,7 @@ class FactoryImageTests(unittest.TestCase):
         image = bytearray(self.firmware)
         image[12:14] = b"\x05\x00"
         image[-32:] = hashlib.sha256(image[:-32]).digest()
-        (self.build / "firmware.bin").write_bytes(image)
+        (self.build / "litch_esp32s3.bin").write_bytes(image)
         with self.assertRaisesRegex(rom_flash.RomFlashError, "chip ID"):
             factory.prepare_factory_image(self.build, self.output)
         self.assertFalse(self.output.exists())
@@ -172,7 +174,7 @@ class FactoryImageTests(unittest.TestCase):
     def test_export_uses_snapshot_when_original_build_changes_during_merge(self) -> None:
         def mutate_original(argv: tuple[str, ...]) -> str:
             if argv[-1] != "version":
-                (self.build / "firmware.bin").write_bytes(b"another build")
+                (self.build / "litch_esp32s3.bin").write_bytes(b"another build")
             return self.esptool(argv)
 
         self.tool.side_effect = mutate_original

@@ -7,12 +7,14 @@ import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
 
 import '../models/current_game_line_state.dart';
 import '../models/game_archive.dart';
+import '../models/home_state_notification.dart';
 import '../models/local_player_profile.dart';
 import 'local_player_profile_store.dart';
 import '../models/litch_control_action.dart';
 import 'app_trace_recorder.dart';
 import 'current_game_pull_client.dart';
 import 'current_game_receive_store.dart';
+import 'game_archive_appearance_capture.dart';
 import 'game_history_pull_client.dart';
 import 'game_history_segment_importer.dart';
 import 'game_library_repository.dart';
@@ -23,9 +25,9 @@ import 'litch_ble_service.dart';
 /// A connection or changed durable current-line publication requests an
 /// idempotent pull. A newer request coalesces behind the active transfer, while
 /// disconnect, background, and teardown cancel the connection-scoped client.
-/// Once a valid line publication proves support for this connection, Home is
-/// not a capture trigger: it may precede the durable line. Until then, retain
-/// the deployed terminal/refusal best-effort triggers.
+/// An open Games or Review route also compares the visible chess position
+/// with the acknowledged board line. A mismatch asks the same owner to pull
+/// after a short delay, giving the durable publication time to arrive first.
 class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
   PhysicalGameHistoryIngestion({
     required this.bleService,
@@ -59,6 +61,7 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
   StreamSubscription<ConnectionStateUpdate>? _connectionSubscription;
   StreamSubscription<bool>? _readinessSubscription;
   StreamSubscription<CurrentGameLineState>? _lineSubscription;
+  StreamSubscription<void>? _paletteSubscription;
   StreamSubscription<Object>? _homeSubscription;
   StreamSubscription<LitchControlEvent>? _controlSubscription;
   CurrentGamePullClient? _activeClient;
@@ -68,6 +71,7 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
   int _nextTransaction = 0;
   bool _foreground = true;
   bool _durableNotificationsSupported = false;
+  bool _awaitingAppearancePublishers = false;
   bool _pullRequested = false;
   bool _drainRunning = false;
   bool _assignmentReadRunning = false;
@@ -75,11 +79,123 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
   bool _closed = false;
   int _authorityFence = 0;
   int _completedPulls = 0;
+  int? _acknowledgedPublicationFence;
+  int _historyViews = 0;
+  Timer? _visibleRefreshTimer;
+  (String, String, int?, bool)? _visibleRefreshTarget;
+  int _visibleRefreshAttempts = 0;
+
+  /// An open Games list or Review can recover a missed durable-line notice.
+  /// Home is only a freshness hint. All records still come from the board log.
+  void openHistoryView() {
+    if (++_historyViews == 1) _checkVisiblePosition();
+  }
+
+  void closeHistoryView() {
+    if (_historyViews > 0 && --_historyViews == 0) _clearVisibleRefresh();
+  }
+
+  void _clearVisibleRefresh() {
+    _visibleRefreshTimer?.cancel();
+    _visibleRefreshTimer = null;
+    _visibleRefreshTarget = null;
+    _visibleRefreshAttempts = 0;
+  }
+
+  void _checkVisiblePosition([HomeStateNotification? updated]) {
+    final id = _deviceId;
+    final token = _sessionToken;
+    final home = updated ?? bleService.latestHomeState;
+    if (_historyViews == 0 || id == null || !_ownsSession(id, token)) return;
+    if (home == null ||
+        home.gameStatus.duckMovePending ||
+        !bleService.deviceCapabilities(id).supportsGameHistory) {
+      _clearVisibleRefresh();
+      return;
+    }
+    final variant = home.gameStatus.variant;
+    if (variant != 'classic' && variant != 'duck') {
+      _clearVisibleRefresh();
+      return;
+    }
+    // Some firmware publishes a normalized halfmove clock on Home. A reduced
+    // visible key avoids a false refresh on every clock or lighting update.
+    String visibleFen(String fen) {
+      final fields = fen.split(RegExp(r'\s+'));
+      return '${fields.take(4).join(' ')} ${fields.last}';
+    }
+
+    final target = (
+      visibleFen(home.position.fen),
+      variant,
+      home.gameStatus.duckSquare,
+      home.gameStatus.isFinished,
+    );
+    final archive = _lastPull?.archive;
+    if (archive != null &&
+        archive.positions.isNotEmpty &&
+        _retiredBoardGames[_activeBoardIdentity] != archive.gameId &&
+        target ==
+            (
+              visibleFen(archive.positions.last.fen),
+              archive.variant.name,
+              archive.positions.last.duckSquare,
+              archive.status == GameArchiveStatus.completed,
+            )) {
+      _clearVisibleRefresh();
+      return;
+    }
+    if (target != _visibleRefreshTarget) {
+      _clearVisibleRefresh();
+      _visibleRefreshTarget = target;
+    }
+    if (_drainRunning ||
+        _visibleRefreshTimer != null ||
+        _visibleRefreshAttempts >= 2) {
+      return;
+    }
+    // Give the normal durable State 45 publication and any in-flight import
+    // first chance. One later recheck covers Home arriving ahead of storage.
+    final delay = _visibleRefreshAttempts == 0
+        ? const Duration(milliseconds: 600)
+        : const Duration(seconds: 2);
+    _visibleRefreshTimer = Timer(delay, () {
+      _visibleRefreshTimer = null;
+      if (_historyViews == 0 ||
+          !_ownsSession(id, token) ||
+          target != _visibleRefreshTarget) {
+        return;
+      }
+      ++_visibleRefreshAttempts;
+      _requestPull();
+    });
+  }
+
   CurrentGameSyncResult? _lastPull;
   String? _activeBoardIdentity;
   final Map<String, String> _retiredBoardGames = <String, String>{};
   ({bool Function() cancelled, void Function(CurrentGamePullClient) bind})?
   _nextAssignmentRead;
+
+  /// Fresh durable authority for a compare-and-swap replacement. This shares
+  /// the existing pull owner; no independent history transfer races it.
+  Future<GameArchive> archiveCurrentForReplacement(String boardId) async {
+    final token = _sessionToken;
+    if (!_ownsSession(boardId, token)) throw StateError('Board is not ready.');
+    await idle;
+    final before = _completedPulls;
+    _requestPull();
+    await idle;
+    final result = _lastPull;
+    if (!_ownsSession(boardId, token) ||
+        _completedPulls <= before ||
+        result == null ||
+        !result.archiveAcknowledged ||
+        result.archive == null) {
+      throw StateError('Current game must be saved before replacement.');
+    }
+    return result.archive!;
+  }
 
   /// Home assigns the current and future slot only after a fresh board pull.
   /// The existing transfer owner excludes imports during the two-store update.
@@ -234,6 +350,7 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
       if (ready && id != null) {
         _adoptConnection(id);
       } else if (!ready) {
+        _clearVisibleRefresh();
         _pullRequested = false;
         unawaited(_activeClient?.cancel());
       }
@@ -245,7 +362,14 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
       _durableNotificationsSupported = true;
       if (state.present) _requestPull();
     });
+    _paletteSubscription = bleService.firstPlayerPaletteStream.listen((_) {
+      if (_awaitingAppearancePublishers &&
+          bleService.hasCurrentGameAppearancePublishers) {
+        _requestPull();
+      }
+    });
     _homeSubscription = bleService.homeStateStream.listen((state) {
+      _checkVisiblePosition(state);
       if (!_durableNotificationsSupported &&
           state.gameStatus.outcome != 'none') {
         _requestPull();
@@ -283,6 +407,7 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
       }
       return;
     }
+    _clearVisibleRefresh();
     _pullRequested = false;
     unawaited(_activeClient?.cancel());
   }
@@ -318,6 +443,7 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
     }
     if (update.deviceId == _deviceId || !bleService.isConnected) {
       ++_authorityFence;
+      _clearVisibleRefresh();
       _lastPull = null;
       _activeBoardIdentity = null;
       _deviceId = null;
@@ -333,11 +459,13 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
     if (_deviceId != deviceId || _sessionToken != token) {
       unawaited(_activeClient?.cancel());
       ++_authorityFence;
+      _clearVisibleRefresh();
       _lastPull = null;
       _activeBoardIdentity = null;
       _deviceId = deviceId;
       _sessionToken = token;
       _durableNotificationsSupported = false;
+      _awaitingAppearancePublishers = false;
       if (_drainRunning) _pullRequested = true;
     }
     _requestPull();
@@ -357,10 +485,13 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
       return;
     }
     if (_drainRunning) {
-      // Capability discovery has not observed the line yet, so repeated
-      // line publications are already covered by this pull. Once transfer I/O
-      // begins, retain one follow-up request for a genuinely newer line.
-      if (_activeClient != null || _assignmentReadRunning) {
+      // Capability discovery will see publications that arrive before the
+      // capture begins. Coalesce later updates, including a first palette
+      // that the active pull already missed.
+      if (_activeClient != null ||
+          _assignmentReadRunning ||
+          (_awaitingAppearancePublishers &&
+              bleService.hasCurrentGameAppearancePublishers)) {
         _pullRequested = true;
       }
       return;
@@ -377,6 +508,7 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
       } while (_pullRequested && !_closed && _foreground && _deviceId != null);
     } finally {
       _drainRunning = false;
+      _checkVisiblePosition();
     }
   }
 
@@ -404,6 +536,28 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
           return;
         }
         _activeBoardIdentity = identity;
+        final fence = _authorityFence;
+        // The first palette can arrive after history has started. If it does,
+        // confirm the same current line again before attaching those colors.
+        _awaitingAppearancePublishers =
+            !bleService.hasCurrentGameAppearancePublishers;
+        final appearance =
+            await GameArchiveAppearanceCapture(
+              repository: _repository,
+              clock: _clock,
+            ).begin(
+              ble: bleService,
+              deviceId: deviceId,
+              boardIdentity: identity,
+              isCurrent: () => _ownsSession(deviceId, sessionToken),
+              knownCurrentArchive: _acknowledgedPublicationFence == fence
+                  ? _lastPull?.archive
+                  : null,
+            );
+        if (!_ownsSession(deviceId, sessionToken) ||
+            (assignmentRead?.cancelled() ?? false)) {
+          return;
+        }
         final CurrentGamePullClient client = CurrentGamePullClient(
           boardIdentity: identity,
           transport: _LitchGameHistoryTransport(bleService, deviceId),
@@ -419,11 +573,19 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
         final CurrentGameSyncResult result = await client.pull();
         if (_ownsSession(deviceId, sessionToken)) {
           _lastPull = result;
+          _acknowledgedPublicationFence =
+              result.archiveAcknowledged && fence == _authorityFence
+              ? fence
+              : null;
           final gameId = result.archive?.gameId;
           if (gameId != null && _retiredBoardGames[identity] != gameId) {
             _retiredBoardGames.remove(identity);
           }
           ++_completedPulls;
+          await appearance?.finish(
+            archive: result.archive,
+            acknowledged: result.archiveAcknowledged,
+          );
         }
         _appTrace?.record(
           'game_history.pull_complete',
@@ -461,12 +623,14 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _clearVisibleRefresh();
     _pullRequested = false;
     WidgetsBinding.instance.removeObserver(this);
     await _activeClient?.cancel();
     await _connectionSubscription?.cancel();
     await _readinessSubscription?.cancel();
     await _lineSubscription?.cancel();
+    await _paletteSubscription?.cancel();
     await _homeSubscription?.cancel();
     await _controlSubscription?.cancel();
     await _drainFuture;

@@ -78,6 +78,14 @@ class SettingsScreen extends StatefulWidget {
 
 enum _SetupPage { overview, lights, behavior, phone, advanced, developer }
 
+typedef _SetupEditorSession = ({String? boardId, int sessionToken, int epoch});
+typedef _PieceColorView = ({
+  String key,
+  int wheel,
+  int sideRevision,
+  _SetupEditorSession? session,
+});
+
 class SettingsScreenState extends State<SettingsScreen> {
   final HomeNoticePresenter _localNotices = HomeNoticePresenter();
   HomeNoticePresenter get _notices => widget.notices ?? _localNotices;
@@ -133,6 +141,7 @@ class SettingsScreenState extends State<SettingsScreen> {
   final Map<String, Object> _queuedSettingValues = <String, Object>{};
   final Map<String, double> _sliderDraftValues = <String, double>{};
   final Map<String, int> _sliderPendingValues = <String, int>{};
+  final Map<String, bool Function()> _pendingColorTargets = {};
   final Map<String, bool> _sliderWriteInFlight = <String, bool>{};
   final Map<String, DateTime> _sliderLastWriteAt = <String, DateTime>{};
   final Map<String, Timer> _sliderThrottleTimers = <String, Timer>{};
@@ -186,6 +195,7 @@ class SettingsScreenState extends State<SettingsScreen> {
   bool _healthIsPrioritized = false;
   double? _heldBoardHealthHeight;
   StreamSubscription<ConnectionStateUpdate>? _healthConnectionSub;
+  StreamSubscription<bool>? _productReadinessSub;
   bool _writingAppConsoleSetting = false;
   bool? _appConsoleDraft;
   bool _homeClockProjectionObserved = false;
@@ -210,12 +220,17 @@ class SettingsScreenState extends State<SettingsScreen> {
   bool _reformattingStorage = false;
   bool _storageReformatAttempted = false;
   DialogRoute<bool>? _storageConfirmationRoute;
+  ({ModalBottomSheetRoute<void> route, String boardId, VoidCallback refresh})?
+  _pieceColorPicker;
+  _SetupEditorSession? _confirmedPaletteSession;
+  int _editorEpoch = 0;
   String _searchQuery = '';
   int _viewGeneration = 0;
   int _connectionEpoch = 0;
   String? _placementEffectDraft;
   int _settingsLoadGeneration = 0;
   bool _settingsLoadStarted = false;
+  bool _refreshSettingsOnReady = false;
 
   @override
   void initState() {
@@ -232,6 +247,22 @@ class SettingsScreenState extends State<SettingsScreen> {
 
   void _bindServiceStreams() {
     final int generation = _viewGeneration;
+    _productReadinessSub?.cancel();
+    _productReadinessSub = widget.bleService.productReadinessStream.listen((
+      ready,
+    ) {
+      if (!mounted || generation != _viewGeneration) return;
+      setState(() {
+        if (!ready) {
+          _retireBoardEditors();
+          _refreshSettingsOnReady = _settingsLoadStarted;
+          _isLoading = false;
+        }
+      });
+      if (ready && _refreshSettingsOnReady && _verifiedEditorSession != null) {
+        unawaited(_loadSettings());
+      }
+    });
     String connectionDeviceId = _connectedBoardId ?? widget.boardId;
     final bool healthConnected = _connectedBoardId != null;
     _boardHealth = healthConnected ? widget.bleService.latestBoardHealth : null;
@@ -286,14 +317,10 @@ class SettingsScreenState extends State<SettingsScreen> {
       }
       ++_settingsLoadGeneration;
       ++_connectionEpoch;
-      _cancelStorageConfirmation();
-      _clearSliderOwnership();
+      _retireBoardEditors();
       setState(() {
         _isLoading = false;
         _retireBootDisplayControl();
-        _writingKeys.clear();
-        _queuedSettingValues.clear();
-        _placementEffectDraft = null;
         _boardHealth = _connectedBoardId != null
             ? widget.bleService.latestBoardHealth
             : null;
@@ -389,11 +416,8 @@ class SettingsScreenState extends State<SettingsScreen> {
       _healthConnectionSub?.cancel();
       _homeClockProjectionObserved = false;
       _retireBootDisplayControl();
-      _clearSliderOwnership();
+      _retireBoardEditors(contextChanged: true);
       _editorRevisionByKey.clear();
-      _writingKeys.clear();
-      _queuedSettingValues.clear();
-      _placementEffectDraft = null;
       _usesDirectPhysicalPaletteKeys = false;
       _orientationCorrectionActive = false;
       _resetSettingsSearch();
@@ -420,7 +444,6 @@ class SettingsScreenState extends State<SettingsScreen> {
       _supportsRuntimeHealthRecheck = false;
       _recheckingRuntimeHealth = false;
       _runtimeHealthRecheckMessage = null;
-      _cancelStorageConfirmation();
       _storageRecovery = null;
       _visibleStorageRecovery = null;
       _checkingStorageRecovery = false;
@@ -429,6 +452,7 @@ class SettingsScreenState extends State<SettingsScreen> {
       _bindServiceStreams();
       _onHomeState(widget.bleService.latestHomeState);
       _settingsLoadStarted = false;
+      _refreshSettingsOnReady = false;
       if (!widget.deferInitialLoad) {
         _loadSettings();
         unawaited(_refreshRuntimeHealth());
@@ -474,7 +498,9 @@ class SettingsScreenState extends State<SettingsScreen> {
       await Scrollable.ensureVisible(
         targetContext,
         alignment: 0.05,
-        duration: const Duration(milliseconds: 300),
+        duration: MediaQuery.disableAnimationsOf(targetContext)
+            ? Duration.zero
+            : const Duration(milliseconds: 300),
         curve: Curves.easeOutCubic,
       );
       if (mounted) {
@@ -592,10 +618,51 @@ class SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
-  void _cancelStorageConfirmation() {
-    final route = _storageConfirmationRoute;
+  _SetupEditorSession get _editorSession {
+    return (
+      boardId: _connectedBoardId,
+      sessionToken: widget.bleService.connectionSessionToken,
+      epoch: _editorEpoch,
+    );
+  }
+
+  _SetupEditorSession? get _verifiedEditorSession {
+    final session = _editorSession;
+    return session.boardId != null && widget.bleService.productReady
+        ? session
+        : null;
+  }
+
+  bool _ownsEditorSession(
+    _SetupEditorSession? session, {
+    bool verified = false,
+  }) =>
+      mounted &&
+      session != null &&
+      session == (verified ? _verifiedEditorSession : _editorSession);
+
+  void _retireBoardEditors({bool contextChanged = false}) {
+    ++_editorEpoch;
+    _clearSliderOwnership();
+    _writingKeys.clear();
+    _queuedSettingValues.clear();
+    _placementEffectDraft = null;
+    _confirmedPaletteSession = null;
+    final connectedId = widget.bleService.connectedId;
+    final retirePicker =
+        contextChanged ||
+        (connectedId != null &&
+            connectedId.isNotEmpty &&
+            connectedId != _pieceColorPicker?.boardId);
+    // The color picker can wait for the same board. A storage confirmation
+    // always belongs to the exact session that presented it.
+    final routes = <Route<dynamic>?>[
+      _storageConfirmationRoute,
+      if (retirePicker) _pieceColorPicker?.route,
+    ];
     _storageConfirmationRoute = null;
-    if (route != null) {
+    if (retirePicker) _pieceColorPicker = null;
+    for (final route in routes.nonNulls) {
       scheduleMicrotask(() {
         if (route.isActive && route.navigator?.mounted == true) {
           route.navigator?.removeRoute(route);
@@ -605,7 +672,8 @@ class SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _confirmStorageReformat() async {
-    final targetId = _connectedBoardId;
+    final session = _verifiedEditorSession;
+    final targetId = session?.boardId;
     if (targetId == null ||
         _storageConfirmationRoute != null ||
         _reformattingStorage ||
@@ -625,7 +693,6 @@ class SettingsScreenState extends State<SettingsScreen> {
         boardId == widget.boardId &&
         sessionToken == service.connectionSessionToken &&
         targetId == _connectedBoardId;
-    if (!ownsConnection()) return;
     final route = DialogRoute<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -655,7 +722,7 @@ class SettingsScreenState extends State<SettingsScreen> {
       _storageConfirmationRoute = null;
     }
     if (!ownsConnection()) return;
-    if (confirmed != true) {
+    if (confirmed != true || !_ownsEditorSession(session, verified: true)) {
       setState(() {});
       return;
     }
@@ -745,15 +812,12 @@ class SettingsScreenState extends State<SettingsScreen> {
   void dispose() {
     _navigationActivity.busy.removeListener(_reportInteractionBusy);
     _navigationActivity.dispose();
-    _cancelStorageConfirmation();
+    _retireBoardEditors(contextChanged: true);
+    _productReadinessSub?.cancel();
     _storageRecoverySub?.cancel();
     ++_viewGeneration;
     ++_connectionEpoch;
     ++_settingsLoadGeneration;
-    for (final Timer timer in _sliderThrottleTimers.values) {
-      timer.cancel();
-    }
-    _sliderThrottleTimers.clear();
     for (final controller in _pageScrollControllers.values) {
       controller.dispose();
     }
@@ -800,13 +864,15 @@ class SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _onExternalSettingChanged(String key) {
-    if (!_settingsLoadStarted) return;
-    if (!mounted || key.isEmpty) {
+    if (!mounted || !_settingsLoadStarted || key.isEmpty) return;
+    final session = _verifiedEditorSession;
+    if (session == null) {
+      _refreshSettingsOnReady = true;
       return;
     }
     if (SettingsStateWireCodec.extensionKeys.contains(key)) {
       final current = widget.bleService.immediateSettingsSnapshot(
-        widget.boardId,
+        session.boardId!,
       );
       setState(() {
         _settings = _retainBootDisplayControl(<LitchSetting>[
@@ -822,6 +888,14 @@ class SettingsScreenState extends State<SettingsScreen> {
       return;
     }
 
+    if (key == 'GAME_FIRST_PLAYER') {
+      _pieceColorPicker?.refresh();
+      // A preset can close its sheet while an earlier preview still occupies
+      // the writer. Discard any such unissued intent if its side has moved.
+      for (final entry in _pendingColorTargets.entries.toList()) {
+        if (!entry.value()) _discardColorInput(entry.key);
+      }
+    }
     if (key == _p1PieceWheelKey ||
         key == _p2PieceWheelKey ||
         key == _p1EndPieceWheelKey ||
@@ -850,7 +924,9 @@ class SettingsScreenState extends State<SettingsScreen> {
             _sliderDraftValues.remove(key);
           });
         }
-        appliedFromCache = current.value != value;
+        // The current binary snapshot also confirms an unchanged value.
+        appliedFromCache =
+            current.value != value || widget.bleService.hasBoardStateSnapshot;
       }
     }
 
@@ -884,58 +960,53 @@ class SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _reloadPhysicalEndPalette() async {
-    final int generation = _viewGeneration;
-    final int connectionEpoch = _connectionEpoch;
+    final session = _verifiedEditorSession;
+    if (session == null) return;
     final LitchBleService service = widget.bleService;
-    final String boardId = widget.boardId;
-    final String targetId = service.connectedId ?? boardId;
     LitchEndPalette? palette;
     try {
-      palette = await service.readPhysicalEndPalette(deviceId: targetId);
+      palette = await service.readPhysicalEndPalette(
+        deviceId: session.boardId!,
+      );
     } catch (_) {
       return;
     }
-    if (!mounted ||
-        palette == null ||
-        generation != _viewGeneration ||
-        connectionEpoch != _connectionEpoch ||
-        service != widget.bleService ||
-        boardId != widget.boardId ||
+    if (palette == null ||
+        !_ownsEditorSession(session, verified: true) ||
         _pieceColorWriteInFlight) {
       return;
     }
     palette = _rebasePhysicalPalette(service, palette);
     setState(() {
+      _confirmedPaletteSession = session;
       _usesDirectPhysicalPaletteKeys = palette!.usesDirectPhysicalKeys;
       _settings = _settingsWithPhysicalPalette(_settings, palette);
     });
   }
 
+  Future<Object?> _readCurrentSetting(
+    _SetupEditorSession session,
+    String key,
+  ) async {
+    if (!_ownsEditorSession(session, verified: true)) return null;
+    try {
+      return await widget.bleService.readSettingValue(
+        deviceId: session.boardId!,
+        key: key,
+      );
+    } on OwnerPairingNotReady {
+      if (_ownsEditorSession(session)) _refreshSettingsOnReady = true;
+      return null;
+    }
+  }
+
   Future<void> _reloadSingleSettingFromBoard(String key) async {
-    if (!mounted) {
-      return;
-    }
-
-    final int currentIndex = _findSettingIndex(key);
-    if (currentIndex < 0) {
-      return;
-    }
-
-    final int generation = _viewGeneration;
-    final int connectionEpoch = _connectionEpoch;
-    final LitchBleService service = widget.bleService;
-    final String boardId = widget.boardId;
-    final String targetId = service.connectedId ?? boardId;
-    final Object? rawValue = await service.readSettingValue(
-      deviceId: targetId,
-      key: key,
-    );
-    if (!mounted ||
-        rawValue == null ||
-        generation != _viewGeneration ||
-        connectionEpoch != _connectionEpoch ||
-        service != widget.bleService ||
-        boardId != widget.boardId ||
+    if (!mounted || _findSettingIndex(key) < 0) return;
+    final session = _verifiedEditorSession;
+    if (session == null) return;
+    final rawValue = await _readCurrentSetting(session, key);
+    if (rawValue == null ||
+        !_ownsEditorSession(session, verified: true) ||
         _writingKeys.contains(key) ||
         _hasLocalSliderOwnership(key)) {
       return;
@@ -983,18 +1054,23 @@ class SettingsScreenState extends State<SettingsScreen> {
   Future<void> _loadSettings() async {
     _settingsLoadStarted = true;
     if (_recoveryOnly) {
+      _refreshSettingsOnReady = false;
       _isLoading = false;
       return;
     }
     final int loadGeneration = ++_settingsLoadGeneration;
-    final int viewGeneration = _viewGeneration;
+    final session = _verifiedEditorSession;
+    if (session == null) {
+      _refreshSettingsOnReady = true;
+      setState(() => _isLoading = false);
+      return;
+    }
+    _refreshSettingsOnReady = false;
     final Map<String, int> editorRevisions = Map<String, int>.of(
       _editorRevisionByKey,
     );
     final LitchBleService service = widget.bleService;
-    final String boardId = widget.boardId;
-    final String? connectedDeviceId = _connectedBoardId;
-    final String targetId = connectedDeviceId ?? boardId;
+    final String targetId = session.boardId!;
     final List<LitchSetting> immediate = service.immediateSettingsSnapshot(
       targetId,
     );
@@ -1011,13 +1087,10 @@ class SettingsScreenState extends State<SettingsScreen> {
         );
         _usesDirectPhysicalPaletteKeys =
             immediatePalette?.usesDirectPhysicalKeys ?? false;
+        if (immediatePalette != null) _confirmedPaletteSession = session;
       }
-      _isLoading = connectedDeviceId != null && immediate.isEmpty;
+      _isLoading = immediate.isEmpty;
     });
-
-    if (connectedDeviceId == null) {
-      return;
-    }
 
     final Future<List<LitchSetting>> settingsRead = service.readSettings(
       targetId,
@@ -1026,18 +1099,18 @@ class SettingsScreenState extends State<SettingsScreen> {
         .readPhysicalEndPalette(deviceId: targetId)
         .catchError((_) => null);
     bool ownsLoad() =>
-        mounted &&
         loadGeneration == _settingsLoadGeneration &&
-        viewGeneration == _viewGeneration &&
-        service == widget.bleService &&
-        boardId == widget.boardId;
+        _ownsEditorSession(session, verified: true);
     List<LitchSetting> loaded;
     try {
       loaded = await settingsRead;
     } on OwnerPairingNotReady {
       // Disconnect or GATT quarantine can retire authority during this read.
       // Preserve cached settings, and never settle a replacement load.
-      if (ownsLoad()) setState(() => _isLoading = false);
+      if (mounted && loadGeneration == _settingsLoadGeneration) {
+        _refreshSettingsOnReady = true;
+        setState(() => _isLoading = false);
+      }
       return;
     }
     LitchEndPalette? palette = await paletteRead;
@@ -1058,6 +1131,12 @@ class SettingsScreenState extends State<SettingsScreen> {
     if (palette != null) {
       loaded = _settingsWithPhysicalPalette(loaded, palette);
     }
+    final paletteConfirmed =
+        palette != null ||
+        (service.settingsReadAuthority(targetId) ==
+                LitchSettingsReadAuthority.confirmed &&
+            loaded.any((setting) => setting.key == _p1PieceWheelKey) &&
+            loaded.any((setting) => setting.key == _p2PieceWheelKey));
     if (hasBoardStateSnapshot) {
       // Apply all delayed transport projections before the ownership merge.
       // Otherwise a palette result could overwrite P1/P2 immediately after
@@ -1066,6 +1145,7 @@ class SettingsScreenState extends State<SettingsScreen> {
     }
     setState(() {
       _settings = _retainBootDisplayControl(loaded);
+      if (paletteConfirmed) _confirmedPaletteSession = session;
       _usesDirectPhysicalPaletteKeys = palette?.usesDirectPhysicalKeys ?? false;
       _isLoading = false;
     });
@@ -1487,6 +1567,7 @@ class SettingsScreenState extends State<SettingsScreen> {
         'settle_2s' => litchStrings(context).afterTwoSeconds,
         'settle_5s' => litchStrings(context).afterFiveSeconds,
         'press_circle_to_confirm' => litchStrings(context).confirmWithCircle,
+        SettingsStateWireCodec.noSettling => litchStrings(context).noSettling,
         _ => _humanizeSettingToken(value),
       };
     }
@@ -1615,6 +1696,9 @@ class SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<bool> _writeSetting(LitchSetting setting, Object value) async {
+    final session = _editorSession;
+    final targetId = session.boardId;
+    if (targetId == null) return false;
     if (_writingKeys.contains(setting.key)) {
       setState(() {
         _queuedSettingValues[setting.key] = value;
@@ -1631,17 +1715,13 @@ class SettingsScreenState extends State<SettingsScreen> {
     final LitchSetting previous = _settings[index];
     final LitchSetting updated = _copyWithValue(previous, value);
     final bool pieceColor = _isPieceWheelKey(setting.key);
-    final int generation = _viewGeneration;
-    final int connectionEpoch = _connectionEpoch;
     final LitchBleService service = widget.bleService;
-    final String boardId = widget.boardId;
 
     setState(() {
       _settings = List<LitchSetting>.from(_settings)..[index] = updated;
       _writingKeys.add(setting.key);
     });
 
-    final String targetId = service.connectedId ?? boardId;
     final String transportKey = pieceColor
         ? _pieceColorTransportKey(setting.key)
         : setting.key;
@@ -1659,13 +1739,7 @@ class SettingsScreenState extends State<SettingsScreen> {
         !result.outcome.ok ||
         await (result.boardStateConfirmation ?? Future.value(true));
 
-    if (!mounted ||
-        generation != _viewGeneration ||
-        connectionEpoch != _connectionEpoch ||
-        service != widget.bleService ||
-        boardId != widget.boardId) {
-      return false;
-    }
+    if (!mounted || !_ownsEditorSession(session)) return false;
 
     Object effectiveValue = value;
     if (result is LitchSettingWriteAcknowledged &&
@@ -1686,15 +1760,8 @@ class SettingsScreenState extends State<SettingsScreen> {
         acknowledged &&
         !effectiveValueConfirmed &&
         !service.hasBoardStateSnapshot) {
-      final Object? readback = await service.readSettingValue(
-        deviceId: targetId,
-        key: transportKey,
-      );
-      if (!mounted ||
-          generation != _viewGeneration ||
-          connectionEpoch != _connectionEpoch ||
-          service != widget.bleService ||
-          boardId != widget.boardId) {
+      final readback = await _readCurrentSetting(session, transportKey);
+      if (!mounted || !_ownsEditorSession(session, verified: true)) {
         return false;
       }
       if (readback != null) {
@@ -1837,6 +1904,7 @@ class SettingsScreenState extends State<SettingsScreen> {
   void _clearSliderOwnership() {
     _sliderDraftValues.clear();
     _sliderPendingValues.clear();
+    _pendingColorTargets.clear();
     for (final Timer timer in _sliderThrottleTimers.values) {
       timer.cancel();
     }
@@ -1844,6 +1912,14 @@ class SettingsScreenState extends State<SettingsScreen> {
     _sliderWriteInFlight.clear();
     _sliderLastWriteAt.clear();
     _sliderPendingAckKeys.clear();
+  }
+
+  void _discardColorInput(String key) {
+    _sliderDraftValues.remove(key);
+    _sliderPendingValues.remove(key);
+    _sliderPendingAckKeys.remove(key);
+    _pendingColorTargets.remove(key);
+    _sliderThrottleTimers.remove(key)?.cancel();
   }
 
   bool _isPieceWheelKey(String key) {
@@ -1894,6 +1970,9 @@ class SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _flushSliderWrite(LitchSetting setting) async {
+    final session = _editorSession;
+    final targetId = session.boardId;
+    if (targetId == null) return;
     final String key = setting.key;
     final String transportKey = _isPieceWheelKey(key)
         ? _pieceColorTransportKey(key)
@@ -1902,29 +1981,25 @@ class SettingsScreenState extends State<SettingsScreen> {
       return;
     }
 
+    final ownsTarget = _pendingColorTargets.remove(key);
+    if (ownsTarget != null && !ownsTarget()) {
+      setState(() => _discardColorInput(key));
+      return;
+    }
     final int? pending = _sliderPendingValues.remove(key);
     if (pending == null) {
       return;
     }
 
     final bool awaitAck = _sliderPendingAckKeys.remove(key);
-    final int generation = _viewGeneration;
-    final int connectionEpoch = _connectionEpoch;
     final LitchBleService service = widget.bleService;
-    final String boardId = widget.boardId;
 
     _sliderWriteInFlight[key] = true;
     _sliderLastWriteAt[key] = DateTime.now();
 
     if (awaitAck && _isPieceWheelKey(key)) {
       await _writeSetting(setting, pending);
-      if (!mounted ||
-          generation != _viewGeneration ||
-          connectionEpoch != _connectionEpoch ||
-          service != widget.bleService ||
-          boardId != widget.boardId) {
-        return;
-      }
+      if (!_ownsEditorSession(session)) return;
       setState(() => _sliderWriteInFlight[key] = false);
       if (_sliderPendingValues.containsKey(key)) {
         _scheduleSliderWrite(setting, immediate: false);
@@ -1934,7 +2009,6 @@ class SettingsScreenState extends State<SettingsScreen> {
       return;
     }
 
-    final String targetId = service.connectedId ?? boardId;
     final LitchSettingWriteResult? acknowledgement = awaitAck
         ? await service.writeSettingAcknowledged(
             deviceId: targetId,
@@ -1956,13 +2030,7 @@ class SettingsScreenState extends State<SettingsScreen> {
             value: pending,
           );
 
-    if (!mounted ||
-        generation != _viewGeneration ||
-        connectionEpoch != _connectionEpoch ||
-        service != widget.bleService ||
-        boardId != widget.boardId) {
-      return;
-    }
+    if (!mounted || !_ownsEditorSession(session)) return;
 
     _sliderWriteInFlight[key] = false;
 
@@ -2029,8 +2097,9 @@ class SettingsScreenState extends State<SettingsScreen> {
       return;
     }
 
+    final session = _editorSession;
     _sliderThrottleTimers[key] = Timer(wait, () {
-      _flushSliderWrite(setting);
+      if (_ownsEditorSession(session)) _flushSliderWrite(setting);
     });
   }
 
@@ -2059,18 +2128,11 @@ class SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _flushPlacementEffect(LitchSetting setting) async {
-    final int generation = _viewGeneration;
-    final int connectionEpoch = _connectionEpoch;
-    while (mounted &&
-        generation == _viewGeneration &&
-        _placementEffectDraft != null) {
+    final session = _editorSession;
+    while (_placementEffectDraft != null) {
       final String requested = _placementEffectDraft!;
       await _writeSetting(setting, requested);
-      if (!mounted ||
-          generation != _viewGeneration ||
-          connectionEpoch != _connectionEpoch) {
-        return;
-      }
+      if (!_ownsEditorSession(session)) return;
       if (_placementEffectDraft == requested) {
         setState(() => _placementEffectDraft = null);
         return;
@@ -2159,6 +2221,7 @@ class SettingsScreenState extends State<SettingsScreen> {
     final choices = _enumOptions(setting);
     final selected = _placementEffectDraft ?? setting.value.toString();
     final revision = _editorRevisionByKey[setting.key] ?? 0;
+    final session = _verifiedEditorSession;
     return LayoutBuilder(
       builder: (context, constraints) {
         final style = Theme.of(context).textTheme.titleMedium;
@@ -2184,7 +2247,7 @@ class SettingsScreenState extends State<SettingsScreen> {
         return KeyedSubtree(
           key: ValueKey<String>('setting-editor:${setting.key}'),
           child: DropdownButtonFormField<String>(
-            key: ValueKey('setting-editor:${setting.key}:$selected:$revision'),
+            key: ValueKey((setting.key, selected, revision, session)),
             isExpanded: true,
             isDense: !wraps,
             itemHeight: null,
@@ -2203,9 +2266,12 @@ class SettingsScreenState extends State<SettingsScreen> {
                   child: Text(_formatEnumSettingValue(setting, value)),
                 ),
             ],
-            onChanged: enabled
+            onChanged: enabled && session != null
                 ? (value) {
-                    if (value == null) return;
+                    if (value == null ||
+                        !_ownsEditorSession(session, verified: true)) {
+                      return;
+                    }
                     // Re-selecting the current style is an intentional fresh preview.
                     setState(() => _placementEffectDraft = value);
                     if (!_writingKeys.contains(setting.key)) {
@@ -2239,13 +2305,12 @@ class SettingsScreenState extends State<SettingsScreen> {
           ? current
           : 0;
       final int editorRevision = _editorRevisionByKey[setting.key] ?? 0;
+      final session = _verifiedEditorSession;
       return KeyedSubtree(
         key: ValueKey<String>('setting-editor:${setting.key}'),
         child: DropdownButtonFormField<int>(
           itemHeight: null,
-          key: ValueKey<String>(
-            'setting-editor:${setting.key}:$resolved:$editorRevision',
-          ),
+          key: ValueKey((setting.key, resolved, editorRevision, session)),
           isExpanded: true,
           initialValue: resolved,
           decoration: const InputDecoration(
@@ -2260,10 +2325,11 @@ class SettingsScreenState extends State<SettingsScreen> {
                 ),
               )
               .toList(),
-          onChanged: !enabled
+          onChanged: !enabled || session == null
               ? null
               : (int? next) {
-                  if (next != null) {
+                  if (next != null &&
+                      _ownsEditorSession(session, verified: true)) {
                     _writeSetting(setting, next);
                   }
                 },
@@ -2337,6 +2403,7 @@ class SettingsScreenState extends State<SettingsScreen> {
             );
           }
           final int editorRevision = _editorRevisionByKey[setting.key] ?? 0;
+          final session = _verifiedEditorSession;
           return LayoutBuilder(
             builder: (context, constraints) {
               final style = Theme.of(context).textTheme.titleMedium;
@@ -2362,9 +2429,12 @@ class SettingsScreenState extends State<SettingsScreen> {
               return KeyedSubtree(
                 key: ValueKey<String>('setting-editor:${setting.key}'),
                 child: DropdownButtonFormField<String>(
-                  key: ValueKey<String>(
-                    'setting-editor:${setting.key}:$resolved:$editorRevision',
-                  ),
+                  key: ValueKey((
+                    setting.key,
+                    resolved,
+                    editorRevision,
+                    session,
+                  )),
                   isExpanded: true,
                   isDense: !wraps,
                   itemHeight: null,
@@ -2386,12 +2456,14 @@ class SettingsScreenState extends State<SettingsScreen> {
                       .toList(),
                   onChanged:
                       (!enabled ||
+                          session == null ||
                           options.isEmpty ||
                           (setting.key == 'HINT_THINKING_STYLE' &&
                               _writingKeys.contains(setting.key)))
                       ? null
                       : (String? next) {
-                          if (next != null) {
+                          if (next != null &&
+                              _ownsEditorSession(session, verified: true)) {
                             _writeSetting(setting, next);
                           }
                         },
@@ -2816,12 +2888,6 @@ class SettingsScreenState extends State<SettingsScreen> {
         : litchStrings(context).p2Controls;
   }
 
-  String _pieceColorPickerTitle(String key) {
-    return key == _p1PieceWheelKey
-        ? litchStrings(context).chooseP1Color
-        : litchStrings(context).chooseP2Color;
-  }
-
   String _pieceColorSpokenPlayerLabel(String key) {
     return key == _p1PieceWheelKey
         ? litchStrings(context).physicalP1End
@@ -2835,44 +2901,133 @@ class SettingsScreenState extends State<SettingsScreen> {
         _p2PieceWheelKey,
       ].any(_hasLocalSliderOwnership);
 
+  String _pieceWheelForSide(bool whitePiece, {required bool whiteAtP2}) {
+    final atP2 = LitchEndPalette.usesP2End(
+      whitePiece: whitePiece,
+      whiteAtP2: whiteAtP2,
+    );
+    return atP2 ? _p2PieceWheelKey : _p1PieceWheelKey;
+  }
+
   Future<void> showPlayerColorPicker({
     required bool whitePiece,
     required bool p1AtOppositeEnd,
   }) async {
-    if (_recoveryOnly || _connectedBoardId == null) return;
-    final generation = _viewGeneration;
-    final epoch = _connectionEpoch;
-    final useP2 = !whitePiece != p1AtOppositeEnd;
-    final key = useP2 ? _p2PieceWheelKey : _p1PieceWheelKey;
+    final session = _verifiedEditorSession;
+    if (_recoveryOnly || session == null) return;
+    final key = _pieceWheelForSide(whitePiece, whiteAtP2: p1AtOppositeEnd);
     Future<void>? loading;
     if (!_settingsLoadStarted) loading = _loadSettings();
     if (_settingByKey(key) == null) await (loading ?? _loadSettings());
-    if (!mounted ||
-        generation != _viewGeneration ||
-        epoch != _connectionEpoch ||
-        _connectedBoardId == null) {
-      return;
-    }
+    if (!mounted || !_ownsEditorSession(session, verified: true)) return;
     final setting = _settingByKey(key);
     if (setting == null) return;
-    _showPieceColorPicker(
-      setting,
-      title: whitePiece
-          ? litchStrings(context).chooseP1Color
-          : litchStrings(context).chooseP2Color,
-    );
+    unawaited(_showPieceColorPicker(setting, session, whitePiece: whitePiece));
   }
 
-  void _showPieceColorPicker(LitchSetting setting, {String? title}) {
-    final int current = _pieceColorValue(setting);
-    var draft = current;
-    showModalBottomSheet<void>(
-      context: context,
+  Future<void> _showPieceColorPicker(
+    LitchSetting openingSetting,
+    _SetupEditorSession openingSession, {
+    bool? whitePiece,
+  }) async {
+    if (_pieceColorPicker != null ||
+        !_ownsEditorSession(openingSession, verified: true)) {
+      return;
+    }
+    // Setup chooses a physical end. Play chooses a side, whose end can change
+    // when the board confirms a new first player.
+    String? currentKey() {
+      if (whitePiece == null) return openingSetting.key;
+      final first = widget.bleService.latestSettingValue('GAME_FIRST_PLAYER');
+      final whiteAtP2 = switch (first) {
+        1 || '1' => false,
+        2 || '2' => true,
+        _ => null,
+      };
+      if (whiteAtP2 != null) {
+        return _pieceWheelForSide(whitePiece, whiteAtP2: whiteAtP2);
+      }
+      return _ownsEditorSession(openingSession, verified: true)
+          ? openingSetting.key
+          : null;
+    }
+
+    int sideRevision = 0;
+    _PieceColorView currentView() {
+      final session = _verifiedEditorSession;
+      final key = currentKey();
+      final setting = key == null ? null : _settingByKey(key);
+      final canEdit =
+          session != null &&
+          session.boardId == openingSession.boardId &&
+          session == _confirmedPaletteSession &&
+          setting != null;
+      return (
+        key: key ?? openingSetting.key,
+        wheel: _displayedPieceWheel(setting ?? openingSetting),
+        sideRevision: sideRevision,
+        session: canEdit ? session : null,
+      );
+    }
+
+    final navigator = Navigator.of(context);
+    final strings = MaterialLocalizations.of(context);
+    final view = ValueNotifier<_PieceColorView>(currentView());
+    late final ModalBottomSheetRoute<void> route;
+    bool ownsTarget(_PieceColorView shown) =>
+        shown.session != null &&
+        shown.sideRevision == sideRevision &&
+        _ownsEditorSession(shown.session, verified: true) &&
+        _confirmedPaletteSession == shown.session &&
+        currentKey() == shown.key;
+    bool canEdit(_PieceColorView shown) =>
+        identical(_pieceColorPicker?.route, route) &&
+        route.isCurrent &&
+        ownsTarget(shown);
+    void bindWrite(_PieceColorView shown) {
+      if (whitePiece == null) {
+        _pendingColorTargets.remove(shown.key);
+      } else {
+        // The previous live preview may still be on the wire. Validate the
+        // queued value's logical side again when its actual write can start.
+        _pendingColorTargets[shown.key] = () => ownsTarget(shown);
+      }
+    }
+
+    route = ModalBottomSheetRoute<void>(
+      capturedThemes: InheritedTheme.capture(
+        from: context,
+        to: navigator.context,
+      ),
+      barrierLabel: strings.scrimLabel,
+      barrierOnTapHint: strings.scrimOnTapHint(strings.bottomSheetLabel),
+      modalBarrierColor: Theme.of(context).bottomSheetTheme.modalBarrierColor,
       useSafeArea: true,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (BuildContext sheetContext) => StatefulBuilder(
-        builder: (sheetContext, setSheetState) {
+      builder: (BuildContext sheetContext) => ValueListenableBuilder<_PieceColorView>(
+        valueListenable: view,
+        builder: (sheetContext, shown, _) {
+          final setting = _settingByKey(shown.key) ?? openingSetting;
+          final draft = shown.wheel;
+          final enabled = shown.session != null;
+          void changeHue(double degrees, {required bool finished}) {
+            if (!canEdit(shown)) return;
+            final resolved = _resolvePieceWheelValue(
+              setting,
+              (degrees / 360 * 255).round(),
+              dragFrom: _displayedPieceWheel(setting),
+            ).toDouble();
+            bindWrite(shown);
+            if (finished) {
+              _onSliderChangeEnd(setting, resolved);
+            } else {
+              _onSliderChanged(setting, resolved);
+            }
+            // Paint this gesture's shared palette value on the next frame.
+            _pieceColorPicker?.refresh();
+          }
+
           final bool useSingleColumn =
               MediaQuery.textScalerOf(sheetContext).scale(1) > 1.3;
           return SafeArea(
@@ -2883,18 +3038,25 @@ class SettingsScreenState extends State<SettingsScreen> {
               key: const ValueKey<String>('piece-color-picker-scroll'),
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
               child: Column(
+                // Retire the gesture recognizers when the session or end
+                // changes. A held pointer must never acquire the new target.
+                key: ValueKey((shown.session, shown.sideRevision, shown.key)),
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   Semantics(
                     header: true,
                     child: Text(
-                      title ?? _pieceColorPickerTitle(setting.key),
+                      (whitePiece ?? (openingSetting.key == _p1PieceWheelKey))
+                          ? litchStrings(sheetContext).chooseP1Color
+                          : litchStrings(sheetContext).chooseP2Color,
                       style: Theme.of(sheetContext).textTheme.headlineSmall,
                     ),
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    litchStrings(context).colorPreviewHelp,
+                    enabled
+                        ? litchStrings(sheetContext).colorPreviewHelp
+                        : litchStrings(sheetContext).boardConnecting,
                     style: Theme.of(sheetContext).textTheme.bodyMedium
                         ?.copyWith(
                           color: Theme.of(
@@ -2903,33 +3065,28 @@ class SettingsScreenState extends State<SettingsScreen> {
                         ),
                   ),
                   const SizedBox(height: 16),
-                  Text(litchStrings(context).craftHue),
+                  Text(litchStrings(sheetContext).craftHue),
                   ColorSlider(
                     sliderKey: ValueKey('piece-color-hue:${setting.key}'),
                     value: draft / 255 * 360,
                     divisions: 255,
-                    label: litchStrings(context).craftHue,
+                    label: litchStrings(sheetContext).craftHue,
                     gradient: _wheelPreviewGradient,
-                    onChanged: (value) {
-                      final proposed = (value / 360 * 255).round();
-                      final resolved = _resolvePieceWheelValue(
-                        setting,
-                        proposed,
-                        dragFrom: draft,
-                      );
-                      setSheetState(() => draft = resolved);
-                      _onSliderChanged(setting, resolved.toDouble());
-                    },
-                    onChangeEnd: (value) {
-                      final proposed = (value / 360 * 255).round();
-                      final resolved = _resolvePieceWheelValue(
-                        setting,
-                        proposed,
-                        dragFrom: draft,
-                      );
-                      setSheetState(() => draft = resolved);
-                      _onSliderChangeEnd(setting, resolved.toDouble());
-                    },
+                    onChangeStart: !enabled
+                        ? null
+                        : (_) {
+                            if (!canEdit(shown)) return;
+                            setState(() {
+                              _sliderDraftValues[shown.key] = shown.wheel
+                                  .toDouble();
+                            });
+                          },
+                    onChanged: enabled
+                        ? (value) => changeHue(value, finished: false)
+                        : null,
+                    onChangeEnd: enabled
+                        ? (value) => changeHue(value, finished: true)
+                        : null,
                   ),
                   Wrap(
                     spacing: 12,
@@ -2948,7 +3105,9 @@ class SettingsScreenState extends State<SettingsScreen> {
                           ),
                         ),
                       ),
-                      Text(localizedPieceColor(litchStrings(context), draft)),
+                      Text(
+                        localizedPieceColor(litchStrings(sheetContext), draft),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 16),
@@ -2974,22 +3133,30 @@ class SettingsScreenState extends State<SettingsScreen> {
                               ),
                               choice: choice,
                               selected: selected,
-                              available: true,
-                              unavailableReason: '',
-                              onTap: () {
-                                Navigator.of(sheetContext).pop();
-                                final LitchSetting fresh =
-                                    _settingByKey(setting.key) ?? setting;
-                                final resolved = _resolvePieceWheelValue(
-                                  fresh,
-                                  choice.wheel,
-                                );
-                                if (resolved == _pieceColorValue(fresh) &&
-                                    !_hasLocalSliderOwnership(fresh.key)) {
-                                  return;
-                                }
-                                _onSliderChangeEnd(fresh, resolved.toDouble());
-                              },
+                              available: enabled,
+                              onTap: !enabled
+                                  ? null
+                                  : () {
+                                      if (!canEdit(shown)) return;
+                                      Navigator.of(sheetContext).pop();
+                                      final LitchSetting fresh =
+                                          _settingByKey(setting.key) ?? setting;
+                                      final resolved = _resolvePieceWheelValue(
+                                        fresh,
+                                        choice.wheel,
+                                      );
+                                      if (resolved == _pieceColorValue(fresh) &&
+                                          !_hasLocalSliderOwnership(
+                                            fresh.key,
+                                          )) {
+                                        return;
+                                      }
+                                      bindWrite(shown);
+                                      _onSliderChangeEnd(
+                                        fresh,
+                                        resolved.toDouble(),
+                                      );
+                                    },
                             ),
                           );
                         }).toList(),
@@ -3003,7 +3170,36 @@ class SettingsScreenState extends State<SettingsScreen> {
         },
       ),
     );
+    _pieceColorPicker = (
+      route: route,
+      boardId: openingSession.boardId!,
+      refresh: () {
+        final key = currentKey() ?? openingSetting.key;
+        if (view.value.key != key) {
+          ++sideRevision;
+          _discardColorInput(view.value.key);
+        }
+        view.value = currentView();
+      },
+    );
+    try {
+      await navigator.push<void>(route);
+    } finally {
+      if (identical(_pieceColorPicker?.route, route)) {
+        _pieceColorPicker = null;
+        if (mounted && _sliderDraftValues.containsKey(view.value.key)) {
+          setState(() => _discardColorInput(view.value.key));
+        }
+      }
+      await route.completed;
+      view.dispose();
+    }
   }
+
+  int _displayedPieceWheel(LitchSetting setting) =>
+      _sliderDraftValues[setting.key]?.round() ??
+      _sliderPendingValues[setting.key] ??
+      _pieceColorValue(setting);
 
   Widget _buildPlayerColorControl(String key, {required bool enabled}) {
     final LitchSetting? setting = _settingByKey(key);
@@ -3011,19 +3207,20 @@ class SettingsScreenState extends State<SettingsScreen> {
     if (setting == null) {
       return SettingsUnavailableControl(label: playerLabel);
     }
-    final int value =
-        _sliderDraftValues[key]?.round() ??
-        _sliderPendingValues[key] ??
-        _pieceColorValue(setting);
+    final int value = _displayedPieceWheel(setting);
+    final session = _verifiedEditorSession;
+    final canOpen = enabled && session != null;
     return _PlayerColorRow(
       key: ValueKey<String>('quick:$key'),
       playerLabel: playerLabel,
       spokenPlayerLabel: _pieceColorSpokenPlayerLabel(key),
       colorName: localizedPieceColor(litchStrings(context), value),
       previewColor: litchWheelPreviewColor(value),
-      available: enabled,
-      enabled: enabled,
-      onTap: enabled ? () => _showPieceColorPicker(setting) : null,
+      available: canOpen,
+      enabled: canOpen,
+      onTap: enabled && session != null
+          ? () => _showPieceColorPicker(setting, session)
+          : null,
     );
   }
 
@@ -3259,6 +3456,14 @@ class SettingsScreenState extends State<SettingsScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             SettingsSectionHeading(title: strings.assistance),
+            if (_settingByKey(_takebackGraceKey) case final grace?) ...[
+              const SizedBox(height: 16),
+              _SettingTitle(
+                title: _friendlySettingName(grace),
+                helpText: _settingHelpText(grace),
+              ),
+              _buildEditor(grace, enabled: enabled),
+            ],
             for (final player in <int>[1, 2]) ...<Widget>[
               const SizedBox(height: 16),
               Text(
@@ -3594,7 +3799,12 @@ class SettingsScreenState extends State<SettingsScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         _settingsList(
-          settings.where((s) => _behaviorKeys.contains(s.key)).toList(),
+          settings
+              .where(
+                (s) =>
+                    _behaviorKeys.contains(s.key) && s.key != _takebackGraceKey,
+              )
+              .toList(),
           enabled: enabled,
           showCategories: false,
         ),
@@ -3755,6 +3965,16 @@ class SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     _reportInteractionBusy();
+    final picker = _pieceColorPicker;
+    if (picker != null) {
+      // Modal routes live in a separate overlay. Publish the same projection
+      // the Setup row used after this frame, without another board read.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(picker.route, _pieceColorPicker?.route)) {
+          picker.refresh();
+        }
+      });
+    }
     if (_sliderDraftValues.isEmpty) {
       _visibleStorageRecovery = _storageRecovery;
       _heldBoardHealthHeight = null;
@@ -4195,29 +4415,24 @@ class _PieceColorChoiceTile extends StatelessWidget {
     required this.choice,
     required this.selected,
     required this.available,
-    required this.unavailableReason,
     required this.onTap,
   });
 
   final LitchPieceColorChoice choice;
   final bool selected;
   final bool available;
-  final String unavailableReason;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final Color preview = litchWheelPreviewColor(choice.wheel);
-    final String state = !available
-        ? litchStrings(context).colorUnavailableSuffix(unavailableReason)
-        : '';
+    final name = localizedPieceColor(litchStrings(context), choice.wheel);
     return Semantics(
       button: true,
       inMutuallyExclusiveGroup: true,
       selected: selected,
       enabled: available,
-      label:
-          '${localizedPieceColor(litchStrings(context), choice.wheel)}$state',
+      label: name,
       onTap: onTap,
       excludeSemantics: true,
       child: Material(
@@ -4248,30 +4463,7 @@ class _PieceColorChoiceTile extends StatelessWidget {
                     enabled: available,
                   ),
                   const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: <Widget>[
-                        Text(
-                          localizedPieceColor(
-                            litchStrings(context),
-                            choice.wheel,
-                          ),
-                        ),
-                        if (!available)
-                          Text(
-                            unavailableReason,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                ),
-                          ),
-                      ],
-                    ),
-                  ),
+                  Expanded(child: Text(name)),
                 ],
               ),
             ),

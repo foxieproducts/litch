@@ -23,8 +23,8 @@ A five-second same-end X and Circle hold during testing records an Override. Onl
 Follow the [recursive checkout and firmware setup instructions](../../README.md#building-or-repairing-litch) before building an image from the repository root.
 
 ```sh
-pio run -e litch-esp32s3
-python3 tools/release/prepare_factory_image.py
+./litch build s3
+python3 tools/release/prepare_factory_image.py --build-dir .cache/firmware/s3
 ```
 
 The exporter writes `build/factory/litch-esp32s3-factory.bin` and prints its SHA-256. The image is 8 MiB. Program it at **0x0**, using **DIO, 80 MHz** on an **ESP32-S3**. It contains the bootloader, partition table, OTA selectors and both application slots. An existing output is preserved. See `python3 tools/release/prepare_factory_image.py --help` to select a different output or build directory.

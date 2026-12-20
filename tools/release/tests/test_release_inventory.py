@@ -614,11 +614,21 @@ class ReleaseInventoryTests(unittest.TestCase):
         self.assertEqual(litch_max.source_reference,
             "https://github.com/foxieproducts/litch-max/tree/" + gitlink[2])
         self.assertEqual(litch_max.license_evidence[0].path, "lib/litch-max/LICENSE")
+        weights = components["ESP32 Rust Chess h128-v4-i8.bin"]
+        self.assertEqual(weights.lock_digest, "f345ebc5903e5d4c4af77b154021aa7480143df2b741117bea13b42951982813")
+        self.assertEqual(weights.license_expression, "MIT")
+        port = components["ESP32 Rust Chess engine code"]
+        self.assertEqual(port.license_evidence, weights.license_evidence + components["tinychess"].license_evidence)
+        for unit in ("rust_search", "rust_order", "rust_see", "tt", "rust_endgame"):
+            self.assertIn(f"lib/litch-max/src/classic_chess_{unit}.cpp", port.evidence_paths)
+        self.assertIn("Copyright (c) 2026 Jan Blaha", weights.license_evidence[0].text)
+        self.assertEqual(components["tinychess"].license_evidence, components["Dog"].license_evidence)
+        self.assertIn("Copyright (c) 2022-2025 folkertvanheusden", components["Dog"].license_evidence[0].text)
         notices = release_inventory.notices_to_markdown(
             release_inventory.build_inventory(release_inventory.REPO_ROOT)
         )
         source = "https://github.com/foxieproducts/litch-max/blob/" + gitlink[2]
-        for path in ("LICENSE", "vendor/mcu-max/LICENSE",
+        for path in ("LICENSE", "vendor/esp32-rust-chess/README.md", "vendor/mcu-max/LICENSE",
                      "docs/mcu_max_provenance.md#license-and-attribution"):
             self.assertIn(f"]({source}/{path})", notices)
         self.assertNotIn("## Litch-Max\n", notices)
@@ -659,10 +669,8 @@ class ReleaseInventoryTests(unittest.TestCase):
             "cocoapods": (10, 10),
             "flutter-asset": (1, 1),
             "maven": (96, 96),
-            "platformio-platform": (2, 2),
-            "platformio-framework": (1, 1),
-            "platformio-lib": (3, 3),
-            "platformio-runtime": (1, 1),
+            "idf6-component": (7, 7),
+            "idf6-runtime": (2, 2),
         }
 
         # Preserve exact checks for SDK, hosted, and checked-in path sources
@@ -757,14 +765,13 @@ class ReleaseInventoryTests(unittest.TestCase):
             self.assertEqual(len(components), total)
 
         self.assertEqual(actual, expected)
-        s3_components = {
-            component.ecosystem: component for component in inventory.components
-            if component.ecosystem in {"platformio-framework", "platformio-runtime"}
-        }
-        for ecosystem, component in s3_components.items():
-            with self.subTest(ecosystem=ecosystem):
-                self.assertEqual(component.license_expression, "NOASSERTION")
-                self.assertTrue(any(path.endswith("/selection.json") for path in component.evidence_paths))
+        s3_components = [
+            component for component in inventory.components
+            if component.ecosystem.startswith("idf6-")
+        ]
+        self.assertEqual(len(s3_components), 9)
+        self.assertTrue(all(component.source_type == "pinned-archive" for component in s3_components))
+        self.assertFalse(any("platformio" in component.ecosystem for component in inventory.components))
         cocoa_components = {
             component.name: component
             for component in inventory.components
@@ -955,21 +962,54 @@ class ReleaseInventoryTests(unittest.TestCase):
         inventory = release_inventory.build_inventory(root)
         app = release_inventory.app_native_notices_to_text(inventory)
         license_rows = [row for row in manifest["legal_files"] if row["role"] in {"license-text", "notice-text"}]
-        self.assertEqual(len(inventory.board_notices), len(license_rows))
+        selected_notices = release_inventory.collect_board_notices(root, required=True)
+        self.assertEqual(len(selected_notices), len(license_rows))
+        selected_by_label = dict(selected_notices)
+        for row in license_rows:
+            raw = (root / row["path"]).read_bytes()
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), row["sha256"])
+            self.assertIn(f"Board firmware — {row['component']}", selected_by_label)
+        idf_notice_count = sum(
+            evidence.text is not None
+            for component in inventory.components
+            if component.ecosystem.startswith("idf6-")
+            for evidence in component.license_evidence
+        )
+        self.assertEqual(len(inventory.board_notices), len(selected_notices) + idf_notice_count)
         labels = {
             label for block in app.split("\n" + "-" * 80 + "\n")
             for label in block.partition("\n\n")[0].splitlines()
         }
-        self.assertEqual(
-            {label for label in labels if label.startswith("Board firmware — ")},
-            {f"Board firmware — {row['component']}" for row in license_rows},
+        self.assertLessEqual(
+            {row["component"] for row in license_rows},
+            {label.split(" — ", 1)[1] for label in labels
+             if label.startswith(("Board firmware — ", "Board firmware and companion app — "))},
         )
+        for component in inventory.components:
+            if not component.ecosystem.startswith("idf6-"):
+                continue
+            for evidence in component.license_evidence:
+                if evidence.text is not None:
+                    self.assertIn(f"Board firmware — {component.name} {component.version}", labels)
         self.assertIn("Litch licensing overview", labels)
-        self.assertIn("Build tools — platformio/native 1.2.1", labels)
+        overview = next(
+            body for block in app.split("\n" + "-" * 80 + "\n")
+            for heading, _, body in [block.partition("\n\n")]
+            if heading.splitlines() == ["Litch licensing overview"]
+        )
+        self.assertIn("ESP-IDF 6.1.1, Arduino-ESP32 4.0.0 and Xtensa GCC 15.2.0", overview)
+        self.assertIn("matching firmware_compliance_<sha256>.tar.gz", overview)
+        root_notices = release_inventory.notices_to_markdown(inventory)
+        self.assertIn("esp-idf", root_notices)
+        self.assertIn("tinyusb", root_notices)
+        self.assertIn("Board firmware — esp-idf 6.1.1", labels)
         self.assertIn("GCC Runtime Library Exception", app)
         self.assertIn("GNU LESSER GENERAL PUBLIC LICENSE", app)
         self.assertIn("Micro-Max is public domain, so you can use it for whatever purpose you like.", app)
         self.assertIn("release anything derivative under the same license", app)
+        self.assertIn("Copyright (c) 2026 Jan Blaha", app)
+        self.assertIn("Copyright (c) 2022-2025 folkertvanheusden", app)
+        self.assertIn("f345ebc5903e5d4c4af77b154021aa7480143df2b741117bea13b42951982813", app)
         self.assertNotIn("## Complete diff classification", app)
 
     def test_board_notice_rejects_changed_manifest_text(self) -> None:
@@ -981,7 +1021,7 @@ class ReleaseInventoryTests(unittest.TestCase):
             manifest.parent.mkdir(parents=True)
             manifest.write_text(json.dumps({
                 "schema_version": 1,
-                "target": "litch-esp32s3",
+                "target": "litch-esp32s3-idf6",
                 "legal_files": [{
                     "path": evidence.name,
                     "role": "license-text",
@@ -995,6 +1035,40 @@ class ReleaseInventoryTests(unittest.TestCase):
             evidence.write_bytes(b"Changed board license.\n")
             with self.assertRaisesRegex(ValueError, "Board notice evidence bytes changed"):
                 release_inventory.collect_board_notices(repo)
+
+    def test_generated_mobile_engine_attributions_retain_the_reviewed_text(self) -> None:
+        root = release_inventory.REPO_ROOT
+        inventory = release_inventory.build_inventory(root)
+        separator = "\n" + "-" * 80 + "\n"
+        blocks = release_inventory.app_native_notices_to_text(inventory).split(separator)
+        engine = "Companion app — Litch-Max native chess engine"
+        provenance = "Classic trained network and search code attribution"
+        shared = f"Board firmware and companion app — {provenance}"
+        board = f"Board firmware — {provenance}"
+        native_notice = (root / "app/native/litch_hint/NOTICE").read_text(encoding="utf-8").rstrip("\n")
+        upstream = (root / "lib/litch-max/vendor/esp32-rust-chess/README.md").read_text(encoding="utf-8").strip("\n")
+        self.assertEqual(blocks[0], engine + "\n\n" + native_notice)
+        self.assertEqual(blocks.count(engine + "\n\n" + native_notice), 1)
+        self.assertEqual(blocks.count(shared + "\n\n" + upstream), 1)
+        self.assertFalse(any(board in block.partition("\n\n")[0].splitlines() for block in blocks))
+
+        older = replace(inventory, companion_engine_notice=None)
+        old_blocks = release_inventory.app_native_notices_to_text(older).split(separator)
+        self.assertEqual(old_blocks.count(board + "\n\n" + upstream), 1)
+        self.assertFalse(any(block.startswith((engine, shared)) for block in old_blocks))
+
+    def test_native_app_engine_target_requires_its_reviewed_notice(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertIsNone(release_inventory.read_companion_engine_notice(root))
+            target = root / "app/native/litch_hint"
+            target.mkdir(parents=True)
+            (target / "CMakeLists.txt").touch()
+            with self.assertRaisesRegex(ValueError, "Missing.*NOTICE"):
+                release_inventory.read_companion_engine_notice(root)
+            (target / "NOTICE").write_text("Incomplete notice.\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "differs from the pinned"):
+                release_inventory.read_companion_engine_notice(root)
 
     def test_maven_evidence_rejects_changed_runtime_bytes_at_same_coordinate(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1038,8 +1112,12 @@ class ReleaseInventoryTests(unittest.TestCase):
             self.assertTrue(release_inventory.parse_android_runtime_snapshot(fixture))
             gradle = fixture / "app/android/app/build.gradle.kts"
             gradle.write_text(gradle.read_text(encoding="utf-8") + "\n// input changed\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "Stale Android release runtime snapshot for app/android/app/build.gradle.kts"):
+            lock = fixture / "app/pubspec.lock"
+            lock.write_text(lock.read_text(encoding="utf-8") + "\n# input changed\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Stale Android release runtime snapshot") as error:
                 release_inventory.parse_android_runtime_snapshot(fixture)
+            self.assertIn("app/android/app/build.gradle.kts, app/pubspec.lock", str(error.exception))
+            self.assertIn("docs/release/reproducibility_and_sbom.md", str(error.exception))
 
     def test_android_release_runtime_snapshot_binds_pub_dependencies_without_native_version(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1170,116 +1248,48 @@ class ReleaseInventoryTests(unittest.TestCase):
                     [changed], repo_root
                 )
 
-    def test_s3_runtime_rejects_provider_override_drift(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            repo = Path(directory)
-            source = release_inventory.REPO_ROOT
-            runtime, = release_inventory.collect_s3_runtime(source)
-            self.assertEqual(runtime.source_reference, "espressif/toolchain-xtensa-esp32s3@8.4.0+2021r2-patch5")
-            self.assertEqual(runtime.ecosystem, "platformio-runtime")
-            for relative in runtime.evidence_paths:
-                destination = repo / relative
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                destination.write_bytes((source / relative).read_bytes())
-            manifest = repo / "platformio.ini"
-            content = manifest.read_text(encoding="utf-8")
-            start = content.index("[env:litch-esp32s3]")
-            before, s3_and_later = content[:start], content[start:]
-            changed = s3_and_later.replace(
-                "platform_packages =\n",
-                "platform_packages =\n  espressif/toolchain-xtensa-esp32s3@9.1.0+2023r1\n",
-                1,
-            )
-            manifest.write_text(before + changed, encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "S3 runtime provider differs"):
-                release_inventory.collect_s3_runtime(repo)
-
-    def test_platformio_inventory_merges_shared_pins_across_envs(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            repo_root = Path(temporary_directory)
-            manifest = repo_root / "platformio.ini"
-            manifest.write_text(
-                "\n".join(
-                    [
-                        "[env:first]",
-                        "platform = platformio/espressif32@6.12.0",
-                        "framework = arduino",
-                        "lib_deps =",
-                        "  bblanchon/ArduinoJson@6.21.5",
-                        "",
-                        "[env:second]",
-                        "platform = platformio/espressif32@6.12.0",
-                        "framework = arduino",
-                        "lib_deps =",
-                        "  bblanchon/ArduinoJson@6.21.5",
-                    ]
-                )
-                + "\n",
-                encoding="utf-8",
-            )
-            components = release_inventory.parse_platformio(manifest, repo_root)
-
-        relationships = {
-            component.name: component.relationship for component in components
+    def test_current_s3_dependencies_match_declared_native_pins(self) -> None:
+        root = release_inventory.REPO_ROOT
+        pins = json.loads((root / "tools/idf6/dependencies.json").read_text(encoding="utf-8"))
+        selected = release_inventory.collect_s3_dependencies(root)
+        expected = {
+            ("idf6-component", item["name"]): item
+            for item in pins["archives"]
         }
-        self.assertEqual(
-            relationships["bblanchon/ArduinoJson"],
-            "platformio:first,platformio:second",
-        )
+        expected.update({
+            ("idf6-runtime", "Xtensa GCC runtime"): {**pins["toolchain"], "name": "Xtensa GCC runtime"},
+            ("idf6-runtime", "Newlib"): {**pins["toolchain"], "name": "Newlib", "version": pins["toolchain"]["newlib"]},
+        })
+        actual = {(component.ecosystem, component.name): component for component in selected}
+        self.assertEqual(set(actual), set(expected))
+        for key, pin in expected.items():
+            component = actual[key]
+            self.assertEqual(component.version, pin["version"])
+            self.assertEqual(component.lock_digest, pin["sha256"])
+            self.assertEqual(component.lock_digest_algorithm, "sha256")
+            self.assertEqual(component.source_type, "pinned-archive")
+            self.assertEqual(component.source_reference, pin["url"])
 
-    def test_platformio_inventory_records_exact_framework_override(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            repo_root = Path(temporary_directory)
-            manifest = repo_root / "platformio.ini"
-            manifest.write_text(
-                "\n".join(
-                    [
-                        "[env:esp32]",
-                        "platform = platformio/espressif32@6.12.0",
-                        "framework = arduino",
-                        "platform_packages =",
-                        "  platformio/framework-arduinoespressif32@3.20017.241212+sha.dcc1105b",
-                    ]
-                )
-                + "\n",
-                encoding="utf-8",
-            )
-            components = release_inventory.parse_platformio(manifest, repo_root)
-
-        framework = next(
-            component for component in components if component.name == "arduino"
-        )
-        self.assertEqual(framework.version, "3.20017.241212+sha.dcc1105b")
-        self.assertEqual(framework.source_type, "manifest-pin")
-        self.assertEqual(
-            framework.source_reference,
-            "platformio/framework-arduinoespressif32@3.20017.241212+sha.dcc1105b",
-        )
-        self.assertEqual(
-            framework.package_url,
-            "pkg:generic/platformio/framework-arduinoespressif32@3.20017.241212+sha.dcc1105b",
-        )
-
-    def test_platformio_inventory_rejects_conflicting_pins_across_envs(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary_directory:
-            repo_root = Path(temporary_directory)
-            manifest = repo_root / "platformio.ini"
-            manifest.write_text(
-                "\n".join(
-                    [
-                        "[env:first]",
-                        "lib_deps = bblanchon/ArduinoJson@6.21.5",
-                        "",
-                        "[env:second]",
-                        "lib_deps = bblanchon/ArduinoJson@7.0.0",
-                    ]
-                )
-                + "\n",
-                encoding="utf-8",
-            )
-
-            with self.assertRaisesRegex(ValueError, "Conflicting PlatformIO"):
-                release_inventory.parse_platformio(manifest, repo_root)
+    def test_historical_platformio_evidence_is_retained_but_not_selected(self) -> None:
+        root = release_inventory.REPO_ROOT
+        evidence = json.loads((root / release_inventory.DEPENDENCY_EVIDENCE_RELATIVE).read_text(encoding="utf-8"))
+        old = evidence["historical_records"]
+        counts = {}
+        for record in old:
+            self.assertTrue(record["ecosystem"].startswith("platformio-"))
+            counts[record["ecosystem"]] = counts.get(record["ecosystem"], 0) + 1
+            for item in record["evidence_files"]:
+                path = root / item["path"]
+                self.assertTrue(path.is_file(), item["path"])
+                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), item["sha256"])
+        self.assertEqual(counts, {
+            "platformio-framework": 1,
+            "platformio-lib": 3,
+            "platformio-platform": 2,
+            "platformio-runtime": 1,
+        })
+        inventory = release_inventory.build_inventory(root)
+        self.assertFalse(any(component.ecosystem.startswith("platformio-") for component in inventory.components))
 
     def test_notices_do_not_overclaim_unknown_licenses(self) -> None:
         inventory = release_inventory.Inventory(

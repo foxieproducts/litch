@@ -50,6 +50,26 @@ class WorkBudgetTest(unittest.TestCase):
                     workspace_bytes=12232, reversible_halfmoves=65535, opening_history=False, opening_plies=0,
                     nodes=cap if nodes is None else nodes)
 
+    def test_named_panel_reproduces_measured_work_and_pins_only_its_capture(self):
+        capture = {k: v for k, v in self.receipt.items() if k != 'runs'}
+        capture.update(calibration_schema=budget.PANEL_V2, scope='level11', evaluation_backend='handcrafted',
+                       search_policy='classic-original', uci_sha256=budget.file_sha(self.binary))
+        runs = [r for r in self.receipt['runs'] if r['level'] == 11]
+        panel = dict(capture=capture, requested_profiles=[runs[0]['final']['profiles']['requested']],
+                     accepted_run=dict(result='DONE', boot_continuity=True),
+                     accepted_final=dict(cancel=False, final_nodes_valid=True), fields=['case', 'level', 'final_nodes'],
+                     samples=[[r['case'], r['level'], r['final']['final_nodes']] for r in runs])
+        saved = dict(schema='litch.classic-strength.1.1.v1', physical={'A60': panel})
+        self.receipt_path.write_text(json.dumps(saved))
+        receipt, digest = budget.read_capture(self.receipt_path, 'A60')
+        self.assertEqual(budget.measured_caps(receipt), {'11': 11001})
+        saved['future_campaign'] = {'trial': 1}
+        self.receipt_path.write_text(json.dumps(saved))
+        self.assertEqual(budget.read_capture(self.receipt_path, 'A60')[1], digest)
+        saved['physical']['A60']['samples'][0][2] += 1
+        self.receipt_path.write_text(json.dumps(saved))
+        self.assertNotEqual(budget.read_capture(self.receipt_path, 'A60')[1], digest)
+
     def test_complete_panel_and_fixed_minimum_rule(self):
         self.assertEqual(budget.measured_caps(self.receipt), {str(l): 1000*l+1 for l in range(1, 12)})
         for mutation in ('missing', 'duplicate', 'canceled', 'wrong-profile', 'bool-nodes'):
@@ -60,6 +80,11 @@ class WorkBudgetTest(unittest.TestCase):
             if mutation == 'wrong-profile': receipt['runs'][0]['final']['profiles']['requested']['time_ceiling_ms'] = 1
             if mutation == 'bool-nodes': receipt['runs'][0]['final']['final_nodes'] = True
             with self.subTest(mutation=mutation), self.assertRaises(ValueError): budget.measured_caps(receipt)
+
+        wrong_roots = copy.deepcopy(self.receipt)
+        wrong_roots['runs'][0]['final']['name'] = 'diag11_quiet_threat'
+        with self.assertRaisesRegex(ValueError, "different benchmark position"):
+            budget.measured_caps(wrong_roots)
 
         revised = copy.deepcopy(self.receipt)
         revised['cpu_policy'] = budget.STATIC_NOVICE_POLICY
@@ -94,6 +119,20 @@ class WorkBudgetTest(unittest.TestCase):
         with self.assertRaises(budget.CalibrationInvalid):
             work.validate({'string': json.dumps(sample)})
 
+    def test_level11_deadline_sensitivity_excludes_exhausted_and_noncomplex_cases(self):
+        receipt = copy.deepcopy(self.receipt)
+        for job in receipt["runs"]:
+            job["final"]["stop"] = "exhausted"
+        with self.assertRaisesRegex(ValueError, "no complex"):
+            budget.measured_caps(receipt, level11_deadline_only=True)
+        for job in receipt["runs"]:
+            if job["level"] == 11 and job["case"] in (2, 4, 6):
+                job["final"].update(stop="deadline", final_nodes={2: 8701, 4: 16, 6: 9000}[job["case"]])
+            elif job["level"] == 11 and job["case"] == 3:
+                job["final"]["final_nodes"] = 100
+        self.assertEqual(budget.measured_caps(receipt)["11"], 100)
+        self.assertEqual(budget.measured_caps(receipt, level11_deadline_only=True), {"11": 8701})
+
     def test_model_receipt_and_executable_are_pinned(self):
         for target in (self.binary, self.receipt_path, self.model_path):
             original = target.read_bytes()
@@ -113,6 +152,61 @@ class WorkBudgetTest(unittest.TestCase):
             sample = self.diagnostic(); del sample[key]
             with self.subTest(key=key), self.assertRaises(budget.CalibrationInvalid):
                 self.work.validate({'string': json.dumps(sample)})
+
+    def test_versioned_level11_only_matches_exact_binary_and_engine_mode(self):
+        receipt = copy.deepcopy(self.receipt)
+        receipt.update(calibration_schema=budget.PANEL_V2, scope="level11",
+                       evaluation_backend="nnue", search_policy="classic-original",
+                       uci_sha256=budget.file_sha(self.binary), cpu_policy="classic-quick-v2-30s")
+        receipt["runs"] = [r for r in receipt["runs"] if r["level"] == 11]
+        for run in receipt["runs"]:
+            run["final"]["profiles"]["requested"]["time_ceiling_ms"] = 29750
+        self.receipt_path.write_text(json.dumps(receipt))
+        out = self.root / "quick.json"
+        budget.write_model(self.receipt_path, self.binary, out)
+        work = budget.S3WorkBudget(out, 11, self.binary)
+        with self.assertRaisesRegex(ValueError, "no physical calibration"):
+            budget.S3WorkBudget(out, 10, self.binary)
+        sample = self.diagnostic()
+        sample.update(static_leaf_only=False, cpu_policy_id=receipt["cpu_policy"], max_think_ms=29750,
+                      evaluation_backend="nnue", played_source="search")
+        self.assertEqual(work.validate({"string": json.dumps(sample)})["observed_nodes"], work.nodes)
+        sample["evaluation_backend"] = "handcrafted"
+        with self.assertRaisesRegex(budget.CalibrationInvalid, "host evaluator"):
+            work.validate({"string": json.dumps(sample)})
+        self.binary.write_bytes(b"another candidate")
+        with self.assertRaisesRegex(ValueError, "executable differs"):
+            budget.write_model(self.receipt_path, self.binary, self.root / "new.json")
+        receipt["scope"] = "full"
+        with self.assertRaisesRegex(ValueError, "all six positions"):
+            budget.measured_caps(receipt)
+
+    def test_quick_cpu_requires_real_played_move_and_score_provenance(self):
+        receipt = copy.deepcopy(self.receipt)
+        receipt.update(calibration_schema=budget.PANEL_V2, scope="full", evaluation_backend="nnue",
+                       search_policy="classic-original", uci_sha256=budget.file_sha(self.binary),
+                       cpu_policy="classic-quick-v2-60s")
+        for run in receipt["runs"]:
+            level, final = run["level"], run["final"]
+            final["profiles"]["requested"].update(node_ceiling=budget.QUICK_NODE_CAPS[level],
+                depth_ceiling=budget.QUICK_DEPTH_CAPS[level], time_ceiling_ms=budget.profile_times(receipt)[level])
+            final["final_nodes"] = min(final["final_nodes"], budget.QUICK_NODE_CAPS[level])
+        self.receipt_path.write_text(json.dumps(receipt))
+        out = self.root / "quick.json"
+        budget.write_model(self.receipt_path, self.binary, out)
+        work = budget.S3WorkBudget(out, 1, self.binary)
+        sample = self.diagnostic()
+        sample.update(evaluation_backend="nnue", profile_level=1, selected_level=1, max_nodes=256,
+                      max_depth=1, first_root_node_reserve=256, max_think_ms=100, nodes=21,
+                      static_leaf_only=True, completed_root_depth=1, root_kind=2, preliminary_only=True,
+                      cpu_policy_id=receipt["cpu_policy"], played_source="novice", searched_move="e2e4",
+                      novice_substitution=True, best_score_valid=False)
+        work.validate({"string": json.dumps(sample)}, played_move=chess.Move.from_uci("a2a3"))
+        with self.assertRaisesRegex(budget.CalibrationInvalid, "played CPU"):
+            work.validate({"string": json.dumps(sample)}, played_move=chess.Move.from_uci("e2e4"))
+        sample["best_score_valid"] = True
+        with self.assertRaisesRegex(budget.CalibrationInvalid, "played CPU"):
+            work.validate({"string": json.dumps(sample)}, played_move=chess.Move.from_uci("a2a3"))
 
     def test_early_exhaustion_is_valid_but_reserve_overrun_is_not(self):
         for nodes in (0, 171, self.work.nodes):

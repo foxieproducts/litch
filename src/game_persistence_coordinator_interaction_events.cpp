@@ -12,7 +12,7 @@ namespace modules {
 ControlCoordinatorResult
 GamePersistenceCoordinator::CheckControlStartOnlyGate(
     const char* const canonicalKey) const {
-    if (m_litchcraft.IsEntryHoldActive()) {
+    if (GuidedResumeActive() || m_litchcraft.IsEntryHoldActive()) {
         return ControlCoordinatorResult::Busy;
     }
     const bool orientationMutation =

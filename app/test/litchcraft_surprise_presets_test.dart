@@ -11,12 +11,104 @@ import 'package:litch_mobile/src/models/litchcraft_artwork.dart';
 import 'package:litch_mobile/src/models/litchcraft_document_session.dart';
 import 'package:litch_mobile/src/models/litchcraft_state.dart';
 import 'package:litch_mobile/src/models/litchcraft_surprise_presets.dart';
+import 'package:litch_mobile/src/models/litchcraft_wire_codec.dart';
 import 'package:litch_mobile/src/services/litchcraft_frame_store_protocol.dart';
 import 'package:litch_mobile/src/widgets/litchcraft_physical_canvas.dart';
 import 'package:litch_mobile/src/widgets/litchcraft_canvas.dart'
     show renderLitchcraftArtworkPng, renderLitchcraftArtworkRgba;
 
 void main() {
+  test('Pocket Sunrise has smooth 50ms frames through the V3 wire codec', () {
+    final frames = LitchcraftSurprisePreset.pocketSunrise.createFrames();
+    expect(frames, hasLength(80));
+    expect(frames.every((frame) => frame.durationMs == 50), isTrue);
+    expect(frames.fold<int>(0, (sum, frame) => sum + frame.durationMs), 4000);
+
+    final unique = <String>{};
+    final framePeaks = <int>[];
+    for (var index = 0; index < frames.length; index++) {
+      final frame = frames[index];
+      final next = frames[(index + 1) % frames.length];
+      unique.add(frame.emitters.map((e) => e.color).join(','));
+      var peak = 0;
+      var different = false;
+      for (var emitter = 0; emitter < frame.emitters.length; emitter++) {
+        final before = frame.emitters[emitter].color;
+        final after = next.emitters[emitter].color;
+        different |= before != after;
+        for (final shift in [0, 8, 16]) {
+          final delta = ((before >> shift & 255) - (after >> shift & 255))
+              .abs();
+          if (delta > peak) peak = delta;
+        }
+      }
+      expect(
+        different,
+        isTrue,
+        reason: 'Every step, including the loop seam, changes',
+      );
+      framePeaks.add(peak);
+    }
+    expect(unique, hasLength(frames.length));
+    expect(framePeaks.reduce((a, b) => a > b ? a : b), lessThanOrEqualTo(90));
+    expect(
+      framePeaks.last,
+      lessThanOrEqualTo(80),
+      reason: 'The loop seam remains smooth',
+    );
+    for (final index in [7, 8, 47, 48]) {
+      expect(
+        framePeaks[index],
+        lessThanOrEqualTo(90),
+        reason: 'Ray onset and release stay bounded',
+      );
+    }
+
+    for (final rgbWire in [false, true]) {
+      LitchcraftAnimationFrame? previous;
+      for (var index = 0; index < frames.length; index++) {
+        final predecessor =
+            index % LitchcraftFrameStoreProtocol.keyframeInterval == 0
+            ? null
+            : previous;
+        final encoded = encodeLitchcraftWireFrame(
+          previous: predecessor,
+          frame: frames[index],
+          enableRgbOnly: rgbWire,
+        );
+        final decoded = decodeLitchcraftWireFrame(
+          previous: predecessor,
+          bytes: encoded,
+          enableRgbOnly: rgbWire,
+        );
+        expect(decoded.durationMs, 50);
+        expect(
+          decoded.emitters.map((e) => e.color),
+          frames[index].emitters.map((e) => e.color),
+        );
+        expect(
+          decoded.emitters.every((e) => e.effect == LitchcraftEffectStyle.off),
+          isTrue,
+        );
+        previous = decoded;
+      }
+      final transfer = LitchcraftFrameStoreProtocol.prepare(
+        session: 1,
+        transfer: 1,
+        expectedGeneration: 0,
+        enableRgbWire: rgbWire,
+        topology: 3,
+        active: true,
+        playbackOnEntry: false,
+        sparkleSeed: LitchcraftSurprisePreset.pocketSunrise.sparkleSeed,
+        favoriteColors: litchcraftDefaultFavoriteColors,
+        frames: frames,
+      );
+      expect(transfer.frameCount, 80);
+      // V3 accepts at most 256 frames and 1,129 bytes per wire record.
+      expect(transfer.bodyBytes, lessThanOrEqualTo(80 * 1129));
+    }
+  });
   testWidgets(
     'black artwork previews and shared images distinguish Off from dim color',
     (tester) async {

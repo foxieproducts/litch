@@ -1,0 +1,769 @@
+{
+  "sources": [
+    {
+      "id": "BOARD-SRC-001",
+      "url": "https://doc.fide.com/docs/DOC/1FC2023/Annex%204.5.2.a.pdf",
+      "title": "Annex 4.5.2.a: Technical Evaluation Commission report and correspondence (Millennium eOne)",
+      "date": "2023",
+      "access_status": "accessible",
+      "notes": "FIDE technical evaluation identifies long sliding bishop movement c1-g5 being registered as Bf4, with video cited in the report. Millennium response says square occupancy is sampled 25 times/second and destination finalization delay is user-settable from 100\u2013500 ms; when too short or motion atypically slow, an intermediate occupancy can be transmitted. The representative therefore attributes the behavior to configured delay rather than sensor precision. This is evidence of a tunable motion/commit boundary, not a claim that every board/version has an unresolved defect."
+    },
+    {
+      "id": "BOARD-SRC-002",
+      "url": "https://www.englishchess.org.uk/wp-content/uploads/2023/07/Chess-Moves-July-2023.pdf",
+      "title": "Chess Moves, July 2023: Square Off Pro review",
+      "date": "2023-07",
+      "access_status": "accessible",
+      "notes": "Review recounts early OTB-vs-online reliability problems: app stuck in error state with no correction path, wrong moves when sliding slowly, random lights, inability to take en passant, delayed move notifications, and dropped games. Reviewer says roughly one in three early games were lost or aborted, explicitly contextualized as the first months. Not a claim about current product."
+    },
+    {
+      "id": "BOARD-SRC-003",
+      "url": "https://www.chess.com/forum/view/general/a-feature-i-miss-in-the-new-chessnut-air-air-pro-app",
+      "title": "A feature I miss in the new Chessnut Air/Air+/Pro App",
+      "date": "2024-09-30",
+      "access_status": "accessible",
+      "notes": "Chess.com forum report: in new Chessnut app clock mode, slow piece sliding can cause first intermediate square to be registered as the move. Older app reportedly allowed correcting the recorded move; new clock mode lacked this correction and made the recording unusable for remainder of game. A second poster in 2026 says issue persists for them; no manufacturer response in retrieved thread."
+    },
+    {
+      "id": "BOARD-SRC-004",
+      "url": "https://www.reddit.com/r/Chessnuteboard/comments/1i4jqcl",
+      "title": "Chessnut Go registering wrong moves",
+      "date": "2025-01 (thread identifier; page reports relative date)",
+      "access_status": "accessible",
+      "notes": "User reports Chessnut Go sometimes registering wrong moves, especially rooks/flank pawns; a company account speculates interference may cause recognition problems. No exact position or controlled reproduction supplied; retain as an incomplete field report, not confirmed root cause."
+    },
+    {
+      "id": "BOARD-SRC-005",
+      "url": "https://www.techradar.com/tech/ive-fallen-in-love-with-the-gochess-smart-chess-board-and-its-currently-on-sale",
+      "title": "I've fallen in love with the GoChess smart chess board",
+      "date": "2025-12-02",
+      "access_status": "accessible",
+      "notes": "Hands-on review of GoChess reports capture sequences can be missed when pieces are moved too quickly, requiring reset by returning pieces; reviewer notes resulting clock loss in timed play. Also notes same-magnet pieces do not identify piece type, but this is a product design capability, not itself categorized as a defect. Separate first-person GoChess Lite Classic video description reports pieces detected unreliably unless centered and opponent-response time consuming the user's clock: https://www.youtube.com/watch?v=DpuWcKd6p4s (2024-12-04)."
+    },
+    {
+      "id": "BOARD-SRC-006",
+      "url": "https://www.chess.com/forum/view/chess-equipment/square-off-pro-problems?page=2",
+      "title": "Square Off Pro problems, page 2",
+      "date": "2023-2024 (thread page includes dated posts)",
+      "access_status": "accessible",
+      "notes": "Owners report post-castling LEDs staying lit although app position was correctly registered, and one replacement board working for about ten moves before recognition failed and moves became incorrect. Reports are anecdotal and do not establish prevalence or current status."
+    },
+    {
+      "id": "BOARD-SRC-007",
+      "url": "https://www.reddit.com/r/chess/comments/rimshs",
+      "title": "Disappointed of the DGT Pegasus - I hope DGT fixes major issues soon",
+      "date": "2021 (Reddit thread id; page reports relative date)",
+      "access_status": "accessible",
+      "notes": "Owner reports poor move recognition in 4\u20135 online games, with only one error-free game and moves not recognized; also reports fast battery drain while switched off. Use as a historical report, not an independently reproduced defect. DGT Pegasus manual separately cautions that a slowly slid piece can be interpreted as multiple moves (https://5.imimg.com/data5/SELLER/Doc/2023/5/307704250/AA/ER/IF/5683092/digital-pegasus-chess-board.pdf)."
+    },
+    {
+      "id": "BOARD-SRC-008",
+      "url": "https://www.certabo.com/certabo-forum/topic/piece-recognition-on-the-certabo-boards/",
+      "title": "Piece recognition on the Certabo boards",
+      "date": "2022-2023 (relative date on forum)",
+      "access_status": "accessible",
+      "notes": "Certabo forum discussion asks whether piece recognition remained an issue and compares boards/chips and metal-weight tolerances. Retrieved excerpt does not give a concrete failure sequence; treated as a research lead only, not a regression-grade defect."
+    },
+    {
+      "id": "BOARD-SRC-009",
+      "url": "https://api.squareoffnow.com/faq",
+      "title": "Square Off FAQs",
+      "date": null,
+      "access_status": "accessible",
+      "notes": "Manufacturer support page lists wrong orientation, turn mismatch, and restart app/board as troubleshooting for pieces not moving; also gives recovery for internal grinding by power off and repositioning/shaking. These are support symptoms/recovery advice, not necessarily verified software defects."
+    },
+    {
+      "id": "BOARD-SRC-010",
+      "url": "https://doc.fide.com/docs/DOC/3FC2023/FC3_2023_42.pdf",
+      "title": "Annexure F - DGT Live Board Improvement",
+      "date": "2023",
+      "access_status": "accessible",
+      "notes": "FIDE technical report includes a section on DGT LiveChess 2.2.5 with operational defects: result appearing in new round though status says recording; Game and History tabs diverging with a move appearing only in Game; unlogged moves/errors in Events tab; and prior game appearing in a new round unless board is physically reset to BEGIN. Report provides screenshots and operator observations; cause of stale round state is described as unclear. The report also contains an idChess section; this corpus entry records only DGT LiveChess evidence."
+    },
+    {
+      "id": "BOARD-SRC-011",
+      "url": "https://www.chess.com/forum/view/site-feedback/dgt-live-chess-errors",
+      "title": "DGT Live Chess errors",
+      "date": "2019-12-05",
+      "access_status": "accessible",
+      "notes": "Chess.com user reports five live games where moves they did not make appeared; says DGT LiveChess board display matched the physical board and attributes issue to Chess.com server/integration. Another user reports same problem about one in five games. No server logs or developer resolution in thread."
+    },
+    {
+      "id": "BOARD-SRC-012",
+      "url": "https://github.com/joojoooo/OpenChess/issues/21",
+      "title": "OpenChess #21: Problemi con promozione (promotion problem)",
+      "date": "2026-09-28",
+      "access_status": "accessible",
+      "notes": "OpenChess issue reporter says promoted pawns wait for piece selection on phone/PC rather than LED-based board selection expected from code, leaving physical board waiting and game continuation on external device only; observed with Chess.com, not tested elsewhere. Repository owner responds that they do not have the issue. The report has no exact reproduction position or hardware/firmware setup."
+    },
+    {
+      "id": "BOARD-SRC-013",
+      "url": "https://www.certabo.com/certabo-forum/topic/very-impressed-and-happy/",
+      "title": "Very impressed and happy! (Certabo Lichess API incompatibility)",
+      "date": "2022-02-24",
+      "access_status": "accessible",
+      "notes": "User says Certabo 3.7 recognized pieces but Lichess integration missed the first two moves and Black could not bypass the stall. Developer identifies Lichess API change from set_board_fen to set_fen, confirms broad client effect, advises a mouse move as workaround, and says updated release would follow. Later message links Certabo 4.5 fix."
+    },
+    {
+      "id": "BOARD-SRC-014",
+      "url": "https://www.certabo.com/certabo-forum/topic/will-my-board-ever-work/",
+      "title": "Will my board ever work? (Certabo / Tabutronic)",
+      "date": "2023 (forum relative date)",
+      "access_status": "accessible",
+      "notes": "Certabo developer acknowledges a game-state clear issue after one game when a new game starts immediately, says new release would fix it. Thread also has partial piece recognition report; discussion points to possible unstable power bank supply and asks to test a 2.1A/3A source. Do not conflate these."
+    },
+    {
+      "id": "BOARD-SRC-015",
+      "url": "https://www.chess.com/forum/view/help-support/dgt-board-chess-com-making-moves-itself",
+      "title": "DGT board. Chess.com making moves itself",
+      "date": "2023-04-02",
+      "access_status": "accessible",
+      "notes": "DGT owner links live game and says Chess.com inserted two Ng1 moves before any physical move; LiveChess detected no such move. Another user reports similar ghost moves after Chess.com accelerated response. No confirmed root cause/fix."
+    },
+    {
+      "id": "BOARD-SRC-016",
+      "url": "https://www.chess.com/forum/view/chess-books-equipment/have-chess-com-bugs-in-gameplay-with-dgt-e-boards-been-fixed-89430175",
+      "title": "Have chess.com bugs in gameplay with DGT e-boards been fixed?",
+      "date": "2023-07-07",
+      "access_status": "accessible",
+      "notes": "Forum discussion reports DGT integration with Chess.com Play mishandling castling/check and requiring computer fallback after board mistakes. Users allege site JavaScript integration bugs; not independently verified, may not be DGT hardware defects."
+    },
+    {
+      "id": "BOARD-SRC-017",
+      "url": "https://www.certabo.com/certabo-forum/topic/modded-distribution-of-version-4-5/",
+      "title": "Modded distribution of version 4.5 (Certabo)",
+      "date": "2022-06-11",
+      "access_status": "accessible",
+      "notes": "Community-modified release author says prior build could not start from flipped-board position, and their mod fixed game start, remote control and hints for Black-at-bottom orientation, with invalid-position GUI feedback. This is not official upstream confirmation."
+    },
+    {
+      "id": "BOARD-SRC-018",
+      "url": "https://doc.fide.com/docs/DOC/2022%20Online%20FC%20October/Annex%205.6.1a.pdf",
+      "title": "FIDE Technical Commission Activity, June\u2013September 2022 (Millennium Supreme Hybrid eBoard)",
+      "date": "2022-10-03",
+      "access_status": "accessible",
+      "notes": "FIDE technical commission reports testing Millennium Supreme Hybrid tournament boards and discusses policy around refusal/switching from e-board, clock/increment time for replaying opponent moves, and arbiter control of touches, two-handed castling, illegal moves and clock starts. Context for interaction risks, not an exact product defect report."
+    },
+    {
+      "id": "BOARD-SRC-019",
+      "url": "https://www.certabo.com/certabo-forum/topic/piece-recognition-on-the-certabo-boards/",
+      "title": "Piece recognition on Certabo boards (power supply sensitivity)",
+      "date": "2022 (forum relative date)",
+      "access_status": "accessible",
+      "notes": "Owner says certain powerbanks caused pieces not to be properly recognized; PC and adapter supplies worked, and they attributed symptoms to powerbank current stability. Another user asks whether recognition remained an issue. Incomplete troubleshooting evidence, not a board defect attribution."
+    },
+    {
+      "id": "BOARD-SRC-020",
+      "url": "https://groups.google.com/g/picochess/c/wrkbjMphXlQ",
+      "title": "Issues playing on-screen in version 4.3.5 (PicoChess)",
+      "date": "2026-09-24",
+      "access_status": "accessible",
+      "notes": "PicoChess user reports first screen move unresponsive on two Pi/screen systems using Retro engines. Maintainer identifies startup timing race: browser can open before engine advertises screen-move support; hotfix resends capability when startup completes. User confirms update fixed both units."
+    },
+    {
+      "id": "BOARD-SRC-021",
+      "url": "https://groups.google.com/g/picochess/c/az1SjZc8sEY",
+      "title": "PicoChess UCI integration testing and timing reports",
+      "date": "2026-10-18",
+      "access_status": "accessible",
+      "notes": "Maintainer invites timing regression tests around engine/mode changes, takeback while announced move pending, variants, stalls, and real DGT board/clock. Discussion identifies level change during search swapping side because engine move was forced/discarded and play mode re-derived incorrectly. This source is largely a QA exploration, and reported cases need individual exact issue extraction."
+    },
+    {
+      "id": "BOARD-SRC-022",
+      "url": "https://groups.google.com/g/picochess/c/fQ2OuaAksCc",
+      "title": "PicoChess fork update: board recovery, reliability, and a testable main loop",
+      "date": "2026-09",
+      "access_status": "accessible",
+      "notes": "PicoChess fork author describes stale engine/Coach answers, move takeback while announced computer move is pending, and delayed DGT processing; fork fixes use stale-work guarding and preserve Tutor history. Claims concern fork branch; not upstream release-verified."
+    },
+    {
+      "id": "BOARD-SRC-023",
+      "url": "https://www.senserobotchess.com/pages/go-faq",
+      "title": "SenseRobot Go FAQ (move confirmation and recovery behavior)",
+      "date": null,
+      "access_status": "accessible",
+      "notes": "Official FAQ says wait for robot confirmation before moving and wait for blue confirmation light in that mode. Robot may revert a piece after an illegal move, board obstruction, or simultaneous player/robot movement. Also gives alignment, level, cable and restart guidance. This is documented interaction behavior, not independent evidence of a defect."
+    },
+    {
+      "id": "BOARD-SRC-024",
+      "url": "https://www.chessnutech.com/pages/welcome-to-chessnut-support",
+      "title": "Chessnut Support and Manuals",
+      "date": "2026-10-27 (listed Next manual update)",
+      "access_status": "accessible",
+      "notes": "Official support index lists Next/app/board manuals, Evo firmware update guideline and Move quick guide. It provides version-aware documentation context, but no detailed per-version defect changelog in retrieved page."
+    },
+    {
+      "id": "BOARD-SRC-025",
+      "url": "https://play.google.com/store/apps/details?hl=en-US&id=de.chessconnect",
+      "title": "Chessconnect app release notes",
+      "date": "2026-11-17",
+      "access_status": "accessible",
+      "notes": "Third-party integration app listing reports fixes for Chess.com game detection and Chessnut Move; also says SenseRobot games start reliably and resume after reconnect. No exact reproduction or version-to-fix mapping; not proof of manufacturer firmware defect."
+    },
+    {
+      "id": "BOARD-SRC-026",
+      "url": "https://www.senserobotchess.com/pages/chess-faq",
+      "title": "SenseRobot Chess FAQ",
+      "date": null,
+      "access_status": "accessible",
+      "notes": "Official FAQ covers setup, updates, piece return behavior, move confirmation and reconnect/game records. Search found no public reproducible chess-rule defect report; this is operational guidance only."
+    }
+  ],
+  "issues": [
+    {
+      "id": "BOARD-001",
+      "source_ids": [
+        "BOARD-SRC-001"
+      ],
+      "product": "Millennium eOne electronic board used with tournament transmission software",
+      "affected_version": null,
+      "report_date": "2023 evaluation",
+      "description": "A bishop physically slid from c1 toward g5 was reported as an intermediate Bf4 move. Millennium described destination-square settle delay as configurable and said an intermediate square can be transmitted if delay is too short or sliding speed differs from usual.",
+      "categories": [
+        "physical occupancy interpretation",
+        "sliding pieces",
+        "timing/commit boundary",
+        "tournament recording"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": "Intended Bc1-g5; reported transmitted Bf4.",
+        "physical_sequence": "Slide bishop continuously from c1 toward g5 across intermediate squares; vary speed and destination settle delay (reported range 100\u2013500 ms).",
+        "timing": "Squares sampled 25 times per second; configured destination delay reported 100\u2013500 ms. Exact tested setting/video timing unavailable."
+      },
+      "expected": "A completed physical move should resolve to the intended legal destination or be held for correction; do not commit an intermediate square solely due to transient occupancy while piece is in transit.",
+      "observed": "TEC report cites c1-g5 becoming Bf4 and a video; Millennium says configurable delay explains transmission and notes user can adjust it.",
+      "acknowledgement": "Manufacturer response in report explains the mechanism and settings; does not concede sensor precision defect. Whether a default/configuration issue persisted is unresolved.",
+      "correctness_sources": [
+        "https://doc.fide.com/docs/DOC/1FC2023/Annex%204.5.2.a.pdf",
+        "https://handbook.fide.com/chapter/E012023"
+      ],
+      "confidence": "high report evidence; exact reproduction parameters unavailable",
+      "related_issues": [
+        "BOARD-002",
+        "BOARD-003"
+      ],
+      "coverage": [],
+      "verification_status": "not tested in Litch; primary occupancy-only physical interaction target",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix",
+      "classification_note": "The reported physical path and intermediate square are precise, but original position, sampling/settle configuration and timing are unavailable; a full exact reproduction is not established."
+    },
+    {
+      "id": "BOARD-002",
+      "source_ids": [
+        "BOARD-SRC-002",
+        "BOARD-SRC-006"
+      ],
+      "product": "Square Off Pro app and rollable e-board, early post-launch period",
+      "affected_version": null,
+      "report_date": "2023-07",
+      "description": "Early review reports slow sliding can register an incorrect intermediate move and app can enter an unrecoverable error state; other reported classes include en-passant failure and distracting delayed move notifications. Separate owner reports say castling can leave LEDs stale although app position is correct.",
+      "categories": [
+        "physical occupancy interpretation",
+        "sliding pieces",
+        "en passant",
+        "stale lighting",
+        "state recovery",
+        "tournament recording"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": "Reviewer reports sliding a piece slowly; exact origin/destination and timing not stated. Recovery failure described as board believing pieces are misplaced with no way to clear error.",
+        "timing": "Early review estimates one in three games lost or aborted; not a controlled sample and applies to early months only."
+      },
+      "expected": "Infer/confirm move against legal position, recover from invalid or uncertain occupancy, preserve move history, update LEDs consistently, and support legal en passant.",
+      "observed": "Reviewer reports incorrect moves during slow slide, locked error state, failure to take en passant, random lights, delayed notifications; says issue class was from early experience and hoped later tuning would improve it.",
+      "acknowledgement": "No developer acknowledgement found in these sources; reviewer hypothesizes waiting for stable board position may help.",
+      "correctness_sources": [
+        "https://www.englishchess.org.uk/wp-content/uploads/2023/07/Chess-Moves-July-2023.pdf",
+        "https://www.chess.com/forum/view/chess-equipment/square-off-pro-problems?page=2",
+        "https://handbook.fide.com/chapter/E012023"
+      ],
+      "confidence": "moderate as historical experience; low for exact reproducibility and current status",
+      "related_issues": [
+        "BOARD-001",
+        "BOARD-003"
+      ],
+      "coverage": [],
+      "verification_status": "not tested in Litch; do not present as current product behavior",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "BOARD-003",
+      "source_ids": [
+        "BOARD-SRC-003",
+        "BOARD-SRC-004",
+        "BOARD-SRC-005",
+        "BOARD-SRC-007"
+      ],
+      "product": "Chessnut Air/Air+/Pro app clock mode; Chessnut Go; GoChess; DGT Pegasus (separate reports grouped as a shared failure class)",
+      "affected_version": null,
+      "report_date": "2021-2025",
+      "description": "Multiple independent occupancy-based electronic-board reports describe incorrect or missed move recognition during slow sliding, rapid captures, off-center placement, or general online play, often consuming clock or requiring manual reset. Reports are not one shared defect and should be split if corpus maintenance uncovers exact reproductions.",
+      "categories": [
+        "physical occupancy interpretation",
+        "sliding pieces",
+        "capture ordering",
+        "timing/commit boundary",
+        "clock state",
+        "online synchronization"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": "Chessnut app report: slide a piece slowly across intermediate squares; first square may be registered. GoChess report: execute a capture quickly and observe whether capture is missed; piece may need restoring. GoChess Lite report: test piece centering and opponent-piece relay before clock handoff. DGT Pegasus thread: online moves sometimes fail recognition; no sequence supplied.",
+        "timing": "Reports mention slow-slide and fast-capture thresholds qualitatively; no measured thresholds supplied."
+      },
+      "expected": "Keep logical position and physical occupancy synchronized; avoid committing intermediate or partial captures, retain recoverable state, and apply clock transition only when the corresponding turn state is actually committed.",
+      "observed": "Chessnut user reports first intermediate square selected and no move-edit feature in new app clock mode; GoChess reviewer says fast captures can be missed and require reset; separate GoChess video reports off-center detection sensitivity and clock continues while opponent move is being replayed; DGT Pegasus owner reports missed online moves.",
+      "acknowledgement": "Chessnut Go company account speculates interference in one report; no confirmed root cause/fix for grouped cases. Individual manufacturers/products must not be conflated.",
+      "correctness_sources": [
+        "https://www.chess.com/forum/view/general/a-feature-i-miss-in-the-new-chessnut-air-air-pro-app",
+        "https://www.reddit.com/r/Chessnuteboard/comments/1i4jqcl",
+        "https://www.techradar.com/tech/ive-fallen-in-love-with-the-gochess-smart-chess-board-and-its-currently-on-sale",
+        "https://www.youtube.com/watch?v=DpuWcKd6p4s",
+        "https://www.reddit.com/r/chess/comments/rimshs",
+        "https://handbook.fide.com/chapter/E012023"
+      ],
+      "confidence": "moderate as broad failure family; individual reports range low to medium and lack reproducible positions",
+      "related_issues": [
+        "BOARD-001",
+        "BOARD-002"
+      ],
+      "coverage": [],
+      "verification_status": "not tested in Litch; recommend separate generalized timing/order permutations, not count as one historical defect",
+      "record_kind": "failure_class",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "BOARD-004",
+      "source_ids": [
+        "BOARD-SRC-008"
+      ],
+      "product": "Certabo and Tabutronic piece-recognition hardware/software",
+      "affected_version": null,
+      "report_date": null,
+      "description": "Forum discussion raises piece-recognition reliability and sensitivity to weighted/metal pieces, but retrieved material did not provide a precise failing sequence or establish a defect.",
+      "categories": [
+        "physical piece recognition",
+        "hardware tolerance"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": null,
+        "timing": null
+      },
+      "expected": null,
+      "observed": "Question about whether recognition remains an issue; discussion points to tolerance analysis, without a fully evidenced historical failure in retrieved excerpt.",
+      "acknowledgement": null,
+      "correctness_sources": [],
+      "confidence": "low; research lead only",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified; seek original forum thread posts and controlled reproduction",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "BOARD-005",
+      "source_ids": [
+        "BOARD-SRC-010"
+      ],
+      "product": "DGT LiveChess 2.2.5 tournament recording",
+      "affected_version": "2.2.5 (shown in report screenshots)",
+      "report_date": "2023 report",
+      "description": "Tournament operations report documents recording/state inconsistencies: a prior game's result can appear in a new round; Game and History tabs can disagree about moves; and some incorrect moves are absent from the Events log, preventing timely operator correction. The report says starting a new game may replay an earlier game if the board is not returned to BEGIN; operator reports that attempted recording resets did not help in observed cases.",
+      "categories": [
+        "historical state restoration",
+        "tournament recording",
+        "PGN integrity",
+        "event logging",
+        "stale state",
+        "operator recovery"
+      ],
+      "classification": "reconstructed",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": "Finish one game; start a new round on a board not in initial BEGIN occupancy; inspect new game's PGN/history/results. Separately compare Game and History tabs after recorded events and check whether irregular moves appear in Events.",
+        "timing": null
+      },
+      "expected": "A new round must begin with an isolated game state; displayed move history, event log, board state, result, and exported PGN must agree. Stale state and illegal-event correction should be visible to operators.",
+      "observed": "FIDE report screenshots and operator notes describe stale results, Game/History disagreement, unlogged erroneous moves, and previous-game moves leaking into a new round; operator states resets did not resolve one case.",
+      "acknowledgement": "Included in FIDE technical report under possible bugs/usability issues. No vendor resolution linked in this fragment; report itself states suspected cause of one symptom was unclear.",
+      "correctness_sources": [
+        "https://doc.fide.com/docs/DOC/3FC2023/FC3_2023_42.pdf",
+        "https://doc.fide.com/docs/DOC/1FC2023/Annex%204.5.2.a.pdf"
+      ],
+      "confidence": "high as documented operator observations; moderate reproducibility because system setup/workflow affects trigger",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "not tested in Litch; relevant as recorder-state and synchronization class, not chess engine rule failure",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "BOARD-006",
+      "source_ids": [
+        "BOARD-SRC-011"
+      ],
+      "product": "Chess.com live game integration with DGT LiveChess",
+      "affected_version": null,
+      "report_date": "2019-12-05",
+      "description": "Users reported moves appearing in Chess.com live games that they say were not made physically, while the DGT LiveChess board display reportedly continued matching the real board. Original reporter attributed this to the server/integration, but no independent diagnosis was obtained.",
+      "categories": [
+        "app-board synchronization",
+        "phantom move",
+        "remote event ordering",
+        "online integration"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": "Reported phantom moves included 7.Nb1, 4.Nb1, 5.Nb1, 3...Nfd7, and 9...Bd7 across five linked games.",
+        "physical_sequence": "Reporter says no corresponding physical move was made; exact board/event logs unavailable.",
+        "timing": null
+      },
+      "expected": "Remote service position should only advance on a verified move event consistent with board and game state; mismatched remote/local state should halt and request reconciliation.",
+      "observed": "Reporter links five games with unexpected moves and says the DGT LiveChess display matched the physical board. A second user reports similar unexpected moves; cause remains disputed/unverified.",
+      "acknowledgement": "No developer acknowledgement/resolution in retrieved thread; one respondent notes feature was beta at the time.",
+      "correctness_sources": [
+        "https://www.chess.com/forum/view/site-feedback/dgt-live-chess-errors"
+      ],
+      "confidence": "low to moderate, anecdotal and unverified diagnosis",
+      "related_issues": [
+        "BOARD-005"
+      ],
+      "coverage": [],
+      "verification_status": "unverified; original live game records may now be unavailable",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "BOARD-007",
+      "source_ids": [
+        "BOARD-SRC-012"
+      ],
+      "product": "OpenChess DIY electronic board (Chess.com integration)",
+      "affected_version": "Current version at report time; version unspecified",
+      "report_date": "2026-09-28",
+      "description": "Reporter says pawn promotion leaves the physical board waiting for promotion selection on the phone/PC, rather than enabling the board LED piece-selection flow they expected from the code; game then must continue via external device.",
+      "categories": [
+        "promotion interaction",
+        "physical feedback",
+        "app-board synchronization",
+        "recovery"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": "Reach a pawn promotion while playing through Chess.com integration and observe whether promotion choices appear on board LEDs or only on phone/PC.",
+        "timing": null
+      },
+      "expected": "Promotion selection should be available through documented board controls or give clear recovery instructions and keep physical/logical state synchronized.",
+      "observed": "Reporter says no expected LED selection appears and game is blocked on board; owner replies they do not experience the issue.",
+      "acknowledgement": "Not confirmed by repository owner; open GitHub issue without follow-up reproduction evidence.",
+      "correctness_sources": [
+        "https://github.com/joojoooo/OpenChess/issues/21"
+      ],
+      "confidence": "low; one unconfirmed report and unspecified hardware/build",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified; follow up on repository resolution and exact board firmware",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "BOARD-008",
+      "source_ids": [
+        "BOARD-SRC-013"
+      ],
+      "product": "Certabo software Lichess integration",
+      "affected_version": "Certabo client 3.7 affected; 4.5 fix announced",
+      "report_date": "2022-02-24",
+      "description": "After Lichess API change, Certabo client recognized pieces but integration omitted the first two moves and could leave Black stuck. Developer traced it to old set_board_fen API method and said 4.5 update fixed it.",
+      "categories": [
+        "app-board synchronization",
+        "remote API compatibility",
+        "lost initial moves",
+        "turn ownership"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": "First two moves omitted; exact moves not supplied.",
+        "physical_sequence": "Start new Lichess game using Certabo client v3.7 and make initial moves on board. Report says White could bypass by moving with mouse; Black could not.",
+        "timing": null
+      },
+      "expected": "Submit current board state through supported Lichess API and transmit each committed physical move once with correct side to move.",
+      "observed": "Board recognizes occupancy but Lichess misses initial moves and blocks Black.",
+      "acknowledgement": "Developer confirms API rename issue; Certabo 4.5 fix linked in thread. Exact commit/build not given.",
+      "correctness_sources": [
+        "https://www.certabo.com/certabo-forum/topic/very-impressed-and-happy/"
+      ],
+      "confidence": "high; user report and developer diagnosis/fix",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "not tested in Litch; relevant integration protocol class",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix",
+      "classification_note": "Version/API failure is supported, but complete move sequence and event input are unavailable; this is not an exact replay."
+    },
+    {
+      "id": "BOARD-009",
+      "source_ids": [
+        "BOARD-SRC-015",
+        "BOARD-SRC-016"
+      ],
+      "product": "DGT LiveChess / Chess.com integration",
+      "affected_version": "Versions unspecified",
+      "report_date": "2023-04 to 2023-07",
+      "description": "Users report Chess.com phantom moves not made physically or detected in LiveChess; separate reports describe castling/check edge cases and recovery requiring computer-entered moves. Diagnosis remains disputed.",
+      "categories": [
+        "remote event integrity",
+        "phantom move",
+        "castling protocol",
+        "check handling",
+        "recovery",
+        "app-board synchronization"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": "One user links two unexpected Ng1 moves before any physical move; other reports do not give a game sequence.",
+        "physical_sequence": "Connect DGT through LiveChess to Chess.com and compare physical occupancy, LiveChess display and remote game state from game start and around castling/check.",
+        "timing": "Users describe rapid response change before ghost moves but no measured interval."
+      },
+      "expected": "Remote game advances only on verified move consistent with local board; mismatch pauses and requests reconciliation.",
+      "observed": "Reporter says LiveChess had no Ng1 events while Chess.com displayed them. Other users allege castling/check mismatch. No independent logs available.",
+      "acknowledgement": "No authoritative diagnosis or fix found; users speculate Chess.com integration/server issues.",
+      "correctness_sources": [
+        "https://www.chess.com/forum/view/help-support/dgt-board-chess-com-making-moves-itself",
+        "https://www.chess.com/forum/view/chess-books-equipment/have-chess-com-bugs-in-gameplay-with-dgt-e-boards-been-fixed-89430175"
+      ],
+      "confidence": "low to moderate; anecdotal reports and unverified root cause",
+      "related_issues": [
+        "BOARD-005",
+        "BOARD-006"
+      ],
+      "coverage": [],
+      "verification_status": "unverified; integration fault-injection class, not hardware-rule defect",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "BOARD-010",
+      "source_ids": [
+        "BOARD-SRC-014"
+      ],
+      "product": "Certabo/Tabutronic client game reset between consecutive games",
+      "affected_version": null,
+      "report_date": "2023 (forum relative date)",
+      "description": "Certabo developer acknowledges the prior position sometimes failed to clear when starting a new game immediately after finishing another; developer says a new release would address it. Piece recognition symptoms in the same thread may instead relate to power supply.",
+      "categories": [
+        "game-state reset",
+        "stale position",
+        "app-board synchronization",
+        "recovery"
+      ],
+      "classification": "reconstructed",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": "Finish a game and immediately start another; observe whether previous logical position/history clears. Details not supplied.",
+        "timing": "Immediate consecutive game start is stated trigger; exact interval unknown."
+      },
+      "expected": "New game transition isolates history and initializes from fresh occupancy; unclear sensor state must be surfaced rather than reusing stale state.",
+      "observed": "Developer says system sometimes did not clear previous position when next game began.",
+      "acknowledgement": "Developer confirms known issue and says new release will fix; exact fixed release unavailable.",
+      "correctness_sources": [
+        "https://www.certabo.com/certabo-forum/topic/will-my-board-ever-work/"
+      ],
+      "confidence": "moderate; acknowledgement but incomplete trigger details",
+      "related_issues": [
+        "BOARD-008"
+      ],
+      "coverage": [],
+      "verification_status": "not tested in Litch; game lifecycle state class",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "BOARD-011",
+      "source_ids": [
+        "BOARD-SRC-017"
+      ],
+      "product": "Certabo community-modified software v4.5, flipped-board support",
+      "affected_version": "Community-modified v4.5",
+      "report_date": "2022-06-11",
+      "description": "Community contributor says a prior build could not start from a flipped board position and their modified distribution fixed game start, remote control and hints for Black-at-bottom orientation, and added feedback for invalid setups.",
+      "categories": [
+        "board orientation",
+        "arbitrary position initialization",
+        "coach/hints",
+        "invalid setup feedback"
+      ],
+      "classification": "incomplete",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": "Set up board with Black at bottom; test new-game start, remote control, hints and invalid position message.",
+        "timing": null
+      },
+      "expected": "Orientation-independent mapping preserves logical color and coordinates; invalid setup receives clear feedback.",
+      "observed": "Community release author reports prior failure and their modification; no official upstream patch link located.",
+      "acknowledgement": "Claimed fixed in community-modified v4.5 distribution only.",
+      "correctness_sources": [
+        "https://www.certabo.com/certabo-forum/topic/modded-distribution-of-version-4-5/"
+      ],
+      "confidence": "low to moderate; community fix note without precise original report",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "unverified; orientation symmetry and invalid setup recovery",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "BOARD-012",
+      "source_ids": [
+        "BOARD-SRC-020"
+      ],
+      "product": "PicoChess v4.3.5 screen-only interaction with Retro engine",
+      "affected_version": "4.3.5 affected; hotfix on latest master",
+      "report_date": "2026-09-24",
+      "description": "Screen-only first move can be unresponsive at startup because browser opens before Retro engine startup publishes capability needed to enable screen move input.",
+      "categories": [
+        "startup race",
+        "lost input",
+        "capability synchronization",
+        "engine lifecycle"
+      ],
+      "classification": "reconstructed",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": "Boot PicoChess with screen and Retro engine without e-board; attempt first move before engine startup finishes. Switching engines temporarily refreshes capability.",
+        "timing": "Race during browser/engine startup ordering; no measured timing."
+      },
+      "expected": "Input controls become available when engine startup completes; late capability event is delivered and no initial user action is lost.",
+      "observed": "First screen move unresponsive until engine switched; maintainer explained browser opened before engine and supplied a hotfix to publish readiness later. User confirmed fixed on two systems.",
+      "acknowledgement": "Maintainer acknowledged and hotfixed; user confirmed successful update.",
+      "correctness_sources": [
+        "https://groups.google.com/g/picochess/c/wrkbjMphXlQ"
+      ],
+      "confidence": "high; explicit explanation and confirmation",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "not tested in Litch; transferable async lifecycle class",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    },
+    {
+      "id": "BOARD-013",
+      "source_ids": [
+        "BOARD-SRC-021",
+        "BOARD-SRC-022"
+      ],
+      "product": "PicoChess engine, Tutor and DGT board coordination",
+      "affected_version": "PicoChess master / fork branches in 2026; exact commits vary",
+      "report_date": "2026-09 to 2026-10",
+      "description": "PicoChess maintainers discuss stale engine or Tutor work after position changes, takeback while a computer move is announced but not yet executed, delayed DGT event processing, and engine/mode changes during active search. One reproduced path changes user side after level-change events force/discard a search move and reload play mode.",
+      "categories": [
+        "stale search result",
+        "undo/takeback",
+        "computer move scheduling",
+        "clock and board synchronization",
+        "concurrency",
+        "tutor state"
+      ],
+      "classification": "generalized",
+      "reproduction": {
+        "fen": null,
+        "moves": null,
+        "physical_sequence": "During active engine search, change level or mode rapidly; separately take back while engine move is announced but not physically executed; inspect side-to-move, clock, move list and Tutor history.",
+        "timing": "Timing-sensitive; maintainers specifically suggest rapid mode/engine changes and pending-move takeback tests."
+      },
+      "expected": "Invalidate stale search/tutor results on position epoch change; pending move, clock, logical history and Tutor state reconcile once after takeback or mode change.",
+      "observed": "PicoChess QA thread reproduces play-side swap after level change during search; fork notes stale coach/engine answers and delayed DGT events, with proposed token/generation guards. Fork fixes not upstream verified.",
+      "acknowledgement": "Maintainers report root cause and fix exploration; fork author says relevant changes are on integration branch, not verified as upstream release.",
+      "correctness_sources": [
+        "https://groups.google.com/g/picochess/c/az1SjZc8sEY",
+        "https://groups.google.com/g/picochess/c/fQ2OuaAksCc"
+      ],
+      "confidence": "moderate to high for reported races; some grouped cases are test prompts rather than confirmed defects",
+      "related_issues": [],
+      "coverage": [],
+      "verification_status": "not tested in Litch; split into independent deterministic schedules before regression adoption",
+      "record_kind": "historical_issue",
+      "litch_verification_status": "unverified; see execution receipt and coverage matrix"
+    }
+  ],
+  "search_log": [
+    {
+      "query": "site:chessup.com forum bug en passant castling reboot ChessUp 2 freeze",
+      "result": "Located official ChessUp community reports for simultaneous castling sequence, board-editor en passant crash, mate detection, and firmware fixes.",
+      "boundary": "Search captures public indexed forum and official changelog results; exact archived binaries/issue tracker submissions were not accessible in this pass."
+    },
+    {
+      "query": "ChessUp 2 freeze castling en passant issue forum; ChessUp en passant bug non pawn move escape check; ChessUp 2 three rare enPassant-related bugs",
+      "result": "Found maintainer's detailed explanation of non-pawn en-passant check-relief defect, claimed correction, prior lost-rook castling bug, and duplicate-AI timing observation. Found official firmware release notes documenting broader en-passant fixes.",
+      "boundary": "No code commit or firmware diff crosswalk was retrieved; release note does not map each regression to a user report."
+    },
+    {
+      "query": "Millennium chessboard bishop sliding intermediate square issue; FIDE technical evaluation Millennium board long move c1 g5 Bf4",
+      "result": "Located FIDE technical report and manufacturer response with c1-g5/Bf4 example, 25 Hz sampling and configurable destination delay.",
+      "boundary": "Original cited video was not separately inspected; tested delay/speed and firmware version remain unknown."
+    },
+    {
+      "query": "DGT e-board bug move recognition forum DGT Pegasus Centaur; Certabo Tabutronic piece recognition issue forum",
+      "result": "Located DGT Pegasus missed-move user report/manual warning, and Certabo forum recognition discussion.",
+      "boundary": "DGT/Certabo evidence found is user-report/manual-level, not controlled reproduction. No concrete OpenChess or SenseRobot software defect retrieved."
+    },
+    {
+      "query": "Square Off chessboard slow slide error state en passant review; GoChess smart chessboard capture recognition bug; Chessnut wrong move recognition clock mode",
+      "result": "Located 2023 Square Off Pro review with early failure classes, Chessnut Air/Pro app clock-mode intermediate-square report, GoChess review of fast capture recognition and user video about centering/clock behavior.",
+      "boundary": "Square Off claims are explicitly early-period. GoChess evidence is reviewer account. Exact FENs, firmware/app versions and deterministic thresholds absent."
+    },
+    {
+      "query": "Chessnut Go registering wrong moves; DGT Pegasus poor online recognition; ChessUp castling rook captured",
+      "result": "Added user report of Chessnut Go wrong move registration with tentative manufacturer interference hypothesis, DGT Pegasus online missed moves, and maintainer retrospective for castling after rook capture.",
+      "boundary": "Research still needed for Chessnut Pro/Air+, SenseRobot, OpenChess, tournament recording software integrations, and source-specific fixes/versions. Broad internet exhaustion is not claimed."
+    },
+    {
+      "query": "SenseRobot chess robot error move recognition reset bug; OpenChess e-board issue promotion; DGT LiveChess tournament round stale previous game moves and history mismatch",
+      "result": "No concrete SenseRobot chess-rule defect found; manufacturer FAQ exposes reset/recovery boundaries. Found OpenChess promotion UI report and DGT LiveChess 2.2.5 FIDE operator report with prior-round bleed, Game/History divergence and missing Events log entries.",
+      "boundary": "SenseRobot sources located are official FAQ and review, not defect reports. OpenChess promotion is unconfirmed. Tournament errors require exact software build, operator steps and board state for deterministic replay."
+    },
+    {
+      "query": "site:certabo.com/certabo-forum Lichess API first moves set_board_fen set_fen; Certabo new game previous position reset",
+      "result": "Found developer-confirmed Lichess API break in Certabo 3.7 and announced 4.5 fix, consecutive-game state clear issue, community flipped-board fix and power-supply sensitivity discussion.",
+      "boundary": "Exact build hashes and original reproductions incomplete; Tabutronic-specific protocol regression not confirmed."
+    },
+    {
+      "query": "DGT LiveChess Chess.com phantom moves Ng1 castle check integration bugs; FIDE Millennium Hybrid eBoard 2022 tournament rules timing",
+      "result": "Found user reports of Chess.com/DGT ghost moves and castling/check integration mismatch, plus FIDE 2022 context around Millennium tournament-board timing and arbiter interaction policy.",
+      "boundary": "No Chess.com server logs or authoritative resolution. FIDE 2022 paper is context, not a specific Millennium defect."
+    },
+    {
+      "query": "PicoChess engine race startup screen moves Retro, takeback pending move stale engine Tutor DGT delay",
+      "result": "Luna extraction found confirmed startup readiness race and hotfix, broader engine/mode/takeback race probes, and fork reports on stale engine/Coach responses and DGT delayed processing.",
+      "boundary": "Some entries combine reproduced defect and prospective QA prompts; issue record separates these and warns to split before adopting as regressions. Fork behavior is not upstream release-verified."
+    },
+    {
+      "query": "Chessnut support/manuals and app release notes; SenseRobot update and move confirmation FAQ",
+      "result": "Official Chessnut support and SenseRobot FAQ describe update and recovery boundaries; current third-party Chessconnect notes list integration compatibility fixes for Chessnut Move, Chess.com detection and SenseRobot reconnect.",
+      "boundary": "No detailed Chessnut/DGT per-firmware fix ledger or SenseRobot reproducible chess-rule defect was retrieved. App changelog summary does not establish exact historical bug or manufacturer root cause."
+    }
+  ],
+  "schema_version": 1,
+  "researched_on": "2026-12-03"
+}

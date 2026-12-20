@@ -13,7 +13,7 @@ using ControlRole = hardware::ControlLedRole;
 enum class ControlFeedbackScene : uint8_t { Play, QuickSetup, Litchcraft, Suppressed };
 enum class ControlFeedbackAction : uint8_t {
     Acknowledge, Undo, Redo, Hint, Coaching, Clear, Navigate, Cancel, Unavailable,
-    PaletteEdit,
+    PaletteEdit, NewGameGuidancePulse,
 };
 
 // Compile-time presentation controls only; functional thinking/safety owners
@@ -59,6 +59,7 @@ struct ControlLedFeedbackInputs {
     std::array<std::array<ControlFeedbackHold, 2>, 2> holds{};
     Rgb paintColor{};
     bool minimalAnimations = false;
+    bool newGameGuidanceActive = false;
 };
 
 // Main publishes replaceable event intents; the renderer owns scene fades.
@@ -74,6 +75,8 @@ struct ControlLedFeedbackEvents {
     std::array<ControlFeedbackEvent, 2> events{};
     uint32_t revision = 0U;
     uint32_t resetRevision = 0U;
+    uint32_t guidancePulseStartedMs = 0U;
+    bool guidancePulseActive = false;
 };
 
 // One replaceable event per player: no queue, allocation, sensor access or I/O.
@@ -87,7 +90,8 @@ class ControlLedFeedback final {
                  ControlRole role = ControlRole::O, Rgb color = {},
                  ControlFeedbackScene scene = ControlFeedbackScene::Play);
     ControlLedFeedbackEvents CaptureEvents() const {
-        return {m_events, m_eventRevision, m_resetRevision};
+        return {m_events, m_eventRevision, m_resetRevision,
+                m_guidancePulseStartedMs, m_guidancePulseActive};
     }
     void ApplyEvents(const ControlLedFeedbackEvents& events);
     void Compose(const ControlLedFeedbackInputs& inputs,
@@ -97,6 +101,8 @@ class ControlLedFeedback final {
     std::array<ControlFeedbackEvent, 2> m_events{};
     uint32_t m_eventRevision = 0U;
     uint32_t m_resetRevision = 0U;
+    uint32_t m_guidancePulseStartedMs = 0U;
+    bool m_guidancePulseActive = false;
     uint32_t m_appliedEventRevision = 0U;
     uint32_t m_appliedResetRevision = 0U;
     ControlFeedbackScene m_scene = ControlFeedbackScene::Suppressed;

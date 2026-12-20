@@ -7,10 +7,14 @@ class DeviceOrientationSnapshot {
   const DeviceOrientationSnapshot({
     required this.side,
     this.compensateHalfTurn = false,
+    this.nativeRotationTransition = false,
   });
 
   final DeviceLandscapeSide? side;
   final bool compensateHalfTurn;
+  /// The host window animates its own rotation, so Flutter must not stack a
+  /// second content half-turn over that transition.
+  final bool nativeRotationTransition;
 }
 
 class DeviceLandscapeSideReader {
@@ -36,6 +40,7 @@ class DeviceLandscapeSideReader {
           _ => null,
         },
         compensateHalfTurn: value?['compensateHalfTurn'] == true,
+        nativeRotationTransition: value?['nativeRotationTransition'] == true,
       );
     } on PlatformException {
       return DeviceOrientationSnapshot(side: await read());

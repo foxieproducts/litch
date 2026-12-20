@@ -105,6 +105,9 @@ bool GamePersistenceCoordinator::UpdateHints(const uint32_t vsCpuLevel,
                                         const UciMove* engineBest,
                                         const ClassicThinkResult* classicResult) {
         litch_max::ParsedUciMove selection;
+        if (HasAcceptedConnectedHint() && engineBest != nullptr) {
+            if (!m_connectedAcceptedUci.Equals(engineBest->View())) return false;
+        }
         if (engineBest == nullptr ||
             !litch_max::TryParseUciMove(engineBest->CStr(), selection) ||
             (m_cachedLegalComputedFromSquaresMask64 &
@@ -170,6 +173,18 @@ bool GamePersistenceCoordinator::UpdateHints(const uint32_t vsCpuLevel,
         ResetHintRetry();
     }
 
+    if (hintEligible && isHumanTurn && !cancelAllThinkingThisTick)
+        OfferConnectedSearchIfReady(false, vsCpuLevel);
+    if (m_connectedManualHintPending) {
+        m_connectedManualHintPending = false;
+        if (hintEligible && isHumanTurn && !cancelAllThinkingThisTick)
+            (void)BeginConnectedHint(1U, MakeHintThinkConfig(), 11U);
+    }
+
+    if (DeferLocalSearch()) {
+        if (HasAcceptedConnectedHint()) SyncHintMoveForCurrentPosition(hintEligible, isHumanTurn);
+        return true;
+    }
     // Take completed refinements before Sync can reveal a cached move.
     // Once revealed, the existing physical target remains frozen until Idle.
     ConsumeLiveHintCandidate();
@@ -282,7 +297,7 @@ bool GamePersistenceCoordinator::UpdateHints(const uint32_t vsCpuLevel,
                 nodeCount = stats.nodeCount;
                 if (stats.calculationMsValid) elapsedMs = stats.calculationMs;
             }
-            ThinkWorker().RecordSynchronousResult(st, nodeCount, statsValid);
+            ThinkWorker().RecordSynchronousResult(st, nodeCount, statsValid, stats.stackLimitedNodes);
         }
         RefreshThinkDiagnostics();
 
@@ -371,6 +386,10 @@ void GamePersistenceCoordinator::PollExternalEngineMutationAndApply() {
     }
 
     // External engine mutation detected.
+    // An imported branch may ignore its root FEN counters while it remains the
+    // active position. Once another owner replaces that position, subsequent
+    // external edits must use ordinary full-FEN equivalence again.
+    m_guidedImportedBranch = false;
     const bool replacesClockTerminal = HasClockTerminalOutcome();
     m_cachedFen = nowFen;
     m_gameVariant = GameVariant::Classic;
@@ -425,13 +444,15 @@ void GamePersistenceCoordinator::PollExternalEngineMutationAndApply() {
     (void)m_stateMachine.TryEnterPlacementMode();
 
     m_engineDerived.RefreshFromEngine(m_engine);
+    if (replacesClockTerminal) {
+        ClearClockTerminalOutcome();
+    }
     RefreshDrawStateFromTracking();
 
     // External mutation normally preserves remaining time and applies no
     // increment. A timed-out game is a completed game, so replacing it must
     // deliberately reset the terminal clock just like LoadExternalFen().
     if (replacesClockTerminal) {
-        ClearClockTerminalOutcome();
         m_cachedTimerSetting = ReadTimerSetting();
         m_gameClock.ResetFromTimerSetting(
             m_cachedTimerSetting, ToClockSide(m_engineDerived.sideToMove));

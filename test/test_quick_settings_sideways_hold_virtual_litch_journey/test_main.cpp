@@ -8,6 +8,7 @@
 #include "hardware/user_input_timing.hpp"
 #include "modules/game_display_icon_overlay.hpp"
 #include "modules/quick_settings_items.hpp"
+#include "modules/quick_settings_overlay_controller.hpp"
 #include "modules/settings_state_wire_codec.hpp"
 
 namespace {
@@ -33,6 +34,17 @@ bool Edge(runtime::VirtualLitchSession& board, const uint8_t bank,
     const bool okay = board.SetButtonDown(bank, button, down) == VIRTUAL_LITCH_OK;
     Check(okay, "physical button input accepted by production adapter");
     return okay && Advance(board, 20U);
+}
+
+void Tap(runtime::VirtualLitchSession& board, const uint8_t bank, const Button button) {
+    Edge(board, bank, button, true);
+    Edge(board, bank, button, false);
+}
+
+void HoldX(runtime::VirtualLitchSession& board, const uint8_t bank) {
+    Edge(board, bank, Button::X, true);
+    Advance(board, 1000U);
+    Edge(board, bank, Button::X, false);
 }
 
 uint16_t Energy(const virtual_litch_color color) {
@@ -197,56 +209,124 @@ void Journey(const uint8_t bank, const bool rotate, const bool swapped) {
                 board.UndoHistoryMoveCount());
 }
 
-void OrientationHandoff(const uint8_t bank) {
+void OrientationHandoff(const uint8_t bank, const bool initiallyRotated, const bool swapped) {
     virtual_litch_config config{};
     virtual_litch_default_config(&config);
     config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    config.board_rotate = initiallyRotated;
+    config.first_player_is_p2 = swapped;
     test_support::BoundedHintSession fixture(config);
     auto& board = fixture.session;
     Check(board.ObserveHallMask(OPENING) == VIRTUAL_LITCH_OK && Advance(board, 200U),
           "orientation handoff starts from production opening occupancy");
-    Edge(board, bank, Button::X, true);
-    Advance(board, 1000U);
-    Edge(board, bank, Button::X, false);
+    HoldX(board, bank);
     for (unsigned item = 0U; item < modules::quick_settings_items::ROTATE; ++item) {
-        Edge(board, bank, Button::Right, true);
-        Edge(board, bank, Button::Right, false);
+        Tap(board, bank, Button::Right);
     }
     Check(board.QuickSettingsSelectedIndex() == modules::quick_settings_items::ROTATE,
           "raw side Presses select Rotate immediately");
-    Edge(board, bank, Button::Up, true);
-    Edge(board, bank, Button::Up, false);
-    Check(board.BoardRotate(), "raw Up turns board rotation on");
-    Edge(board, bank, Button::Up, true);
-    Edge(board, bank, Button::Up, false);
-    Check(!board.BoardRotate(), "same printed-bank raw Up turns rotation off");
-    Edge(board, bank, Button::Left, true);
-    Edge(board, bank, Button::Left, false);
-    Checkpoint(board, bank, false, false, "Rotate-on/off-then-fresh-Left", 0U,
+    const uint8_t ownerBefore = board.QuickSettingsOwner();
+    Tap(board, bank, Button::Up);
+    Check(board.BoardRotate() != initiallyRotated, "raw Up changes board rotation");
+    Check(board.QuickSettingsOwner() == (ownerBefore == VIRTUAL_LITCH_OWNER_P1
+              ? VIRTUAL_LITCH_OWNER_P2 : VIRTUAL_LITCH_OWNER_P1),
+          "open menu follows its physical end when logical players switch");
+    Checkpoint(board, bank, !initiallyRotated, swapped, "Rotate-changed", 0U,
+               modules::quick_settings_items::ROTATE, "Same-physical-edge", "Right-to-clock",
+               "OrientationHandoff");
+    Tap(board, bank, Button::Right);
+    Check(board.QuickSettingsSelectedIndex() == modules::quick_settings_items::TIMER,
+          "same physical Right selects the clock after reversing orientation");
+    Tap(board, bank, Button::Up);
+    Check(board.SettingsForPersistenceTest().ReadValue("TIMER", 0U) == 1U,
+          "same physical Up increases the clock preset");
+    Tap(board, bank, Button::Down);
+    Check(board.SettingsForPersistenceTest().ReadValue("TIMER", 0U) == 0U,
+          "same physical Down decreases the clock preset");
+    Advance(board, modules::QUICK_SETTINGS_VERTICAL_GUARD_MS);
+    Tap(board, bank, Button::Left);
+    Check(board.QuickSettingsSelectedIndex() == modules::quick_settings_items::ROTATE,
+          "same physical Left returns from clock to rotation");
+    Tap(board, bank, Button::Down);
+    Check(board.BoardRotate() == initiallyRotated && board.QuickSettingsOwner() == ownerBefore,
+          "raw Down restores the original rotation and logical menu owner");
+    Tap(board, bank, Button::Left);
+    Checkpoint(board, bank, initiallyRotated, swapped, "Rotate-reverted-then-fresh-Left", 0U,
                modules::quick_settings_items::WHITE_SQUARES,
-               "Accepted-owner-handoff-recovery", "fresh-side-press-remains-usable");
+               "Accepted-owner-handoff-recovery", "fresh-side-press-remains-usable",
+               "OrientationHandoff");
 
-    Edge(board, bank, Button::Up, true);
-    Edge(board, bank, Button::Up, false);
+    Tap(board, bank, Button::Up);
     const uint8_t before = board.QuickSettingsSelectedIndex();
     Edge(board, bank, Button::Right, true);
     Check(board.QuickSettingsSelectedIndex() == before, "vertical guard rejects side before owner remap");
     modules::ControlMutationOutcome outcome;
-    Check(board.MutateSettingJson(901U, "BOARD_ROTATE", "true", outcome) == VIRTUAL_LITCH_OK &&
+    Check(board.MutateSettingJson(901U, "BOARD_ROTATE", initiallyRotated ? "false" : "true",
+                                  outcome) == VIRTUAL_LITCH_OK &&
               outcome.status == modules::ControlMutationStatus::Applied,
           "typed rotation mutation changes input ownership during ignored side hold");
     Advance(board, 300U);
     Check(board.QuickSettingsSelectedIndex() == before,
           "ownership reseed cannot replay the old ignored side Press or Repeat");
     Edge(board, bank, Button::Right, false);
-    Edge(board, bank, Button::Left, true);
-    Edge(board, bank, Button::Left, false);
+    Tap(board, bank, Button::Left);
     Check(board.QuickSettingsSelectedIndex() == before - 1U,
           "fresh side Press recovers immediately after ignored hold and typed owner remap");
+    Checkpoint(board, bank, !initiallyRotated, swapped, "App-rotate-then-Left", 0U,
+               before - 1U, "Same-physical-edge", "continue-or-X-exit", "OrientationHandoff");
     std::printf("[QUICK_SETUP_OWNER_HANDOFF] bank=%u t=%u mode=Quick-Setup rotate=%u "
                 "selection=%u expected=%u result=ignored-hold-cancelled/fresh-Left-accepted "
                 "next=continue-or-X-exit\n", bank, board.State().now_ms, board.BoardRotate(),
                 board.QuickSettingsSelectedIndex(), before - 1U);
+}
+
+void QuickSettingsDuringKingQueenSwap(const uint8_t bank) {
+    virtual_litch_config config{};
+    virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    test_support::BoundedHintSession fixture(config);
+    auto& board = fixture.session;
+    modules::ControlMutationOutcome outcome;
+    Check(board.ObserveHallMask(OPENING) == VIRTUAL_LITCH_OK && Advance(board, 200U) &&
+              board.MutateSettingJson(902U, "BOARD_ROTATE", "true", outcome) == VIRTUAL_LITCH_OK &&
+              outcome.status == modules::ControlMutationStatus::Applied && Advance(board, 1U) &&
+              board.KingQueenSwapActive(), "opening position requests a king/queen swap");
+    HoldX(board, bank);
+    Check(board.QuickSettingsActive() && board.KingQueenSwapActive(),
+          "one X hold opens Quick Settings over the untouched swap and release leaves it open");
+    if (!board.QuickSettingsActive()) return;
+    Checkpoint(board, bank, true, false, "X-hold-during-swap", 1000U,
+               modules::quick_settings_items::CPU_DIFFICULTY, "Menu-visible", "Right-to-rotate",
+               "KingQueenSwap");
+    for (unsigned item = 0U; item < modules::quick_settings_items::ROTATE; ++item) {
+        Tap(board, bank, Button::Right);
+    }
+    Tap(board, bank, Button::Down);
+    Check(!board.BoardRotate() && !board.KingQueenSwapActive(),
+          "reversing rotation through Quick Settings cancels an untouched swap");
+    Tap(board, bank, Button::Up);
+    Tap(board, bank, Button::X);
+    const uint64_t hall = OPENING & ~(UINT64_C(1) << 3U);
+    Check(!board.QuickSettingsActive() && board.ObserveHallMask(hall) == VIRTUAL_LITCH_OK &&
+              board.KingQueenSwapActive(), "close Quick Settings and lift the first swap piece");
+    HoldX(board, bank);
+    Check(board.QuickSettingsActive(), "partially completed swap still allows X-hold entry");
+    Tap(board, bank, Button::Down);
+    Check(board.BoardRotate() && board.TryGetLastBoardControlOutcome(outcome) &&
+              outcome.status == modules::ControlMutationStatus::Rejected &&
+              outcome.reason == modules::ControlMutationReason::Busy,
+          "rotation remains protected once a swap piece has been lifted");
+    Tap(board, bank, Button::X);
+    Check(!board.QuickSettingsActive() && board.KingQueenSwapActive(),
+          "closing the menu resumes the outstanding swap");
+    Check(board.ObserveHallMask(OPENING) == VIRTUAL_LITCH_OK, "replace the first lifted piece");
+    for (const unsigned square : {4U, 59U, 60U}) {
+        Check(board.ObserveHallMask(OPENING & ~(UINT64_C(1) << square)) == VIRTUAL_LITCH_OK &&
+                  board.ObserveHallMask(OPENING) == VIRTUAL_LITCH_OK, "finish the remaining swap squares");
+    }
+    Advance(board, 200U);
+    Check(!board.KingQueenSwapActive() && board.UndoHistoryMoveCount() == 0U,
+          "swap finishes without repeating the first lift or recording a move");
 }
 
 void CpuDifficultySyncJourney() {
@@ -376,11 +456,12 @@ int main() {
         for (const bool swapped : {false, true}) {
             for (const uint8_t bank : {VIRTUAL_LITCH_OWNER_P1, VIRTUAL_LITCH_OWNER_P2}) {
                 Journey(bank, rotate, swapped);
+                OrientationHandoff(bank, rotate, swapped);
             }
         }
     }
-    OrientationHandoff(VIRTUAL_LITCH_OWNER_P1);
-    OrientationHandoff(VIRTUAL_LITCH_OWNER_P2);
+    QuickSettingsDuringKingQueenSwap(VIRTUAL_LITCH_OWNER_P1);
+    QuickSettingsDuringKingQueenSwap(VIRTUAL_LITCH_OWNER_P2);
     CpuDifficultySyncJourney();
     std::printf("[QUICK_SETUP_VERTICAL_GUARD] failures=%d seam=physical-button/debounce/dispatch/"
                 "controller/selection/typed-mutation/semantic-LED/RGBW "

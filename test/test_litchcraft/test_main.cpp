@@ -68,6 +68,51 @@ bool HasStatus(Art& art, const uint16_t request, const Art::Status status) {
 bool Color(const modules::Rgb c, uint8_t r, uint8_t g, uint8_t b) {
     return c.r == r && c.g == g && c.b == b;
 }
+void StoreRefusesLegacyRgbTransfersAcrossRecovery() {
+    modules::litchcraft_frame_stream::FrameStream pager;
+    Art art;
+    art.Configure(3U, 71U);
+    art.RestoreArtwork({}, true, 0U);
+    art.AttachFrameStream(&pager);
+
+    for (const bool recovered : {false, true}) {
+        if (recovered) {
+            modules::litchcraft_frame_store::Manifest manifest{};
+            manifest.active = true;
+            Check(pager.StageFirstFrame(manifest, 9U, {}),
+                  "Store recovers a frame for the reconnected client");
+            art.Update();
+        }
+        art.BeginConnection();
+        const uint32_t revision = pager.LiveRevision();
+        uint16_t request = 1U;
+        const auto refused = [&](Art::Op op, std::initializer_list<uint8_t> payload = {}) {
+            Send(art, op, request, payload);
+            Check(HasStatus(art, request++, Art::Status::Unsupported),
+                  "Store refuses the legacy RGB command with its request ID");
+        };
+        refused(Art::Op::Snapshot, {1U});
+        refused(Art::Op::ReplaceBegin);
+        refused(Art::Op::ReplaceChunk, {0U, 0U, 1U, 2U, 3U});
+        refused(Art::Op::ReplaceCommit);
+        auto bulk = Request(Art::Op::ReplaceChunk, art.SessionId(), request,
+                            {0U, 0U, 0U, 1U, 1U, 2U, 3U});
+        bulk.bytes[1] = Art::BULK_REPLACE;
+        art.HandleBulkPacket(bulk.bytes.data(), bulk.size, true, 0U);
+        Check(HasStatus(art, request++, Art::Status::Unsupported) &&
+                  !art.BulkTransferActive() && pager.LiveRevision() == revision,
+              "refused RGB bulk and compact packets leave Store authority intact");
+        if (recovered) {
+            Send(art, Art::Op::Tool, request, {0U, 15U, 7U, 8U, 9U});
+            Check(HasStatus(art, request++, Art::Status::Ok) && Color(art.Color(), 7U, 8U, 9U),
+                  "Store still accepts the supported compact brush command");
+        }
+        art.SetMutationsPaused(true);
+        refused(Art::Op::Snapshot);
+        art.EndConnection();
+        art.SetMutationsPaused(false);
+    }
+}
 void CompactModeReturnsCanonicalStatusAndAck() {
     Art art;
     art.Configure(3U, 1153U);
@@ -1150,6 +1195,7 @@ void AdversarialProtocol() {
     Check(art.IsActive(), "cross-owner X+O cannot exit Litchcraft");
     art.ObserveButton({modules::UserButton::P1X, fxe::Button::Event::Release, modules::UiOwner::P1});
     art.ObserveButton({modules::UserButton::P2O, fxe::Button::Event::Release, modules::UiOwner::P2});
+    art.ObserveOccupancy(0U);
     art.ObserveButton({modules::UserButton::P1X, fxe::Button::Event::Press,
                        modules::UiOwner::P1}, 14000U);
     art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Press,
@@ -2815,6 +2861,7 @@ void SupportPaintGestureJourney() {
 
 int main() {
     CompactModeReturnsCanonicalStatusAndAck();
+    StoreRefusesLegacyRgbTransfersAcrossRecovery();
     SupportPaintGestureJourney();
     ModeReceiptsSurvivePublicationResync();
     ReplacementPresenceRetainsSparseEdgesAndConnectionOwnership();

@@ -9,6 +9,28 @@
 
 namespace {
 
+void TestMoveConfirmationOptions() {
+    using namespace modules::settings_state_wire;
+    modules::SettingsStore settings;
+    Payload base{}, extended{};
+    const char* original[]{"settle_2s", "settle_5s", "press_circle_to_confirm", "no_settling"};
+    for (uint8_t index = 0U; index < 4U; ++index) {
+        StaticJsonDocument<32> doc;
+        const char* key = nullptr;
+        JsonVariantConst value;
+        TEST_ASSERT_TRUE(DecodeMutation(6U, index, key, doc, value));
+        TEST_ASSERT_EQUAL_STRING("MOVE_CONFIRM", key);
+        TEST_ASSERT_EQUAL_STRING(original[index], value.as<const char*>());
+        settings.Doc()[key] = value;
+        TEST_ASSERT_TRUE(Encode(settings, base));
+        TEST_ASSERT_TRUE(Encode(settings, extended, true));
+        TEST_ASSERT_EQUAL_UINT8(index == 3U ? 0U : index, base[16]);
+        TEST_ASSERT_EQUAL_UINT8(index, extended[16]);
+        base[16] = extended[16];
+        TEST_ASSERT_EQUAL_MEMORY(base.data(), extended.data(), base.size());
+    }
+}
+
 void TestAssistanceIsAdditiveAndKeepsOldSnapshotExact() {
     using namespace modules::settings_state_wire;
     static_assert(ASSISTANCE_STATE_CODE > modules::owner_pairing_session_wire::IDENTITY_HIGH_CODE);
@@ -41,6 +63,9 @@ void TestDefaultSnapshotMatchesSharedFixture() {
     settings.Doc()["V3_BUTTON_LED_EMULATION"] = true;
     settings.Doc()["P1_X_DEEP_WAKE_ENABLED"] = false;
     settings.Doc()["P1_X_WAKE_HOLD_MS"] = 4000U;
+    // The shared 1.0.5 snapshot predates the current one-second inverse
+    // default; pin the historical value so this remains a compatibility test.
+    settings.Doc()["TAKEBACK_GRACE_SECONDS"] = 0U;
     TEST_ASSERT_TRUE(modules::settings_state_wire::Encode(settings, payload));
     const char* const dormantKeys[]{
         "PIECE_ANIMATION_STYLE", "P1_PIECE_ANIMATION_STYLE", "P2_PIECE_ANIMATION_STYLE"};
@@ -217,6 +242,7 @@ int main() {
     UNITY_BEGIN();
     TEST_ASSERT_EQUAL_UINT8(2U, modules::settings_state_wire::VERSION);
     RUN_TEST(TestDefaultSnapshotMatchesSharedFixture);
+    RUN_TEST(TestMoveConfirmationOptions);
     RUN_TEST(TestAssistanceIsAdditiveAndKeepsOldSnapshotExact);
     RUN_TEST(TestPlacementUsesRippleDefaultAndKeepsHistoricalValues);
     RUN_TEST(TestMutationDecodesTypedVisibleValues);

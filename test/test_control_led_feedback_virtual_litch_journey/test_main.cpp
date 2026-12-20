@@ -406,12 +406,30 @@ void RunCpuCoachingOwnershipJourney(const bool rotate) {
     Check(board.UndoHistoryMoveCount()==1U && board.State().side_to_move_black &&
           directed.action==modules::HomeStateAction::Cpu && directed.physicalMoveValid &&
           board.State().required_action==static_cast<uint8_t>(runtime::RequiredPhysicalAction::LiftPrimary) &&
-          darkDirections(cpuBank),
-          "directed CPU movement takes priority over the idle role pair");
+          redCpuPair() && cpuPixel(Role::Up).r <= steady.r,
+          "the ready CPU move immediately identifies the mapped CPU end");
+    const auto firstReady = cpuPixel(Role::Up);
+    advance(120U);
+    Check(redCpuPair() && cpuPixel(Role::Up).r >= firstReady.r && cpuPixel(Role::Up).r <= steady.r,
+          "both CPU seat lights ease toward their ordinary Minimal brightness");
+    advance(120U);
+    Check(redCpuPair() && SameControlColor(steady, cpuPixel(Role::Up)),
+          "the completed handoff holds the steady CPU seat until pickup");
     char next[24];
     std::snprintf(next,sizeof(next),"lift-%c%c",
         'a'+directed.physicalFromSquare%8U,'8'-directed.physicalFromSquare/8U);
     checkpoint("CPU-move-directed",next);
+    if (directed.physicalMoveValid && directed.physicalFromSquare < 64U) {
+        const uint64_t afterWhiteMove = lifted | rawBit(e4);
+        Check(board.ObserveHallMask(afterWhiteMove & ~rawBit(directed.physicalFromSquare)) ==
+                  VIRTUAL_LITCH_OK,
+              "lift the directed CPU mover through the mapped Hall input");
+        advance(200U);
+        Check(board.State().required_action ==
+                  static_cast<uint8_t>(runtime::RequiredPhysicalAction::PlacePrimary) &&
+                  darkDirections(cpuBank) && darkDirections(bank),
+              "after CPU pickup the destination prompt owns the move and the role pair goes dark");
+    }
 }
 
 void RunPlayMenuJourney() {

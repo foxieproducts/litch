@@ -66,9 +66,17 @@ InteractionModelSnapshot SampleInteractionModelPresentation(
     sampled.system.nowMs = nowMs;
     auto& render = sampled.render;
     auto& interaction = sampled.interaction;
-    render.turnScale256 = published.turnIndicator.Scale256(nowMs);
+    const auto turn = published.turnIndicator.Sample(nowMs);
+    render.turnScale256 = turn.motion;
+    render.turnSteadyScale256 = turn.steady;
     render.turnElapsedMs = published.turnIndicator.motion.Started()
         ? nowMs - published.turnIndicator.motion.StartMs() : 0U;
+    const auto otherTurn = published.turnIndicator.SampleOther(nowMs);
+    render.turnBlack = published.turnIndicator.previousBlack;
+    render.turnOtherScale256 = otherTurn.motion;
+    render.turnOtherSteadyScale256 = otherTurn.steady;
+    render.turnOtherElapsedMs = published.turnIndicator.otherMotion.Started()
+        ? nowMs - published.turnIndicator.otherMotion.StartMs() : 0U;
     render.thinkingControlScale256 = published.thinkingControls.Scale256(nowMs);
     render.thinkingControlElapsedMs = published.thinkingControls.ElapsedMs(nowMs);
     render.hintBrewingScale256 = published.hintBrewing.Scale256(nowMs);
@@ -85,6 +93,8 @@ InteractionModelSnapshot SampleInteractionModelPresentation(
         render.settleAfterglowActive = render.settleAfterglowElapsedMs < SETTLE_AFTERGLOW_MS;
     }
     render.settleVisualElapsedMs += elapsed;
+    if (render.cpuLandingSquare < 64U) render.cpuLandingElapsedMs += elapsed;
+    if (render.cpuLiftedSquare < 64U) render.cpuLiftElapsedMs += elapsed;
     if (render.settleTimingValid) {
         const uint32_t remaining = render.settleDurationMs > render.settleElapsedMs
             ? render.settleDurationMs - render.settleElapsedMs : 0U;

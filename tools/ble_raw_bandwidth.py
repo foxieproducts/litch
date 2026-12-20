@@ -8,7 +8,6 @@ import json
 import time
 import zlib
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
 from ble_update_firmware import (
@@ -17,6 +16,7 @@ from ble_update_firmware import (
     CONSOLE_STREAM_CHARACTERISTIC_UUID,
     DEFAULT_BURST_LIMIT,
     DEFAULT_FAST_DATA_LEN_OCTETS,
+    DEFAULT_LOCAL_FIRMWARE_BIN,
     DEFAULT_SCAN_SECONDS,
     DEFAULT_SIMULATION_BYTES,
     DEVICE_CACHE_PATH,
@@ -36,8 +36,6 @@ from ble_update_firmware import (
     select_candidate,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_LOCAL_FIRMWARE_BIN = REPO_ROOT / ".pio" / "build" / "litch-esp32s3" / "firmware.bin"
 DEFAULT_MAX_ATT_PAYLOAD_BYTES = 512
 DEFAULT_RECOMMENDED_OTA_CHUNK_BYTES = DEFAULT_FAST_DATA_LEN_OCTETS - 7
 

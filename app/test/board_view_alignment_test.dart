@@ -23,7 +23,7 @@ class _UnusedBle implements FlutterReactiveBle {
 void main() {
   for (final rotated in [false, true]) {
     for (final opposite in [false, true]) {
-      testWidgets('same physical near edge rotate=$rotated firstP2=$opposite', (
+      testWidgets('Play and Craft square mapping rotate=$rotated firstP2=$opposite', (
         tester,
       ) async {
         await prepareLocalizationReview(tester);
@@ -55,6 +55,7 @@ void main() {
           p1PieceWheel: 170,
           p2PieceWheel: 0,
         );
+        final p1AtTop = opposite != rotated;
         final title =
             'Rotate ${rotated ? 'on' : 'off'}  |  First P${opposite ? 2 : 1}';
         await tester.pumpWidget(
@@ -71,7 +72,7 @@ void main() {
                       children: [
                         Text(title, style: const TextStyle(fontSize: 26)),
                         const Text(
-                          'Both screen bottoms face the same physical near edge',
+                          'Play follows Setup. Craft shows the artwork canvas.',
                           style: TextStyle(fontSize: 18),
                         ),
                         const SizedBox(height: 18),
@@ -81,7 +82,7 @@ void main() {
                           children: [
                             Column(
                               children: [
-                                Text('Play — far: ${opposite ? 'P1' : 'P2'}'),
+                                Text('Play — far: ${p1AtTop ? 'P1' : 'P2'}'),
                                 const SizedBox(height: 8),
                                 SizedBox.square(
                                   dimension: 420,
@@ -91,7 +92,7 @@ void main() {
                                   ),
                                 ),
                                 const SizedBox(height: 8),
-                                Text('Near: ${opposite ? 'P2' : 'P1'}'),
+                                Text('Near: ${p1AtTop ? 'P2' : 'P1'}'),
                               ],
                             ),
                             Column(
@@ -117,7 +118,7 @@ void main() {
                         const SizedBox(height: 14),
                         Text(
                           'Hardware pose: ${rotated ? 'turned 180°' : 'normal'}'
-                          '   ·   Raw near-left square: ${rotated ? 7 : 56}'
+                          '   ·   Craft index at raw 56: ${rotated ? 7 : 56}'
                           '   ·   Near blue / far red',
                         ),
                         const Text(
@@ -137,7 +138,7 @@ void main() {
         expect(play.bottom, craft.bottom);
         Offset pieceCenter(String square) =>
             tester.getCenter(find.byKey(ValueKey('piece-$square')));
-        expect(pieceCenter('e1').dy > pieceCenter('e8').dy, !opposite);
+        expect(pieceCenter('e1').dy > pieceCenter('e8').dy, !p1AtTop);
 
         final grid = tester.getRect(
           find.descendant(
@@ -148,8 +149,8 @@ void main() {
         final frame = tester.getRect(
           find.byKey(const ValueKey('home-chessboard-surface')),
         );
-        final fileOrder = opposite ? 'hgfedcba' : 'abcdefgh';
-        final rankOrder = opposite ? '12345678' : '87654321';
+        final fileOrder = p1AtTop ? 'hgfedcba' : 'abcdefgh';
+        final rankOrder = p1AtTop ? '12345678' : '87654321';
         // The position has an identifiable piece on every file and rank,
         // including the four pawns advanced away from their starting ranks.
         const rankPieces = ['e1', 'e2', 'a3', 'g4', 'g5', 'a6', 'e7', 'e8'];
@@ -188,7 +189,7 @@ void main() {
             }
           }
         }
-        final playNearLeft = opposite ? 'h8' : 'a1';
+        final playNearLeft = p1AtTop ? 'h8' : 'a1';
         expect(
           tester.getCenter(find.byKey(ValueKey('square-$playNearLeft'))),
           grid.bottomLeft + Offset(grid.width / 16, -grid.height / 16),
@@ -197,17 +198,24 @@ void main() {
           tester.getCenter(find.byKey(const ValueKey('craft-square-56'))),
           craft.bottomLeft + Offset(craft.width / 16, -craft.height / 16),
         );
-        // Exact V3 raw corner contract, also checked against the production
-        // hardware mapper in test_flip_suite: both modes face raw 56 normally
-        // and raw 7 after physically turning the board.
-        final expectedRawNearLeft = rotated ? 7 : 56;
-        final playLogicalNearLeft = opposite ? 7 : 56;
+        // Play's displayed corner follows Setup's board diagram. The Craft
+        // canvas keeps its own indices when the user swaps chess players.
+        final playLogicalNearLeft = p1AtTop ? 7 : 56;
         final playRaw = snapshot.physicalStatus!.squareRotated
             ? 63 - playLogicalNearLeft
             : playLogicalNearLeft;
-        final craftRaw = rotated ? 63 - 56 : 56;
-        expect(playRaw, expectedRawNearLeft);
-        expect(craftRaw, expectedRawNearLeft);
+        expect(playRaw, 56);
+        final craftSquareAtRaw56 = rotated ? 7 : 56;
+        final craftCorner = rotated ? craft.topRight : craft.bottomLeft;
+        final craftCellOffset = Offset(craft.width / 16, -craft.height / 16);
+        expect(
+          tester.getCenter(
+            find.byKey(ValueKey('craft-square-$craftSquareAtRaw56')),
+          ),
+          rotated
+              ? craftCorner - craftCellOffset
+              : craftCorner + craftCellOffset,
+        );
         const directory = String.fromEnvironment('LITCH_ORIENTATION_ARTIFACTS');
         if (directory.isNotEmpty) {
           final boundary = tester.renderObject<RenderRepaintBoundary>(

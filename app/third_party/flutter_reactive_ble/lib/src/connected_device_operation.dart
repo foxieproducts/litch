@@ -25,8 +25,9 @@ abstract class ConnectedDeviceOperation {
 
   Stream<List<int>> subscribeToCharacteristic(
     CharacteristicInstance characteristic,
-    Future<void> isDisconnected,
-  );
+    Future<void> isDisconnected, {
+    void Function()? onReady,
+  });
 
   Future<int> requestMtu(String deviceId, int mtu);
 
@@ -97,11 +98,13 @@ class ConnectedDeviceOperationImpl implements ConnectedDeviceOperation {
   @override
   Stream<List<int>> subscribeToCharacteristic(
     CharacteristicInstance characteristic,
-    Future<void> isDisconnected,
-  ) {
+    Future<void> isDisconnected, {
+    void Function()? onReady,
+  }) {
     final specificCharacteristicValueStream = characteristicValueStream
         .where((update) => update.characteristic == characteristic)
         .map((update) => update.result.dematerialize());
+    var readyReported = false;
 
     // One caller owns each characteristic subscription. A broadcast onCancel
     // does not await native disable, so replacing a failed subscription can
@@ -109,7 +112,18 @@ class ConnectedDeviceOperationImpl implements ConnectedDeviceOperation {
     final autosubscribingRepeater = Repeater<List<int>>(
       onListenEmitFrom: () => _blePlatform
           .subscribeToNotifications(characteristic)
-          .asyncExpand((_) => specificCharacteristicValueStream),
+          .asyncExpand((_) {
+        if (onReady == null) return specificCharacteristicValueStream;
+        return _listenThenNotifyReady(
+          specificCharacteristicValueStream,
+          () {
+            if (!readyReported) {
+              readyReported = true;
+              onReady();
+            }
+          },
+        );
+      }),
       onCancel: () => _blePlatform
           .stopSubscribingToNotifications(characteristic)
           .catchError((Object e) =>
@@ -121,6 +135,23 @@ class ConnectedDeviceOperationImpl implements ConnectedDeviceOperation {
 
     return autosubscribingRepeater.stream;
   }
+
+  Stream<T> _listenThenNotifyReady<T>(
+    Stream<T> source,
+    void Function() onReady,
+  ) =>
+      Stream<T>.multi((controller) {
+        final subscription = source.listen(
+          controller.add,
+          onError: controller.addError,
+          onDone: controller.close,
+        );
+        controller
+          ..onPause = subscription.pause
+          ..onResume = subscription.resume
+          ..onCancel = subscription.cancel;
+        onReady();
+      });
 
   @override
   Future<int> requestMtu(String deviceId, int mtu) async =>

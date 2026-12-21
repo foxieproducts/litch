@@ -316,6 +316,10 @@ void GamePersistenceCoordinator::RearmFreshGameAfterCompletedUndo() {
     const bool hasAcceptedMove = m_gameClock.IsEnabled() && m_gameHasAcceptedMove;
     (void)BeginNewGameHistory(false);
     m_gameHasAcceptedMove = hasAcceptedMove;
+    // Timed final Undo keeps its accepted-play clock and history boundary.
+    // The restored opening has already been presented, so do not arm another
+    // Setup Complete cue while the clock is live.
+    m_standardSetupWasComplete = hasAcceptedMove;
     m_stateMachine.ClearMovedSquares();
     m_stateMachine.ClearLastMoveForSide(PersistedSide::White);
     m_stateMachine.ClearLastMoveForSide(PersistedSide::Black);

@@ -25,6 +25,25 @@ bool ReadFirstPlayerIsP2(const SettingsStore& settings) {
                "GAME_FIRST_PLAYER", static_cast<uint32_t>(1U)) == 2U;
 }
 
+// A sliding piece can cross several sensors between scans. Only a single
+// square strictly between its latest observed location and its origin counts.
+uint8_t ReturnTransitSquare(const uint8_t current, const uint8_t origin,
+                            const uint64_t extra) {
+    const int rows = origin / 8 - current / 8;
+    const int files = origin % 8 - current % 8;
+    if (rows != 0 && files != 0 && rows != files && rows != -files) {
+        return runtime::CHESS_INTERACTION_INVALID_SQUARE;
+    }
+    const int step = 8 * ((rows > 0) - (rows < 0)) +
+                     ((files > 0) - (files < 0));
+    for (int square = current + step; square != origin; square += step) {
+        if (extra == SquareMask(static_cast<uint8_t>(square))) {
+            return static_cast<uint8_t>(square);
+        }
+    }
+    return runtime::CHESS_INTERACTION_INVALID_SQUARE;
+}
+
 } // namespace
 
 uint32_t GamePersistenceCoordinator::ReadTakebackGraceSeconds() const {
@@ -68,6 +87,10 @@ void GamePersistenceCoordinator::PrepareTakebackGrace(
         prepared.restorationSquare = move.removalSquare;
     }
     prepared.timerSetting = ReadTimerSetting();
+    prepared.vsCpuLevel = m_settings.ReadValue(
+        "VS_CPU_LEVEL", static_cast<uint32_t>(0U));
+    prepared.vsCpuPlayer = m_settings.ReadValue(
+        "VS_CPU_PLAYER", static_cast<uint32_t>(2U));
     prepared.boardRotate = ReadBoardRotate(m_settings);
     prepared.firstPlayerIsP2 = ReadFirstPlayerIsP2(m_settings);
     prepared.historyFieldCountBefore = m_undoHistoryFieldCount;
@@ -154,11 +177,16 @@ bool GamePersistenceCoordinator::BeginTakebackGraceUndo(
         m_stateMachine.ClearHintMove();
         m_takebackGrace.hintOwned = false;
     }
-    RequestCancelAllThinking();
-    (void)m_stateMachine.CancelCompletedSettleForUndo();
-    if (m_takebackGrace.ambiguousCapture) {
+    if (m_takebackGrace.cpuResponseQueued) {
+        // Transfer ownership to Undo before retiring the selected reply.
+        m_takebackGrace.cpuResponseQueued = false;
+        m_stateMachine.CancelQueuedCpuMove();
+        ClearPendingCpuMoveSelection();
+    } else if (m_takebackGrace.ambiguousCapture) {
         m_stateMachine.CancelMovePreviewForUndo();
     }
+    RequestCancelAllThinking();
+    (void)m_stateMachine.CancelCompletedSettleForUndo();
 
     const bool began = duckUndo
                            ? BeginDuckUndoIfNeeded(
@@ -195,6 +223,12 @@ bool GamePersistenceCoordinator::ValidateTakebackGraceBoardEvent(
         m_undoHistoryRevision !=
             m_takebackGrace.historyRevisionAfter ||
         ReadTimerSetting() != m_takebackGrace.timerSetting ||
+        takeback_grace_setting::ToDurationMs(ReadTakebackGraceSeconds()) !=
+            m_takebackGrace.durationMs ||
+        m_settings.ReadValue("VS_CPU_LEVEL", static_cast<uint32_t>(0U)) !=
+            m_takebackGrace.vsCpuLevel ||
+        m_settings.ReadValue("VS_CPU_PLAYER", static_cast<uint32_t>(2U)) !=
+            m_takebackGrace.vsCpuPlayer ||
         ReadBoardRotate(m_settings) !=
             m_takebackGrace.boardRotate ||
         ReadFirstPlayerIsP2(m_settings) !=
@@ -203,9 +237,32 @@ bool GamePersistenceCoordinator::ValidateTakebackGraceBoardEvent(
         return false;
     }
 
+    if (m_takebackGrace.cpuResponseQueued) {
+        const auto& phase = m_stateMachine.GetChessInteractionModel().phase;
+        const auto& plan = phase.plan;
+        const auto& progress = plan.progress;
+        // Taking the shared victim off is the sole ambiguous first action.
+        // Moving the computer's piece relinquishes grace to the real reply.
+        if (!m_stateMachine.HasQueuedCpuMove() || !m_pendingCpuMoveUciValid ||
+            phase.tag != runtime::ChessInteractionPhase::ExecutingPlan ||
+            !runtime::IsCpuDirectedTransition(plan) ||
+            plan.beforeOccupiedMask != m_takebackGrace.afterOccupiedMask ||
+            plan.moveFrom != m_pendingCpuMoveFrom ||
+            plan.moveTo != m_pendingCpuMoveTo ||
+            plan.removalRequired != m_pendingCpuMoveCaptureSquareValid ||
+            (plan.removalRequired &&
+             plan.removalSquare != m_pendingCpuMoveCaptureSquare) ||
+            progress.relocationsLiftedMask || progress.relocationsPlacedMask ||
+            progress.actionAcknowledged ||
+            progress.removalComplete != m_takebackGrace.ambiguousCapture) {
+            ClearTakebackGrace();
+            return false;
+        }
+    }
+
     const uint32_t elapsed =
         event.tMs - m_takebackGrace.armedAtMs;
-    if (!m_takebackGrace.ambiguousCapture &&
+    if (!m_takebackGrace.ambiguousCapture && m_takebackGrace.returnVia >= 64U &&
         !m_takebackGrace.duckChessFirstGuidance &&
         elapsed >= m_takebackGrace.durationMs) {
         ClearTakebackGrace();
@@ -297,27 +354,50 @@ bool GamePersistenceCoordinator::HandleTakebackGraceCaptureAmbiguity(
     const runtime::AppEvent& event,
     const uint64_t changedMask,
     const uint64_t occupiedMask) {
-    const runtime::ChessInteractionModel& model =
-        m_stateMachine.GetChessInteractionModel();
-    const runtime::TaggedInteractionState& phase = model.phase;
-    if (phase.tag != runtime::ChessInteractionPhase::CaptureStaged ||
-        phase.selectedSquare != m_takebackGrace.to) {
+    const auto& model = m_stateMachine.GetChessInteractionModel();
+    const auto& phase = model.phase;
+    const bool ownerMatches = m_takebackGrace.ambiguousCapture
+        ? phase.tag == runtime::ChessInteractionPhase::CaptureStaged &&
+          phase.selectedSquare == m_takebackGrace.to
+        : phase.tag == runtime::ChessInteractionPhase::Idle;
+    const uint8_t current = m_takebackGrace.returnVia < 64U
+                                ? m_takebackGrace.returnVia : m_takebackGrace.to;
+    const uint64_t base = m_takebackGrace.afterOccupiedMask &
+                          ~SquareMask(m_takebackGrace.to);
+    const uint64_t prior = model.board.occupiedMask;
+    if ((!m_takebackGrace.cpuResponseQueued && !ownerMatches) ||
+        (prior != base && prior != (base | SquareMask(current))) ||
+        (occupiedMask & base) != base) {
         ClearTakebackGrace();
         return false;
     }
-    const uint64_t placed = changedMask & occupiedMask;
-    if ((placed & SquareMask(m_takebackGrace.from)) != 0ULL) {
+
+    const uint64_t extra = occupiedMask & ~base;
+    const uint64_t origin = SquareMask(m_takebackGrace.from);
+    const uint64_t restored = SquareMask(m_takebackGrace.restorationSquare);
+    if (extra == origin || extra == (origin | restored)) {
         if (m_takebackGrace.requiresDuckFirst) {
             m_takebackGrace.duckChessFirstGuidance = true;
             m_takebackGrace.duckInverseSelected = true;
-            ShowTakebackGraceDuckGuidance(
-                event, changedMask, occupiedMask);
+            ShowTakebackGraceDuckGuidance(event, changedMask, occupiedMask);
             return true;
         }
         return BeginTakebackGraceUndo(event);
     }
-    ClearTakebackGrace();
-    return false;
+
+    if (extra != 0ULL) {
+        const uint8_t via = ReturnTransitSquare(current, m_takebackGrace.from, extra);
+        if (via >= 64U) {
+            ClearTakebackGrace();
+            return false;
+        }
+        m_takebackGrace.returnVia = via;
+    }
+    // Preserve the staged victim or unstarted CPU plan. A transit square and
+    // its subsequent lift are real observations, not other moves or errors.
+    m_stateMachine.HandleGuidedBoardObservation(
+        changedMask, occupiedMask, event.tMs, event.seq);
+    return true;
 }
 
 bool GamePersistenceCoordinator::TryStageTakebackGraceCaptureAmbiguity(
@@ -325,25 +405,30 @@ bool GamePersistenceCoordinator::TryStageTakebackGraceCaptureAmbiguity(
     const uint64_t removedMask,
     const uint64_t placedMask) {
     const uint64_t destination = SquareMask(m_takebackGrace.to);
-    const bool onlyDestinationLifted =
-        removedMask == destination && placedMask == 0ULL;
-    const bool regularCapture =
-        model.acknowledged.legalCaptureTargetsValid &&
-        (model.acknowledged.legalCaptureTargetsMask &
-         destination) != 0ULL;
-    const bool enPassantCapture =
-        model.acknowledged.enPassantTargetSquare < 64U &&
-        model.acknowledged.enPassantCaptureSquare ==
-            m_takebackGrace.to;
-    // A finished game has no next capture competing with the takeback.
-    if (!onlyDestinationLifted || IsGameOverVariantAware() ||
-        (!regularCapture && !enPassantCapture)) {
+    if (removedMask != destination || placedMask != 0ULL ||
+        IsGameOverVariantAware()) {
         return false;
     }
+    // A queued move has one particular victim. Other theoretically legal
+    // captures are irrelevant to the physical instructions being displayed.
+    if (m_takebackGrace.cpuResponseQueued) {
+        const auto& plan = model.phase.plan;
+        if (!plan.removalRequired || plan.removalSquare != m_takebackGrace.to) {
+            return false;
+        }
+    } else {
+        const auto& position = model.acknowledged;
+        const bool regularCapture = position.legalCaptureTargetsValid &&
+            (position.legalCaptureTargetsMask & destination) != 0ULL;
+        const bool enPassantCapture = position.enPassantTargetSquare < 64U &&
+            position.enPassantCaptureSquare == m_takebackGrace.to;
+        if (!regularCapture && !enPassantCapture) {
+            return false;
+        }
+        m_stateMachine.SetHintMoveSquares(m_takebackGrace.to, m_takebackGrace.from);
+        m_takebackGrace.hintOwned = true;
+    }
     m_takebackGrace.ambiguousCapture = true;
-    m_stateMachine.SetHintMoveSquares(
-        m_takebackGrace.to, m_takebackGrace.from);
-    m_takebackGrace.hintOwned = true;
     return true;
 }
 
@@ -365,7 +450,8 @@ bool GamePersistenceCoordinator::HandleTakebackGraceIdleInverse(
     const uint64_t occupiedMask) {
     const runtime::ChessInteractionModel& model =
         m_stateMachine.GetChessInteractionModel();
-    if (model.phase.tag != runtime::ChessInteractionPhase::Idle ||
+    if ((!m_takebackGrace.cpuResponseQueued &&
+         model.phase.tag != runtime::ChessInteractionPhase::Idle) ||
         model.board.occupiedMask !=
             m_takebackGrace.afterOccupiedMask) {
         ClearTakebackGrace();
@@ -391,6 +477,11 @@ bool GamePersistenceCoordinator::HandleTakebackGraceIdleInverse(
     }
     if (!IsTakebackGraceControlledChange(
             changedMask, destinations)) {
+        if (removed == primaryDestination && secondaryDestination == 0ULL) {
+            // The first scan can already include a landing on the return ray.
+            return HandleTakebackGraceCaptureAmbiguity(
+                event, changedMask, occupiedMask);
+        }
         ClearTakebackGrace();
         return false;
     }
@@ -404,11 +495,20 @@ bool GamePersistenceCoordinator::TryHandleTakebackGraceBoardEvent(
     if (!ValidateTakebackGraceBoardEvent(event)) {
         return false;
     }
+    const auto& board = m_stateMachine.GetChessInteractionModel().board;
+    if (event.seq != 0U && event.seq <= board.sequence) {
+        return false;
+    }
+    if ((board.occupiedMask ^ occupiedMask) != changedMask) {
+        ClearTakebackGrace();
+        return false;
+    }
+    if (changedMask == 0ULL) return false;
     if (m_takebackGrace.duckChessFirstGuidance) {
         return ContinueTakebackGraceDuckGuidance(
             event, changedMask, occupiedMask);
     }
-    if (m_takebackGrace.ambiguousCapture) {
+    if (m_takebackGrace.ambiguousCapture || m_takebackGrace.returnVia < 64U) {
         return HandleTakebackGraceCaptureAmbiguity(
             event, changedMask, occupiedMask);
     }

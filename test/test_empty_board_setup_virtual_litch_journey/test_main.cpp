@@ -301,6 +301,9 @@ void RunPlayedGameAndFinalUndo() {
               session.ObserveHallMask(OPENING) == VIRTUAL_LITCH_OK &&
               session.Advance(200U) == VIRTUAL_LITCH_OK && session.UndoHistoryMoveCount() == 0U,
           "final untimed Undo returns a new selectable opening");
+    Check(session.Advance(350U) == VIRTUAL_LITCH_OK &&
+              session.EdgeCueIntent().kind == modules::EdgeLedCueKind::SetupComplete,
+          "untimed final Undo still presents the genuine Setup Complete sweep");
     Check(session.TryTakeControlCompletion(completion) &&
               completion.status == modules::ControlMutationStatus::Applied,
           "final Undo receives its correlated applied acknowledgement");
@@ -329,6 +332,99 @@ void RunPlayedGameAndFinalUndo() {
               session.ObserveHallMask(0ULL) == VIRTUAL_LITCH_OK &&
               !session.HomeStateSnapshot().freshSetup && session.GameVariant() == modules::GameVariant::Classic,
           "external position authority cannot be silently converted to fresh Setup");
+}
+
+void RunTimedFinalUndoDoesNotRearmSetupCue(const bool automaticTakeback) {
+    test_support::BoundedHintSession fixture(Config());
+    auto& session = fixture.session;
+    uint8_t nextIdentity = 0U;
+    const uint64_t afterMove = (OPENING & ~(UINT64_C(1) << E2)) |
+                               (UINT64_C(1) << E4);
+    Check(session.Reset() == VIRTUAL_LITCH_OK && Set(session, "TIMER", "1") &&
+              Set(session, "TAKEBACK_GRACE_SECONDS", "5"),
+          "initialize timed final-Undo journey");
+    session.RunControlIngress([](void* context, modules::SettingsStore&,
+        modules::ControlMutationService&, modules::GamePersistenceCoordinator& game) {
+        game.SetGameHistoryIdentityGenerator(
+            [](void* generatorContext, modules::game_history::GameId& id) {
+                auto& sequence = *static_cast<uint8_t*>(generatorContext);
+                id.bytes[0] = ++sequence;
+                return true;
+            }, context);
+    }, &nextIdentity);
+    Check(Action(session, VIRTUAL_LITCH_CONTROL_NEW_GAME),
+          "timed game starts with a new history identity");
+    modules::ControlMutationOutcome completion;
+    Check(session.TryTakeControlCompletion(completion) &&
+              completion.status == modules::ControlMutationStatus::Applied,
+          "timed New Game is acknowledged");
+    const uint32_t initialWhite = session.GameClock()->GetRemainingMs(
+        runtime::ClockSide::White);
+    Check(session.ObserveHallMask(OPENING) == VIRTUAL_LITCH_OK &&
+              session.Advance(350U) == VIRTUAL_LITCH_OK &&
+              session.EdgeCueIntent().kind == modules::EdgeLedCueKind::SetupComplete,
+          "genuine timed opening still presents its Setup Complete cue");
+    Check(session.Advance(1900U) == VIRTUAL_LITCH_OK &&
+              session.EdgeCueIntent().kind != modules::EdgeLedCueKind::SetupComplete,
+          "genuine Setup Complete cue expires before timed play");
+    Check(session.ObserveHallMask(OPENING & ~(UINT64_C(1) << E2)) == VIRTUAL_LITCH_OK &&
+              session.ObserveHallMask(afterMove) == VIRTUAL_LITCH_OK &&
+              session.Advance(2100U) == VIRTUAL_LITCH_OK &&
+              session.UndoHistoryMoveCount() == 1U &&
+              session.GameClock()->GetRemainingMs(runtime::ClockSide::White) < initialWhite,
+          "timed first move commits with consumed White time");
+    const uint8_t identityBeforeUndo = nextIdentity;
+    bool undoCompleted = false;
+    if (automaticTakeback) {
+        undoCompleted = session.ObserveHallMask(OPENING) == VIRTUAL_LITCH_OK &&
+                        session.Advance(250U) == VIRTUAL_LITCH_OK &&
+                        session.UndoHistoryMoveCount() == 0U;
+    } else {
+        undoCompleted = session.SetButtonDown(VIRTUAL_LITCH_OWNER_P1,
+                                runtime::VirtualLitchPhysicalButton::X, true) == VIRTUAL_LITCH_OK &&
+              session.Advance(30U) == VIRTUAL_LITCH_OK &&
+              session.SetButtonDown(VIRTUAL_LITCH_OWNER_P1,
+                                    runtime::VirtualLitchPhysicalButton::X, false) == VIRTUAL_LITCH_OK &&
+              session.Advance(30U) == VIRTUAL_LITCH_OK &&
+              session.ObserveHallMask(afterMove & ~(UINT64_C(1) << E4)) == VIRTUAL_LITCH_OK &&
+              session.ObserveHallMask(OPENING) == VIRTUAL_LITCH_OK &&
+              session.Advance(200U) == VIRTUAL_LITCH_OK &&
+              session.UndoHistoryMoveCount() == 0U;
+    }
+    Check(undoCompleted,
+          automaticTakeback
+              ? "automatic timed takeback returns to the canonical opening without a control acknowledgement"
+              : "physical X final Undo returns to the canonical opening");
+    Checkpoint(session, automaticTakeback ? "automatic-takeback-complete" : "physical-x-undo-complete",
+               "observe-next-move");
+    Check(nextIdentity > identityBeforeUndo && session.GameClock()->IsRunning() &&
+              session.GameClock()->GetActiveSide() == runtime::ClockSide::White &&
+              session.GameClock()->GetRemainingMs(runtime::ClockSide::White) < initialWhite,
+          "final Undo creates a fresh history identity while retaining the running consumed clock");
+    bool setupCueStayedOff = true;
+    for (uint8_t sample = 0U; sample < 18U; ++sample) {
+        const bool advanced = session.Advance(100U) == VIRTUAL_LITCH_OK;
+        const bool cueStayedOff =
+            session.EdgeCueIntent().kind != modules::EdgeLedCueKind::SetupComplete;
+        setupCueStayedOff = advanced && cueStayedOff && setupCueStayedOff;
+    }
+    Check(setupCueStayedOff,
+          automaticTakeback
+              ? "automatic timed takeback keeps Setup Complete off for a full stationary cue duration"
+              : "timed final Undo keeps Setup Complete off for a full stationary cue duration");
+    Check(session.ObserveHallMask(OPENING) == VIRTUAL_LITCH_OK &&
+              session.Advance(2200U) == VIRTUAL_LITCH_OK &&
+              session.ObserveHallMask(OPENING & ~(UINT64_C(1) << E2)) == VIRTUAL_LITCH_OK &&
+              session.ObserveHallMask(afterMove) == VIRTUAL_LITCH_OK &&
+              session.Advance(2100U) == VIRTUAL_LITCH_OK,
+          automaticTakeback ? "automatic takeback accepts the next physical move" :
+                              "manual X Undo accepts the next physical move");
+    Checkpoint(session, automaticTakeback ? "automatic-takeback-next-move" : "physical-x-next-move",
+               "continue-game");
+    Check(session.UndoHistoryMoveCount() == 1U &&
+              session.GameClock()->GetActiveSide() == runtime::ClockSide::Black,
+          automaticTakeback ? "automatic takeback preserves next-move clock handoff" :
+                              "manual X Undo preserves next-move clock handoff");
 }
 
 void RawButton(runtime::VirtualLitchSession& session,
@@ -374,6 +470,8 @@ int main() {
     RunEmptyDuckSetup(true);
     RunAbortedFirstMoveWithClockAndHints();
     RunPlayedGameAndFinalUndo();
+    RunTimedFinalUndoDoesNotRearmSetupCue(false);
+    RunTimedFinalUndoDoesNotRearmSetupCue(true);
     RunEmptyBoardLitchcraftOwnership();
     if (failures != 0) return 1;
     std::puts("EMPTY_BOARD_SETUP_JOURNEY_OK");

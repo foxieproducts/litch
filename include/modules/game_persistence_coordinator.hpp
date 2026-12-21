@@ -981,6 +981,7 @@ class GamePersistenceCoordinator final {
         bool prepared = false;
         bool armed = false;
         bool ambiguousCapture = false;
+        bool cpuResponseQueued = false;
         bool duckChessFirstGuidance = false;
         bool duckInverseSelected = false;
         bool undoInProgress = false;
@@ -989,6 +990,8 @@ class GamePersistenceCoordinator final {
         uint32_t armedAtMs = 0U;
         uint32_t durationMs = 0U;
         uint32_t timerSetting = 0U;
+        uint32_t vsCpuLevel = 0U;
+        uint32_t vsCpuPlayer = 2U;
         bool boardRotate = false;
         bool firstPlayerIsP2 = false;
         uint16_t historyFieldCountBefore = 0U;
@@ -1000,6 +1003,7 @@ class GamePersistenceCoordinator final {
         uint8_t secondaryFrom = runtime::CHESS_INTERACTION_INVALID_SQUARE;
         uint8_t secondaryTo = runtime::CHESS_INTERACTION_INVALID_SQUARE;
         uint8_t restorationSquare = runtime::CHESS_INTERACTION_INVALID_SQUARE;
+        uint8_t returnVia = runtime::CHESS_INTERACTION_INVALID_SQUARE;
         uint8_t duckFrom = INVALID_DUCK_SQUARE;
         uint8_t duckTo = INVALID_DUCK_SQUARE;
         uint64_t afterOccupiedMask = 0ULL;

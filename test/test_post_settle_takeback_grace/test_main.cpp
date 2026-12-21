@@ -13,6 +13,8 @@
 int RunPostSettleTakebackClockAndCastlingTests();
 int RunPostSettleTakebackOrientationTests();
 int RunPostSettleTakebackCpuQueueTests();
+int RunPostSettleTakebackQueuedCpuTests();
+int RunPostSettleTakebackQueuedQuietTests();
 int RunPostSettleTakebackTerminalTests();
 
 namespace {
@@ -279,6 +281,312 @@ void TestTargetFirstCaptureWaitsForInverseEvidence() {
           "ambiguous: resolved takeback rewinds history");
 }
 
+void TestDoubleStepTakebackSurvivesReturnPathSamples() {
+    const auto run = [](const char* const path,
+                        const bool split,
+                        const uint32_t liftAtMs,
+                        const uint32_t waitAfterLiftMs,
+                        const bool expectsTakeback) {
+        (void)std::remove(path);
+        fxe::ManualMillis::SetNowMs(split ? 35000U : 33000U);
+
+        modules::SettingsStoreConfig settingsConfig;
+        settingsConfig.path = path;
+        settingsConfig.deferredSaveDelayMs = 999999U;
+        runtime::GameStateMachine stateMachine(MakeConfig());
+        modules::SettingsStore settings(settingsConfig);
+        test_support::BoundedHintEngine engine;
+        Check(settings.Load(), "double-step return: settings load");
+        settings.Doc()["TAKEBACK_GRACE_SECONDS"] = 5U;
+        modules::GamePersistenceCoordinator coordinator(
+            settings, engine, stateMachine);
+        Check(coordinator.LoadOrInitialize(),
+              "double-step return: coordinator load");
+        runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
+        uint32_t sequence = 1U;
+
+        CommitQuietMove(
+            stateMachine, coordinator, dispatcher, sequence, 52U, 36U);
+        const uint64_t afterWhite = stateMachine.GetExpectedOccupancyMask();
+        CommitQuietMove(
+            stateMachine, coordinator, dispatcher, sequence, 11U, 27U);
+        const uint32_t blackMoveCommittedAt = fxe::Millis();
+        const uint64_t afterBlack = stateMachine.GetExpectedOccupancyMask();
+        Check(coordinator.GetUndoHistoryMoveCount() == 2U,
+              "double-step return: both forward plies committed");
+
+        const uint32_t sinceCommit =
+            fxe::Millis() - blackMoveCommittedAt;
+        if (sinceCommit < liftAtMs) {
+            fxe::ManualMillis::AdvanceMs(liftAtMs - sinceCommit);
+        }
+        // Black's d7-d5 is a legal target for the white e4 pawn. The sensed
+        // return can report the d6 transit as its own placement before d7.
+        const uint64_t d5Lifted = afterBlack & ~(1ULL << 27U);
+        const uint64_t d6Occupied = d5Lifted | (1ULL << 19U);
+        if (split) {
+            DispatchObservation(
+                dispatcher, sequence, afterBlack, d5Lifted);
+            Check(stateMachine.GetChessInteractionModel().phase.tag ==
+                      runtime::ChessInteractionPhase::CaptureStaged &&
+                      coordinator.GetUndoHistoryMoveCount() == 2U,
+                  "double-step return: target lift stays ambiguous");
+            if (waitAfterLiftMs != 0U) {
+                fxe::ManualMillis::AdvanceMs(waitAfterLiftMs);
+                coordinator.Update();
+            }
+            DispatchObservation(
+                dispatcher, sequence, d5Lifted, d6Occupied);
+        } else {
+            // Same accepted scan contains the target removal and midpoint
+            // placement, as can happen when the sensor coalesces changes.
+            DispatchObservation(
+                dispatcher, sequence, afterBlack, d6Occupied);
+        }
+        Check(stateMachine.GetPhysicalOccupancyMask() == d6Occupied &&
+                  stateMachine.GetChessInteractionModel().board.occupiedMask ==
+                      d6Occupied &&
+                  coordinator.GetUndoHistoryMoveCount() == 2U &&
+                  !coordinator.HasPendingUndoCommand(),
+              "double-step return: midpoint observation stays visible and never undoes alone");
+        if (!expectsTakeback) {
+            Check(!coordinator.HasPendingUndoCommand() &&
+                      coordinator.GetUndoHistoryMoveCount() == 2U,
+                  "double-step return: exact grace boundary stays ordinary input");
+            return;
+        }
+        const uint64_t d7Occupied = d6Occupied & ~(1ULL << 19U) |
+                                    (1ULL << 11U);
+        DispatchObservation(
+            dispatcher, sequence, d6Occupied, d7Occupied);
+        coordinator.Update();
+
+        Check(coordinator.GetUndoHistoryMoveCount() == 1U,
+              split ? "double-step return: split midpoint return rewinds only d5"
+                    : "double-step return: atomic midpoint return rewinds only d5");
+        Check(stateMachine.GetExpectedOccupancyMask() == afterWhite &&
+                  stateMachine.GetPhysicalOccupancyMask() == afterWhite,
+              "double-step return: inverse restores exact e4 board");
+        Check(stateMachine.GetHumanIllegalMask() == 0ULL,
+              "double-step return: no stale illegal-square residue");
+        char fen[160] = {};
+        const bool fenOk = engine.GetFen(fen, sizeof(fen));
+        Check(fenOk &&
+                  std::strcmp(
+                      fen,
+                      "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1") == 0,
+              "double-step return: exact authoritative FEN is retained");
+    };
+
+    run("build/test_post_settle_double_step_atomic.json", false,
+        0U, 0U, true);
+    run("build/test_post_settle_double_step_split.json", true,
+        0U, 0U, true);
+    run("build/test_post_settle_double_step_crosses_deadline.json", true,
+        4900U, 600U, true);
+    run("build/test_post_settle_double_step_deadline.json", true,
+        5000U, 0U, false);
+}
+
+void TestSliderTakebackSurvivesMultipleRaySamples() {
+    constexpr const char* path =
+        "build/test_post_settle_slider_takeback_ray.json";
+    (void)std::remove(path);
+    fxe::ManualMillis::SetNowMs(37000U);
+
+    modules::SettingsStoreConfig settingsConfig;
+    settingsConfig.path = path;
+    settingsConfig.deferredSaveDelayMs = 999999U;
+    runtime::GameStateMachine stateMachine(MakeConfig());
+    modules::SettingsStore settings(settingsConfig);
+    test_support::BoundedHintEngine engine;
+    Check(settings.Load(), "slider return: settings load");
+    settings.Doc()["TAKEBACK_GRACE_SECONDS"] = 5U;
+    modules::GamePersistenceCoordinator coordinator(
+        settings, engine, stateMachine);
+    Check(coordinator.LoadOrInitialize(),
+          "slider return: coordinator load");
+    runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
+    uint32_t sequence = 1U;
+
+    CommitQuietMove(
+        stateMachine, coordinator, dispatcher, sequence, 52U, 36U);
+    CommitQuietMove(
+        stateMachine, coordinator, dispatcher, sequence, 8U, 16U);
+    const uint64_t beforeBishop = stateMachine.GetExpectedOccupancyMask();
+    CommitQuietMove(
+        stateMachine, coordinator, dispatcher, sequence, 61U, 25U);
+    Check(coordinator.GetUndoHistoryMoveCount() == 3U,
+          "slider return: legal bishop move committed");
+
+    const uint64_t afterBishop = stateMachine.GetExpectedOccupancyMask();
+    DispatchObservation(
+        dispatcher, sequence, afterBishop,
+        afterBishop & ~(1ULL << 25U));
+    Check(stateMachine.GetChessInteractionModel().phase.tag ==
+              runtime::ChessInteractionPhase::CaptureStaged,
+          "slider return: attacked bishop lift stays ambiguous");
+
+    uint64_t occupied = afterBishop & ~(1ULL << 25U);
+    for (const uint8_t square : {34U, 43U, 52U}) {
+        const uint64_t next = occupied | (1ULL << square);
+        DispatchObservation(dispatcher, sequence, occupied, next);
+        occupied = next;
+        Check(stateMachine.GetPhysicalOccupancyMask() == occupied &&
+                  stateMachine.GetChessInteractionModel().board.occupiedMask ==
+                      occupied &&
+                  coordinator.GetUndoHistoryMoveCount() == 3U &&
+                  !coordinator.HasPendingUndoCommand(),
+              "slider return: each ray landing remains visible without early undo");
+        const uint64_t lifted = occupied & ~(1ULL << square);
+        DispatchObservation(dispatcher, sequence, occupied, lifted);
+        occupied = lifted;
+        Check(stateMachine.GetPhysicalOccupancyMask() == occupied &&
+                  stateMachine.GetChessInteractionModel().board.occupiedMask ==
+                      occupied &&
+                  coordinator.GetUndoHistoryMoveCount() == 3U &&
+                  !coordinator.HasPendingUndoCommand(),
+              "slider return: each ray lift remains visible without early undo");
+    }
+    const uint64_t restored = occupied | (1ULL << 61U);
+    DispatchObservation(dispatcher, sequence, occupied, restored);
+    coordinator.Update();
+
+    Check(coordinator.GetUndoHistoryMoveCount() == 2U,
+          "slider return: exact f1 return rewinds only bishop move");
+    Check(stateMachine.GetExpectedOccupancyMask() == beforeBishop &&
+              stateMachine.GetPhysicalOccupancyMask() == beforeBishop,
+          "slider return: exact board is restored");
+    Check(stateMachine.GetHumanIllegalMask() == 0ULL,
+          "slider return: no stale correction residue");
+}
+
+void TestWhiteDoubleStepTakebackSurvivesMidpoint() {
+    constexpr const char* path =
+        "build/test_post_settle_white_double_step_takeback.json";
+    constexpr const char* startFen =
+        "7k/8/8/3p4/8/8/4P3/K7 w - - 0 1";
+    (void)std::remove(path);
+    fxe::ManualMillis::SetNowMs(39000U);
+
+    modules::SettingsStoreConfig settingsConfig;
+    settingsConfig.path = path;
+    settingsConfig.deferredSaveDelayMs = 999999U;
+    runtime::GameStateMachine stateMachine(MakeConfig());
+    modules::SettingsStore settings(settingsConfig);
+    test_support::BoundedHintEngine engine;
+    Check(settings.Load(), "white double-step return: settings load");
+    settings.Doc()["TAKEBACK_GRACE_SECONDS"] = 5U;
+    modules::GamePersistenceCoordinator coordinator(
+        settings, engine, stateMachine);
+    Check(coordinator.LoadOrInitialize(),
+          "white double-step return: coordinator load");
+    Check(coordinator.LoadExternalFen(startFen),
+          "white double-step return: capture-ready FEN load");
+    stateMachine.ApplyPhysicalOccupancySnapshot(
+        stateMachine.GetExpectedOccupancyMask());
+    stateMachine.Tick();
+    runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
+    uint32_t sequence =
+        stateMachine.GetLastBoardObservationSequence() + 1U;
+
+    CommitQuietMove(
+        stateMachine, coordinator, dispatcher, sequence, 52U, 36U);
+    const uint64_t afterE4 = stateMachine.GetExpectedOccupancyMask();
+    Check(stateMachine.GetChessInteractionModel().acknowledged
+              .legalCaptureTargetsValid &&
+              (stateMachine.GetChessInteractionModel().acknowledged
+                   .legalCaptureTargetsMask & (1ULL << 36U)) != 0ULL,
+          "white double-step return: black pawn can legally capture e4");
+
+    const uint64_t e4Lifted = afterE4 & ~(1ULL << 36U);
+    DispatchObservation(dispatcher, sequence, afterE4, e4Lifted);
+    const uint64_t e3Occupied = e4Lifted | (1ULL << 44U);
+    DispatchObservation(dispatcher, sequence, e4Lifted, e3Occupied);
+    Check(stateMachine.GetPhysicalOccupancyMask() == e3Occupied &&
+              stateMachine.GetChessInteractionModel().board.occupiedMask ==
+                  e3Occupied &&
+              coordinator.GetUndoHistoryMoveCount() == 1U &&
+              !coordinator.HasPendingUndoCommand(),
+          "white double-step return: e3 transit is visible without early undo");
+    const uint64_t e3Lifted = e3Occupied & ~(1ULL << 44U);
+    DispatchObservation(dispatcher, sequence, e3Occupied, e3Lifted);
+    const uint64_t e2Restored = e3Lifted | (1ULL << 52U);
+    DispatchObservation(dispatcher, sequence, e3Lifted, e2Restored);
+    coordinator.Update();
+
+    char restoredFen[160] = {};
+    Check(engine.GetFen(restoredFen, sizeof(restoredFen)) &&
+              std::strcmp(restoredFen, startFen) == 0 &&
+              coordinator.GetUndoHistoryMoveCount() == 0U,
+          "white double-step return: exact e2 inverse restores starting FEN");
+    Check(stateMachine.GetPhysicalOccupancyMask() ==
+              stateMachine.GetExpectedOccupancyMask() &&
+              stateMachine.GetHumanIllegalMask() == 0ULL,
+          "white double-step return: physical board has no illegal residue");
+}
+
+void TestTakebackCandidateRejectsOffPathAndExtraSquares() {
+    const auto run = [](const char* const path, const bool extra) {
+        (void)std::remove(path);
+        fxe::ManualMillis::SetNowMs(extra ? 41000U : 40000U);
+        modules::SettingsStoreConfig settingsConfig;
+        settingsConfig.path = path;
+        settingsConfig.deferredSaveDelayMs = 999999U;
+        runtime::GameStateMachine stateMachine(MakeConfig());
+        modules::SettingsStore settings(settingsConfig);
+        test_support::BoundedHintEngine engine;
+        Check(settings.Load(), "return guards: settings load");
+        settings.Doc()["TAKEBACK_GRACE_SECONDS"] = 5U;
+        modules::GamePersistenceCoordinator coordinator(
+            settings, engine, stateMachine);
+        Check(coordinator.LoadOrInitialize(),
+              "return guards: coordinator load");
+        runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
+        uint32_t sequence = 1U;
+
+        CommitQuietMove(
+            stateMachine, coordinator, dispatcher, sequence, 52U, 36U);
+        CommitQuietMove(
+            stateMachine, coordinator, dispatcher, sequence, 11U, 27U);
+        const uint64_t afterBlack = stateMachine.GetExpectedOccupancyMask();
+        char expectedFen[160] = {};
+        Check(engine.GetFen(expectedFen, sizeof(expectedFen)),
+              "return guards: captured post-d5 FEN");
+        const uint64_t d5Lifted = afterBlack & ~(1ULL << 27U);
+        if (extra) {
+            const uint64_t extraLanding = d5Lifted |
+                                          (1ULL << 19U) |
+                                          (1ULL << 18U);
+            DispatchObservation(
+                dispatcher, sequence, afterBlack, extraLanding);
+            Check(!coordinator.HasPendingUndoCommand() &&
+                      coordinator.GetUndoHistoryMoveCount() == 2U,
+                  "return guards: extra square rejects compound midpoint candidate");
+            return;
+        }
+
+        DispatchObservation(
+            dispatcher, sequence, afterBlack, d5Lifted);
+        const uint64_t offPath = d5Lifted | (1ULL << 18U);
+        DispatchObservation(
+            dispatcher, sequence, d5Lifted, offPath);
+        Check(!coordinator.HasPendingUndoCommand() &&
+                  coordinator.GetUndoHistoryMoveCount() == 2U,
+              "return guards: off-path placement never chooses Undo");
+        DispatchObservation(dispatcher, sequence, offPath, afterBlack);
+        coordinator.Update();
+        char fen[160] = {};
+        Check(engine.GetFen(fen, sizeof(fen)) &&
+                  std::strcmp(fen, expectedFen) == 0 &&
+                  coordinator.GetUndoHistoryMoveCount() == 2U,
+              "return guards: reseating the real position leaves history unchanged");
+    };
+
+    run("build/test_post_settle_return_off_path.json", false);
+    run("build/test_post_settle_return_extra.json", true);
+}
+
 void TestTargetFirstCaptureWinsWhenMoverIsLifted() {
     constexpr const char* path =
         "build/test_post_settle_takeback_new_capture.json";
@@ -479,12 +787,18 @@ int main() {
     TestInverseAfterGraceWindowIsOrdinaryInput();
     TestZeroSecondsDisablesAutomaticTakeback();
     TestTargetFirstCaptureWaitsForInverseEvidence();
+    TestDoubleStepTakebackSurvivesReturnPathSamples();
+    TestSliderTakebackSurvivesMultipleRaySamples();
+    TestWhiteDoubleStepTakebackSurvivesMidpoint();
+    TestTakebackCandidateRejectsOffPathAndExtraSquares();
     TestTargetFirstCaptureWinsWhenMoverIsLifted();
     TestTargetFirstEnPassantRemainsOrdinaryCapture();
     TestCaptureTakebackGuidesCapturedPieceRestoration();
     g_failures += RunPostSettleTakebackClockAndCastlingTests();
     g_failures += RunPostSettleTakebackOrientationTests();
     g_failures += RunPostSettleTakebackCpuQueueTests();
+    g_failures += RunPostSettleTakebackQueuedCpuTests();
+    g_failures += RunPostSettleTakebackQueuedQuietTests();
     g_failures += RunPostSettleTakebackTerminalTests();
 
     if (g_failures == 0) {

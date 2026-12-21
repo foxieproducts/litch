@@ -18,7 +18,13 @@ bool GamePersistenceCoordinator::QueueLiveCpuMove(
     // exact boundary so a CPU-owned opening is recorded as valid progress and
     // an already-running CPU clock pauses without coordinator-loop leakage.
     UpdateGameClock();
-    ClearTakebackGrace();
+    // The first Classic reply is only guidance until a player starts it.
+    // A replacement plan or compound Duck turn cannot inherit that window.
+    if (m_takebackGrace.cpuResponseQueued || IsDuckGame()) {
+        ClearTakebackGrace();
+    } else if (m_takebackGrace.armed) {
+        m_takebackGrace.cpuResponseQueued = true;
+    }
     return true;
 }
 

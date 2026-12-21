@@ -8,6 +8,9 @@
 namespace modules {
 
 void GamePersistenceCoordinator::ClearPendingCpuMoveSelection() {
+    if (m_takebackGrace.cpuResponseQueued) {
+        ClearTakebackGrace();
+    }
     m_cpuSeed = ThinkCandidate{};
     m_pendingCpuMoveUciValid = false;
     m_pendingCpuMoveFrom = 0U;

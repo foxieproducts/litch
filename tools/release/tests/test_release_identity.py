@@ -218,7 +218,8 @@ class ReleaseIdentityTests(unittest.TestCase):
 
     def test_exact_recovered_manual_receipt_allows_selected_identity_without_official_history_rewrite(self):
         current, path, digest = self.recovered_manual_publication()
-        history = [published("0.8.3-1"), published("0.8")]
+        history = [published("0.8.3-1", date="2026-10-10T12:00:00Z"),
+                   published("0.8", date="2026-10-09T12:00:00Z")]
         before = json.dumps(history)
         prepared = identity.prepare(self.root, "0.9.0-2", 3, 2, history, current, path, digest)
         self.assertEqual(prepared, {"version": "0.9.0-2", "native_version": "0.9.0", "package_code": 3})
@@ -508,7 +509,7 @@ class ReleaseIdentityTests(unittest.TestCase):
             {name: (self.root / name).read_bytes() for name in app_before}, app_before)
 
     def test_097_published_zero_advances_numerically_and_cannot_be_rebuilt(self):
-        history = [published("0.9.5-11"), published("0.9.7-99", draft=True),
+        history = [published("0.9.5-11", date="2026-09-06T12:00:00Z"), published("0.9.7-99", draft=True),
                    published("0.9.7-8", channel="stable")]
         self.assertEqual(identity.next_beta_version(history, series="0.9.7"), "0.9.7-0")
         after_zero = history + [published("0.9.7-0")]

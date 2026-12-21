@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -27,6 +28,32 @@ class PublicationError(ValueError):
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
+
+
+def publication_binding(source_sha: str, receipt_sha: str, build_sha: str,
+                        channel: str, previous_sha: str, other_sha: str) -> str:
+    """Bind a reviewed publication to its exact candidate and both live catalogs."""
+    if not isinstance(source_sha, str) or not candidate.SOURCE_PATTERN.fullmatch(source_sha):
+        raise PublicationError("publication binding source must be a full lowercase commit SHA")
+    for name, digest in (("final receipt", receipt_sha), ("build receipt", build_sha)):
+        if not isinstance(digest, str) or not candidate.artifact.SHA256_PATTERN.fullmatch(digest):
+            raise PublicationError(f"publication binding {name} must be a lowercase SHA-256")
+    if channel not in ("beta", "stable"):
+        raise PublicationError("publication binding channel is invalid")
+    for name, digest in (("previous catalog", previous_sha), ("other catalog", other_sha)):
+        if (not isinstance(digest, str)
+                or (digest != "missing" and not candidate.artifact.SHA256_PATTERN.fullmatch(digest))):
+            raise PublicationError(f"publication binding {name} must be its SHA-256 or 'missing'")
+    payload = json.dumps({
+        "schema_version": 1,
+        "source_sha": source_sha,
+        "receipt_sha": receipt_sha,
+        "build_sha": build_sha,
+        "channel": channel,
+        "previous_sha": previous_sha,
+        "other_sha": other_sha,
+    }, sort_keys=True, separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(payload).hexdigest()
 
 
 def public_read(name: str, maximum: int, missing_ok: bool = False) -> bytes | None:
@@ -69,6 +96,45 @@ def check_previous(previous: bytes | None, expected: str) -> None:
         raise PublicationError("live catalog changed since approval; inspect and approve its exact digest")
 
 
+def _bound_catalog(data: bytes, channel: str) -> dict:
+    """Validate catalog identity and immutable asset metadata before binding it."""
+    try:
+        catalog = json.loads(data)
+        if not isinstance(catalog, dict):
+            raise ValueError
+        version = catalog["version"]
+        artifact = catalog["artifact"]
+        notes = catalog["notes"]
+        if (type(catalog.get("schema_version")) is not int or catalog["schema_version"] != 1
+                or catalog.get("channel") != channel
+                or catalog.get("target") != "esp32s3"
+                or type(catalog.get("chip_id")) is not int
+                or catalog["chip_id"] != candidate.artifact.ESP32S3_CHIP_ID
+                or not isinstance(version, str)
+                or not candidate.release_identity.VERSION.fullmatch(version)
+                or not isinstance(artifact, dict) or not isinstance(notes, dict)):
+            raise ValueError
+        candidate.release_identity.sequence(version)
+        artifact_sha = artifact["sha256"]
+        image_sha = artifact["image_sha256"]
+        notes_sha = notes["sha256"]
+        if (not candidate.artifact.SHA256_PATTERN.fullmatch(artifact_sha)
+                or not candidate.artifact.SHA256_PATTERN.fullmatch(image_sha)
+                or not candidate.artifact.SHA256_PATTERN.fullmatch(notes_sha)
+                or type(artifact["size_bytes"]) is not int
+                or not 0 < artifact["size_bytes"] <= candidate.artifact.MAX_OFFICIAL_ESP32S3_FIRMWARE_SIZE
+                or type(notes["size_bytes"]) is not int
+                or not 0 < notes["size_bytes"] <= candidate.artifact.MAX_NOTES_SIZE):
+            raise ValueError
+        names = candidate.artifact.release_names(channel, version, artifact_sha, notes_sha)
+        if (artifact["url"] != f"{candidate.PUBLIC_BASE_URL}/{names['firmware_immutable']}"
+                or notes["url"] != f"{candidate.PUBLIC_BASE_URL}/{names['notes_immutable']}"):
+            raise ValueError
+        return catalog
+    except (KeyError, TypeError, ValueError):
+        raise PublicationError(f"the live {channel} catalog identity or artifact metadata is invalid") from None
+
+
 def register_provenance(host, manifest: dict, read) -> None:
     """Called under the publication lock, only after exact release admission."""
     digest = admit_server_image(manifest, read)
@@ -90,7 +156,7 @@ def has_provenance(manifest: dict, read) -> bool:
 
 
 def publish(directory: Path, source_sha: str, receipt_sha: str, previous_sha: str,
-            connect, read=public_read) -> None:
+            connect, read=public_read, *, binding: str | None = None) -> None:
     """Keep the old catalog until verified public assets are all available."""
     receipt = candidate.verify(directory, source_sha, receipt_sha)
     compliance = candidate.require_compliance(receipt)
@@ -98,6 +164,9 @@ def publish(directory: Path, source_sha: str, receipt_sha: str, previous_sha: st
         raise PublicationError("release notes are still a draft; review and finalize them before publication")
     if previous_sha != "missing" and not candidate.artifact.SHA256_PATTERN.fullmatch(previous_sha):
         raise PublicationError("previous catalog must be its approved SHA-256 or 'missing'")
+    if (binding is not None
+            and not candidate.artifact.SHA256_PATTERN.fullmatch(binding)):
+        raise PublicationError("publication binding must be a lowercase SHA-256")
     payloads = {path: (directory / path).read_bytes() for path in receipt["files"]}
     if any(candidate.sha256(data) != receipt["files"][path] for path, data in payloads.items()):
         raise PublicationError("candidate changed after admission")
@@ -127,6 +196,7 @@ def publish(directory: Path, source_sha: str, receipt_sha: str, previous_sha: st
                     host.close()
         return
     check_previous(previous, previous_sha)
+    same_version_repeat = False
     if previous is not None:
         old = json.loads(previous)
         if candidate.release_identity.VERSION.fullmatch(old.get("version", "")):
@@ -135,9 +205,11 @@ def publish(directory: Path, source_sha: str, receipt_sha: str, previous_sha: st
                 return (*map(int, series.split(".")), candidate.release_identity.sequence(version))
             if order(old["version"]) > order(receipt["version"]):
                 raise PublicationError("A newer app catalog exists; refusing rollback")
-        if (candidate.release_identity.canonical_version(old.get("version"))
-                == candidate.release_identity.canonical_version(receipt["version"])):
-            raise PublicationError("version already published with different metadata; commit a new version")
+        same_version_repeat = (
+            candidate.release_identity.canonical_version(old.get("version"))
+            == candidate.release_identity.canonical_version(receipt["version"]))
+        if same_version_repeat and binding is None:
+            raise PublicationError("same-version publication requires a verified publication binding")
     else:
         # First-manifest migration must not reuse a legacy version for new bytes:
         # old boards can verify only the version after reboot.
@@ -161,15 +233,39 @@ def publish(directory: Path, source_sha: str, receipt_sha: str, previous_sha: st
     try:
         host.lock()
         locked = True
-        check_previous(read(name, MAX_CATALOG_BYTES, True), previous_sha)
+        locked_previous = read(name, MAX_CATALOG_BYTES, True)
+        check_previous(locked_previous, previous_sha)
         # Both channels share this lock. During migration a deployed version
         # may have no release record in this repository.
         other = "manifest.json" if receipt["channel"] == "beta" else "manifest_beta.json"
-        other_catalog = json.loads(read(other, MAX_CATALOG_BYTES))
-        if (candidate.release_identity.canonical_version(other_catalog["version"])
-                == candidate.release_identity.canonical_version(receipt["version"])
-                and other_catalog["artifact"]["sha256"] != manifest["artifact"]["sha256"]):
-            raise PublicationError("This version names different firmware in the other channel")
+        other_bytes = read(other, MAX_CATALOG_BYTES)
+        other_catalog = json.loads(other_bytes)
+        if binding is not None:
+            if locked_previous is not None:
+                _bound_catalog(locked_previous, receipt["channel"])
+            other_catalog = _bound_catalog(other_bytes, "stable" if receipt["channel"] == "beta" else "beta")
+            expected_binding = publication_binding(
+                source_sha, receipt_sha, receipt.get("build_receipt_sha256"), receipt["channel"],
+                "missing" if locked_previous is None else candidate.sha256(locked_previous),
+                candidate.sha256(other_bytes),
+            )
+            if binding != expected_binding:
+                raise PublicationError("publication binding does not match the candidate and locked live catalogs")
+        other_same_version = (
+            candidate.release_identity.canonical_version(other_catalog["version"])
+            == candidate.release_identity.canonical_version(receipt["version"])
+        )
+        same_firmware = (
+            other_catalog.get("artifact", {}).get("sha256") == manifest["artifact"]["sha256"]
+            and other_catalog.get("artifact", {}).get("image_sha256") == manifest["artifact"]["image_sha256"]
+        )
+        if receipt["channel"] == "stable" and binding is not None:
+            if not other_same_version or not same_firmware:
+                raise PublicationError(
+                    "stable publication requires the active same-version Beta with matching firmware and image bytes")
+        if other_same_version and not same_firmware:
+            if not (receipt["channel"] == "beta" and same_version_repeat):
+                raise PublicationError("This version names different firmware in the other channel")
         with tempfile.TemporaryDirectory(prefix="litch-firmware-publication-") as temporary:
             readback_dir = Path(temporary) / "readback"
             readback_dir.mkdir()

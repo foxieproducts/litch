@@ -207,7 +207,8 @@ def main():
     args = parser.parse_args()
     try:
         publish(args.candidate, args.source_sha, args.receipt_sha256,
-                args.previous_manifest_sha256, S3FirmwareHost)
+                args.previous_manifest_sha256, S3FirmwareHost,
+                binding=os.environ.get("LITCH_PUBLICATION_BINDING"))
     except (ValueError, OSError, KeyError, TypeError) as exc:
         detail = str(exc) if isinstance(exc, PublicationError) else "candidate/config validation failed"
         print(f"Publication not confirmed: {detail}", file=sys.stderr)

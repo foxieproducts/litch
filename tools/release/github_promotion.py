@@ -16,7 +16,9 @@ from urllib.parse import quote
 
 import official_candidate as candidate
 import firmware_notes_amendment as notes_amendment
-from firmware_publication import PublicationError, check_previous, public_read
+from firmware_publication import (
+    PublicationError, _bound_catalog, check_previous, public_read, publication_binding,
+)
 
 
 def public_source_snapshot() -> tuple[str | None, dict | None]:
@@ -88,6 +90,12 @@ def api(path: str) -> dict:
 
 
 def require_tag_source(tag: str, source: str) -> None:
+    if resolve_tag_source(tag) != source:
+        raise PublicationError("Release tag does not point to the approved source")
+
+
+def resolve_tag_source(tag: str) -> str:
+    """Resolve a public release tag through a bounded annotated-tag chain."""
     ref = api("git/ref/tags/" + tag)["object"]
     # Annotated tags are supported, with a bounded dereference chain.
     for _ in range(4):
@@ -96,8 +104,9 @@ def require_tag_source(tag: str, source: str) -> None:
         if ref["type"] != "tag":
             raise PublicationError("Release tag does not resolve to a commit")
         ref = api("git/tags/" + ref["sha"])["object"]
-    if ref["type"] != "commit" or ref["sha"] != source:
-        raise PublicationError("Release tag does not point to the approved source")
+    if ref["type"] != "commit":
+        raise PublicationError("Release tag does not resolve to a commit")
+    return ref["sha"]
 
 
 def require_approved_history(notes: bytes, version: str, releases: list) -> None:
@@ -106,14 +115,14 @@ def require_approved_history(notes: bytes, version: str, releases: list) -> None
     previous = {}
     for release in releases:
         tag = release.get("tag_name", "")
-        match = re.fullmatch(r"fw-(?:beta|stable)-(\d+\.\d+\.\d+(?:-\d+)?)", tag)
-        old_version = candidate.release_identity.canonical_version(match[1]) if match else ""
-        if match:
+        parsed = candidate.release_identity.parse_release_tag(tag)
+        old_version = candidate.release_identity.canonical_version(parsed[1]) if parsed else ""
+        if parsed:
             try:
                 candidate.release_identity.sequence(old_version)
             except ValueError:
                 continue
-        if (release.get("draft") is False and match
+        if (release.get("draft") is False and parsed
                 and old_version != candidate.release_identity.canonical_version(version)
                 and candidate.history_version_key(old_version) < candidate.history_version_key(version)
                 and tuple(map(int, old_version.split("-", 1)[0].split("."))) >= (1, 0, 2)):
@@ -209,6 +218,8 @@ class Promotion:
         self.source = os.environ["EXPECTED_SHA"]
         self.digest = os.environ["RECEIPT_SHA"]
         self.channel = os.environ["RELEASE_CHANNEL"]
+        self.run_id = os.environ["CANDIDATE_RUN_ID"]
+        self.run_attempt = os.environ["CANDIDATE_RUN_ATTEMPT"]
         self.branch = os.environ["DEFAULT_BRANCH"]
         self.cutover_root, self.cutover_proof = public_source_snapshot()
         read_only = os.environ.get("OPERATION") in ("verify", "verify-archive", "amend-notes")
@@ -230,7 +241,7 @@ class Promotion:
                     "an exact GitHub run/attempt. Successful-run admission remains required.")
         self.draft_tag = (f"candidate-{self.channel}-{os.environ['CANDIDATE_RUN_ID']}-"
                           f"{os.environ['CANDIDATE_RUN_ATTEMPT']}")
-        self.final_tag = f"fw-{self.channel}-{self.build['version']}"
+        self.final_tag = candidate.release_identity.release_tag(self.channel, self.build["version"])
         self.notes = self.root / "reviewed-notes.md"
         self.context = self.root / "notes-context.json"
 
@@ -241,13 +252,19 @@ class Promotion:
                 or self.channel not in ("beta", "stable")):
             raise PublicationError("A full source SHA, build receipt SHA-256 and channel are required")
         releases = self.releases()
-        matches = [release for release in releases
-                   if release.get("draft") is False
-                   and release.get("target_commitish") == self.source
-                   and release.get("tag_name", "").startswith(f"fw-{self.channel}-")
-                   and any(asset.get("name") == "build-candidate.json"
-                           and asset.get("digest") == "sha256:" + self.digest
-                           for asset in release.get("assets", []))]
+        matches = []
+        expected_version = (getattr(self, "build", {}).get("version")
+                            or (self.cutover_proof or {}).get("version"))
+        for release in releases:
+            parsed = candidate.release_identity.parse_release_tag(release.get("tag_name"))
+            build_asset = next((asset for asset in release.get("assets", [])
+                                if asset.get("name") == "build-candidate.json"), None)
+            if (release.get("draft") is False and release.get("target_commitish") == self.source
+                    and parsed and parsed[0] == self.channel
+                    and candidate.release_identity.canonical_version(parsed[1])
+                    == candidate.release_identity.canonical_version(expected_version or parsed[1])
+                    and build_asset and build_asset.get("digest") == "sha256:" + self.digest):
+                matches.append(release)
         if len(matches) != 1:
             raise PublicationError("Require one public channel release bound to the approved build receipt")
         release = matches[0]
@@ -262,9 +279,103 @@ class Promotion:
                 or build.get("target") != "esp32s3" or build.get("notes_status") != "draft"
                 or build.get("channel") not in ("beta", "stable")):
             raise PublicationError("Archived build receipt has the wrong identity or status")
-        if release["tag_name"] != f"fw-{self.channel}-{build['version']}":
+        parsed = candidate.release_identity.parse_release_tag(release["tag_name"])
+        if (parsed is None or parsed[0] != self.channel
+                or candidate.release_identity.canonical_version(parsed[1])
+                != candidate.release_identity.canonical_version(build["version"])):
             raise PublicationError("Archived release tag does not match the approved build version")
+        execution = build.get("build_execution") or {}
+        if (parsed[2:] not in ((None, None),
+                (execution.get("run_id"), execution.get("run_attempt")))):
+            raise PublicationError("Archived release tag does not match the original build run")
+        if build.get("source_sha") != self.source:
+            raise PublicationError("Archived build receipt does not match the approved source and channel")
         return release, raw, build
+
+    def verified_live_release(self, release: dict, channel: str, version: str,
+                              *, expected_source: str | None = None,
+                              expected_build_sha: str | None = None) -> dict:
+        """Bind a current catalog to the latest immutable release archive."""
+        with tempfile.TemporaryDirectory(prefix="litch-live-release-check-", dir=self.root) as temporary:
+            return self._verified_live_release(release, channel, version, Path(temporary),
+                                               expected_source=expected_source,
+                                               expected_build_sha=expected_build_sha)
+
+    def _verified_live_release(self, release: dict, channel: str, version: str, scratch: Path,
+                               *, expected_source: str | None = None,
+                               expected_build_sha: str | None = None) -> dict:
+        identity = candidate.release_identity
+        parsed = identity.parse_release_tag(release.get("tag_name"))
+        source = release.get("target_commitish")
+        if (release.get("draft") is not False or parsed is None or parsed[0] != channel
+                or identity.canonical_version(parsed[1]) != identity.canonical_version(version)
+                or not candidate.SOURCE_PATTERN.fullmatch(source or "")):
+            raise PublicationError("Latest channel release has an invalid source or tag identity")
+        require_tag_source(release["tag_name"], source)
+        build_path = self.download(release, "build-candidate.json",
+                                   scratch)
+        build_raw = build_path.read_bytes()
+        build_sha = candidate.sha256(build_raw)
+        try:
+            build = json.loads(build_raw)
+        except (UnicodeError, json.JSONDecodeError) as error:
+            raise PublicationError("Latest channel build receipt is invalid") from error
+        expected_build_channel = "beta" if channel == "stable" else channel
+        if (not isinstance(build, dict) or build.get("repository") != candidate.REPOSITORY
+                or build.get("source_sha") != source or build.get("channel") != expected_build_channel
+                or build.get("version") != version or build.get("notes_status") != "draft"
+                or not isinstance(build.get("files"), dict)):
+            raise PublicationError("Latest channel build receipt does not match its release identity")
+        if expected_source is not None and source != expected_source:
+            raise PublicationError("Latest channel release source differs from the reviewed candidate")
+        if expected_build_sha is not None and build_sha != expected_build_sha:
+            raise PublicationError("Latest channel release build receipt differs from the reviewed candidate")
+        execution = build.get("build_execution") or {}
+        if (parsed[2:] not in ((None, None),
+                (execution.get("run_id"), execution.get("run_attempt")))):
+            raise PublicationError("Latest channel tag does not match its archived build execution")
+        manifest_name = "manifest_beta.json" if channel == "beta" else "manifest.json"
+        archive_manifest = self.download(
+            release, manifest_name,
+            scratch).read_bytes()
+        manifest = json.loads(archive_manifest)
+        alias = ("assets/firmware_beta.bin" if build.get("channel") == "beta"
+                 else "assets/firmware.bin")
+        if (build["files"].get(alias) != manifest.get("artifact", {}).get("sha256")
+                or manifest.get("channel") != channel
+                or identity.canonical_version(manifest.get("version", ""))
+                != identity.canonical_version(version)):
+            raise PublicationError("Latest release archive receipt and manifest disagree")
+        live_raw = public_read("manifest_beta.json" if channel == "beta" else "manifest.json", 32768)
+        _bound_catalog(live_raw, channel)
+        if archive_manifest != live_raw:
+            raise PublicationError("Latest release archive does not match the live channel catalog")
+        final_path = self.download(
+            release, "candidate.json",
+            scratch)
+        try:
+            final = json.loads(final_path.read_bytes())
+        except (UnicodeError, json.JSONDecodeError) as error:
+            raise PublicationError("Latest channel final receipt is invalid") from error
+        if (not isinstance(final, dict) or not isinstance(final.get("files"), dict)
+                or final.get("source_sha") != source
+                or final.get("channel") != channel or final.get("version") != version
+                or final.get("notes_status") != "reviewed"
+                or final.get("build_receipt_sha256") != build_sha
+                or final.get("files", {}).get(f"catalog/{manifest_name}") != candidate.sha256(archive_manifest)):
+            raise PublicationError("Latest final receipt does not bind the archived build and live catalog")
+        return build
+
+    def require_descendant_source(self, previous: dict) -> None:
+        previous_source = previous.get("target_commitish")
+        if previous_source == self.source:
+            raise PublicationError("Same-version repeat requires a newer source commit")
+        if not candidate.SOURCE_PATTERN.fullmatch(previous_source or ""):
+            raise PublicationError("Prior release does not identify a full source commit")
+        try:
+            candidate.git(Path.cwd(), "merge-base", "--is-ancestor", previous_source, self.source)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise PublicationError("Same-version repeat source is not a verified newer descendant") from error
 
     def archived_build_payloads(self, release: dict, build: dict) -> tuple[bytes, Path | None]:
         inputs = self.root / "archived-build-inputs"
@@ -340,6 +451,41 @@ class Promotion:
         return candidate.release_identity.release_records(pages)
 
     def resolve(self, releases: list) -> dict | None:
+        identity = candidate.release_identity
+        tag_identity = identity.parse_release_tag(self.final_tag)
+        build_version = getattr(self, "build", {}).get("version") or (tag_identity[1] if tag_identity else None)
+        if not build_version:
+            raise PublicationError("Promotion has no release version identity")
+        version = identity.canonical_version(build_version)
+        exact = []
+        same_version = []
+        for item in releases:
+            if not isinstance(item, dict) or type(item.get("draft")) is not bool:
+                raise PublicationError("GitHub returned an incomplete release record")
+            parsed = identity.parse_release_tag(item.get("tag_name"))
+            if (parsed is None or parsed[0] != self.channel
+                    or identity.canonical_version(parsed[1]) != version):
+                continue
+            same_version.append(item)
+            assets = item.get("assets", [])
+            if not isinstance(assets, list) or any(not isinstance(asset, dict) for asset in assets):
+                raise PublicationError("GitHub release has invalid asset metadata")
+            asset = next((asset for asset in assets
+                          if asset.get("name") == "build-candidate.json"), None)
+            if asset and asset.get("digest") == "sha256:" + self.digest:
+                exact.append(item)
+        if len(exact) > 1:
+            raise PublicationError("Multiple release records claim the exact build receipt; reconcile before retry")
+        if exact:
+            self.final_tag = exact[0]["tag_name"]
+        elif self.cutover_root:
+            # Initial preserved public tags are intentionally legacy names.
+            self.final_tag = identity.release_tag(self.channel, build_version)
+        else:
+            self.final_tag = identity.release_tag(
+                self.channel, build_version,
+                self.run_id if same_version else None,
+                self.run_attempt if same_version else None)
         matches = [release for release in releases
                    if release["tag_name"] in (self.final_tag, self.draft_tag)]
         if len(matches) > 1:
@@ -553,21 +699,40 @@ class Promotion:
         if read_only:
             raise PublicationError("No completed publication to verify; nothing was changed")
         preflight(self.source, self.branch)
-        other = "stable" if self.channel == "beta" else "beta"
-        other_tag = f"fw-{other}-{self.build['version']}"
-        counterpart = next((record for record in releases
-                            if record["tag_name"] == other_tag and not record["draft"]), None)
-        if counterpart:
-            original = next((asset for asset in counterpart["assets"]
-                             if asset["name"] == "build-candidate.json"), None)
-            if not original or original.get("digest") != "sha256:" + self.digest:
-                raise PublicationError("Use the original build already released in the other channel")
-        # A fresh identity obeys the deployed Beta allocation floor, even if
-        # first delivered to Release. A subsequent channel adopts the same build.
-        if self.channel == "beta" or not counterpart:
+        identity = candidate.release_identity
+        try:
+            same_channel = identity.latest_release(releases, self.channel, self.build["version"])
+        except ValueError as error:
+            raise PublicationError("Published channel release history is invalid or ambiguous") from error
+        if same_channel:
+            self.verified_live_release(same_channel, self.channel, self.build["version"])
+            self.require_descendant_source(same_channel)
+        if self.channel == "stable":
+            try:
+                latest_beta = identity.latest_release(releases, "beta")
+            except ValueError as error:
+                raise PublicationError("Published Beta release history is invalid or ambiguous") from error
+            if (latest_beta is None or identity.canonical_version(
+                    identity.parse_release_tag(latest_beta["tag_name"])[1])
+                    != identity.canonical_version(self.build["version"])):
+                raise PublicationError("Stable must use the latest published Beta build and version")
+            self.verified_live_release(latest_beta, "beta", self.build["version"],
+                                      expected_source=self.source, expected_build_sha=self.digest)
+        elif same_channel is None:
             live = json.loads(public_read("manifest_beta.json", 32768))
             candidate.release_identity.check_public_baseline_for_migration(live)
-            beta_history = [record for record in releases if record["tag_name"] != other_tag]
+            try:
+                stable_counterpart = identity.latest_release(releases, "stable", self.build["version"])
+            except ValueError as error:
+                raise PublicationError("Published Stable release history is invalid or ambiguous") from error
+            beta_history = list(releases)
+            if stable_counterpart:
+                original = next((asset for asset in stable_counterpart.get("assets", [])
+                                 if asset.get("name") == "build-candidate.json"), None)
+                if not original or original.get("digest") != "sha256:" + self.digest:
+                    raise PublicationError("Use the original build already released in the other channel")
+                beta_history = [record for record in beta_history
+                                if record.get("tag_name") != stable_counterpart["tag_name"]]
             candidate.release_identity.check_next_beta(self.build["version"], beta_history, live["version"])
         # An existing tag is authoritative even while its release is a draft.
         # Do not discover an unrelated tag target after the app catalog changes.
@@ -657,25 +822,50 @@ class Promotion:
         candidate.require_compliance(self.build)
         state = json.loads((self.root / "promotion-state.json").read_text())
         candidate.require_compliance(candidate.verify(self.final, self.source, state["receipt_sha256"]))
-        release = self.resolve(self.releases())
+        releases = self.releases()
+        release = self.resolve(releases)
         self.require_body(release)
         if release["draft"]:
             preflight(self.source, self.branch)
         name = "manifest_beta.json" if self.channel == "beta" else "manifest.json"
         previous = public_read(name, 32768)
+        previous_catalog = _bound_catalog(previous, self.channel)
         if previous == (self.final / "catalog" / name).read_bytes():
             return  # The publisher verifies all assets before completing this retry.
-        check_previous(previous, os.environ["PREVIOUS_MANIFEST_SHA"])
-        catalog = json.loads(previous)
-        if (catalog["channel"] != self.channel or catalog["schema_version"] != 1
-                or catalog["target"] != "esp32s3" or catalog["chip_id"] != 9):
-            raise PublicationError("Unexpected live firmware catalog")
-        version = catalog["version"]
+        expected_previous = os.environ.get("PREVIOUS_MANIFEST_SHA", "")
+        check_previous(previous, expected_previous)
+        version = previous_catalog["version"]
         identity = candidate.release_identity
         def order(value: str) -> tuple:
             return (*map(int, identity.release_series(value).split(".")), identity.sequence(value))
-        if order(version) >= order(self.build["version"]):
+        if order(version) > order(self.build["version"]):
             raise PublicationError("Channel version already deployed or superseded")
+        same_version = order(version) == order(self.build["version"])
+        if same_version:
+            current = identity.latest_release(releases, self.channel, self.build["version"])
+            if current is None:
+                raise PublicationError("Same-version publication has no exact prior channel release")
+            self.verified_live_release(current, self.channel, self.build["version"])
+            self.require_descendant_source(current)
+
+        other_channel = "stable" if self.channel == "beta" else "beta"
+        other_name = "manifest_beta.json" if other_channel == "beta" else "manifest.json"
+        other_raw = public_read(other_name, 32768)
+        _bound_catalog(other_raw, other_channel)
+        if self.channel == "stable":
+            latest_beta = identity.latest_release(releases, "beta")
+            if (latest_beta is None or identity.canonical_version(
+                    identity.parse_release_tag(latest_beta["tag_name"])[1])
+                    != identity.canonical_version(self.build["version"])):
+                raise PublicationError("Stable must bind the latest published Beta version")
+            self.verified_live_release(latest_beta, "beta", self.build["version"],
+                                      expected_source=self.source, expected_build_sha=self.digest)
+        self.compare_assets(release)
+        digest = publication_binding(
+            self.source, state["receipt_sha256"], self.digest, self.channel,
+            candidate.sha256(previous), candidate.sha256(other_raw))
+        with open(os.environ["GITHUB_ENV"], "a") as output:
+            output.write(f"LITCH_PUBLICATION_BINDING={digest}\n")
 
     def finish(self) -> None:
         candidate.require_compliance(self.build)

@@ -14,6 +14,7 @@ sys.path.insert(0, str(RELEASE_TOOLS))
 import official_candidate as candidate
 import firmware_publication as publisher
 from test_official_candidate import CandidateFixture
+from test_firmware_artifact import make_esp32s3_image
 
 
 class FakeHost:
@@ -94,6 +95,157 @@ class FirmwarePublicationTests(unittest.TestCase):
     def publish(self):
         publisher.publish(self.final, self.fixture.source_sha, self.final_sha,
                           self.previous_sha, self.host.connect, self.host.read)
+
+    def test_publication_binding_is_deterministic_and_covers_every_approved_input(self):
+        values = {
+            "source_sha": self.fixture.source_sha,
+            "receipt_sha": "a" * 64,
+            "build_sha": "b" * 64,
+            "channel": "beta",
+            "previous_sha": "c" * 64,
+            "other_sha": "d" * 64,
+        }
+        binding = publisher.publication_binding(**values)
+        self.assertRegex(binding, r"^[0-9a-f]{64}$")
+        self.assertEqual(binding, publisher.publication_binding(**values))
+        for field, value in (("source_sha", "e" * 40), ("receipt_sha", "e" * 64),
+                             ("build_sha", "e" * 64), ("channel", "stable"),
+                             ("previous_sha", "e" * 64), ("other_sha", "e" * 64)):
+            with self.subTest(field=field):
+                changed = dict(values, **{field: value})
+                self.assertNotEqual(binding, publisher.publication_binding(**changed))
+        for field, value in (("channel", "release"), ("previous_sha", "unknown"),
+                             ("other_sha", "not-a-digest")):
+            with self.subTest(invalid_field=field), self.assertRaises(ValueError):
+                publisher.publication_binding(**dict(values, **{field: value}))
+
+    def test_same_version_republication_requires_binding_and_beta_leads_stable(self):
+        f = self.fixture
+
+        def prepare(channel, label):
+            f.output = f.base / f"{label}-build"
+            build_sha = f.prepare(channel)
+            final = f.base / f"{label}-final"
+            final_sha = candidate.finalize_notes(
+                f.output, f.source_sha, build_sha, f.base / "reviewed.md", final)
+            return final, final_sha, candidate.verify(final, f.source_sha, final_sha)
+
+        old_beta, old_beta_sha, old_beta_receipt = prepare("beta", "old-beta")
+        publisher.publish(old_beta, f.source_sha, old_beta_sha,
+                          candidate.sha256(self.host.files["manifest_beta.json"]),
+                          self.host.connect, self.host.read)
+        old_manifest = json.loads(self.host.files["manifest_beta.json"])
+        old_beta_bytes = self.host.files["manifest_beta.json"]
+        old_immutable_assets = {
+            Path(old_manifest[key]["url"]).name: self.host.files[Path(old_manifest[key]["url"]).name]
+            for key in ("artifact", "notes")
+        }
+        old_stable, old_stable_sha, _ = prepare("stable", "old-stable")
+        publisher.publish(old_stable, f.source_sha, old_stable_sha,
+                          candidate.sha256(self.host.files["manifest.json"]),
+                          self.host.connect, self.host.read)
+        old_stable_bytes = self.host.files["manifest.json"]
+
+        f.firmware.write_bytes(make_esp32s3_image(b"replacement beta image"))
+        new_beta, new_beta_sha, new_beta_receipt = prepare("beta", "new-beta")
+        beta_previous = candidate.sha256(self.host.files["manifest_beta.json"])
+        stable_previous = candidate.sha256(self.host.files["manifest.json"])
+        self.host.events.clear()
+        with self.assertRaisesRegex(ValueError, "publication binding"):
+            publisher.publish(new_beta, f.source_sha, new_beta_sha, beta_previous,
+                              self.host.connect, self.host.read)
+        self.assertFalse(any(event[0] == "replace" for event in self.host.events))
+
+        beta_binding = publisher.publication_binding(
+            f.source_sha, new_beta_sha, new_beta_receipt["build_receipt_sha256"],
+            "beta", beta_previous, stable_previous)
+        with self.assertRaisesRegex(ValueError, "publication binding"):
+            publisher.publish(new_beta, f.source_sha, new_beta_sha, beta_previous,
+                              self.host.connect, self.host.read,
+                              binding="0" * 64)
+        self.assertEqual(candidate.sha256(self.host.files["manifest_beta.json"]), beta_previous)
+        publisher.publish(new_beta, f.source_sha, new_beta_sha, beta_previous,
+                          self.host.connect, self.host.read,
+                          binding=beta_binding)
+        beta_manifest = json.loads(self.host.files["manifest_beta.json"])
+        self.assertNotEqual(beta_manifest["artifact"]["sha256"], old_manifest["artifact"]["sha256"])
+        self.assertEqual(self.host.files["manifest.json"], old_stable_bytes)
+
+        stable_candidate, stable_sha, stable_receipt = prepare("stable", "new-stable")
+        stable_previous = candidate.sha256(self.host.files["manifest.json"])
+        beta_previous = candidate.sha256(self.host.files["manifest_beta.json"])
+        beta_bytes = self.host.files["manifest_beta.json"]
+        self.host.files["manifest_beta.json"] = old_beta_bytes
+        mismatch_binding = publisher.publication_binding(
+            f.source_sha, stable_sha, stable_receipt["build_receipt_sha256"],
+            "stable", stable_previous, candidate.sha256(self.host.files["manifest_beta.json"]))
+        with self.assertRaisesRegex(ValueError, "active same-version Beta"):
+            publisher.publish(stable_candidate, f.source_sha, stable_sha, stable_previous,
+                              self.host.connect, self.host.read,
+                              binding=mismatch_binding)
+        self.assertEqual(self.host.files["manifest.json"], old_stable_bytes)
+        self.host.files["manifest_beta.json"] = beta_bytes
+        stable_binding = publisher.publication_binding(
+            f.source_sha, stable_sha, stable_receipt["build_receipt_sha256"],
+            "stable", stable_previous, beta_previous)
+        publisher.publish(stable_candidate, f.source_sha, stable_sha, stable_previous,
+                          self.host.connect, self.host.read,
+                          binding=stable_binding)
+        stable_manifest = json.loads(self.host.files["manifest.json"])
+        self.assertEqual(stable_manifest["artifact"]["sha256"], beta_manifest["artifact"]["sha256"])
+        self.assertEqual(stable_manifest["artifact"]["image_sha256"], beta_manifest["artifact"]["image_sha256"])
+        self.assertEqual(old_beta_receipt["version"], new_beta_receipt["version"])
+        for name, data in old_immutable_assets.items():
+            self.assertEqual(self.host.files[name], data)
+
+    def test_bound_stable_new_version_requires_exact_current_beta(self):
+        f = self.fixture
+        f.output = f.base / "bound-stable-build"
+        build_sha = f.prepare("stable")
+        final = f.base / "stable-final"
+        final_sha = candidate.finalize_notes(
+            f.output, f.source_sha, build_sha, f.base / "reviewed.md", final)
+        receipt = candidate.verify(final, f.source_sha, final_sha)
+        manifest = json.loads((final / "catalog/manifest.json").read_bytes())
+
+        def catalog(channel, version, artifact_sha, image_sha):
+            names = candidate.artifact.release_names(channel, version, artifact_sha, manifest["notes"]["sha256"])
+            return json.dumps({
+                "schema_version": 1, "channel": channel, "version": version,
+                "target": "esp32s3", "chip_id": candidate.artifact.ESP32S3_CHIP_ID,
+                "artifact": {
+                    "url": f"{candidate.PUBLIC_BASE_URL}/{names['firmware_immutable']}",
+                    "size_bytes": manifest["artifact"]["size_bytes"],
+                    "sha256": artifact_sha, "image_sha256": image_sha,
+                },
+                "notes": {
+                    "url": f"{candidate.PUBLIC_BASE_URL}/{names['notes_immutable']}",
+                    "size_bytes": manifest["notes"]["size_bytes"],
+                    "sha256": manifest["notes"]["sha256"],
+                },
+            }, sort_keys=True).encode()
+
+        self.host.files["manifest.json"] = catalog("stable", "0.9.0-8", "e" * 64, "f" * 64)
+        self.host.files["manifest_beta.json"] = catalog("beta", "0.9.0-8", "e" * 64, "f" * 64)
+        previous = candidate.sha256(self.host.files["manifest.json"])
+        other = candidate.sha256(self.host.files["manifest_beta.json"])
+        stale = publisher.publication_binding(
+            f.source_sha, final_sha, receipt["build_receipt_sha256"], "stable", previous, other)
+        self.host.events.clear()
+        with self.assertRaisesRegex(ValueError, "active same-version Beta"):
+            publisher.publish(final, f.source_sha, final_sha, previous,
+                              self.host.connect, self.host.read, binding=stale)
+        self.assertFalse(any(event[0] == "replace" for event in self.host.events))
+
+        artifact = manifest["artifact"]
+        self.host.files["manifest_beta.json"] = catalog(
+            "beta", manifest["version"], artifact["sha256"], artifact["image_sha256"])
+        other = candidate.sha256(self.host.files["manifest_beta.json"])
+        binding = publisher.publication_binding(
+            f.source_sha, final_sha, receipt["build_receipt_sha256"], "stable", previous, other)
+        publisher.publish(final, f.source_sha, final_sha, previous,
+                          self.host.connect, self.host.read, binding=binding)
+        self.assertEqual(self.host.files["manifest.json"], (final / "catalog/manifest.json").read_bytes())
 
     def test_full_production_transaction_assets_read_back_before_catalog(self):
         self.publish()
@@ -202,7 +354,7 @@ class FirmwarePublicationTests(unittest.TestCase):
         self.host = FakeHost()
         self.host.files["manifest.json"] = b'{"version":"0.9.0-9"}'
         self.previous_sha = candidate.sha256(self.host.files["manifest.json"])
-        with self.assertRaisesRegex(ValueError, "version already published"):
+        with self.assertRaisesRegex(ValueError, "same-version publication requires"):
             self.publish()
         self.assertNotIn(("connect",), self.host.events)
 

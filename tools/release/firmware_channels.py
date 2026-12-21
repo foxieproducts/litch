@@ -298,7 +298,36 @@ def capture_build(run_id: str, output: Path, attempt: str | None = None) -> dict
     return record
 
 
-def _release(tag: str, source: str, version: str, channel: str) -> dict:
+def _verify_repeat_parent(release: dict, source: str, version: str, channel: str,
+                          receipt_sha: str | None = None) -> None:
+    """Require a new descendant candidate; the locked publisher verifies archive bytes."""
+    identity = workflow.candidate.release_identity
+    parsed = identity.parse_release_tag(release.get("tag_name"))
+    previous_source = release.get("target_commitish")
+    if (parsed is None or parsed[0] != channel
+            or identity.canonical_version(parsed[1]) != identity.canonical_version(version)
+            or not workflow.candidate.SOURCE_PATTERN.fullmatch(previous_source or "")):
+        raise PublicationError("Prior same-version release has no exact source and tag identity")
+    if previous_source == source:
+        raise PublicationError("Same-version repeat requires a newer source commit")
+    try:
+        subprocess.run(["git", "merge-base", "--is-ancestor", previous_source, source],
+                       cwd=ROOT, check=True, capture_output=True, timeout=15)
+    except Exception as error:
+        raise PublicationError("Same-version repeat source is not a verified newer descendant")
+    assets = release.get("assets", [])
+    if not isinstance(assets, list) or any(not isinstance(asset, dict) for asset in assets):
+        raise PublicationError("Prior same-version release has invalid asset metadata")
+    receipts = [asset for asset in assets if asset.get("name") == "build-candidate.json"]
+    if (len(receipts) != 1 or not isinstance(receipts[0].get("digest"), str)
+            or not re.fullmatch(r"sha256:[0-9a-f]{64}", receipts[0]["digest"])):
+        raise PublicationError("Prior same-version release has no verifiable archived build receipt")
+    if receipt_sha and receipts[0]["digest"] == "sha256:" + receipt_sha:
+        raise PublicationError("This exact build receipt is already published; recover its existing release")
+
+
+def _release(tag: str, source: str, version: str, channel: str,
+             receipt_sha: str | None = None) -> dict:
     try:
         pages = json.loads(workflow.gh(
             "api", "--paginate", "--slurp", "-H", "Cache-Control: no-cache",
@@ -310,7 +339,33 @@ def _release(tag: str, source: str, version: str, channel: str) -> dict:
     if len(matches) != 1:
         raise PublicationError("Expected exactly one channel draft. Reconcile duplicate or missing release records.")
     release = matches[0]
-    final_tag = f"fw-{channel}-{version}"
+    candidate_match = re.fullmatch(r"candidate-(beta|stable)-([1-9][0-9]*)-([1-9][0-9]*)", tag)
+    if candidate_match is None or candidate_match[1] != channel:
+        raise PublicationError("Channel draft tag does not bind the exact run and attempt.")
+    _, run_id, attempt = candidate_match.groups()
+    identity = workflow.candidate.release_identity
+    same_version = []
+    for record in records:
+        parsed = identity.parse_release_tag(record.get("tag_name"))
+        if (parsed and parsed[0] == channel
+                and identity.canonical_version(parsed[1]) == identity.canonical_version(version)):
+            same_version.append(record)
+    if same_version:
+        try:
+            prior = identity.latest_release(records, channel, version)
+        except ValueError as error:
+            raise PublicationError("Prior same-version release history is invalid or ambiguous") from error
+        if prior is None:
+            raise PublicationError("Prior same-version release is ambiguous")
+        if receipt_sha is not None:
+            prior_receipts = [asset for asset in prior.get("assets", [])
+                              if asset.get("name") == "build-candidate.json"]
+            if len(prior_receipts) == 1 and prior_receipts[0].get("digest") == "sha256:" + receipt_sha:
+                raise PublicationError("This exact build receipt is already published; recover its existing release")
+        _verify_repeat_parent(prior, source, version, channel, receipt_sha)
+    final_tag = identity.release_tag(channel, version,
+                                     run_id if same_version else None,
+                                     attempt if same_version else None)
     if any(record.get("tag_name") == final_tag for record in records):
         raise PublicationError("Both draft and final channel records exist for this version; reconcile without rewriting either.")
     assets = release.get("assets", [])
@@ -434,7 +489,8 @@ def prepare_notes(channel: str, candidate: dict, output: Path) -> dict:
 def capture_draft_record(candidate: dict, channel: str, output: Path) -> dict:
     _temp_output(output)
     tag = f"candidate-{channel}-{candidate['candidate_run_id']}-{candidate['candidate_run_attempt']}"
-    release = _release(tag, candidate["source_sha"], candidate["version"], channel)
+    release = _release(tag, candidate["source_sha"], candidate["version"], channel,
+                       candidate["receipt_sha256"])
     _validate_draft_context(release, candidate, channel)
     catalog_raw, catalog = _catalog(channel)
     if channel == "stable" and workflow.candidate.history_version_key(catalog["version"]) > \
@@ -459,7 +515,8 @@ def capture_draft(channel: str, handoff: Path, output: Path) -> dict:
 
 def _check_live_draft(data: dict) -> None:
     tag = f"candidate-{data['channel']}-{data['candidate_run_id']}-{data['candidate_run_attempt']}"
-    release = _release(tag, data["source_sha"], data["version"], data["channel"])
+    release = _release(tag, data["source_sha"], data["version"], data["channel"],
+                       data["receipt_sha256"])
     _validate_draft_context(release, _candidate_from_promotion(data), data["channel"])
     check_previous(release["body"].encode("utf-8"), data["notes_sha256"])
     raw, _ = _catalog(data["channel"])

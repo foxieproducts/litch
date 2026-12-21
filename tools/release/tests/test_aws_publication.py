@@ -15,6 +15,7 @@ RELEASE_TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RELEASE_TOOLS))
 
 import official_candidate as candidate
+import firmware_publication as publisher
 import publish_aws as aws
 from test_official_candidate import CandidateFixture
 
@@ -278,9 +279,9 @@ class S3PublicationTransactionTests(unittest.TestCase):
         self.s3.store("fw/manifest.json", b'{"version":"0.7"}', {})
         self.previous_sha = candidate.sha256(b'{"version":"0.7"}')
 
-    def publish(self):
+    def publish(self, binding=None):
         aws.publish(self.final, self.fixture.source_sha, self.final_sha,
-                    self.previous_sha, self.s3.host, self.s3.read)
+                    self.previous_sha, self.s3.host, self.s3.read, binding=binding)
 
     def test_assets_land_before_catalog_and_lock_is_released(self):
         self.publish()
@@ -373,6 +374,55 @@ class S3PublicationTransactionTests(unittest.TestCase):
                 self.assertIn(LOCK_KEY, self.s3.objects)
                 self.assertEqual(self.s3.objects["fw/manifest.json"][0], b'{"version":"0.7"}')
 
+    def test_locked_binding_allows_stable_only_for_exact_active_beta(self):
+        manifest = json.loads((self.final / "catalog/manifest.json").read_bytes())
+        artifact = manifest["artifact"]
+        notes = manifest["notes"]
+
+        def catalog(channel, version, artifact_sha, image_sha, notes_sha):
+            names = candidate.artifact.release_names(channel, version, artifact_sha, notes_sha)
+            return json.dumps({
+                "schema_version": 1, "channel": channel, "version": version,
+                "target": "esp32s3", "chip_id": candidate.artifact.ESP32S3_CHIP_ID,
+                "artifact": {"url": f"{candidate.PUBLIC_BASE_URL}/{names['firmware_immutable']}",
+                             "size_bytes": artifact["size_bytes"], "sha256": artifact_sha,
+                             "image_sha256": image_sha},
+                "notes": {"url": f"{candidate.PUBLIC_BASE_URL}/{names['notes_immutable']}",
+                          "size_bytes": notes["size_bytes"], "sha256": notes_sha},
+            }, sort_keys=True).encode()
+
+        previous = catalog("stable", "0.9.0-8", "e" * 64, "f" * 64, "a" * 64)
+        matching_beta = catalog("beta", manifest["version"], artifact["sha256"],
+                                artifact["image_sha256"], notes["sha256"])
+        receipt = candidate.verify(self.final, self.fixture.source_sha, self.final_sha)
+        previous_sha = candidate.sha256(previous)
+        other_sha = candidate.sha256(matching_beta)
+        binding = publisher.publication_binding(
+            self.fixture.source_sha, self.final_sha, receipt["build_receipt_sha256"],
+            "stable", previous_sha, other_sha)
+
+        self.s3 = FakeS3()
+        self.s3.store("fw/manifest.json", previous, {})
+        self.s3.store("fw/manifest_beta.json", matching_beta, {})
+        self.previous_sha = previous_sha
+        self.publish(binding)
+        self.assertEqual(self.s3.objects["fw/manifest.json"][0],
+                         (self.final / "catalog/manifest.json").read_bytes())
+        self.assertEqual(self.s3.objects["fw/manifest_beta.json"][0], matching_beta)
+        self.assertNotIn(LOCK_KEY, self.s3.objects)
+
+        stale_beta = catalog("beta", "0.9.0-8", "e" * 64, "f" * 64, "a" * 64)
+        self.s3 = FakeS3()
+        self.s3.store("fw/manifest.json", previous, {})
+        self.s3.store("fw/manifest_beta.json", stale_beta, {})
+        self.previous_sha = previous_sha
+        with self.assertRaisesRegex(aws.PublicationError, "publication binding"):
+            self.publish(binding)
+        self.assertEqual(self.s3.objects["fw/manifest.json"][0], previous)
+        self.assertNotIn("fw/manifest.json", self.s3.keys_written())
+        self.assertNotIn(LOCK_KEY, self.s3.objects)
+
+
     def test_held_lock_stops_publication_before_any_upload(self):
         self.s3.store(LOCK_KEY, b"another run", {})
         with self.assertRaises(aws.LockUnavailable):
@@ -394,6 +444,18 @@ class S3PublicationTransactionTests(unittest.TestCase):
             self.publish()
         self.assertEqual(self.s3.objects["fw/manifest.json"][0], b'{"version":"0.7"}')
         self.assertNotIn(LOCK_KEY, self.s3.objects)
+
+
+class PublishAwsCliBindingTests(unittest.TestCase):
+    def test_optional_reviewed_binding_is_forwarded_without_new_cli_input(self):
+        binding = "a" * 64
+        argv = ["publish_aws.py", "--candidate", "/tmp/candidate", "--source-sha", "b" * 40,
+                "--receipt-sha256", "c" * 64, "--previous-manifest-sha256", "d" * 64]
+        with (patch.dict(os.environ, {"LITCH_PUBLICATION_BINDING": binding}),
+              patch.object(sys, "argv", argv), patch.object(aws, "publish") as publish):
+            self.assertEqual(aws.main(), 0)
+        self.assertEqual(publish.call_args.kwargs["binding"], binding)
+        self.assertEqual(len(publish.call_args.args), 5)
 
 
 if __name__ == "__main__":

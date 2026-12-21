@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-from datetime import datetime
+from datetime import datetime, timezone
 import firmware_artifact as artifact
 import json
 from pathlib import Path
@@ -37,6 +37,14 @@ APP_VERSION = re.compile(
     r"(const AppReleaseIdentity litchAppReleaseIdentity = AppReleaseIdentity\(\n)"
     r"  version: '([^'\n]*)',\n  nativeVersion: '([^'\n]+)',\n"
     r"  buildNumber: '([1-9][0-9]*)',\n(\);)"
+)
+_TAG_VERSION = re.compile(
+    r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){1,2}(?:-(?:0|[1-9][0-9]*))?\Z"
+)
+_RELEASE_TAG = re.compile(
+    r"fw-(beta|stable)-((?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){1,2}"
+    r"(?:-(?:0|[1-9][0-9]*))?)"
+    r"(?:-r([1-9][0-9]*)-([1-9][0-9]*))?\Z"
 )
 
 
@@ -75,6 +83,92 @@ def release_records(value: list) -> list:
     return records
 
 
+def parse_release_tag(tag: str) -> tuple[str, str, str | None, str | None] | None:
+    """Parse immutable channel tags while retaining the original display version."""
+    if not isinstance(tag, str):
+        return None
+    match = _RELEASE_TAG.fullmatch(tag)
+    if match is None:
+        return None
+    return match[1], match[2], match[3], match[4]
+
+
+def release_tag(channel: str, version: str, run_id: str | None = None,
+                attempt: str | None = None) -> str:
+    """Return the first-publication tag or an invisible run-keyed repeat tag."""
+    if channel not in ("beta", "stable") or not isinstance(version, str) or not _TAG_VERSION.fullmatch(version):
+        raise ValueError("invalid release tag identity")
+    if (run_id is None) != (attempt is None):
+        raise ValueError("repeat release tag needs both run id and attempt")
+    if run_id is None:
+        return f"fw-{channel}-{version}"
+    if (not isinstance(run_id, str) or not re.fullmatch(r"[1-9][0-9]*", run_id)
+            or not isinstance(attempt, str) or not re.fullmatch(r"[1-9][0-9]*", attempt)):
+        raise ValueError("invalid repeat release run identity")
+    return f"fw-{channel}-{version}-r{run_id}-{attempt}"
+
+
+def latest_release(releases: list, channel: str, version: str | None = None) -> dict | None:
+    """Select the unique newest published release for a channel and optional version."""
+    if channel not in ("beta", "stable"):
+        raise ValueError("invalid release channel")
+    if version is not None and (not isinstance(version, str) or not _TAG_VERSION.fullmatch(version)):
+        raise ValueError("invalid release version filter")
+    candidates = []
+    seen_tags = set()
+    for record in release_records(releases):
+        if type(record.get("draft")) is not bool or not isinstance(record.get("tag_name"), str):
+            raise ValueError("incomplete GitHub release record")
+        if record["draft"]:
+            continue
+        raw_tag = record["tag_name"]
+        if not raw_tag.startswith(f"fw-{channel}-"):
+            continue
+        parsed = parse_release_tag(raw_tag)
+        if parsed is None:
+            raise ValueError("malformed published release tag")
+        _, tagged_version, _, _ = parsed
+        if raw_tag in seen_tags:
+            raise ValueError("ambiguous duplicate published release tag")
+        seen_tags.add(raw_tag)
+        if version is not None and tagged_version != version:
+            continue
+        published_at = record.get("published_at")
+        if not isinstance(published_at, str):
+            raise ValueError("published release is missing its publication time")
+        try:
+            stamp = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+            if stamp.tzinfo is None:
+                # Older local fixtures/records used date-only UTC timestamps.
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            stamp = stamp.astimezone(timezone.utc)
+        except (ValueError, OverflowError) as error:
+            raise ValueError("invalid published release timestamp") from error
+        candidates.append((stamp, record))
+    if not candidates:
+        return None
+    latest_stamp = max(stamp for stamp, _ in candidates)
+    newest = [record for stamp, record in candidates if stamp == latest_stamp]
+    if len(newest) != 1:
+        raise ValueError("ambiguous latest published release")
+    return newest[0]
+
+
+def release_manifest_matches(record: dict, manifest: dict) -> bool:
+    """Require GitHub's unique manifest asset metadata to bind the live catalog bytes."""
+    assets = record.get("assets")
+    if not isinstance(assets, list):
+        return False
+    named = [asset for asset in assets if isinstance(asset, dict)
+             and asset.get("name") == "manifest_beta.json"]
+    if len(named) != 1:
+        return False
+    raw = artifact.render_manifest_json(manifest).encode("utf-8")
+    asset = named[0]
+    return (type(asset.get("size")) is int and asset["size"] == len(raw)
+            and asset.get("digest") == "sha256:" + hashlib.sha256(raw).hexdigest())
+
+
 def next_beta_version(releases: list, *, series: str = SERIES) -> str:
     # Drafts, candidate tags and local builds do not consume N. A stable-only
     # bare release occupies zero; later stable promotions do not advance N.
@@ -86,13 +180,19 @@ def next_beta_version(releases: list, *, series: str = SERIES) -> str:
             raise ValueError("incomplete GitHub release record")
         if release["draft"]:
             continue
-        initial_stable = series in BARE_INITIAL_SERIES and release["tag_name"] in (
-            f"fw-stable-{series}", f"fw-stable-{series}-0")
-        if not release["tag_name"].startswith("fw-beta-") and not initial_stable:
+        parsed = parse_release_tag(release["tag_name"])
+        is_channel_tag = release["tag_name"].startswith(("fw-beta-", "fw-stable-"))
+        if is_channel_tag and parsed is None:
+            raise ValueError("malformed published release tag")
+        if parsed is None:
+            continue
+        channel, version, _, _ = parsed
+        initial_stable = (channel == "stable" and series in BARE_INITIAL_SERIES
+                          and version in (series, f"{series}-0"))
+        if channel != "beta" and not initial_stable:
             continue
         if not release.get("published_at"):
             raise ValueError("published beta is missing its publication time")
-        version = release["tag_name"].split("-", 2)[2]
         if any(version.startswith(known) for known in SUPPORTED_SERIES):
             if release_series(version) == series:
                 numbers.append(sequence(version))
@@ -104,14 +204,15 @@ def _unpublished_beta_expectation(version: str, releases: list) -> str:
     series = release_series(version)
     records = release_records(releases)
     for record in records:
-        if (record.get("draft") is False and isinstance(record.get("tag_name"), str)
-                and any(record["tag_name"].startswith(prefix)
-                        and canonical_version(record["tag_name"].removeprefix(prefix))
-                        == canonical_version(version)
-                        for prefix in ("fw-beta-", "fw-stable-"))):
+        parsed = parse_release_tag(record.get("tag_name"))
+        if (record.get("draft") is False and parsed is not None
+                and canonical_version(parsed[1]) == canonical_version(version)):
             if not record.get("published_at"):
                 raise ValueError("matching release is missing its publication time; cannot prove identity unused")
             raise ValueError("version already published; do not rebuild a used identity")
+        if (record.get("draft") is False and isinstance(record.get("tag_name"), str)
+                and record["tag_name"].startswith(("fw-beta-", "fw-stable-")) and parsed is None):
+            raise ValueError("malformed published release tag")
     return next_beta_version(records, series=series)
 
 
@@ -154,19 +255,16 @@ def check_public_baseline(releases: list, manifest: dict, recovered_receipt: Pat
         if recovered_receipt is None or recovered_sha256 is None:
             raise ValueError("recovered receipt and independently retained digest are required together")
         check_recovered_publication(manifest, recovered_receipt, recovered_sha256)
-    official = [r for r in release_records(releases)
-                if r.get("draft") is False and r.get("tag_name", "").startswith("fw-beta-")]
-    if not official:
+    latest = latest_release(releases, "beta")
+    if latest is None:
         # The public repository starts after the original published catalogs.
         # Bind the supplied fresh Beta snapshot to the canonical app endpoint.
         check_public_baseline_for_migration(manifest)
         return
-    if any(not r.get("published_at") for r in official):
-        raise ValueError("verify the previous beta release and public manifest before preparation")
-    latest = max(official, key=lambda r: r["published_at"])
+    latest_version = parse_release_tag(latest["tag_name"])[1]
     if (not isinstance(manifest, dict) or manifest.get("schema_version") != 1
             or manifest.get("channel") != "beta" or manifest.get("target") != "esp32s3"
-            or manifest.get("version") != latest["tag_name"].removeprefix("fw-beta-")):
+            or canonical_version(manifest.get("version", "")) != canonical_version(latest_version)):
         if recovered_receipt is None or recovered_sha256 is None:
             raise ValueError("public beta and release history disagree; recover the exact publication receipt first")
         receipt = json.loads(recovered_receipt.read_bytes())
@@ -279,12 +377,27 @@ def firmware_update(header: str, version: str, releases: list, manifest: dict,
                     recovered_receipt: Path | None, recovered_sha256: str | None) -> str:
     current = single(HEADER_VERSION, header, "firmware version")[2]
     series = release_series(version)
-    if current == version and version in RESERVED_BETA_VERSIONS:
+    latest_beta = latest_release(releases, "beta") if current == version else None
+    repeated_live_beta = (
+        current == version and latest_beta is not None
+        and parse_release_tag(latest_beta["tag_name"])[1] == version
+        and isinstance(manifest, dict) and manifest.get("channel") == "beta"
+        and manifest.get("version") == version
+        and release_manifest_matches(latest_beta, manifest)
+    )
+    if repeated_live_beta:
+        # Source preparation may refresh an existing candidate only when the
+        # live Beta catalog and immutable release history name that exact build.
+        pass
+    elif current == version and version in RESERVED_BETA_VERSIONS:
         # Recheck a reserved, unused version against later publications.
         _unpublished_beta_expectation(version, releases)
     else:
-        has_beta = any(r.get("draft") is False and r.get("tag_name", "").startswith("fw-beta-")
-                       for r in release_records(releases))
+        has_beta = any(
+            record.get("draft") is False and isinstance(record.get("tag_name"), str)
+            and record["tag_name"].startswith("fw-beta-")
+            for record in release_records(releases)
+        )
         floor = None if has_beta or not isinstance(manifest, dict) else manifest.get("version")
         check_next_beta(version, releases, floor)
     check_public_baseline(releases, manifest, recovered_receipt, recovered_sha256)

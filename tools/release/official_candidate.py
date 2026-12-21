@@ -194,12 +194,9 @@ def draft_notes(root: Path, source_sha: str, base_sha: str) -> bytes:
 def resolve_notes_base(root: Path, releases: list, channel: str, bootstrap: str) -> str:
     if channel not in ("beta", "stable"):
         fail("invalid notes channel")
-    releases = release_identity.release_records(releases)
-    official = sorted((r for r in releases if not r["draft"]
-                       and r["tag_name"].startswith(f"fw-{channel}-")),
-                      key=lambda r: r["published_at"], reverse=True)
-    if official:
-        base = git(root, "rev-parse", "--verify", official[0]["tag_name"] + "^{commit}").decode().strip()
+    latest = release_identity.latest_release(releases, channel)
+    if latest is not None:
+        base = git(root, "rev-parse", "--verify", latest["tag_name"] + "^{commit}").decode().strip()
         if bootstrap and bootstrap != base:
             fail("notes base must match the last official release")
     else:

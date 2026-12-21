@@ -55,7 +55,11 @@ spellings. Local retries and stable promotions reuse the candidate's version.
 Prepare firmware independently with `tools/release/release_identity.py prepare-firmware`
 after reconciling complete release history and the live Beta catalog. On publication,
 promotion creates and verifies `fw-beta-<firmware-version>` or `fw-stable-<firmware-version>`
-at the firmware build commit. The [app publication instructions](../../app/README.md#publishing-the-companion-app)
+at the firmware build commit for its first publication. When you publish the
+same version again, promotion automatically creates a new archive tag named
+`fw-<channel>-<firmware-version>-r<run-id>-<attempt>`. The app still shows the
+same version. Previous tags, receipts and digest-addressed downloads remain
+available. The [app publication instructions](../../app/README.md#publishing-the-companion-app)
 cover store versions, build numbers and their separate tags.
 
 The initial 1.0.2 build reads the [launch notes](initial_1.0.2.txt) from its
@@ -121,6 +125,10 @@ It automates the procedure below. Choose one procedure per build.
    temporary read failures, and restores the previous publishing setting.
    Promotion checks the retained files, publishes the immutable assets before
    replacing the manifest, and verifies what the companion app can download.
+   Promotion binds the candidate receipts to the current Beta and Stable
+   catalog digests and rechecks both under the shared publication lock.
+   For a correction to an existing version, follow the repeat release
+   procedure below.
 5. Run `python3 tools/release/firmware_workflow.py verify <inputs.json>` with
    the same inputs to check the active channel delivery, including its catalog
    and compatibility aliases. After a later channel
@@ -216,6 +224,20 @@ python3 tools/release/firmware_channels.py publish stable "$run_dir/release-revi
 Release verifies the published Beta source, run, attempt and receipt before
 using the protected promotion workflow. Check that the [Release catalog](https://updates.foxieproducts.com/fw/manifest.json)
 and Beta catalog have the same firmware artifact digest.
+
+#### Republish a corrected build at the same displayed version
+
+Merge the fix on top of the previously published commit. Keep the firmware
+version unchanged and use one heading for that version in the release notes.
+In a fresh temporary run directory, use the usual commands above to start
+one new build of the descendant commit. Prepare and review its Beta draft,
+publish it, and verify the live Beta catalog. Then prepare and review the
+separate Release draft using that same build receipt. Stable promotion
+requires the exact firmware and image digests now live on Beta.
+
+The app does not offer an automatic update when the installed version
+matches the catalog. To install the correction, open **Board update**,
+select the channel and tap **Reinstall**.
 
 #### Recover an interrupted command
 

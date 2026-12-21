@@ -194,8 +194,9 @@ class FirmwareChannelsTests(unittest.TestCase):
                  "target_commitish": "a" * 40, "name": "Review firmware 1.0.6 for beta",
                  "body": "Notes", "assets": [{"name": "notes-context.json", "size": 124,
                                                    "digest": "sha256:" + "e" * 64}]}
-        collision = dict(draft, tag_name="fw-beta-1.0.6", draft=False)
-        for rows in ([], [draft, draft], [draft, collision]):
+        first_collision = dict(draft, tag_name="fw-beta-1.0.6", draft=False)
+        repeat_collision = dict(draft, tag_name="fw-beta-1.0.6-r12-1", draft=False)
+        for rows in ([], [draft, draft], [draft, first_collision], [draft, repeat_collision]):
             with self.subTest(rows=rows), patch.object(channels.workflow, "gh", return_value=json.dumps([rows])):
                 with self.assertRaises(PublicationError):
                     channels._release("candidate-beta-12-1", "a" * 40, "1.0.6", "beta")

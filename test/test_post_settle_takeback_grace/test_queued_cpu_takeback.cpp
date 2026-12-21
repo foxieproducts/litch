@@ -102,7 +102,7 @@ void TestQueuedCpuCaptureKeepsTakebackCandidate() {
             fxe::ManualMillis::AdvanceMs(liftAtMs - elapsed);
         }
 
-        if (captureOrder != 0U) {
+        if (captureOrder != 0U && captureOrder != 3U) {
             uint64_t occupied = rookPlaced;
             if (captureOrder == 1U) {
                 const uint64_t victimLifted = occupied & ~(1ULL << 39U);
@@ -159,6 +159,25 @@ void TestQueuedCpuCaptureKeepsTakebackCandidate() {
         DispatchQueuedCpuObservation(
             dispatcher, sequence, rookPlaced, cpuTargetLifted);
         coordinator.Update();
+        if (captureOrder == 3U) {
+            const uint64_t targetReseated =
+                cpuTargetLifted | (1ULL << 39U);
+            DispatchQueuedCpuObservation(
+                dispatcher, sequence, cpuTargetLifted, targetReseated);
+            coordinator.Update();
+            CheckQueuedCpu(stateMachine.HasQueuedCpuMove() &&
+                               !coordinator.HasPendingUndoCommand() &&
+                               !stateMachine.IsUndoPromptActive() &&
+                               !stateMachine.HasCpuIllegal() &&
+                               !stateMachine.HasHumanIllegal() &&
+                               stateMachine.GetExpectedOccupancyMask() ==
+                                   rookPlaced &&
+                               stateMachine.GetPhysicalOccupancyMask() ==
+                                   rookPlaced &&
+                               coordinator.GetUndoHistoryMoveCount() == 1U,
+                           "queued CPU capture: target reseat releases the staged victim and keeps the reply");
+            return;
+        }
         CheckQueuedCpu(stateMachine.HasQueuedCpuMove() &&
                            coordinator.GetUndoHistoryMoveCount() == 1U &&
                            !coordinator.HasPendingUndoCommand() &&
@@ -224,6 +243,7 @@ void TestQueuedCpuCaptureKeepsTakebackCandidate() {
     run("build/test_takeback_queued_cpu_4_9s.json", 4900U, 0U);
     run("build/test_takeback_queued_cpu_victim_first.json", 100U, 1U);
     run("build/test_takeback_queued_cpu_mover_first.json", 100U, 2U);
+    run("build/test_takeback_queued_cpu_target_reseat.json", 2000U, 3U);
 }
 
 } // namespace

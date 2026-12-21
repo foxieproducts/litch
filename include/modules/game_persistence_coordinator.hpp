@@ -985,6 +985,7 @@ class GamePersistenceCoordinator final {
         bool duckChessFirstGuidance = false;
         bool duckInverseSelected = false;
         bool undoInProgress = false;
+        bool reseatCancelPending = false;
         bool hintOwned = false;
         bool requiresDuckFirst = false;
         uint32_t armedAtMs = 0U;
@@ -1009,6 +1010,9 @@ class GamePersistenceCoordinator final {
         uint64_t afterOccupiedMask = 0ULL;
         runtime::GameClockState beforeClock{};
         runtime::GameClockState afterClock{};
+        runtime::GameClockState reseatClock{};
+        UciMove queuedCpuMoveUci{};
+        uint8_t queuedCpuCaptureSquare = runtime::CHESS_INTERACTION_INVALID_SQUARE;
         uint32_t beforeRngSeed = 1U;
         uint32_t afterRngSeed = 1U;
         uint64_t beforeMovedSquares = 0ULL;
@@ -1029,6 +1033,12 @@ class GamePersistenceCoordinator final {
                                 bool observationAlreadyApplied = false);
     bool ValidateTakebackGraceBoardEvent(
         const runtime::AppEvent& event);
+    bool TakebackGraceSettingsMatch() const;
+    bool TryCancelTakebackGraceOnReseat(
+        const runtime::AppEvent& event,
+        uint64_t changedMask,
+        uint64_t occupiedMask);
+    void CompleteTakebackGraceReseat();
     void ShowTakebackGraceDuckGuidance(
         const runtime::AppEvent& event,
         uint64_t changedMask,

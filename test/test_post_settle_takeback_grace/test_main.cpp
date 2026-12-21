@@ -124,6 +124,118 @@ void TestDefaultGraceAcceptsInverseBeforeOneSecond() {
           "grace: exact takeback restores the pre-move setup lifecycle");
 }
 
+void TestReseatingPlayedSquareCancelsAutomaticTakeback() {
+    const auto run = [](const char* const path,
+                        const uint32_t startMs,
+                        const bool acknowledgeUndoBeforeReseat,
+                        const uint32_t elapsedBeforeLiftMs = 500U,
+                        const uint32_t delayAfterLiftMs = 0U,
+                        const bool expectGraceAfterReseat = true) {
+        (void)std::remove(path);
+        fxe::ManualMillis::SetNowMs(startMs);
+
+        modules::SettingsStoreConfig settingsConfig;
+        settingsConfig.path = path;
+        settingsConfig.deferredSaveDelayMs = 999999U;
+        runtime::GameStateMachine stateMachine(MakeConfig());
+        modules::SettingsStore settings(settingsConfig);
+        test_support::BoundedHintEngine engine;
+        Check(settings.Load(), "reseat: settings load");
+        ApplyInstantMoveConfirmation(settings, stateMachine);
+        settings.Doc()["TAKEBACK_GRACE_SECONDS"] = 5U;
+        settings.Doc()["TIMER"] = 2U;
+        modules::GamePersistenceCoordinator coordinator(
+            settings, engine, stateMachine);
+        Check(coordinator.LoadOrInitialize(), "reseat: coordinator load");
+        stateMachine.ApplyPhysicalOccupancySnapshot(
+            stateMachine.GetExpectedOccupancyMask());
+        stateMachine.Tick();
+        coordinator.Update();
+        fxe::ManualMillis::AdvanceMs(750U);
+        coordinator.Update();
+        runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
+        uint32_t sequence = 1U;
+
+        CommitQuietMove(
+            stateMachine, coordinator, dispatcher, sequence, 52U, 36U);
+        coordinator.Update();
+        const runtime::GameClock& clock = coordinator.GetGameClock();
+        const uint32_t forwardWhite = clock.GetRemainingMs(
+            runtime::ClockSide::White);
+        const uint32_t forwardBlack = clock.GetRemainingMs(
+            runtime::ClockSide::Black);
+        Check(clock.GetActiveSide() == runtime::ClockSide::Black,
+              "reseat: e4 starts the opponent clock");
+        char forwardFen[160] = {};
+        Check(engine.GetFen(forwardFen, sizeof(forwardFen)),
+              "reseat: capture committed FEN");
+        const uint64_t forward = stateMachine.GetExpectedOccupancyMask();
+        fxe::ManualMillis::AdvanceMs(elapsedBeforeLiftMs);
+        coordinator.Update();
+        const uint32_t blackAfterThinking = clock.GetRemainingMs(
+            runtime::ClockSide::Black);
+        Check(blackAfterThinking < forwardBlack,
+              "reseat: opponent time is consumed before the physical lift");
+
+        const uint64_t lifted = forward & ~(1ULL << 36U);
+        DispatchObservation(dispatcher, sequence, forward, lifted);
+        Check(stateMachine.IsUndoPromptActive() &&
+                  coordinator.HasPendingUndoCommand(),
+              "reseat: e4 lift starts the automatic takeback");
+        if (acknowledgeUndoBeforeReseat) {
+            coordinator.Update();
+            char rewoundFen[160] = {};
+            Check(engine.GetFen(rewoundFen, sizeof(rewoundFen)) &&
+                      std::strcmp(
+                          rewoundFen,
+                          "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1") == 0,
+                  "reseat: coordinator update acknowledges the inverse");
+        }
+        if (delayAfterLiftMs != 0U) {
+            fxe::ManualMillis::AdvanceMs(delayAfterLiftMs);
+        }
+
+        const uint64_t reseated = lifted | (1ULL << 36U);
+        DispatchObservation(dispatcher, sequence, lifted, reseated);
+        coordinator.Update();
+
+        char finalFen[160] = {};
+        Check(engine.GetFen(finalFen, sizeof(finalFen)) &&
+                  std::strcmp(finalFen, forwardFen) == 0,
+              acknowledgeUndoBeforeReseat
+                  ? "reseat: post-ack e4 landing restores the committed move"
+                  : "reseat: pre-ack e4 landing cancels the pending inverse");
+        Check(coordinator.GetUndoHistoryMoveCount() == 1U &&
+                  !stateMachine.IsUndoPromptActive() &&
+                  !coordinator.HasPendingUndoCommand(),
+              acknowledgeUndoBeforeReseat
+                  ? "reseat: acknowledged inverse is canceled cleanly"
+                  : "reseat: pending inverse is canceled cleanly");
+        Check(stateMachine.GetPhysicalOccupancyMask() == forward &&
+                  stateMachine.GetExpectedOccupancyMask() == forward &&
+                  stateMachine.GetHumanIllegalMask() == 0ULL,
+              "reseat: forward board is restored without correction residue");
+        Check(clock.GetActiveSide() == runtime::ClockSide::Black &&
+                  clock.GetRemainingMs(runtime::ClockSide::White) == forwardWhite &&
+                  clock.GetRemainingMs(runtime::ClockSide::Black) ==
+                      blackAfterThinking,
+              "reseat: resume the consumed clock without adding another increment");
+        const uint64_t nextLift = forward & ~(1ULL << 36U);
+        DispatchObservation(dispatcher, sequence, forward, nextLift);
+        Check(stateMachine.IsUndoPromptActive() == expectGraceAfterReseat &&
+                  coordinator.HasPendingUndoCommand() ==
+                      expectGraceAfterReseat,
+              expectGraceAfterReseat
+                  ? "reseat: original remaining grace admits a second takeback"
+                  : "reseat: expired grace does not restart after reseat");
+    };
+
+    run("build/test_post_settle_reseat_before_ack.json", 51000U, false);
+    run("build/test_post_settle_reseat_after_ack.json", 61000U, true);
+    run("build/test_post_settle_reseat_expired.json", 71000U, true,
+        4900U, 200U, false);
+}
+
 void TestExactDeadlineBelongsToOrdinaryMoveHandling() {
     constexpr const char* path =
         "build/test_post_settle_takeback_deadline.json";
@@ -783,6 +895,7 @@ int main() {
     fxe::ManualMillis::SetNowMs(1000U);
 
     TestDefaultGraceAcceptsInverseBeforeOneSecond();
+    TestReseatingPlayedSquareCancelsAutomaticTakeback();
     TestExactDeadlineBelongsToOrdinaryMoveHandling();
     TestInverseAfterGraceWindowIsOrdinaryInput();
     TestZeroSecondsDisablesAutomaticTakeback();

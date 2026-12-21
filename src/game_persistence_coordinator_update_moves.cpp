@@ -472,7 +472,7 @@ void GamePersistenceCoordinator::ConsumeCommittedMoves() {
             }
             if (isUndo && m_stateMachine.IsUndoPromptActive()) {
                 ScheduleSnapshotRetry("undo_prompt_completion", false);
-            } else {
+            } else if (!m_takebackGrace.reseatCancelPending) {
                 (void)PersistSnapshotDeferredWithRetries(
                     isUndo ? "undo" : "cancel_undo",
                     false);
@@ -480,6 +480,11 @@ void GamePersistenceCoordinator::ConsumeCommittedMoves() {
             RecordVariantTraceCheckpoint();
             continue;
         }
+    }
+    if (m_takebackGrace.reseatCancelPending) {
+        CompleteTakebackGraceReseat();
+        (void)PersistSnapshotDeferredWithRetries(
+            "cancel_undo_reseat", false);
     }
 }
 

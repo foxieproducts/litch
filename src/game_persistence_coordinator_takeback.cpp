@@ -1,6 +1,7 @@
 #include "modules/game_persistence_coordinator.hpp"
 
 #include "modules/takeback_grace_setting.hpp"
+#include "litch_max/chess_notation.hpp"
 #include "runtime/app_event_dispatch.hpp"
 
 namespace modules {
@@ -55,6 +56,19 @@ void GamePersistenceCoordinator::ClearTakebackGrace() {
         m_stateMachine.ClearHintMove();
     }
     m_takebackGrace = TakebackGraceState{};
+}
+
+bool GamePersistenceCoordinator::TakebackGraceSettingsMatch() const {
+    return ReadTimerSetting() == m_takebackGrace.timerSetting &&
+           takeback_grace_setting::ToDurationMs(ReadTakebackGraceSeconds()) ==
+               m_takebackGrace.durationMs &&
+           m_settings.ReadValue("VS_CPU_LEVEL", static_cast<uint32_t>(0U)) ==
+               m_takebackGrace.vsCpuLevel &&
+           m_settings.ReadValue("VS_CPU_PLAYER", static_cast<uint32_t>(2U)) ==
+               m_takebackGrace.vsCpuPlayer &&
+           ReadBoardRotate(m_settings) == m_takebackGrace.boardRotate &&
+           ReadFirstPlayerIsP2(m_settings) ==
+               m_takebackGrace.firstPlayerIsP2;
 }
 
 void GamePersistenceCoordinator::
@@ -155,9 +169,15 @@ void GamePersistenceCoordinator::RestoreTakebackGraceSnapshots(
     if (!m_takebackGrace.undoInProgress) {
         return;
     }
-    m_gameClock.RestoreState(
-        forward ? m_takebackGrace.afterClock
-                : m_takebackGrace.beforeClock);
+    if (forward && m_takebackGrace.reseatCancelPending) {
+        if (ReadTimerSetting() == m_takebackGrace.timerSetting) {
+            m_gameClock.RestoreState(m_takebackGrace.reseatClock);
+        }
+    } else {
+        m_gameClock.RestoreState(
+            forward ? m_takebackGrace.afterClock
+                    : m_takebackGrace.beforeClock);
+    }
     m_vsCpuRngSeed = forward ? m_takebackGrace.afterRngSeed
                              : m_takebackGrace.beforeRngSeed;
     m_stateMachine.SetMovedSquaresMask(
@@ -178,6 +198,11 @@ bool GamePersistenceCoordinator::BeginTakebackGraceUndo(
         m_takebackGrace.hintOwned = false;
     }
     if (m_takebackGrace.cpuResponseQueued) {
+        // The validated UCI includes both squares and any promotion. En
+        // passant needs the actual victim square as well.
+        m_takebackGrace.queuedCpuMoveUci = m_pendingCpuMoveUci;
+        m_takebackGrace.queuedCpuCaptureSquare = m_pendingCpuMoveCaptureSquareValid
+            ? m_pendingCpuMoveCaptureSquare : runtime::CHESS_INTERACTION_INVALID_SQUARE;
         // Transfer ownership to Undo before retiring the selected reply.
         m_takebackGrace.cpuResponseQueued = false;
         m_stateMachine.CancelQueuedCpuMove();
@@ -185,6 +210,9 @@ bool GamePersistenceCoordinator::BeginTakebackGraceUndo(
     } else if (m_takebackGrace.ambiguousCapture) {
         m_stateMachine.CancelMovePreviewForUndo();
     }
+    // Keep the ordinary cancel-Undo snapshot unchanged. A physical reseat has
+    // its own live clock snapshot so it can retain time consumed before pickup.
+    m_takebackGrace.reseatClock = m_gameClock.CaptureState();
     RequestCancelAllThinking();
     (void)m_stateMachine.CancelCompletedSettleForUndo();
 
@@ -222,17 +250,7 @@ bool GamePersistenceCoordinator::ValidateTakebackGraceBoardEvent(
             m_takebackGrace.historyFieldCountAfter ||
         m_undoHistoryRevision !=
             m_takebackGrace.historyRevisionAfter ||
-        ReadTimerSetting() != m_takebackGrace.timerSetting ||
-        takeback_grace_setting::ToDurationMs(ReadTakebackGraceSeconds()) !=
-            m_takebackGrace.durationMs ||
-        m_settings.ReadValue("VS_CPU_LEVEL", static_cast<uint32_t>(0U)) !=
-            m_takebackGrace.vsCpuLevel ||
-        m_settings.ReadValue("VS_CPU_PLAYER", static_cast<uint32_t>(2U)) !=
-            m_takebackGrace.vsCpuPlayer ||
-        ReadBoardRotate(m_settings) !=
-            m_takebackGrace.boardRotate ||
-        ReadFirstPlayerIsP2(m_settings) !=
-            m_takebackGrace.firstPlayerIsP2) {
+        !TakebackGraceSettingsMatch()) {
         ClearTakebackGrace();
         return false;
     }
@@ -492,6 +510,10 @@ bool GamePersistenceCoordinator::TryHandleTakebackGraceBoardEvent(
     const runtime::AppEvent& event,
     const uint64_t changedMask,
     const uint64_t occupiedMask) {
+    if (m_takebackGrace.undoInProgress) {
+        return TryCancelTakebackGraceOnReseat(
+            event, changedMask, occupiedMask);
+    }
     if (!ValidateTakebackGraceBoardEvent(event)) {
         return false;
     }
@@ -518,6 +540,94 @@ bool GamePersistenceCoordinator::TryHandleTakebackGraceBoardEvent(
     }
     return HandleTakebackGraceIdleInverse(
         event, changedMask, occupiedMask);
+}
+
+bool GamePersistenceCoordinator::TryCancelTakebackGraceOnReseat(
+    const runtime::AppEvent& event,
+    const uint64_t changedMask,
+    const uint64_t occupiedMask) {
+    if (!m_takebackGrace.undoInProgress ||
+        !m_stateMachine.IsUndoPromptActive() ||
+        m_takebackGrace.requiresDuckFirst ||
+        m_takebackGrace.duckChessFirstGuidance ||
+        m_takebackGrace.duckInverseSelected ||
+        occupiedMask != m_takebackGrace.afterOccupiedMask) {
+        return false;
+    }
+
+    const auto& board = m_stateMachine.GetChessInteractionModel().board;
+    if (event.seq != 0U && event.seq <= board.sequence) return false;
+    const uint64_t destinations =
+        SquareMask(m_takebackGrace.to) |
+        SquareMask(m_takebackGrace.secondaryTo);
+    const uint64_t missingDestinations =
+        (m_takebackGrace.afterOccupiedMask & ~board.occupiedMask) &
+        destinations;
+    if (missingDestinations == 0ULL ||
+        board.occupiedMask !=
+            (m_takebackGrace.afterOccupiedMask & ~missingDestinations) ||
+        changedMask != missingDestinations) {
+        return false;
+    }
+
+    // Keep the exact reseat owned until Update has consumed any cancellation
+    // request and its normal engine cleanup, including queued-search cleanup.
+    m_takebackGrace.reseatCancelPending = true;
+    if (!ApplyUndoRequest(1U)) {
+        m_takebackGrace.reseatCancelPending = false;
+        return false;
+    }
+    if (m_pendingUndoCommand.kind == UndoCommandKind::None) {
+        m_takebackGrace.undoInProgress = false;
+    }
+    m_stateMachine.HandleGuidedBoardObservation(
+        changedMask, occupiedMask, event.tMs, event.seq);
+    return true;
+}
+
+void GamePersistenceCoordinator::CompleteTakebackGraceReseat() {
+    auto& grace = m_takebackGrace;
+    const auto& model = m_stateMachine.GetChessInteractionModel();
+    if (m_undoHistoryFieldCount != grace.historyFieldCountAfter ||
+        model.board.occupiedMask != grace.afterOccupiedMask ||
+        model.phase.tag != runtime::ChessInteractionPhase::Idle ||
+        !TakebackGraceSettingsMatch()) {
+        ClearTakebackGrace();
+        return;
+    }
+
+    // Expiry limits the next pickup, never restoration of this played turn.
+    grace.armed = fxe::Millis() - grace.armedAtMs < grace.durationMs;
+    grace.undoInProgress = false;
+    grace.reseatCancelPending = false;
+    grace.returnVia = runtime::CHESS_INTERACTION_INVALID_SQUARE;
+    grace.historyRevisionAfter = m_undoHistoryRevision;
+    if (grace.queuedCpuMoveUci.Empty()) {
+        if (!grace.armed) ClearTakebackGrace();
+        return;
+    }
+
+    litch_max::ParsedUciMove parsed;
+    if (!litch_max::TryParseUciMove(grace.queuedCpuMoveUci.CStr(), parsed)) {
+        ClearTakebackGrace();
+        return;
+    }
+    const bool capture = grace.queuedCpuCaptureSquare < 64U;
+    m_pendingCpuMoveUciValid = true;
+    m_pendingCpuMoveUci = grace.queuedCpuMoveUci;
+    m_pendingCpuMoveFrom = parsed.fromSquare;
+    m_pendingCpuMoveTo = parsed.toSquare;
+    m_pendingCpuMoveCaptureSquareValid = capture;
+    m_pendingCpuMoveCaptureSquare = capture ? grace.queuedCpuCaptureSquare : 0U;
+    grace.queuedCpuMoveUci.Clear();
+    if (!QueueLiveCpuMove(parsed.fromSquare, parsed.toSquare, capture,
+                          m_pendingCpuMoveCaptureSquare,
+                          parsed.hasPromotion ? parsed.promotionSuffixLower : '\0')) {
+        ClearPendingCpuMoveSelection();
+        ClearTakebackGrace();
+    } else if (!grace.armed) {
+        ClearTakebackGrace();
+    }
 }
 
 } // namespace modules

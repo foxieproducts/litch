@@ -149,6 +149,75 @@ void TestQueuedReplyStaysQuietAndAllowsFiveSecondTakeback() {
                          "queued quiet: +2s inverse restores the initial game");
 }
 
+void TestReseatingE4KeepsTheQueuedReply() {
+    for (const bool acknowledgeUndoBeforeReseat : {false, true}) {
+        const char* const path = acknowledgeUndoBeforeReseat
+            ? "build/test_queued_cpu_reseat_after_ack.json"
+            : "build/test_queued_cpu_reseat_before_ack.json";
+        (void)std::remove(path);
+        QueuedQuietGame game(
+            path, acknowledgeUndoBeforeReseat ? 161000U : 160000U);
+        game.TickFor(21U);
+        uint8_t queuedFrom = 64U;
+        uint8_t queuedTo = 64U;
+        uint8_t queuedCaptureSquare = 64U;
+        bool queuedCapture = false;
+        const bool queuedBeforeLift = game.stateMachine.TryGetQueuedCpuMove(
+            queuedFrom, queuedTo, queuedCapture, queuedCaptureSquare);
+        CheckQueuedQuiet(queuedBeforeLift && game.QueueIsUntouched(),
+                         "queued reseat: capture the untouched reply first");
+        if (!queuedBeforeLift) {
+            continue;
+        }
+
+        game.TickFor(250U);
+        const uint64_t lifted = game.afterMove & ~(1ULL << 36U);
+        game.Observe(game.afterMove, lifted);
+        CheckQueuedQuiet(game.stateMachine.IsUndoPromptActive() &&
+                             game.coordinator.HasPendingUndoCommand(),
+                         "queued reseat: lift selects takeback before reply starts");
+        if (acknowledgeUndoBeforeReseat) {
+            game.coordinator.Update();
+        }
+        game.Observe(lifted, game.afterMove);
+        game.coordinator.Update();
+
+        uint8_t finalFrom = 64U;
+        uint8_t finalTo = 64U;
+        uint8_t finalCaptureSquare = 64U;
+        bool finalCapture = false;
+        const bool finalQueued = game.stateMachine.TryGetQueuedCpuMove(
+            finalFrom, finalTo, finalCapture, finalCaptureSquare);
+        char fen[160] = {};
+        CheckQueuedQuiet(finalQueued && finalFrom == queuedFrom &&
+                             finalTo == queuedTo &&
+                             finalCapture == queuedCapture &&
+                             finalCaptureSquare == queuedCaptureSquare &&
+                             game.engine.GetFen(fen, sizeof(fen)) &&
+                             std::strcmp(fen,
+                                 "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1") == 0 &&
+                             game.coordinator.GetUndoHistoryMoveCount() == 1U &&
+                             !game.stateMachine.IsUndoPromptActive() &&
+                             !game.coordinator.HasPendingUndoCommand() &&
+                             game.stateMachine.GetExpectedOccupancyMask() ==
+                                 game.afterMove &&
+                             game.stateMachine.GetPhysicalOccupancyMask() ==
+                                 game.afterMove &&
+                             !game.stateMachine.HasCpuIllegal(),
+                         acknowledgeUndoBeforeReseat
+                             ? "queued reseat: acknowledged inverse restores the exact reply"
+                             : "queued reseat: pending inverse preserves the exact reply");
+
+        const uint64_t liftedAgain = game.afterMove & ~(1ULL << 36U);
+        game.Observe(game.afterMove, liftedAgain);
+        CheckQueuedQuiet(game.stateMachine.IsUndoPromptActive() &&
+                             game.coordinator.HasPendingUndoCommand() &&
+                             !game.stateMachine.HasQueuedCpuMove() &&
+                             !game.stateMachine.HasCpuIllegal(),
+                         "queued reseat: a second lift uses the original remaining grace");
+    }
+}
+
 void TestQueuedReplyCanSeatAfterGraceExpiry() {
     (void)std::remove("build/test_queued_cpu_quiet_4_9s.json");
     QueuedQuietGame game("build/test_queued_cpu_quiet_4_9s.json", 130000U);
@@ -190,6 +259,7 @@ void TestQueuedReplyRespectsDisabledGrace() {
 
 int RunPostSettleTakebackQueuedQuietTests() {
     TestQueuedReplyStaysQuietAndAllowsFiveSecondTakeback();
+    TestReseatingE4KeepsTheQueuedReply();
     TestQueuedReplyCanSeatAfterGraceExpiry();
     TestQueuedReplyExpiresAtBoundaryAndWhenDisabled();
     TestQueuedReplyRespectsDisabledGrace();

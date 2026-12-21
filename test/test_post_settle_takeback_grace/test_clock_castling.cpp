@@ -166,6 +166,41 @@ void TestP2KingsideCastleCanBeTakenBackAtomically() {
           "P2 castle: one inverse restores both pieces and engine history");
     Check(stateMachine.GetMovedSquaresMask() == priorMovedSquares,
           "P2 castle: inverse restores the pre-castle lifecycle mask");
+
+    const uint64_t castleStart = stateMachine.GetExpectedOccupancyMask();
+    const uint64_t castleLifted =
+        castleStart & ~(1ULL << 4U) & ~(1ULL << 7U);
+    DispatchObservation(
+        dispatcher, sequence, castleStart, castleLifted);
+    const uint64_t castleForward =
+        castleLifted | (1ULL << 6U) | (1ULL << 5U);
+    DispatchObservation(
+        dispatcher, sequence, castleLifted, castleForward);
+    fxe::ManualMillis::AdvanceMs(11U);
+    dispatcher.DispatchTick(fxe::Millis());
+    coordinator.Update();
+    char castleFen[160] = {};
+    Check(engine.GetFen(castleFen, sizeof(castleFen)),
+          "P2 castle reseat: read committed FEN");
+    const uint64_t kingLifted = castleForward & ~(1ULL << 6U);
+    DispatchObservation(
+        dispatcher, sequence, castleForward, kingLifted);
+    Check(stateMachine.IsUndoPromptActive() &&
+              coordinator.HasPendingUndoCommand(),
+          "P2 castle reseat: king-only lift starts the inverse");
+    const uint64_t kingReseated = kingLifted | (1ULL << 6U);
+    DispatchObservation(
+        dispatcher, sequence, kingLifted, kingReseated);
+    coordinator.Update();
+    char reseatedCastleFen[160] = {};
+    Check(engine.GetFen(reseatedCastleFen, sizeof(reseatedCastleFen)) &&
+              std::strcmp(reseatedCastleFen, castleFen) == 0 &&
+              coordinator.GetUndoHistoryMoveCount() == 1U &&
+              !stateMachine.IsUndoPromptActive() &&
+              !coordinator.HasPendingUndoCommand() &&
+              stateMachine.GetExpectedOccupancyMask() == castleForward &&
+              stateMachine.GetPhysicalOccupancyMask() == castleForward,
+          "P2 castle reseat: king landing cancels the automatic inverse");
 }
 
 void TestGraceTakebackRefundsIncrementAndOpponentTime() {

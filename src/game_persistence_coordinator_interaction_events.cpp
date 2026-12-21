@@ -286,7 +286,7 @@ bool GamePersistenceCoordinator::ApplyUndoRequest(const uint8_t moveCount) {
             m_stateMachine.ClearMoveRenderTransition();
             if (graceTakeback) {
                 RestoreTakebackGraceSnapshots(true);
-                ClearTakebackGrace();
+                if (!m_takebackGrace.reseatCancelPending) ClearTakebackGrace();
             }
             uint8_t duckFrom = INVALID_DUCK_SQUARE;
             uint8_t duckTo = INVALID_DUCK_SQUARE;

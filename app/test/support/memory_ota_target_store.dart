@@ -17,10 +17,28 @@ class MemoryOtaTargetStore implements OtaPendingTargetStore {
   }
 
   @override
-  Future<void> clear(OtaVerificationTarget value) async {
+  Future<void> replace(
+    OtaVerificationTarget expected,
+    OtaVerificationTarget value,
+  ) async {
+    if (!identical(target, expected)) {
+      throw StateError('The stored update changed before replacement.');
+    }
+    target = value;
+  }
+
+  @override
+  Future<bool> clear(
+    OtaVerificationTarget value, {
+    bool Function()? stillValid,
+  }) async {
     if (!identical(target, value)) {
-      throw StateError('Unexpected update target.');
+      return false;
+    }
+    if (stillValid != null && !stillValid()) {
+      return false;
     }
     target = null;
+    return true;
   }
 }

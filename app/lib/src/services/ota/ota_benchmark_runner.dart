@@ -128,6 +128,7 @@ class OtaBenchmarkRunner {
     Directory? temporary;
     StreamSubscription<List<String>>? logs;
     StreamSubscription<ConnectionStateUpdate>? connection;
+    StreamSubscription<OtaPostRebootVerification>? verificationEvents;
     final uploader = <String, Object?>{};
     final object = <String, Object?>{};
     var ramReceivedBytes = 0;
@@ -399,6 +400,16 @@ class OtaBenchmarkRunner {
         result['paired_generation_match'] =
             target.uploadConnectionToken == generation;
       }
+      // A ready reconnect may be verified by the service's automatic retry
+      // before this benchmark resumes. Subscribe before disconnect so this
+      // path shares that result rather than racing a second verifier or
+      // clearing the same target twice.
+      final verificationEvent = Completer<OtaPostRebootVerification>();
+      verificationEvents = service.pendingOtaVerificationResultStream.listen((
+        value,
+      ) {
+        if (!verificationEvent.isCompleted) verificationEvent.complete(value);
+      });
 
       result['stage'] = 'reconnect';
       onProgress?.call(
@@ -417,32 +428,34 @@ class OtaBenchmarkRunner {
       result['reconnect_ms'] = reconnectClock.elapsedMilliseconds;
       result['stage'] = 'verification';
       onProgress?.call(const OtaBenchmarkProgress(OtaBenchmarkPhase.verifying));
+      final verificationDeviceId = service.connectedId;
+      final verificationConnectionToken = service.connectionSessionToken;
+      if (!service.isConnected ||
+          !service.productReady ||
+          verificationDeviceId != deviceId) {
+        throw StateError('The ready verification link changed before proof.');
+      }
       final verificationClock = Stopwatch()..start();
-      final verification = await service.verifyFirmwareAfterOta(
-        deviceId: deviceId,
-        uploadConnectionToken: target.uploadConnectionToken,
-        expectedVersion: target.version,
-        expectedImageSha256: target.imageSha256,
-      );
-      _requireTarget(service, deviceId);
+      final verification =
+          await service.verifyPendingOtaOnReadyLink() ??
+          await verificationEvent.future.timeout(const Duration(seconds: 45));
+      if (!service.isConnected ||
+          !service.productReady ||
+          service.connectedId != verificationDeviceId ||
+          service.connectionSessionToken != verificationConnectionToken) {
+        throw StateError('The verification link changed before the result.');
+      }
       result.addAll({
         'verification_ms': verificationClock.elapsedMilliseconds,
         'verification_result': verification.runtimeType.toString(),
         'verification_message': verification.message,
-        'verified_generation': service.connectionSessionToken,
+        'verified_generation': verificationConnectionToken,
       });
       if (verification is OtaPostRebootVerified) {
-        if (!await service.clearPendingOtaVerification(target)) {
-          throw StateError(
-            'The verified target changed before durable cleanup.',
-          );
-        }
         if (result['paired_generation_match'] == false) {
           throw StateError('RAM and flash used different connection sessions.');
         }
         result['ok'] = true;
-      } else if (verification is OtaPostRebootDifferentImage) {
-        await service.resolveFailedOtaVerification(target, verification);
       }
       result['stage'] = 'complete';
     } catch (error) {
@@ -459,6 +472,7 @@ class OtaBenchmarkRunner {
       result['error'] = error.toString();
     } finally {
       await connection?.cancel();
+      await verificationEvents?.cancel();
       await logs?.cancel();
       if (temporary != null) {
         try {

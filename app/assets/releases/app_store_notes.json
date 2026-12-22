@@ -2,6 +2,17 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.0.7",
+      "build_number": "57",
+      "locale": "en-US",
+      "notes": "Improved Bluetooth reconnection and firmware update reliability. Fixed an issue that could leave the app stuck on the Board update screen after installation. Added firmware update diagnostics and improved status messages.",
+      "source": {
+        "kind": "prepared_shared_listing_copy",
+        "status": "not_uploaded",
+        "intended_stores": ["app_store", "google_play"]
+      }
+    },
+    {
       "version": "1.0.6",
       "build_number": "56",
       "locale": "en-US",

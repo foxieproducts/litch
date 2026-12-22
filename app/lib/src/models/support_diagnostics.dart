@@ -1,4 +1,7 @@
 class LitchSupportSessionDiagnostics {
+  static const String missingPreservedSelectorsReason =
+      'missing_preserved_selectors';
+
   const LitchSupportSessionDiagnostics({
     required this.settingsWriteAttempts,
     required this.settingsWriteSucceeded,
@@ -20,6 +23,7 @@ class LitchSupportSessionDiagnostics {
     this.notificationRepairExhausted = 0,
     this.notificationRepairCancelled = 0,
     this.notificationRepairSaturated = false,
+    this.lastOtaVerificationSupportReason,
   });
 
   final SettingReadDiagnosticsSnapshot settingReads;
@@ -47,6 +51,9 @@ class LitchSupportSessionDiagnostics {
   final int notificationRepairExhausted;
   final int notificationRepairCancelled;
   final bool notificationRepairSaturated;
+
+  /// One allowlisted, in-memory reason from the latest current OTA proof.
+  final String? lastOtaVerificationSupportReason;
 
   int get settingsWriteCompleted =>
       settingsWriteSucceeded + settingsWriteFailed;

@@ -581,10 +581,14 @@ class _ConnectionGateBleService extends LitchBleService {
       StreamController<ConnectionStateUpdate>.broadcast(sync: true);
   final StreamController<List<String>> _consoleController =
       StreamController<List<String>>.broadcast(sync: true);
+  final StreamController<OtaPostRebootVerification> _pendingOtaResults =
+      StreamController<OtaPostRebootVerification>.broadcast(sync: true);
   final List<({String deviceId, Completer<bool> completer})> _pendingConnects =
       <({String deviceId, Completer<bool> completer})>[];
 
   final List<String> connectCalls = <String>[];
+  final List<String> pendingAliasConnectCalls = <String>[];
+  final List<String> knownPendingAliasConnectCalls = <String>[];
   bool Function()? noticeVisibilityAtConnect;
   final List<bool> noticeVisibleAtConnect = <bool>[];
   final List<({String deviceId, int number, Completer<bool> completer})>
@@ -672,6 +676,24 @@ class _ConnectionGateBleService extends LitchBleService {
   Stream<List<String>> get consoleStream => useProductionConsoleStream
       ? super.consoleStream
       : _consoleController.stream;
+
+  @override
+  Stream<OtaPostRebootVerification> get pendingOtaVerificationResultStream =>
+      _pendingOtaResults.stream;
+
+  Future<void> publishBackgroundVerification(
+    OtaPostRebootVerification result,
+  ) async {
+    final target = pendingOtaVerification;
+    if (target != null && result is OtaPostRebootVerified) {
+      await clearPendingOtaVerification(
+        target,
+        verifiedDeviceId: connectedId,
+        verifiedConnectionToken: connectionSessionToken,
+      );
+    }
+    _pendingOtaResults.add(result);
+  }
 
   @override
   bool get isConnected => _connected;
@@ -837,6 +859,32 @@ class _ConnectionGateBleService extends LitchBleService {
   }
 
   @override
+  Future<bool> connectForPendingOtaOwnerAlias(
+    String deviceId, {
+    required bool Function() isCurrent,
+    required void Function(int connectionToken) onConnectionReserved,
+  }) {
+    pendingAliasConnectCalls.add(deviceId);
+    if (!isCurrent()) return Future.value(false);
+    final result = connect(deviceId);
+    onConnectionReserved(connectionSessionToken);
+    return result;
+  }
+
+  @override
+  Future<bool> connectForPendingOtaKnownOwnerAlias(
+    String deviceId, {
+    required bool Function() isCurrent,
+    required void Function(int connectionToken) onConnectionReserved,
+  }) {
+    knownPendingAliasConnectCalls.add(deviceId);
+    if (!isCurrent()) return Future.value(false);
+    final result = connect(deviceId);
+    onConnectionReserved(connectionSessionToken);
+    return result;
+  }
+
+  @override
   Future<void> disconnect() async {
     disconnectCalls += 1;
     if (settlePendingOnDisconnect) {
@@ -918,7 +966,35 @@ class _ConnectionGateBleService extends LitchBleService {
 
     required String expectedVersion,
     required String expectedImageSha256,
-  }) async => otaVerification;
+    void Function(String deviceId, int connectionToken)? onTerminalProofLink,
+  }) async {
+    if (otaVerification is OtaPostRebootVerified ||
+        otaVerification is OtaPostRebootDifferentImage) {
+      if (!await ensureProductReady(deviceId) ||
+          !isConnected ||
+          connectedId != deviceId ||
+          connectionSessionToken <= uploadConnectionToken) {
+        return const OtaPostRebootPending(
+          'The current board connection is not ready to verify this update.',
+        );
+      }
+      onTerminalProofLink?.call(deviceId, connectionSessionToken);
+    }
+    return otaVerification;
+  }
+
+  @override
+  bool ownsPendingOtaVerificationLink(
+    OtaVerificationTarget target, {
+    required String deviceId,
+    required int connectionToken,
+  }) =>
+      identical(pendingOtaVerification, target) &&
+      isConnected &&
+      connectedId == deviceId &&
+      connectionSessionToken == connectionToken &&
+      productReady &&
+      deviceId == target.deviceId;
 
   @override
   Future<FirmwareProvenance> fetchFirmwareProvenance({
@@ -938,6 +1014,7 @@ class _ConnectionGateBleService extends LitchBleService {
     await _availabilityController.close();
     await _connectionController.close();
     await _consoleController.close();
+    await _pendingOtaResults.close();
   }
 }
 
@@ -2071,15 +2148,37 @@ Future<void> _pumpConnectedOtaGate(
   expect(find.byType(LitchMainScaffold), findsOneWidget);
 }
 
+Future<void> _openBoardSoftwareFromSetup(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('main-destination-setup')));
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  final software = find.byKey(const ValueKey('open-board-software'));
+  final settingsScroll = find.descendant(
+    of: find.byKey(const ValueKey('settings-scroll')),
+    matching: find.byType(Scrollable),
+  ).first;
+  final position = tester.state<ScrollableState>(settingsScroll).position;
+  position.jumpTo(position.maxScrollExtent);
+  await tester.pump();
+  await tester.ensureVisible(software);
+  await tester.pump();
+  await tester.tap(software);
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
 Future<void> _recreateGateAfterReboot(
   WidgetTester tester,
   _ConnectionGateBleService service,
-  LitchBoard board,
-) async {
+  LitchBoard board, {
+  OtaVerificationTarget target = _otaTarget,
+}) async {
   service.emitConnection(board.id, DeviceConnectionState.disconnected);
   await tester.pump();
   expect(find.byType(LitchMainScaffold), findsOneWidget);
-  expect(service.pendingOtaVerification, same(_otaTarget));
+  expect(service.pendingOtaVerification, same(target));
 
   service.emitBoards(<LitchBoard>[board]);
   await tester.pump(const Duration(milliseconds: 900));
@@ -11290,7 +11389,7 @@ void main() {
         craft.dispose();
         await service.dispose();
       }
-    },
+    }
   );
 
   testWidgets(
@@ -15081,6 +15180,275 @@ void main() {
     });
   }
 
+  testWidgets(
+    'pending OTA keeps a manually selected different known board ordinary',
+    (tester) async {
+      const pendingOwner = '11111111111111111111111111111111';
+      const otherOwner = '22222222222222222222222222222222';
+      const oldId = 'old-pending-ios-peripheral';
+      const otherId = 'known-other-board';
+      SharedPreferences.setMockInitialValues({
+        'last_connected_board_id': oldId,
+        'owned_litch_boards_v1': jsonEncode({
+          pendingOwner: {
+            'aliases': [oldId],
+            'historyStorageKey': pendingOwner,
+          },
+          otherOwner: {
+            'aliases': [otherId],
+            'historyStorageKey': otherOwner,
+          },
+        }),
+      });
+      const target = OtaVerificationTarget(
+        deviceId: oldId,
+        uploadConnectionToken: 7,
+        version: '1.2.3',
+        imageSha256:
+            'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        artifactSha256:
+            'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        attempt: OtaAttemptIdentity(
+          preBootNonce: '1234567890abcdef',
+          attempt: 1,
+          sourceSlot: 0,
+          sourceSector: 0,
+          sourceSequence: 1,
+          targetSlot: 1,
+          targetSector: 1,
+          expectedSequence: 2,
+        ),
+      );
+      final service = _ConnectionGateBleService(
+        pendingOtaStore: MemoryOtaTargetStore()..target = target,
+      );
+      await service.restorePendingOtaVerification();
+      await pumpAliasGate(tester, service);
+      service.emitBoards([
+        const LitchBoard(id: otherId, name: 'Known other board', rssi: -40),
+      ]);
+      await tester.pump();
+      expect(service.connectCalls, isEmpty);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('discovered-board-$otherId')),
+          matching: find.widgetWithText(FilledButton, 'Connect'),
+        ),
+      );
+      await tester.pump();
+      expect(service.connectCalls, [otherId]);
+      expect(service.pendingAliasConnectCalls, isEmpty);
+      expect(service.knownPendingAliasConnectCalls, isEmpty);
+      service.completeNextConnect(true);
+      await tester.pump();
+      expect(service.pendingOtaVerification, same(target));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'pending OTA does not replace the normal recently used reconnect target',
+    (tester) async {
+      const pendingOwner = '11111111111111111111111111111111';
+      const recentOwner = '22222222222222222222222222222222';
+      const retiredId = 'retired-pending-peripheral';
+      const savedAlias = 'saved-pending-alias';
+      const recentId = 'recent-ready-board';
+      SharedPreferences.setMockInitialValues({
+        'last_connected_board_id': recentId,
+        'owned_litch_boards_v1': jsonEncode({
+          pendingOwner: {
+            'aliases': [retiredId, savedAlias],
+            'historyStorageKey': pendingOwner,
+          },
+          recentOwner: {
+            'aliases': [recentId],
+            'historyStorageKey': recentOwner,
+          },
+        }),
+      });
+      const target = OtaVerificationTarget(
+        deviceId: retiredId,
+        uploadConnectionToken: 7,
+        version: '1.2.3',
+        imageSha256:
+            'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        artifactSha256:
+            'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        attempt: OtaAttemptIdentity(
+          preBootNonce: '1234567890abcdef',
+          attempt: 1,
+          sourceSlot: 0,
+          sourceSector: 0,
+          sourceSequence: 1,
+          targetSlot: 1,
+          targetSector: 1,
+          expectedSequence: 2,
+        ),
+      );
+      final service = _ConnectionGateBleService(
+        scriptCapabilities: true,
+        pendingOtaStore: MemoryOtaTargetStore()..target = target,
+      );
+      await service.restorePendingOtaVerification();
+      await pumpAliasGate(tester, service);
+      service.emitBoards([
+        const LitchBoard(id: savedAlias, name: 'Foxie Litch', rssi: -35),
+        const LitchBoard(id: recentId, name: 'Foxie Litch', rssi: -45),
+      ]);
+      await tester.pump();
+      await tester.pump(Duration.zero);
+
+      expect(
+        service.connectCalls,
+        [recentId],
+        reason: 'A stale OTA transport ID must not override normal recency.',
+      );
+      expect(service.pendingAliasConnectCalls, isEmpty);
+      expect(service.knownPendingAliasConnectCalls, isEmpty);
+      service.completeNextConnect(true);
+      await tester.pump();
+      expect(service.pendingOtaVerification, same(target));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'pending OTA permits ordinary manual connection to a new board alias',
+    (tester) async {
+      const savedOwner = '11111111111111111111111111111111';
+      const oldPeripheralId = 'old-ios-peripheral';
+      const newPeripheralId = 'new-ios-peripheral';
+      SharedPreferences.setMockInitialValues({
+        'last_connected_board_id': oldPeripheralId,
+        'owned_litch_boards_v1': jsonEncode({
+          savedOwner: {
+            'aliases': [oldPeripheralId],
+            'historyStorageKey': savedOwner,
+          },
+        }),
+      });
+      const target = OtaVerificationTarget(
+        deviceId: oldPeripheralId,
+        uploadConnectionToken: 7,
+        version: '1.2.3',
+        imageSha256:
+            'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        artifactSha256:
+            'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        attempt: OtaAttemptIdentity(
+          preBootNonce: '1234567890abcdef',
+          attempt: 1,
+          sourceSlot: 0,
+          sourceSector: 0,
+          sourceSequence: 1,
+          targetSlot: 1,
+          targetSector: 1,
+          expectedSequence: 2,
+        ),
+      );
+      final store = MemoryOtaTargetStore()..target = target;
+      final service = _ConnectionGateBleService(
+        scriptCapabilities: true,
+        pendingOtaStore: store,
+      );
+      await service.restorePendingOtaVerification();
+      await pumpAliasGate(tester, service);
+      service.emitBoards([
+        const LitchBoard(id: newPeripheralId, name: 'Foxie Litch', rssi: -40),
+      ]);
+      await tester.pump();
+      expect(
+        service.connectCalls,
+        isEmpty,
+        reason: 'A never-seen address must not auto-connect as an alias.',
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('discovered-board-$newPeripheralId')),
+          matching: find.widgetWithText(FilledButton, 'Connect'),
+        ),
+      );
+      await tester.pump();
+      expect(service.pendingAliasConnectCalls, isEmpty);
+      expect(service.knownPendingAliasConnectCalls, isEmpty);
+      expect(service.connectCalls, [newPeripheralId]);
+      expect(service.pendingOtaVerification, same(target));
+      service.completeNextConnect(true);
+      await tester.pump();
+      expect(
+        find.text('Board update'),
+        findsNothing,
+        reason: 'finishing owner proof must not navigate away from Play',
+      );
+      expect(
+        find.byKey(const ValueKey('main-destination-play')),
+        findsOneWidget,
+      );
+      expect(service.pendingOtaVerification, same(target));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('pending OTA reconnects a saved iOS alias without leaving Play', (
+    tester,
+  ) async {
+    const oldId = 'old-ios-peripheral';
+    const newId = 'saved-new-ios-peripheral';
+    const owner = '11111111111111111111111111111111';
+    SharedPreferences.setMockInitialValues({
+      'last_connected_board_id': oldId,
+      'owned_litch_boards_v1': jsonEncode({
+        owner: {
+          'aliases': [oldId, newId],
+          'historyStorageKey': owner,
+        },
+      }),
+    });
+    const target = OtaVerificationTarget(
+      deviceId: oldId,
+      uploadConnectionToken: 7,
+      version: '1.2.3',
+      imageSha256:
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      artifactSha256:
+          'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      attempt: OtaAttemptIdentity(
+        preBootNonce: '1234567890abcdef',
+        attempt: 1,
+        sourceSlot: 0,
+        sourceSector: 0,
+        sourceSequence: 1,
+        targetSlot: 1,
+        targetSector: 1,
+        expectedSequence: 2,
+      ),
+    );
+    final store = MemoryOtaTargetStore()..target = target;
+    final service = _ConnectionGateBleService(
+      scriptCapabilities: true,
+      pendingOtaStore: store,
+    );
+    await service.restorePendingOtaVerification();
+    await pumpAliasGate(tester, service);
+    await tester.pump(const Duration(seconds: 3));
+    service.emitBoards([
+      const LitchBoard(id: newId, name: 'Foxie Litch', rssi: -40),
+    ]);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    expect(service.knownPendingAliasConnectCalls, isEmpty);
+    expect(service.connectCalls, [newId]);
+    service.completeNextConnect(true);
+    await tester.pump();
+    expect(find.text('Board update'), findsNothing);
+    expect(service.pendingOtaVerification, same(target));
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+  );
+
   for (final action in ['none', 'manual connect', 'background']) {
     testWidgets('OwnedAliasDiscovery first advertisement before metadata with $action', (tester) async {
       rememberAliasGroups();
@@ -17859,9 +18227,7 @@ void main() {
       const ValueKey<String>('connected-board-status-live-region'),
     );
     expect(
-      tester
-          .getSemantics(find.byKey(const ValueKey('chosen-board-phase')))
-          .label,
+      tester.getSemantics(find.byKey(const ValueKey('chosen-board-phase'))).label,
       contains(firstBoard.name),
     );
     expect(connectedLiveRegion, findsNothing);
@@ -20697,7 +21063,7 @@ void main() {
   );
 
   testWidgets(
-    'recovery Setup opens software and retains the updater and unresolved target across reconnect and exit',
+    'recovery Setup remains the normal destination with a pending transaction',
     (tester) async {
       _usePortraitPhone(tester);
       SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -20728,17 +21094,10 @@ void main() {
         craftLibrary: library,
       );
       expect(find.text('Setup'), findsOneWidget);
-      await tester.ensureVisible(
-        find.byKey(const ValueKey('open-board-software')),
-      );
-      await tester.tap(find.byKey(const ValueKey('open-board-software')));
-      await tester.pumpAndSettle();
-      expect(find.text('Board update'), findsOneWidget);
-      final updater = tester.state(find.byType(FirmwareScreen));
       await service.rememberPendingOtaVerification(_otaTarget);
       service.emitConnection('board-1', DeviceConnectionState.disconnected);
       await tester.pump();
-      expect(tester.state(find.byType(FirmwareScreen)), same(updater));
+      expect(find.byType(FirmwareScreen), findsNothing);
       expect(service.pendingOtaVerification, same(_otaTarget));
       service.debugSetDeviceCapabilities(
         'board-1',
@@ -20746,18 +21105,12 @@ void main() {
       );
       service.emitConnection('board-1', DeviceConnectionState.connected);
       await tester.pumpAndSettle();
-      expect(tester.state(find.byType(FirmwareScreen)), same(updater));
-      expect(find.text('Board update'), findsOneWidget);
-      expect(
-        find.widgetWithText(OutlinedButton, 'Verify installed update'),
-        findsOneWidget,
-      );
+      expect(find.text('Setup'), findsOneWidget);
+      expect(find.byType(FirmwareScreen), findsNothing);
       expect(service.pendingOtaVerification, same(_otaTarget));
       expect(craft.adoptCalls, 0);
       expect(craft.enterCalls, 0);
       expect(craft.leaveCalls, 0);
-      await tester.tap(find.byKey(const ValueKey('firmware-back')));
-      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('recovery-disconnect')));
       await tester.pump();
       expect(service.pendingOtaVerification, same(_otaTarget));
@@ -20900,7 +21253,7 @@ void main() {
   );
 
   testWidgets(
-    'pending OTA stays visible while startup capabilities wait and fail',
+    'pending OTA does not take navigation while capabilities are pending',
     (tester) async {
       _usePortraitPhone(tester);
       SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -20926,13 +21279,17 @@ void main() {
         settle: false,
       );
       expect(service.capabilityRequests, greaterThan(0));
-      expect(find.byType(FirmwareScreen), findsOneWidget);
-      expect(find.text('Board update'), findsOneWidget);
+      expect(find.byType(FirmwareScreen), findsNothing);
+      expect(find.text('Board update'), findsNothing);
 
-      capabilityGate.completeError(StateError('Capability discovery failed'));
-      await tester.pumpAndSettle();
-      expect(find.byType(FirmwareScreen), findsOneWidget);
-      expect(find.text('Board update'), findsOneWidget);
+      capabilityGate.complete(_RecoveryNavigationBle.normal);
+      service.reportConnectedAsReady = true;
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byType(FirmwareScreen), findsNothing);
+      expect(find.text('Board update'), findsNothing);
+      expect(find.byKey(const ValueKey('main-destination-play')), findsOneWidget);
       expect(service.pendingOtaVerification, same(_otaTarget));
       expect(tester.takeException(), isNull);
     },
@@ -20955,27 +21312,35 @@ void main() {
     );
 
     await _pumpConnectedOtaGate(tester, service, downloadService, board);
-    await service.rememberPendingOtaVerification(_otaTarget);
-    await _recreateGateAfterReboot(tester, service, board);
+    final target = OtaVerificationTarget(
+      deviceId: board.id,
+      uploadConnectionToken: service.connectionSessionToken,
+      version: _otaTarget.version,
+      imageSha256: _otaTarget.imageSha256,
+    );
+    await service.rememberPendingOtaVerification(target);
+    await _recreateGateAfterReboot(tester, service, board, target: target);
+    await _openBoardSoftwareFromSetup(tester);
+    await service.publishBackgroundVerification(const OtaPostRebootVerified());
     await tester.pumpAndSettle();
 
     expect(service.pendingOtaVerification, isNull);
     expect(find.text('Board update'), findsOneWidget);
     expect(
-      find.text('Selected firmware verified on this board.'),
+      find.text(
+        'Selected firmware verified on this board.',
+        skipOffstage: false,
+      ),
       findsOneWidget,
     );
     expect(service.connectCalls, const <String>['board-1']);
   });
 
-  testWidgets('OTA mismatch remains visible and retryable after recreation', (
+  testWidgets('pending OTA does not replace normal current-board UI', (
     WidgetTester tester,
   ) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
-    final _ConnectionGateBleService service = _ConnectionGateBleService()
-      ..otaVerification = const OtaPostRebootMismatch(
-        'The reconnected board reports 1.2.2, not 1.2.3.',
-      );
+    final _ConnectionGateBleService service = _ConnectionGateBleService();
     addTearDown(service.dispose);
     final _OfflineFirmwareDownloadService downloadService =
         _OfflineFirmwareDownloadService();
@@ -20988,15 +21353,22 @@ void main() {
 
     await _pumpConnectedOtaGate(tester, service, downloadService, board);
     await service.rememberPendingOtaVerification(_otaTarget);
-    await _recreateGateAfterReboot(tester, service, board);
-    await tester.pumpAndSettle();
+    service.emitConnection(board.id, DeviceConnectionState.disconnected);
+    await tester.pump();
+    expect(find.text('Board update'), findsNothing);
+    service.emitBoards(<LitchBoard>[board]);
+    await tester.pump(const Duration(milliseconds: 900));
+    service.completeNextConnect(true);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
 
+    expect(service.connectedId, board.id);
+    expect(find.byKey(const ValueKey('main-destination-play')), findsOneWidget);
+    expect(find.text('Board update'), findsNothing);
+    await _openBoardSoftwareFromSetup(tester);
     expect(find.text('Board update'), findsOneWidget);
-    expect(find.textContaining('reports 1.2.2, not 1.2.3'), findsOneWidget);
-    expect(
-      find.widgetWithText(OutlinedButton, 'Verify installed update'),
-      findsOneWidget,
-    );
+    expect(find.text('Firmware status offline'), findsOneWidget);
     expect(service.pendingOtaVerification, same(_otaTarget));
     expect(service.connectCalls, const <String>['board-1']);
   });
@@ -21018,14 +21390,17 @@ void main() {
 
     await _pumpConnectedOtaGate(tester, service, downloadService, board);
     await service.rememberPendingOtaVerification(_otaTarget);
-    await _recreateGateAfterReboot(tester, service, board);
-    await tester.pumpAndSettle();
+    service.emitConnection(board.id, DeviceConnectionState.disconnected);
+    await tester.pump();
+    expect(find.text('Board update'), findsNothing);
+    expect(service.pendingOtaVerification, same(_otaTarget));
 
-    expect(find.text('Board update'), findsOneWidget);
-    expect(
-      find.textContaining('A different board is connected'),
-      findsOneWidget,
-    );
+    service.emitBoards(<LitchBoard>[board]);
+    await tester.pump(const Duration(milliseconds: 900));
+    service.completeNextConnect(true);
+    await tester.pump();
+
+    expect(find.text('Board update'), findsNothing);
     expect(service.connectedId, 'board-2');
     expect(service.connectCalls, const <String>['board-2']);
     expect(service.pendingOtaVerification, same(_otaTarget));
@@ -22045,7 +22420,7 @@ void main() {
   });
 
   testWidgets('Play opens Connect on warm link loss and keeps Games available', (
-    WidgetTester tester,
+    WidgetTester tester
   ) async {
     await loadHealthReviewFonts(tester, useSdkFonts: true);
     await tester.binding.setSurfaceSize(const Size(390, 844));

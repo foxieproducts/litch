@@ -13,9 +13,12 @@ import 'package:litch_mobile/src/services/connection_ota_codec.dart';
 import 'package:litch_mobile/src/services/connection_session_codec.dart';
 import 'package:litch_mobile/src/services/app_trace_recorder.dart';
 import 'package:litch_mobile/src/models/firmware_manifest.dart';
+import 'package:litch_mobile/src/models/support_diagnostics.dart';
 import 'package:litch_mobile/src/services/firmware_status_text.dart';
 import 'package:litch_mobile/src/services/ota/litch_firmware_uploader.dart';
+import 'package:litch_mobile/src/services/ota/ota_update_diagnostics.dart';
 import 'package:litch_mobile/src/services/ota/ota_post_reboot_verifier.dart';
+import 'package:litch_mobile/src/services/ota/ota_update_diagnostics_store.dart';
 
 import 'package:litch_mobile/src/services/ota/pending_ota_target_store.dart';
 
@@ -39,44 +42,67 @@ class _HeldStore extends MemoryOtaTargetStore {
 }
 
 class _Journey {
-  _Journey(this.ble, this.service, this.directory, this.file, this.manifest);
+  _Journey(
+    this.ble,
+    this.service,
+    this.directory,
+    this.file,
+    this.manifest,
+    this.deviceId,
+    this.diagnosticsStore,
+  );
   final RebootReplyBle ble;
   final LitchBleService service;
   final Directory directory;
   final File file;
   final FirmwareManifest manifest;
+  final String deviceId;
+  final OtaUpdateDiagnosticsStore diagnosticsStore;
 
   static Future<_Journey> create({
     RebootReplyBle? board,
     OtaPendingTargetStore? store,
     Uint8List? firmwareBytes,
     AppTraceSink? trace,
+    String deviceId = 'board-1',
   }) async {
     final ble = board ?? (RebootReplyBle()..dropFirstVersionReply = false);
+    final directory = await Directory.systemTemp.createTemp('litch-attempt-');
+    final diagnosticsStore = OtaUpdateDiagnosticsStore(
+      File('${directory.path}/ota-diagnostics.json'),
+    );
     final service = LitchBleService(
       ble: ble,
       pendingOtaStore: store ?? MemoryOtaTargetStore(),
+      updateDiagnosticsStore: diagnosticsStore,
       appTrace: trace,
     );
-    final directory = await Directory.systemTemp.createTemp('litch-attempt-');
     final bytes = firmwareBytes ?? makeEsp32s3Firmware();
     final manifest = makeFirmwareManifest(bytes, version: '0.8');
     ble.runningDigest = manifest.artifact.imageSha256;
     final file = await File(
       '${directory.path}/firmware.bin',
     ).writeAsBytes(bytes);
-    await connectBoard(service, ble);
-    return _Journey(ble, service, directory, file, manifest);
+    await connectBoard(service, ble, deviceId: deviceId);
+    return _Journey(
+      ble,
+      service,
+      directory,
+      file,
+      manifest,
+      deviceId,
+      diagnosticsStore,
+    );
   }
 
   Future<OtaUploadResult> upload() => service.uploadFirmwareFile(
-    deviceId: 'board-1',
+    deviceId: deviceId,
     firmwareFile: file,
     manifest: manifest,
   );
 
   Future<OtaPostRebootVerification> verify() => service.verifyFirmwareAfterOta(
-    deviceId: 'board-1',
+    deviceId: deviceId,
     uploadConnectionToken:
         service.pendingOtaVerification?.uploadConnectionToken ?? -1,
     expectedVersion: manifest.version,
@@ -85,13 +111,57 @@ class _Journey {
 
   Future<void> reconnect() async {
     await service.disconnect();
-    await connectBoard(service, ble);
+    await connectBoard(service, ble, deviceId: deviceId);
   }
 
   Future<void> dispose() async {
     await disposeBoard(service, ble);
     await directory.delete(recursive: true);
   }
+}
+
+OtaVerificationTarget _legacyAliasTarget({OtaAttemptIdentity? attempt}) =>
+    OtaVerificationTarget(
+      deviceId: 'ios-old-peripheral',
+      uploadConnectionToken: -1,
+      version: '1.2.3',
+      imageSha256: 'a' * 64,
+      artifactSha256: 'b' * 64,
+      attempt:
+          attempt ??
+          const OtaAttemptIdentity(
+            preBootNonce: '1234567890abcdef',
+            attempt: 1,
+            sourceSlot: 0,
+            sourceSector: 0,
+            sourceSequence: 1,
+            targetSlot: 1,
+            targetSector: 1,
+            expectedSequence: 2,
+          ),
+    );
+
+const _legacyAliasOwner = '0102030405060708090a0b0c0d0e0f10';
+
+void _rememberLegacyAlias({
+  String oldId = 'ios-old-peripheral',
+  String owner = _legacyAliasOwner,
+  List<(String owner, String alias)> additional = const [],
+}) {
+  final records = <String, Object>{
+    owner: {
+      'aliases': [oldId],
+      'historyStorageKey': owner,
+    },
+    for (final (identity, alias) in additional)
+      identity: {
+        'aliases': [alias],
+        'historyStorageKey': identity,
+      },
+  };
+  SharedPreferences.setMockInitialValues({
+    'owned_litch_boards_v1': jsonEncode(records),
+  });
 }
 
 class _RetirementTrace implements AppTraceSink {
@@ -193,6 +263,31 @@ class _InterruptedImageBle extends RebootReplyBle {
 }
 
 void main() {
+  test('diagnostic verification write drops a stale service fence', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'litch-diagnostics-fence-',
+    );
+    final file = File('${directory.path}/diagnostics.json');
+    final store = OtaUpdateDiagnosticsStore(file);
+    var ownsLink = true;
+    final lease = store.beginVerifiedWorkflow();
+    final writing = store.recordVerification(
+      lease,
+      const OtaPostBootDiagnostics(
+        outcome: OtaDiagnosticOutcome.verified,
+        elapsedMilliseconds: 10,
+      ),
+      stillCurrent: () => ownsLink,
+    );
+    ownsLink = false;
+    try {
+      expect(await writing, OtaDiagnosticsWriteResult.staleAttempt);
+      expect(await file.exists(), isFalse);
+    } finally {
+      await directory.delete(recursive: true);
+    }
+  });
+
   test('firmware retry reconnects only the authorized saved owner', () async {
     const owner = '0102030405060708090a0b0c0d0e0f10';
     SharedPreferences.setMockInitialValues({
@@ -235,6 +330,14 @@ void main() {
       );
       expect(board.connections, hasLength(1));
       await service.disconnect();
+      final historicalTarget = OtaVerificationTarget(
+        deviceId: 'board-1',
+        uploadConnectionToken: -1,
+        version: '0.7',
+        imageSha256: 'c' * 64,
+        artifactSha256: 'd' * 64,
+      );
+      await service.rememberPendingOtaVerification(historicalTarget);
       final retry = service.prepareFirmwareRetryConnection(
         deviceId: 'board-1',
         ownerIdentity: owner,
@@ -254,11 +357,640 @@ void main() {
       expect(await retry.timeout(const Duration(seconds: 5)), isTrue);
       expect(service.productReady, isTrue);
       expect(service.durableBoardIdentity, owner);
+      expect(service.pendingOtaVerification, same(historicalTarget));
       expect(board.pairingCommands, isEmpty);
     } finally {
       await disposeBoard(service, board);
     }
   });
+
+  for (final needsPhysicalAddPhone in [false, true]) {
+    test(
+      'pending OTA authorizes unknown iOS ID only after saved owner proof; physical add=${needsPhysicalAddPhone ? 'required' : 'not required'}',
+      () async {
+        _rememberLegacyAlias();
+        final target = _legacyAliasTarget();
+        final store = MemoryOtaTargetStore()..target = target;
+        final board = OwnerPairingBoard()
+          ..state = needsPhysicalAddPhone ? 6 : 5
+          ..flags = needsPhysicalAddPhone ? 13 : 7
+          ..reason = needsPhysicalAddPhone ? 8 : 0;
+        final service = LitchBleService(
+          ble: board,
+          pendingOtaStore: store,
+          ownerPairingReadinessTimeout: const Duration(seconds: 2),
+        );
+        try {
+          var reservedToken = -1;
+          final connecting = service.connectForPendingOtaOwnerAlias(
+            'ios-new-peripheral',
+            isCurrent: () => true,
+            onConnectionReserved: (token) => reservedToken = token,
+          );
+          for (var turn = 0; turn < 100 && board.connections.isEmpty; turn++) {
+            await Future<void>.delayed(Duration.zero);
+          }
+          expect(board.connections, hasLength(1));
+          board.connections.single.add(
+            const ConnectionStateUpdate(
+              deviceId: 'ios-new-peripheral',
+              connectionState: DeviceConnectionState.connected,
+              failure: null,
+            ),
+          );
+          if (needsPhysicalAddPhone) {
+            for (
+              var turn = 0;
+              turn < 100 && board.pairingCommands.isEmpty;
+              turn++
+            ) {
+              await Future<void>.delayed(Duration.zero);
+            }
+            expect(board.pairingCommands, hasLength(1));
+            expect(service.productReady, isFalse);
+            board.setState(5, nextFlags: 7);
+          }
+          final connected = await connecting.timeout(
+            const Duration(seconds: 5),
+          );
+          expect(
+            connected,
+            isTrue,
+            reason:
+                'status=${service.ownerPairingStatus}, identity=${service.durableBoardIdentity}, ready=${service.productReady}, id=${service.connectedId}',
+          );
+          expect(reservedToken, service.connectionSessionToken);
+          expect(service.productReady, isTrue);
+          expect(service.durableBoardIdentity, _legacyAliasOwner);
+          expect(
+            await service.pendingOtaVerificationDeviceIdForCurrentConnection(),
+            'ios-new-peripheral',
+          );
+          expect(store.target, same(target));
+
+          expect(
+            await service.clearPendingOtaVerification(
+              target,
+              verifiedDeviceId: 'ios-new-peripheral',
+              verifiedConnectionToken: reservedToken - 1,
+            ),
+            isFalse,
+          );
+          expect(store.target, same(target));
+          expect(
+            await service.clearPendingOtaVerification(
+              target,
+              verifiedDeviceId: 'ios-new-peripheral',
+              verifiedConnectionToken: reservedToken,
+            ),
+            isTrue,
+          );
+          expect(store.target, isNull);
+        } finally {
+          await disposeBoard(service, board);
+        }
+      },
+    );
+  }
+
+  test(
+    'owner-proven iOS alias completes the real post-reboot verifier',
+    () async {
+      const oldId = 'ios-old-peripheral';
+      const newId = 'ios-new-peripheral';
+      _rememberLegacyAlias(oldId: oldId);
+      final board = OwnerPairingBoard()
+        ..state = 5
+        ..flags = 7;
+      final store = MemoryOtaTargetStore();
+      final journey = await _Journey.create(
+        board: board,
+        store: store,
+        deviceId: oldId,
+      );
+      final result = journey.service.pendingOtaVerificationResultStream.first
+          .timeout(const Duration(seconds: 15));
+      try {
+        expect(await journey.upload(), isA<OtaUploadFinalized>());
+        final target = journey.service.pendingOtaVerification!;
+        board.activateAcceptedTarget();
+        await journey.service.disconnect();
+        var connectionToken = -1;
+        final aliasConnection = journey.service.connectForPendingOtaOwnerAlias(
+          newId,
+          isCurrent: () => true,
+          onConnectionReserved: (token) => connectionToken = token,
+        );
+        final connectionIndex = board.connections.length;
+        for (
+          var turn = 0;
+          turn < 100 && board.connections.length == connectionIndex;
+          turn++
+        ) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        board.connections.last.add(
+          const ConnectionStateUpdate(
+            deviceId: newId,
+            connectionState: DeviceConnectionState.connected,
+            failure: null,
+          ),
+        );
+        expect(
+          await aliasConnection.timeout(const Duration(seconds: 10)),
+          isTrue,
+        );
+        expect(connectionToken, greaterThan(target.uploadConnectionToken));
+        expect(await result, isA<OtaPostRebootVerified>());
+        expect(store.target, isNull);
+      } finally {
+        await journey.dispose();
+      }
+    },
+  );
+
+  test(
+    'ready original link retries and finalizes OTA verification once',
+    () async {
+      final journey = await _Journey.create();
+      final results = <OtaPostRebootVerification>[];
+      final subscription = journey.service.pendingOtaVerificationResultStream
+          .listen(results.add);
+      try {
+        expect(await journey.upload(), isA<OtaUploadFinalized>());
+        final target = journey.service.pendingOtaVerification!;
+        journey.ble.activateAcceptedTarget();
+        await journey.service.disconnect();
+        await connectBoard(journey.service, journey.ble);
+        expect(
+          await journey.service.ensureProductReady(journey.deviceId),
+          isTrue,
+        );
+        final duplicate = journey.service.verifyPendingOtaOnReadyLink();
+
+        for (
+          var turn = 0;
+          turn < 250 && journey.service.pendingOtaVerification != null;
+          turn++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(journey.service.pendingOtaVerification, isNull);
+        expect(results, hasLength(1));
+        expect(results.single, isA<OtaPostRebootVerified>());
+        expect(await duplicate, isA<OtaPostRebootVerified>());
+        expect(journey.ble.uploadCommands, ['ota_begin', 'ota_end']);
+        expect(target.attempt?.isValid, isTrue);
+        expect(
+          (await journey.diagnosticsStore.load()).lastVerification?.outcome,
+          OtaDiagnosticOutcome.verified,
+        );
+      } finally {
+        await subscription.cancel();
+        await journey.dispose();
+      }
+    },
+  );
+
+  test('foreground resume retries a ready pending verification once', () async {
+    final journey = await _Journey.create();
+    final results = <OtaPostRebootVerification>[];
+    final subscription = journey.service.pendingOtaVerificationResultStream
+        .listen(results.add);
+    try {
+      expect(await journey.upload(), isA<OtaUploadFinalized>());
+      journey.ble.activateAcceptedTarget();
+      await journey.service.setAppForegroundActive(false);
+      await journey.service.disconnect();
+      await connectBoard(journey.service, journey.ble);
+      expect(
+        await journey.service.ensureProductReady(journey.deviceId),
+        isTrue,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(journey.service.pendingOtaVerification, isNotNull);
+      expect(results, isEmpty);
+
+      await journey.service.setAppForegroundActive(true);
+      for (
+        var turn = 0;
+        turn < 250 && journey.service.pendingOtaVerification != null;
+        turn++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(journey.service.pendingOtaVerification, isNull);
+      expect(results, hasLength(1));
+      expect(results.single, isA<OtaPostRebootVerified>());
+    } finally {
+      await subscription.cancel();
+      await journey.dispose();
+    }
+  });
+
+  test(
+    'quiet pending alias requires both IDs already saved to one owner',
+    () async {
+      _rememberLegacyAlias();
+      final target = _legacyAliasTarget();
+      final store = MemoryOtaTargetStore()..target = target;
+      final board = OwnerPairingBoard()
+        ..state = 5
+        ..flags = 7;
+      final service = LitchBleService(
+        ble: board,
+        pendingOtaStore: store,
+        ownerPairingReadinessTimeout: const Duration(seconds: 1),
+      );
+      try {
+        expect(
+          await service.connectForPendingOtaKnownOwnerAlias(
+            'ios-new-peripheral',
+            isCurrent: () => true,
+            onConnectionReserved: (_) {},
+          ),
+          isFalse,
+        );
+        expect(board.connections, isEmpty);
+        expect(board.pairingCommands, isEmpty);
+        expect(service.pendingOtaVerification, same(target));
+      } finally {
+        await disposeBoard(service, board);
+      }
+    },
+  );
+
+  test('quiet pending alias never starts physical Add Phone', () async {
+    SharedPreferences.setMockInitialValues({
+      'owned_litch_boards_v1': jsonEncode({
+        _legacyAliasOwner: {
+          'aliases': ['ios-old-peripheral', 'ios-new-peripheral'],
+          'historyStorageKey': _legacyAliasOwner,
+        },
+      }),
+    });
+    final target = _legacyAliasTarget();
+    final store = MemoryOtaTargetStore()..target = target;
+    final board = OwnerPairingBoard()
+      ..state = 6
+      ..flags = 13
+      ..reason = 8;
+    final service = LitchBleService(
+      ble: board,
+      pendingOtaStore: store,
+      ownerPairingReadinessTimeout: const Duration(seconds: 1),
+    );
+    try {
+      final connecting = service.connectForPendingOtaKnownOwnerAlias(
+        'ios-new-peripheral',
+        isCurrent: () => true,
+        onConnectionReserved: (_) {},
+      );
+      for (var turn = 0; turn < 100 && board.connections.isEmpty; turn++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(board.connections, hasLength(1));
+      board.connections.single.add(
+        const ConnectionStateUpdate(
+          deviceId: 'ios-new-peripheral',
+          connectionState: DeviceConnectionState.connected,
+          failure: null,
+        ),
+      );
+      expect(await connecting.timeout(const Duration(seconds: 5)), isFalse);
+      expect(board.pairingCommands, isEmpty);
+      expect(store.target, same(target));
+      expect(service.productReady, isFalse);
+      expect(service.isConnected, isFalse);
+
+      board.state = 5;
+      board.flags = 7;
+      board.reason = 0;
+      final recovered = service.connectForPendingOtaKnownOwnerAlias(
+        'ios-new-peripheral',
+        isCurrent: () => true,
+        onConnectionReserved: (_) {},
+      );
+      for (var turn = 0; turn < 100 && board.connections.length < 2; turn++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(board.connections, hasLength(2));
+      board.connections.last.add(
+        const ConnectionStateUpdate(
+          deviceId: 'ios-new-peripheral',
+          connectionState: DeviceConnectionState.connected,
+          failure: null,
+        ),
+      );
+      expect(await recovered.timeout(const Duration(seconds: 5)), isTrue);
+      expect(service.productReady, isTrue);
+      expect(board.pairingCommands, isEmpty);
+      await service.disconnect();
+    } finally {
+      await disposeBoard(service, board);
+    }
+  });
+
+  test(
+    'known same-owner alias gets a fresh quiet proof then auto-verifies',
+    () async {
+      const owner = _legacyAliasOwner;
+      SharedPreferences.setMockInitialValues({
+        'owned_litch_boards_v1': jsonEncode({
+          owner: {
+            'aliases': ['ios-old-peripheral', 'ios-new-peripheral'],
+            'historyStorageKey': owner,
+          },
+        }),
+      });
+      final board = OwnerPairingBoard()
+        ..state = 5
+        ..flags = 7;
+      final store = MemoryOtaTargetStore();
+      final journey = await _Journey.create(
+        board: board,
+        store: store,
+        deviceId: 'ios-old-peripheral',
+      );
+      final results = <OtaPostRebootVerification>[];
+      final subscription = journey.service.pendingOtaVerificationResultStream
+          .listen(results.add);
+      try {
+        expect(await journey.upload(), isA<OtaUploadFinalized>());
+        board.activateAcceptedTarget();
+        await journey.service.disconnect();
+        final connecting = journey.service.connectForPendingOtaKnownOwnerAlias(
+          'ios-new-peripheral',
+          isCurrent: () => true,
+          onConnectionReserved: (_) {},
+        );
+        for (var turn = 0; turn < 100 && board.connections.length < 2; turn++) {
+          await Future<void>.delayed(Duration.zero);
+        }
+        expect(board.connections, hasLength(2));
+        board.connections.last.add(
+          const ConnectionStateUpdate(
+            deviceId: 'ios-new-peripheral',
+            connectionState: DeviceConnectionState.connected,
+            failure: null,
+          ),
+        );
+        expect(await connecting.timeout(const Duration(seconds: 5)), isTrue);
+        expect(board.pairingCommands, isEmpty);
+        for (
+          var turn = 0;
+          turn < 500 && journey.service.pendingOtaVerification != null;
+          turn++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        expect(results, hasLength(1));
+        expect(results.single, isA<OtaPostRebootVerified>());
+        expect(store.target, isNull);
+      } finally {
+        await subscription.cancel();
+        await journey.dispose();
+      }
+    },
+  );
+
+  test(
+    'ordinary unseen alias is not retroactively admitted for pending OTA',
+    () async {
+      _rememberLegacyAlias();
+      final target = _legacyAliasTarget();
+      final store = MemoryOtaTargetStore()..target = target;
+      final board = OwnerPairingBoard()
+        ..state = 5
+        ..flags = 7;
+      final service = LitchBleService(
+        ble: board,
+        pendingOtaStore: store,
+        ownerPairingReadinessTimeout: const Duration(seconds: 1),
+      );
+      final results = <OtaPostRebootVerification>[];
+      final subscription = service.pendingOtaVerificationResultStream.listen(
+        results.add,
+      );
+      try {
+        await connectBoard(service, board, deviceId: 'ios-new-peripheral');
+        expect(await service.ensureProductReady('ios-new-peripheral'), isTrue);
+        expect(
+          await service.pendingOtaVerificationDeviceIdForCurrentConnection(),
+          isNull,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(service.pendingOtaVerification, same(target));
+        expect(results, isEmpty);
+        expect(board.pairingCommands, isEmpty);
+      } finally {
+        await subscription.cancel();
+        await disposeBoard(service, board);
+      }
+    },
+  );
+
+  for (final wrongAttempt in ['zero', 'different']) {
+    test(
+      'pending alias rejects a physical claim with $wrongAttempt attempt',
+      () async {
+        _rememberLegacyAlias();
+        final target = _legacyAliasTarget();
+        final store = MemoryOtaTargetStore()..target = target;
+        final board = OwnerPairingBoard()
+          ..state = 6
+          ..flags = 13
+          ..reason = 8;
+        final service = LitchBleService(
+          ble: board,
+          pendingOtaStore: store,
+          ownerPairingReadinessTimeout: const Duration(seconds: 2),
+        );
+        try {
+          final connecting = service.connectForPendingOtaOwnerAlias(
+            'ios-new-peripheral',
+            isCurrent: () => true,
+            onConnectionReserved: (_) {},
+          );
+          for (var turn = 0; turn < 100 && board.connections.isEmpty; turn++) {
+            await Future<void>.delayed(Duration.zero);
+          }
+          board.connections.single.add(
+            const ConnectionStateUpdate(
+              deviceId: 'ios-new-peripheral',
+              connectionState: DeviceConnectionState.connected,
+              failure: null,
+            ),
+          );
+          for (
+            var turn = 0;
+            turn < 100 && board.pairingCommands.isEmpty;
+            turn++
+          ) {
+            await Future<void>.delayed(Duration.zero);
+          }
+          expect(board.pairingCommands, hasLength(1));
+          final command = board.pairingCommands.single;
+          final acceptedAttempt = command.body[2] | (command.body[3] << 8);
+          board.attempt = wrongAttempt == 'zero'
+              ? 0
+              : (acceptedAttempt == 0xffff ? 1 : acceptedAttempt + 1);
+          board.setState(5, nextFlags: 7);
+          expect(await connecting.timeout(const Duration(seconds: 5)), isFalse);
+          expect(service.productReady, isFalse);
+          expect(store.target, same(target));
+        } finally {
+          await disposeBoard(service, board);
+        }
+      },
+    );
+  }
+
+  test(
+    'pending alias recovery rejects missing, ambiguous and unpaired proof',
+    () async {
+      Future<(LitchBleService, OwnerPairingBoard, MemoryOtaTargetStore)>
+      create({
+        required OtaVerificationTarget target,
+        String? duplicateOwner,
+        int boardState = 1,
+        int boardFlags = 4,
+        bool differentOwner = false,
+      }) async {
+        _rememberLegacyAlias(
+          additional: duplicateOwner == null
+              ? const []
+              : [(duplicateOwner, 'ios-old-peripheral')],
+        );
+        final board = OwnerPairingBoard()
+          ..state = boardState
+          ..flags = boardFlags;
+        if (differentOwner) board.identity[0] = 0xaa;
+        final store = MemoryOtaTargetStore()..target = target;
+        return (
+          LitchBleService(ble: board, pendingOtaStore: store),
+          board,
+          store,
+        );
+      }
+
+      final cases =
+          <
+            ({
+              String label,
+              OtaVerificationTarget target,
+              String? duplicateOwner,
+              int boardState,
+              int boardFlags,
+              bool current,
+              bool expectedConnection,
+              bool differentOwner,
+            })
+          >[
+            (
+              label: 'missing attempt',
+              target: OtaVerificationTarget(
+                deviceId: 'ios-old-peripheral',
+                uploadConnectionToken: -1,
+                version: '1.2.3',
+                imageSha256: 'a' * 64,
+                artifactSha256: 'b' * 64,
+              ),
+              duplicateOwner: null,
+              boardState: 5,
+              boardFlags: 7,
+              current: true,
+              expectedConnection: false,
+              differentOwner: false,
+            ),
+            (
+              label: 'ambiguous legacy alias',
+              target: _legacyAliasTarget(),
+              duplicateOwner: '11111111111111111111111111111111',
+              boardState: 5,
+              boardFlags: 7,
+              current: true,
+              expectedConnection: false,
+              differentOwner: false,
+            ),
+            (
+              label: 'unpaired current link',
+              target: _legacyAliasTarget(),
+              duplicateOwner: null,
+              boardState: 1,
+              boardFlags: 4,
+              current: true,
+              expectedConnection: true,
+              differentOwner: false,
+            ),
+            (
+              label: 'different durable owner',
+              target: _legacyAliasTarget(),
+              duplicateOwner: null,
+              boardState: 5,
+              boardFlags: 7,
+              current: true,
+              expectedConnection: true,
+              differentOwner: true,
+            ),
+            (
+              label: 'stale selection',
+              target: _legacyAliasTarget(),
+              duplicateOwner: null,
+              boardState: 5,
+              boardFlags: 7,
+              current: false,
+              expectedConnection: false,
+              differentOwner: false,
+            ),
+          ];
+      for (final scenario in cases) {
+        final (service, board, store) = await create(
+          target: scenario.target,
+          duplicateOwner: scenario.duplicateOwner,
+          boardState: scenario.boardState,
+          boardFlags: scenario.boardFlags,
+          differentOwner: scenario.differentOwner,
+        );
+        try {
+          final connecting = service.connectForPendingOtaOwnerAlias(
+            'ios-new-peripheral',
+            isCurrent: () => scenario.current,
+            onConnectionReserved: (_) {},
+          );
+          if (scenario.expectedConnection) {
+            for (
+              var turn = 0;
+              turn < 100 && board.connections.isEmpty;
+              turn++
+            ) {
+              await Future<void>.delayed(Duration.zero);
+            }
+            board.connections.single.add(
+              const ConnectionStateUpdate(
+                deviceId: 'ios-new-peripheral',
+                connectionState: DeviceConnectionState.connected,
+                failure: null,
+              ),
+            );
+          }
+          final connected = await connecting.timeout(
+            const Duration(seconds: 5),
+          );
+          expect(connected, isFalse, reason: scenario.label);
+          expect(
+            board.connections,
+            scenario.expectedConnection ? hasLength(1) : isEmpty,
+            reason: scenario.label,
+          );
+          expect(board.pairingCommands, isEmpty, reason: scenario.label);
+          expect(store.target, same(scenario.target), reason: scenario.label);
+        } finally {
+          await disposeBoard(service, board);
+        }
+      }
+    },
+  );
   for (final failure in [
     'write_failed',
     'queue_full',
@@ -1041,6 +1773,40 @@ void main() {
     },
   );
 
+  test(
+    'End acknowledgement waits for a fresh link before ready-link proof',
+    () async {
+      final journey = await _Journey.create();
+      try {
+        expect(await journey.upload(), isA<OtaUploadFinalized>());
+        final target = journey.service.pendingOtaVerification!;
+        final requestsBefore = journey.ble.versionRequests;
+
+        expect(await journey.service.verifyPendingOtaOnReadyLink(), isNull);
+        expect(journey.ble.versionRequests, requestsBefore);
+        expect(journey.service.pendingOtaVerification, same(target));
+
+        final verified = Completer<OtaPostRebootVerification>();
+        final subscription = journey.service.pendingOtaVerificationResultStream
+            .listen((result) {
+              if (!verified.isCompleted) verified.complete(result);
+            });
+        try {
+          await journey.service.disconnect();
+          journey.ble.activateAcceptedTarget();
+          await connectBoard(journey.service, journey.ble);
+          expect(await journey.service.ensureProductReady('board-1'), isTrue);
+          expect(await verified.future, isA<OtaPostRebootVerified>());
+          expect(journey.service.pendingOtaVerification, isNull);
+        } finally {
+          await subscription.cancel();
+        }
+      } finally {
+        await journey.dispose();
+      }
+    },
+  );
+
   test('actual service rejects same-image ABORTED fallback', () async {
     final journey = await _Journey.create();
     try {
@@ -1059,6 +1825,51 @@ void main() {
       await journey.dispose();
     }
   });
+
+  test(
+    'selector support reason is current, exact, and cleared on recovery',
+    () async {
+      final journey = await _Journey.create();
+      try {
+        expect(await journey.upload(), isA<OtaUploadFinalized>());
+        await journey.service.disconnect();
+        journey.ble.activateAcceptedTarget();
+        journey.ble.selectorCrcValid[0] = 0;
+        final firstResult = journey
+            .service
+            .pendingOtaVerificationResultStream
+            .first
+            .timeout(const Duration(seconds: 5));
+        await connectBoard(journey.service, journey.ble);
+        expect(await firstResult, isA<OtaPostRebootPending>());
+        expect(
+          journey
+              .service
+              .supportSessionDiagnostics
+              .lastOtaVerificationSupportReason,
+          LitchSupportSessionDiagnostics.missingPreservedSelectorsReason,
+        );
+
+        journey.ble.selectorCrcValid[0] = 1;
+        final recoveredResult = journey
+            .service
+            .pendingOtaVerificationResultStream
+            .first
+            .timeout(const Duration(seconds: 5));
+        await journey.reconnect();
+        expect(await recoveredResult, isA<OtaPostRebootVerified>());
+        expect(
+          journey
+              .service
+              .supportSessionDiagnostics
+              .lastOtaVerificationSupportReason,
+          isNull,
+        );
+      } finally {
+        await journey.dispose();
+      }
+    },
+  );
 
   for (final fault in ['request', 'hello', 'malformed']) {
     test('actual service rejects $fault proof on the fresh channel', () async {
@@ -1129,6 +1940,88 @@ void main() {
     }
   });
 
+  for (final previousDeviceId in ['board-1', 'board-previous']) {
+    test(
+      'a deliberate upload replaces an older pending record for $previousDeviceId',
+      () async {
+        final journey = await _Journey.create();
+        try {
+          final oldTarget = OtaVerificationTarget(
+            deviceId: previousDeviceId,
+            uploadConnectionToken: -1,
+            version: '0.7',
+            imageSha256: 'c' * 64,
+            artifactSha256: 'd' * 64,
+          );
+          await journey.service.rememberPendingOtaVerification(oldTarget);
+
+          expect(await journey.upload(), isA<OtaUploadFinalized>());
+          final successor = journey.service.pendingOtaVerification;
+          expect(successor, isNotNull);
+          expect(successor, isNot(same(oldTarget)));
+          expect(successor!.deviceId, journey.deviceId);
+          expect(successor.version, journey.manifest.version);
+          expect(successor.imageSha256, journey.manifest.artifact.imageSha256);
+          expect(journey.ble.uploadCommands, ['ota_begin', 'ota_end']);
+        } finally {
+          await journey.dispose();
+        }
+      },
+    );
+  }
+
+  test('a failed new admission does not clear the historical target', () async {
+    final board = RebootReplyBle()
+      ..dropFirstVersionReply = false
+      ..beginReply = jsonEncode({'e': 'busy_store_clear'});
+    final journey = await _Journey.create(board: board);
+    try {
+      final oldTarget = OtaVerificationTarget(
+        deviceId: journey.deviceId,
+        uploadConnectionToken: journey.service.connectionSessionToken,
+        version: '0.7',
+        imageSha256: 'c' * 64,
+        artifactSha256: 'd' * 64,
+      );
+      await journey.service.rememberPendingOtaVerification(oldTarget);
+
+      expect(await journey.upload(), isA<OtaUploadFailed>());
+      expect(journey.service.pendingOtaVerification, same(oldTarget));
+      expect(board.uploadCommands, ['ota_begin', 'ota_abort']);
+    } finally {
+      await journey.dispose();
+    }
+  });
+
+  test('acknowledged End fences only its upload link', () async {
+    final journey = await _Journey.create();
+    try {
+      expect(await journey.upload(), isA<OtaUploadFinalized>());
+      final firstTarget = journey.service.pendingOtaVerification;
+      final firstToken = journey.service.connectionSessionToken;
+      expect(journey.service.pendingOtaRebootExpected, isTrue);
+
+      expect(await journey.upload(), isA<OtaUploadFailed>());
+      expect(journey.ble.uploadCommands, ['ota_begin', 'ota_end']);
+      expect(journey.service.pendingOtaVerification, same(firstTarget));
+
+      await journey.reconnect();
+      expect(journey.service.connectionSessionToken, greaterThan(firstToken));
+      expect(await journey.upload(), isA<OtaUploadFinalized>());
+      final replacement = journey.service.pendingOtaVerification;
+      expect(replacement, isNotNull);
+      expect(replacement, isNot(same(firstTarget)));
+      expect(journey.ble.uploadCommands, [
+        'ota_begin',
+        'ota_end',
+        'ota_begin',
+        'ota_end',
+      ]);
+    } finally {
+      await journey.dispose();
+    }
+  });
+
   for (final acceptedTarget in [false, true]) {
     test(
       'new service restores file intent and exact outcome accepted=$acceptedTarget',
@@ -1156,32 +2049,34 @@ void main() {
           second = LitchBleService(
             ble: ble,
             pendingOtaStore: FilePendingOtaTargetStore(file),
+            updateDiagnosticsStore: OtaUpdateDiagnosticsStore(
+              File('${directory.path}/diagnostics.json'),
+            ),
           );
           await second.restorePendingOtaVerification();
           final restored = second.pendingOtaVerification!;
           expect(restored.attempt!.preBootNonce, nonce);
           expect(restored.uploadConnectionToken, -1);
-          await connectBoard(second, ble);
-          final result = await second.verifyFirmwareAfterOta(
-            deviceId: 'board-1',
-            uploadConnectionToken: -1,
-            expectedVersion: first.manifest.version,
-            expectedImageSha256: first.manifest.artifact.imageSha256,
+          final results = <OtaPostRebootVerification>[];
+          final subscription = second.pendingOtaVerificationResultStream.listen(
+            results.add,
           );
+          await connectBoard(second, ble);
+          expect(await second.ensureProductReady('board-1'), isTrue);
+          for (var turn = 0; turn < 250 && await file.exists(); turn++) {
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+          expect(results, hasLength(1));
           expect(
-            result,
+            results.single,
             acceptedTarget
                 ? isA<OtaPostRebootVerified>()
                 : isA<OtaPostRebootFailedAttempt>(),
           );
           expect(ble.uploadCommands, ['ota_begin', 'ota_end']);
-          expect(await file.exists(), isTrue);
-          if (result is OtaPostRebootDifferentImage) {
-            await second.resolveFailedOtaVerification(restored, result);
-          } else {
-            await second.clearPendingOtaVerification(restored);
-          }
           expect(await file.exists(), isFalse);
+          expect(second.pendingOtaVerification, isNull);
+          await subscription.cancel();
         } finally {
           if (second != null) {
             await disposeBoard(second, ble);

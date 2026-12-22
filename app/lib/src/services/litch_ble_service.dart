@@ -59,6 +59,8 @@ import 'ota/litch_firmware_uploader.dart';
 import 'ota/litch_ota_control_channel.dart';
 import 'ota/ota_post_reboot_verifier.dart';
 import 'ota/ota_status_event.dart';
+import 'ota/ota_update_diagnostics.dart';
+import 'ota/ota_update_diagnostics_store.dart';
 import 'ota/ota_pending_verification_owner.dart';
 import 'ota/pending_ota_target_store.dart';
 
@@ -237,6 +239,7 @@ class LitchBleService {
     AppTraceSink? appTrace,
     AppConsoleSnapshotSink? consoleSnapshotSink,
     OtaPendingTargetStore? pendingOtaStore,
+    OtaUpdateDiagnosticsStore? updateDiagnosticsStore,
     BluetoothPairingRecoveryGateway? pairingRecoveryGateway,
     FirmwareProvenanceVerifier firmwareProvenanceVerifier =
         const HttpFirmwareProvenanceVerifier(),
@@ -263,6 +266,11 @@ class LitchBleService {
        _otaVerificationOwner = OtaPendingVerificationOwner(
          store: pendingOtaStore,
        ) {
+    if (updateDiagnosticsStore != null) {
+      _otaDiagnosticsStore = Future<OtaUpdateDiagnosticsStore?>.value(
+        updateDiagnosticsStore,
+      );
+    }
     _gattSessionFactory =
         gattSessionFactory ??
         (ble == null ? ReactiveBleGattSessionFactory(_ble) : null);
@@ -945,6 +953,20 @@ class LitchBleService {
   Future<bool>? _productPreparation;
   bool _productPreparationFailed = false;
   String? _verificationOwnerIdentity;
+  OtaVerificationTarget? _pendingOtaAliasConnectTarget;
+  ({OtaVerificationTarget target, String deviceId, String identity, int token})?
+  _pendingOtaAliasLink;
+  final StreamController<OtaPostRebootVerification>
+  _pendingOtaVerificationResultController =
+      StreamController<OtaPostRebootVerification>.broadcast(sync: true);
+  Future<OtaPostRebootVerification>? _otaVerificationInFlight;
+  Future<OtaPostRebootVerification?>? _pendingOtaWorkflowFlight;
+  ({OtaVerificationTarget target, String deviceId, int token, int uploadToken})?
+  _lastAutomaticOtaAttempt;
+  String? _lastOtaVerificationSupportReason;
+  int? _lastOtaVerificationSupportReasonGeneration;
+  Stream<OtaPostRebootVerification> get pendingOtaVerificationResultStream =>
+      _pendingOtaVerificationResultController.stream;
   bool get verifyingSavedOwner => _verificationOwnerIdentity != null;
   static const int _maximumOwnerClaimIntents = 64;
   final Set<String> _ownerClaimRetryRequiredBoards = {};
@@ -1032,7 +1054,10 @@ class LitchBleService {
   /// A connected BLE link remains connected while this boundary is pending.
   Future<bool> ensureProductReady(String deviceId, {bool retry = false}) {
     if (identifyConnectionActive) return Future.value(false);
-    if (productReady && connectedId == deviceId) return Future.value(true);
+    if (productReady && connectedId == deviceId) {
+      _scheduleAutomaticPendingOtaVerification();
+      return Future.value(true);
+    }
     final current = _productPreparation;
     if (current != null) return current;
     if (retry &&
@@ -1092,6 +1117,13 @@ class LitchBleService {
           pairing = OwnerPairingSession(
             session,
             expectedOwnerIdentity: _verificationOwnerIdentity,
+            allowVerifiedOwnerPhysicalPairing:
+                _allowPendingOtaAliasPhysicalPairing &&
+                _pendingOtaAliasConnectTarget != null &&
+                identical(
+                  pendingOtaVerification,
+                  _pendingOtaAliasConnectTarget,
+                ),
             readinessTimeout: _ownerPairingReadinessTimeout,
           );
           _ownerPairingSession = pairing;
@@ -1177,7 +1209,17 @@ class LitchBleService {
         if (!owns()) return false;
         if (!pairing.ready) {
           if (status.canBegin) {
-            if (pairing.verifyingSavedOwner) {
+            final pendingAliasCanAddPhone =
+                _allowPendingOtaAliasPhysicalPairing &&
+                identical(
+                  _pendingOtaAliasConnectTarget,
+                  pendingOtaVerification,
+                ) &&
+                _pendingOtaAliasConnectTarget != null &&
+                status.canAddPhone &&
+                pairing.durableIdentity != null &&
+                pairing.durableIdentity == _verificationOwnerIdentity;
+            if (pairing.verifyingSavedOwner && !pendingAliasCanAddPhone) {
               return false;
             }
             // Automatic reconnect is not permission for another OS prompt.
@@ -1238,6 +1280,7 @@ class LitchBleService {
           if (!productReady && _ownerPairingSession?.ready == true) {
             unawaited(ensureProductReady(deviceId));
           }
+          if (productReady) _scheduleAutomaticPendingOtaVerification();
         }
       }
     });
@@ -1246,15 +1289,285 @@ class LitchBleService {
   bool get canVerifySavedOwnerOnFreshLink =>
       defaultTargetPlatform == TargetPlatform.iOS && _canRenewVerifiedOwner;
 
-  bool get _canRenewVerifiedOwner =>
-      !_disposed &&
-      _isAppForeground &&
-      !identifyConnectionActive &&
-      _pairingRecovery == null &&
-      !_otaUploadActive &&
-      pendingOtaVerification == null &&
-      !otaVerificationStorageUnavailable &&
-      _ownerPairingRefusal == null;
+  Future<String?> pendingOtaVerificationDeviceIdForCurrentConnection() async {
+    await restorePendingOtaVerification();
+    final target = pendingOtaVerification;
+    final id = connectedId;
+    final token = _connectionGeneration;
+    if (target == null ||
+        id == null ||
+        !isConnected ||
+        !productReady ||
+        otaVerificationStorageUnavailable) {
+      return null;
+    }
+    if (id == target.deviceId) return id;
+    if (!await _isAuthorizedPendingOtaAlias(target, id, token)) return null;
+    return _ownsPendingOtaVerificationLink(target, id, token) ? id : null;
+  }
+
+  /// A manually selected alias may replace the legacy transport ID only after
+  /// the saved owner and fresh proof agree. An unrecorded ID may require the
+  /// board's explicit Add Phone consent response.
+  Future<bool> connectForPendingOtaOwnerAlias(
+    String deviceId, {
+    required bool Function() isCurrent,
+    required void Function(int connectionToken) onConnectionReserved,
+  }) => _connectForPendingOtaOwnerAlias(
+    deviceId,
+    isCurrent: isCurrent,
+    onConnectionReserved: onConnectionReserved,
+    requireKnownAlias: false,
+    allowPhysicalAddPhone: true,
+  );
+
+  /// Quietly reconnects only an already remembered alias for the same saved
+  /// owner. This path cannot ask the board to add a phone.
+  Future<bool> connectForPendingOtaKnownOwnerAlias(
+    String deviceId, {
+    required bool Function() isCurrent,
+    required void Function(int connectionToken) onConnectionReserved,
+  }) => _connectForPendingOtaOwnerAlias(
+    deviceId,
+    isCurrent: isCurrent,
+    onConnectionReserved: onConnectionReserved,
+    requireKnownAlias: true,
+    allowPhysicalAddPhone: false,
+  );
+
+  Future<bool> _connectForPendingOtaOwnerAlias(
+    String deviceId, {
+    required bool Function() isCurrent,
+    required void Function(int connectionToken) onConnectionReserved,
+    required bool requireKnownAlias,
+    required bool allowPhysicalAddPhone,
+  }) async {
+    try {
+      await restorePendingOtaVerification();
+    } catch (_) {
+      return false;
+    }
+    final target = pendingOtaVerification;
+    if (target == null ||
+        target.deviceId == deviceId ||
+        target.attempt?.isValid != true ||
+        deviceId.isEmpty ||
+        _disposed ||
+        !_isAppForeground ||
+        identifyConnectionActive ||
+        _connectAttemptInProgress ||
+        _otaUploadActive ||
+        _pairingRecovery != null ||
+        otaVerificationStorageUnavailable ||
+        isConnected) {
+      return false;
+    }
+    // Recheck both exact alias records before reserving native connection.
+    // Quiet retry requires a preexisting, unique candidate association.
+    final identity = await _savedOwnerForPendingAlias(
+      target,
+      deviceId,
+      requireKnownAlias: requireKnownAlias,
+    );
+    if (identity == null ||
+        !isCurrent() ||
+        !identical(pendingOtaVerification, target) ||
+        !_isAppForeground ||
+        isConnected) {
+      return false;
+    }
+
+    final connecting = _connect(
+      deviceId,
+      verifyOwnerIdentity: identity,
+      pendingOtaAliasTarget: target,
+      allowPendingOtaAliasPhysicalPairing: allowPhysicalAddPhone,
+    );
+    final generation = _connectionGeneration;
+    onConnectionReserved(generation);
+    final nativeConnected = await connecting;
+    final ready = nativeConnected && await ensureProductReady(deviceId);
+    if (!ready) {
+      if (!allowPhysicalAddPhone) {
+        await _retireFailedQuietPendingOtaAlias(
+          target,
+          deviceId: deviceId,
+          identity: identity,
+          generation: generation,
+        );
+      }
+      return false;
+    }
+    if (!isCurrent() ||
+        generation != _connectionGeneration ||
+        !identical(pendingOtaVerification, target) ||
+        !isConnected ||
+        connectedId != deviceId ||
+        !productReady ||
+        durableBoardIdentity != identity ||
+        _pendingOtaAliasConnectTarget != target) {
+      return false;
+    }
+    final confirmedIdentity = await _savedOwnerForPendingAlias(
+      target,
+      deviceId,
+      requireKnownAlias: requireKnownAlias,
+    );
+    if (confirmedIdentity != identity ||
+        !isCurrent() ||
+        generation != _connectionGeneration ||
+        !identical(pendingOtaVerification, target) ||
+        !isConnected ||
+        connectedId != deviceId ||
+        !productReady ||
+        durableBoardIdentity != identity) {
+      return false;
+    }
+    _pendingOtaAliasLink = (
+      target: target,
+      deviceId: deviceId,
+      identity: identity,
+      token: generation,
+    );
+    _pendingOtaAliasConnectTarget = null;
+    _scheduleAutomaticPendingOtaVerification();
+    return true;
+  }
+
+  Future<void> _retireFailedQuietPendingOtaAlias(
+    OtaVerificationTarget target, {
+    required String deviceId,
+    required String identity,
+    required int generation,
+  }) async {
+    final pairing = _ownerPairingSession;
+    if (generation != _connectionGeneration ||
+        !identical(pendingOtaVerification, target) ||
+        _pendingOtaAliasConnectTarget != target ||
+        !isConnected ||
+        connectedId != deviceId ||
+        productReady ||
+        _connectAttemptInProgress ||
+        _productPreparation != null ||
+        _pairingRecovery != null ||
+        _verificationOwnerIdentity != identity ||
+        pairing?.ready == true ||
+        pairing?.status?.claimPending == true ||
+        pairing?.phoneBondRequested == true) {
+      return;
+    }
+    // Quiet owner proof failed without an explicit physical claim in flight.
+    // Retire only this generation so the user can rediscover/reselect safely.
+    await disconnect();
+  }
+
+  Future<String?> _savedOwnerForPendingAlias(
+    OtaVerificationTarget target,
+    String candidateId, {
+    bool requireKnownAlias = false,
+  }) async {
+    if (target.attempt?.isValid != true ||
+        target.deviceId.isEmpty ||
+        candidateId.isEmpty ||
+        target.deviceId == candidateId) {
+      return null;
+    }
+    try {
+      final records = await rememberedOwnedBoards();
+      final oldOwners = records.entries
+          .where((entry) => entry.value.aliases.contains(target.deviceId))
+          .map((entry) => entry.key)
+          .toList(growable: false);
+      final candidateOwners = records.entries
+          .where((entry) => entry.value.aliases.contains(candidateId))
+          .map((entry) => entry.key)
+          .toList(growable: false);
+      if (oldOwners.length != 1 ||
+          candidateOwners.length > 1 ||
+          (requireKnownAlias && candidateOwners.length != 1) ||
+          (candidateOwners.isNotEmpty &&
+              candidateOwners.single != oldOwners.single)) {
+        return null;
+      }
+      return oldOwners.single;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> _isAuthorizedPendingOtaAlias(
+    OtaVerificationTarget target,
+    String deviceId,
+    int token,
+  ) async {
+    final link = _pendingOtaAliasLink;
+    if (link == null ||
+        !identical(link.target, target) ||
+        link.deviceId != deviceId ||
+        link.token != token ||
+        link.identity != durableBoardIdentity ||
+        !productReady ||
+        !isConnected ||
+        connectedId != deviceId ||
+        token <= target.uploadConnectionToken) {
+      return false;
+    }
+    return await _savedOwnerForPendingAlias(target, deviceId) ==
+            link.identity &&
+        identical(pendingOtaVerification, target) &&
+        token == _connectionGeneration &&
+        durableBoardIdentity == link.identity &&
+        productReady &&
+        isConnected &&
+        connectedId == deviceId;
+  }
+
+  bool _ownsPendingOtaVerificationLink(
+    OtaVerificationTarget target,
+    String deviceId,
+    int token,
+  ) {
+    if (!identical(pendingOtaVerification, target) ||
+        !isConnected ||
+        connectedId != deviceId ||
+        _connectionGeneration != token ||
+        !productReady) {
+      return false;
+    }
+    if (deviceId == target.deviceId) return true;
+    final link = _pendingOtaAliasLink;
+    return link != null &&
+        identical(link.target, target) &&
+        link.deviceId == deviceId &&
+        link.token == token &&
+        link.identity == durableBoardIdentity;
+  }
+
+  bool ownsPendingOtaVerificationLink(
+    OtaVerificationTarget target, {
+    required String deviceId,
+    required int connectionToken,
+  }) => _ownsPendingOtaVerificationLink(target, deviceId, connectionToken);
+
+  bool get _canRenewVerifiedOwner {
+    final target = pendingOtaVerification;
+    // An older unresolved record must not block an intentional reconnect or
+    // new update. Only keep the exact link that acknowledged End fenced until
+    // a later connection generation arrives.
+    final awaitingSameLinkReboot =
+        target != null &&
+        pendingOtaRebootExpected &&
+        connectedId == target.deviceId &&
+        _connectionGeneration <= target.uploadConnectionToken;
+    return !_disposed &&
+        _isAppForeground &&
+        !identifyConnectionActive &&
+        _pairingRecovery == null &&
+        !_otaUploadActive &&
+        !awaitingSameLinkReboot &&
+        !otaVerificationStorageUnavailable &&
+        _ownerPairingRefusal == null;
+  }
 
   /// Reconnects to the exact saved alias selected by the connection gate.
   /// The new session can only verify its pinned owner identity.
@@ -1454,6 +1767,18 @@ class LitchBleService {
         identical(pairing, _ownerPairingSession) &&
         pairing.ready;
     if (!owns()) return false;
+    final pendingTarget = pendingOtaVerification;
+    final preexistingAliasOwner =
+        pendingTarget != null &&
+            pendingTarget.deviceId != deviceId &&
+            pendingTarget.attempt?.isValid == true
+        ? await _savedOwnerForPendingAlias(
+            pendingTarget,
+            deviceId,
+            requireKnownAlias: true,
+          )
+        : null;
+    if (!owns()) return false;
     try {
       await _rememberOwnedBoard(pairing.durableIdentity!, deviceId);
     } catch (error) {
@@ -1466,6 +1791,19 @@ class LitchBleService {
     if (!owns()) return false;
     pairing.finishSavedOwnerVerification();
     _verificationOwnerIdentity = null;
+    if (pendingTarget != null &&
+        preexistingAliasOwner != null &&
+        preexistingAliasOwner == pairing.durableIdentity &&
+        _pendingOtaAliasConnectTarget == null &&
+        identical(pendingOtaVerification, pendingTarget) &&
+        owns()) {
+      _pendingOtaAliasLink = (
+        target: pendingTarget,
+        deviceId: deviceId,
+        identity: preexistingAliasOwner,
+        token: generation,
+      );
+    }
     _ownerClaimRetryRequiredBoards.remove(pairing.durableIdentity ?? deviceId);
     _productReadinessPending = false;
     _publishProductReadiness(true);
@@ -2953,6 +3291,7 @@ class LitchBleService {
   Future<void>? _linkCalibrationFuture;
   bool _connectAttemptInProgress = false;
   bool _disposed = false;
+  bool _allowPendingOtaAliasPhysicalPairing = true;
   Future<void>? _disposeFuture;
   Future<void>? _disconnectFuture;
   int _connectionGeneration = 0;
@@ -2985,6 +3324,8 @@ class LitchBleService {
 
   int _retireConnection() {
     _verificationOwnerIdentity = null;
+    _pendingOtaAliasConnectTarget = null;
+    _pendingOtaAliasLink = null;
     _nativeBondFailureGeneration = null;
     _invalidateConnectionSession();
     ++_connectionGeneration;
@@ -3544,6 +3885,29 @@ class LitchBleService {
 
   OtaVerificationTarget? get pendingOtaVerification =>
       _otaVerificationOwner.pending;
+  bool _sameDurableOtaTarget(
+    OtaVerificationTarget left,
+    OtaVerificationTarget right,
+  ) {
+    final a = left.attempt;
+    final b = right.attempt;
+    return left.deviceId == right.deviceId &&
+        left.version == right.version &&
+        left.imageSha256 == right.imageSha256 &&
+        left.artifactSha256 == right.artifactSha256 &&
+        (a == null
+            ? b == null
+            : b != null &&
+                  a.preBootNonce == b.preBootNonce &&
+                  a.attempt == b.attempt &&
+                  a.sourceSlot == b.sourceSlot &&
+                  a.sourceSector == b.sourceSector &&
+                  a.sourceSequence == b.sourceSequence &&
+                  a.targetSlot == b.targetSlot &&
+                  a.targetSector == b.targetSector &&
+                  a.expectedSequence == b.expectedSequence);
+  }
+
   bool get pendingOtaRebootExpected =>
       _otaVerificationOwner.finalizationAcknowledged;
   ({OtaVerificationTarget target, OtaPostRebootDifferentImage result})?
@@ -3555,14 +3919,27 @@ class LitchBleService {
   Future<void> restorePendingOtaVerification() =>
       _otaVerificationOwner.restore();
 
-  Future<void> rememberPendingOtaVerification(OtaVerificationTarget target) =>
-      _otaVerificationOwner.remember(target);
+  Future<void> rememberPendingOtaVerification(
+    OtaVerificationTarget target, {
+    OtaVerificationTarget? replacing,
+  }) => _otaVerificationOwner.remember(target, replacing: replacing);
 
   Future<void> resolveFailedOtaVerification(
     OtaVerificationTarget target,
-    OtaPostRebootDifferentImage result,
-  ) async {
-    await _otaVerificationOwner.resolveFailure(target, result);
+    OtaPostRebootDifferentImage result, {
+    String? verifiedDeviceId,
+    int? verifiedConnectionToken,
+  }) async {
+    final stillValid = _verificationCommitFence(
+      target,
+      verifiedDeviceId,
+      verifiedConnectionToken,
+    );
+    await _otaVerificationOwner.resolveFailure(
+      target,
+      result,
+      stillValid: stillValid,
+    );
     _pushAppLog(
       'OTA verification failed on ${target.deviceId}: expected '
       '${target.version}/${target.imageSha256}, running accepted '
@@ -3570,8 +3947,32 @@ class LitchBleService {
     );
   }
 
-  Future<bool> clearPendingOtaVerification(OtaVerificationTarget target) =>
-      _otaVerificationOwner.clear(target);
+  Future<bool> clearPendingOtaVerification(
+    OtaVerificationTarget target, {
+    String? verifiedDeviceId,
+    int? verifiedConnectionToken,
+  }) => _otaVerificationOwner.clear(
+    target,
+    stillValid: _verificationCommitFence(
+      target,
+      verifiedDeviceId,
+      verifiedConnectionToken,
+    ),
+  );
+
+  bool Function()? _verificationCommitFence(
+    OtaVerificationTarget target,
+    String? deviceId,
+    int? token,
+  ) {
+    if (deviceId == null && token == null) return null;
+    if (deviceId == null || token == null) return () => false;
+    return () => ownsPendingOtaVerificationLink(
+      target,
+      deviceId: deviceId,
+      connectionToken: token,
+    );
+  }
 
   int _settingsWriteSucceeded = 0;
   int _settingsWriteFailed = 0;
@@ -4250,6 +4651,10 @@ class LitchBleService {
         notificationRepairExhausted: _notificationRepairExhausted,
         notificationRepairCancelled: _notificationRepairCancelled,
         notificationRepairSaturated: _notificationRepairSaturated,
+        lastOtaVerificationSupportReason:
+            _lastOtaVerificationSupportReasonGeneration == _connectionGeneration
+            ? _lastOtaVerificationSupportReason
+            : null,
       );
 
   int _incrementSupportCounter(int value) {
@@ -4503,6 +4908,7 @@ class LitchBleService {
     final id = connectedId;
     if (isConnected && id != null) unawaited(_sendKeepAlive(id));
     await _applyConnectedBridgePolicy();
+    _scheduleAutomaticPendingOtaVerification();
   }
 
   bool get appForegroundActive => _isAppForeground;
@@ -5000,6 +5406,8 @@ class LitchBleService {
     bool identifyOnly = false,
     String? verifyOwnerIdentity,
     bool firmwareRetry = false,
+    OtaVerificationTarget? pendingOtaAliasTarget,
+    bool allowPendingOtaAliasPhysicalPairing = true,
   }) async {
     if (_disposed || _connectAttemptInProgress) {
       return false;
@@ -5016,6 +5424,8 @@ class LitchBleService {
     final int connectionGeneration = _retireConnection();
     final verificationForeground = _foregroundGeneration;
     _verificationOwnerIdentity = verifyOwnerIdentity;
+    _pendingOtaAliasConnectTarget = pendingOtaAliasTarget;
+    _allowPendingOtaAliasPhysicalPairing = allowPendingOtaAliasPhysicalPairing;
     _productReadinessPending = true;
     _identifyConnectionGeneration = identifyOnly ? connectionGeneration : null;
     _trace(
@@ -5093,7 +5503,15 @@ class LitchBleService {
         if (verifyOwnerIdentity != null &&
             (verificationForeground != _foregroundGeneration ||
                 !(canVerifySavedOwnerOnFreshLink ||
-                    (firmwareRetry && _canRenewVerifiedOwner)))) {
+                    (firmwareRetry && _canRenewVerifiedOwner) ||
+                    (pendingOtaAliasTarget != null &&
+                        identical(
+                          pendingOtaVerification,
+                          pendingOtaAliasTarget,
+                        ) &&
+                        _pendingOtaAliasConnectTarget ==
+                            pendingOtaAliasTarget &&
+                        _isAppForeground)))) {
           _connSub = null;
           _retireConnection();
           await _disconnect(emitUpdate: true);
@@ -5342,6 +5760,7 @@ class LitchBleService {
     } finally {
       _connectAttemptInProgress = false;
       _persistConsoleSnapshot();
+      _scheduleAutomaticPendingOtaVerification();
     }
   }
 
@@ -7884,6 +8303,20 @@ class LitchBleService {
         : provenance;
   }
 
+  Future<OtaUpdateDiagnosticsStore?>? _otaDiagnosticsStore;
+
+  /// A single diagnostics writer across firmware screens and reconnects.
+  Future<OtaUpdateDiagnosticsStore?> get otaDiagnosticsStore =>
+      _otaDiagnosticsStore ??= _openOtaDiagnosticsStore();
+
+  Future<OtaUpdateDiagnosticsStore?> _openOtaDiagnosticsStore() async {
+    try {
+      return await OtaUpdateDiagnosticsStore.open();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<OtaUploadResult> uploadFirmwareFile({
     required String deviceId,
     required File firmwareFile,
@@ -7891,31 +8324,52 @@ class LitchBleService {
     OtaResumeCheckpoint? checkpoint,
     void Function(double progress)? onProgress,
     void Function(String status)? onStatus,
+    void Function(OtaUpdateDiagnostics, OtaUpdateDiagnosticContext)?
+    onDiagnostics,
   }) async {
     if (_otaUploadActive) {
       return const OtaUploadFailed('A firmware update is already in progress.');
     }
+    _lastOtaVerificationSupportReason = null;
+    _lastOtaVerificationSupportReasonGeneration = _connectionGeneration;
     _otaUploadActive = true;
     _syncConnectedEngine();
+    OtaVerificationTarget? replacingPending;
+    OtaVerificationTarget? candidateTarget;
     try {
       await restorePendingOtaVerification();
-      if (pendingOtaVerification != null) {
+      replacingPending = pendingOtaVerification;
+      if (replacingPending != null &&
+          pendingOtaRebootExpected &&
+          connectedId == replacingPending.deviceId &&
+          _connectionGeneration <= replacingPending.uploadConnectionToken) {
         return const OtaUploadFailed(
-          'Verify the pending update before starting another update.',
+          'Wait for the board to reconnect before starting another update.',
         );
       }
       return await _uploadFirmwareFile(
         deviceId: deviceId,
         firmwareFile: firmwareFile,
         manifest: manifest,
+        replacingPending: replacingPending,
+        onTargetPrepared: (target) => candidateTarget = target,
         checkpoint: checkpoint,
         onProgress: onProgress,
         onStatus: onStatus,
+        onDiagnostics: onDiagnostics,
       );
     } catch (error) {
       _pushAppLog('OTA preparation failed: $error');
+      try {
+        await restorePendingOtaVerification();
+      } catch (_) {
+        // Keep the prior durable target and report a safe transfer failure.
+      }
       final pending = pendingOtaVerification;
-      if (pending != null && pending.deviceId == deviceId) {
+      if (pending != null &&
+          pending.deviceId == deviceId &&
+          candidateTarget != null &&
+          _sameDurableOtaTarget(pending, candidateTarget!)) {
         return OtaUploadPendingVerification(
           'The update result is still awaiting verification.',
           connectionToken: pending.uploadConnectionToken,
@@ -7932,6 +8386,7 @@ class LitchBleService {
     } finally {
       _otaUploadActive = false;
       _syncConnectedEngine();
+      _scheduleAutomaticPendingOtaVerification();
     }
   }
 
@@ -7939,9 +8394,13 @@ class LitchBleService {
     required String deviceId,
     required File firmwareFile,
     required FirmwareManifest manifest,
+    required OtaVerificationTarget? replacingPending,
+    required void Function(OtaVerificationTarget target) onTargetPrepared,
     OtaResumeCheckpoint? checkpoint,
     void Function(double progress)? onProgress,
     void Function(String status)? onStatus,
+    void Function(OtaUpdateDiagnostics, OtaUpdateDiagnosticContext)?
+    onDiagnostics,
   }) async {
     if (!isConnected || connectedId != deviceId) {
       _pushAppLog('OTA upload blocked: board is not connected.');
@@ -8025,6 +8484,7 @@ class LitchBleService {
     int objectNativeUs = 0;
     int objectGrantWaitUs = 0;
     int objectAdmissionTailUs = 0;
+    bool observedAdmissionTail = false;
     int outstandingImageObjects = 0;
     final imageAdmissions = <Future<void>>{};
     Completer<void>? imageCapacityChanged;
@@ -8076,6 +8536,7 @@ class LitchBleService {
       );
     }
     final sourceOwner = durableBoardIdentity;
+    OtaVerificationTarget? admittedTarget;
     if (checkpoint != null &&
         (!productReady ||
             checkpoint.deviceId != deviceId ||
@@ -8153,8 +8614,11 @@ class LitchBleService {
             objectGrantWaitUs += fields['grant_wait_us'] as int;
             final accepted = fields['accepted_us'] as int?;
             final returned = fields['last_return_us'] as int?;
-            if (accepted != null && returned != null && accepted > returned) {
-              objectAdmissionTailUs += accepted - returned;
+            if (accepted != null && returned != null) {
+              observedAdmissionTail = true;
+              if (accepted > returned) {
+                objectAdmissionTailUs += accepted - returned;
+              }
             }
           },
         );
@@ -8217,7 +8681,6 @@ class LitchBleService {
               if (!current() ||
                   !productReady ||
                   durableBoardIdentity != checkpoint.ownerIdentity ||
-                  pendingOtaVerification != null ||
                   proof == null ||
                   !proof.hasCoherentSelection ||
                   !proof.runtimeAccepted ||
@@ -8260,16 +8723,20 @@ class LitchBleService {
         if (!identity.isValid) {
           throw StateError('Invalid update attempt identity.');
         }
-        await rememberPendingOtaVerification(
-          OtaVerificationTarget(
-            deviceId: deviceId,
-            uploadConnectionToken: uploadConnectionToken,
-            version: manifest.version,
-            imageSha256: inspection.imageSha256,
-            artifactSha256: inspection.artifactSha256,
-            attempt: identity,
-          ),
+        final target = OtaVerificationTarget(
+          deviceId: deviceId,
+          uploadConnectionToken: uploadConnectionToken,
+          version: manifest.version,
+          imageSha256: inspection.imageSha256,
+          artifactSha256: inspection.artifactSha256,
+          attempt: identity,
         );
+        onTargetPrepared(target);
+        await rememberPendingOtaVerification(
+          target,
+          replacing: replacingPending,
+        );
+        admittedTarget = target;
         if (!_isActiveOtaChannel(deviceId, channel) ||
             !identical(otaSession, _activeConnectionSession)) {
           throw StateError('The connection changed before finalization.');
@@ -8313,6 +8780,24 @@ class LitchBleService {
       resumeConfirmedBytes: checkpoint?.confirmedRxBytes ?? 0,
       onProgress: onProgress,
       onDiagnostics: _pushAppLog,
+      onDiagnosticSnapshot: onDiagnostics == null
+          ? null
+          : (snapshot) => onDiagnostics(
+              snapshot,
+              OtaUpdateDiagnosticContext(
+                selectedPacketCeilingBytes: otaSession!.selectedPacketMaximum,
+                objectSubmissionCount: objectSubmissions,
+                nativeTransportMilliseconds: objectSubmissions == 0
+                    ? null
+                    : (objectNativeUs / 1000).round(),
+                grantWaitMilliseconds: objectSubmissions == 0
+                    ? null
+                    : (objectGrantWaitUs / 1000).round(),
+                admissionTailMilliseconds: observedAdmissionTail
+                    ? (objectAdmissionTailUs / 1000).round()
+                    : null,
+              ),
+            ),
       onStatus: (String status) {
         _pushAppLog(status);
         onStatus?.call(status);
@@ -8329,6 +8814,8 @@ class LitchBleService {
     } else if (result is OtaUploadFailed) {
       final target = pendingOtaVerification;
       if (target != null &&
+          admittedTarget != null &&
+          identical(target, admittedTarget) &&
           target.deviceId == deviceId &&
           target.uploadConnectionToken == uploadConnectionToken) {
         // Failed is possible only before End may be submitted. All post-End
@@ -8369,11 +8856,260 @@ class LitchBleService {
     return result;
   }
 
+  /// Verifies an already-authorized pending update on the current ready link.
+  /// It never connects a board or starts pairing. Auto reconnect calls this
+  /// once for each exact target/link; callers share the same in-flight work.
+  Future<OtaPostRebootVerification?> verifyPendingOtaOnReadyLink() {
+    final active = _pendingOtaWorkflowFlight;
+    if (active != null) return active;
+    late final Future<OtaPostRebootVerification?> work;
+    work = _runPendingOtaVerification()
+        .catchError((Object _) => null)
+        .whenComplete(() {
+          if (identical(_pendingOtaWorkflowFlight, work)) {
+            _pendingOtaWorkflowFlight = null;
+            _scheduleAutomaticPendingOtaVerification();
+          }
+        });
+    _pendingOtaWorkflowFlight = work;
+    return work;
+  }
+
+  void _scheduleAutomaticPendingOtaVerification() {
+    if (_disposed ||
+        !_isAppForeground ||
+        identifyConnectionActive ||
+        _connectAttemptInProgress ||
+        _productPreparation != null ||
+        _otaUploadActive ||
+        _pairingRecovery != null ||
+        _otaVerificationInFlight != null ||
+        _pendingOtaWorkflowFlight != null ||
+        otaVerificationStorageUnavailable) {
+      return;
+    }
+    final target = pendingOtaVerification;
+    final deviceId = connectedId;
+    final token = _connectionGeneration;
+    final previous = _lastAutomaticOtaAttempt;
+    if (target == null ||
+        deviceId == null ||
+        !isConnected ||
+        !productReady ||
+        (pendingOtaRebootExpected && token <= target.uploadConnectionToken) ||
+        !_ownsPendingOtaVerificationLink(target, deviceId, token) ||
+        (previous != null &&
+            identical(previous.target, target) &&
+            previous.deviceId == deviceId &&
+            previous.token == token &&
+            previous.uploadToken == target.uploadConnectionToken)) {
+      return;
+    }
+    unawaited(verifyPendingOtaOnReadyLink());
+  }
+
+  Future<OtaPostRebootVerification?> _runPendingOtaVerification() async {
+    try {
+      await restorePendingOtaVerification();
+    } catch (_) {
+      return null;
+    }
+    final target = pendingOtaVerification;
+    final deviceId = connectedId;
+    final token = _connectionGeneration;
+    if (target == null ||
+        deviceId == null ||
+        _disposed ||
+        !_isAppForeground ||
+        identifyConnectionActive ||
+        _connectAttemptInProgress ||
+        _otaUploadActive ||
+        _pairingRecovery != null ||
+        otaVerificationStorageUnavailable ||
+        _otaVerificationInFlight != null ||
+        !isConnected ||
+        !productReady ||
+        (pendingOtaRebootExpected && token <= target.uploadConnectionToken) ||
+        !_ownsPendingOtaVerificationLink(target, deviceId, token)) {
+      return null;
+    }
+    _lastOtaVerificationSupportReason = null;
+    _lastOtaVerificationSupportReasonGeneration = token;
+    _lastAutomaticOtaAttempt = (
+      target: target,
+      deviceId: deviceId,
+      token: token,
+      uploadToken: target.uploadConnectionToken,
+    );
+
+    final clock = Stopwatch()..start();
+    String? proofDeviceId;
+    int? proofConnectionToken;
+    var result = await verifyFirmwareAfterOta(
+      deviceId: deviceId,
+      uploadConnectionToken: target.uploadConnectionToken,
+      expectedVersion: target.version,
+      expectedImageSha256: target.imageSha256,
+      onTerminalProofLink: (id, connectionToken) {
+        proofDeviceId = id;
+        proofConnectionToken = connectionToken;
+      },
+    );
+    clock.stop();
+    if ((result is OtaPostRebootVerified ||
+            result is OtaPostRebootDifferentImage) &&
+        (proofDeviceId != deviceId ||
+            proofConnectionToken != token ||
+            !_ownsPendingOtaVerificationLink(target, deviceId, token))) {
+      result = const OtaPostRebootPending(
+        'The board connection changed during verification; retry after reconnecting.',
+      );
+      proofDeviceId = null;
+      proofConnectionToken = null;
+    }
+    if (!identical(pendingOtaVerification, target) ||
+        token != _connectionGeneration ||
+        !_ownsPendingOtaVerificationLink(target, deviceId, token)) {
+      return null;
+    }
+    var finalized = false;
+    if (result is OtaPostRebootVerified) {
+      try {
+        finalized = await clearPendingOtaVerification(
+          target,
+          verifiedDeviceId: proofDeviceId,
+          verifiedConnectionToken: proofConnectionToken,
+        );
+        if (!finalized) {
+          result = const OtaPostRebootPending(
+            'The verified result could not be saved; retry verification before another update.',
+          );
+        }
+      } catch (_) {
+        result = const OtaPostRebootPending(
+          'The verified result could not be saved; retry verification before another update.',
+        );
+      }
+    } else if (result is OtaPostRebootDifferentImage) {
+      try {
+        await resolveFailedOtaVerification(
+          target,
+          result,
+          verifiedDeviceId: proofDeviceId,
+          verifiedConnectionToken: proofConnectionToken,
+        );
+        finalized = true;
+      } catch (_) {
+        result = const OtaPostRebootPending(
+          'The verification result could not be saved; retry verification before another update.',
+        );
+      }
+    }
+    final stillCurrent =
+        finalized ||
+        (identical(pendingOtaVerification, target) &&
+            token == _connectionGeneration &&
+            _ownsPendingOtaVerificationLink(target, deviceId, token));
+    if (!stillCurrent) return null;
+    _lastOtaVerificationSupportReason =
+        result is OtaPostRebootPending &&
+            result.message ==
+                'The board has not provided the exact preserved update selectors.'
+        ? LitchSupportSessionDiagnostics.missingPreservedSelectorsReason
+        : null;
+    _lastOtaVerificationSupportReasonGeneration = token;
+
+    // Verification is a standalone diagnostic result. It never claims or
+    // modifies the transfer summary and is written once by this shared API,
+    // only after a fenced terminal commit or a still-current pending result.
+    bool diagnosticsCurrent() =>
+        token == _connectionGeneration &&
+        isConnected &&
+        connectedId == deviceId &&
+        productReady &&
+        !_otaUploadActive &&
+        (finalized
+            ? pendingOtaVerification == null
+            : (identical(pendingOtaVerification, target) &&
+                  _ownsPendingOtaVerificationLink(target, deviceId, token)));
+    try {
+      final store = await otaDiagnosticsStore;
+      if (store != null && diagnosticsCurrent()) {
+        final outcome = switch (result) {
+          OtaPostRebootVerified() => OtaDiagnosticOutcome.verified,
+          OtaPostRebootDifferentImage() => OtaDiagnosticOutcome.differentImage,
+          OtaPostRebootPending() => OtaDiagnosticOutcome.pendingVerification,
+          OtaPostRebootMismatch() => OtaDiagnosticOutcome.verificationFailed,
+        };
+        await store.recordVerification(
+          store.beginVerifiedWorkflow(),
+          OtaPostBootDiagnostics(
+            outcome: outcome,
+            elapsedMilliseconds: clock.elapsedMilliseconds,
+          ),
+          stillCurrent: diagnosticsCurrent,
+        );
+      }
+    } catch (_) {
+      // Diagnostics are best effort and cannot change OTA proof or safety.
+    }
+    if (token != _connectionGeneration ||
+        !isConnected ||
+        connectedId != deviceId ||
+        !productReady ||
+        (finalized
+            ? pendingOtaVerification != null
+            : !identical(pendingOtaVerification, target))) {
+      return null;
+    }
+    if (!_pendingOtaVerificationResultController.isClosed) {
+      _pendingOtaVerificationResultController.add(result);
+    }
+    return result;
+  }
+
   Future<OtaPostRebootVerification> verifyFirmwareAfterOta({
     required String deviceId,
     required int uploadConnectionToken,
     required String expectedVersion,
     required String expectedImageSha256,
+    void Function(String deviceId, int connectionToken)? onTerminalProofLink,
+  }) {
+    final current = _otaVerificationInFlight;
+    if (current != null) {
+      return Future.value(
+        const OtaPostRebootPending(
+          'Another update verification is already in progress.',
+        ),
+      );
+    }
+    final flightConnectionToken = _connectionGeneration;
+    late final Future<OtaPostRebootVerification> verification;
+    verification =
+        _verifyFirmwareAfterOta(
+          deviceId: deviceId,
+          uploadConnectionToken: uploadConnectionToken,
+          expectedVersion: expectedVersion,
+          expectedImageSha256: expectedImageSha256,
+          onTerminalProofLink: onTerminalProofLink,
+        ).whenComplete(() {
+          if (identical(_otaVerificationInFlight, verification)) {
+            _otaVerificationInFlight = null;
+            if (flightConnectionToken != _connectionGeneration) {
+              _scheduleAutomaticPendingOtaVerification();
+            }
+          }
+        });
+    _otaVerificationInFlight = verification;
+    return verification;
+  }
+
+  Future<OtaPostRebootVerification> _verifyFirmwareAfterOta({
+    required String deviceId,
+    required int uploadConnectionToken,
+    required String expectedVersion,
+    required String expectedImageSha256,
+    void Function(String deviceId, int connectionToken)? onTerminalProofLink,
   }) async {
     try {
       await restorePendingOtaVerification();
@@ -8384,23 +9120,45 @@ class LitchBleService {
     }
     final target = pendingOtaVerification;
     if (target == null ||
-        target.deviceId != deviceId ||
         target.version != expectedVersion ||
-        target.imageSha256 != expectedImageSha256) {
+        target.imageSha256 != expectedImageSha256 ||
+        (target.deviceId != deviceId &&
+            !await _isAuthorizedPendingOtaAlias(
+              target,
+              deviceId,
+              _connectionGeneration,
+            ))) {
       return const OtaPostRebootPending(
         'The original update attempt is unavailable.',
       );
     }
+    final verifierTarget = target.deviceId == deviceId
+        ? target
+        : OtaVerificationTarget(
+            deviceId: deviceId,
+            uploadConnectionToken: target.uploadConnectionToken,
+            version: target.version,
+            imageSha256: target.imageSha256,
+            artifactSha256: target.artifactSha256,
+            attempt: target.attempt,
+          );
     final waitForReboot = pendingOtaRebootExpected;
     bool hasVerificationLink() =>
         isConnected &&
         connectedId == deviceId &&
         (!waitForReboot ||
-            _connectionGeneration > target.uploadConnectionToken);
+            _connectionGeneration > verifierTarget.uploadConnectionToken) &&
+        (deviceId == target.deviceId ||
+            _ownsPendingOtaVerificationLink(
+              target,
+              deviceId,
+              _connectionGeneration,
+            ));
 
     const OtaPostRebootVerifier verifier = OtaPostRebootVerifier();
-    return verifier.verify(
-      target: target,
+    LitchOtaControlChannel? verificationChannel;
+    final result = await verifier.verify(
+      target: verifierTarget,
       openFreshChannel: () async {
         // An acknowledged End can leave the upload link alive through the
         // reboot grace. An uncertain End may still prove a same-boot abort.
@@ -8422,7 +9180,7 @@ class LitchBleService {
         }
         if (!hasVerificationLink()) return null;
         final generation = _connectionGeneration;
-        if (generation < target.uploadConnectionToken) return null;
+        if (generation < verifierTarget.uploadConnectionToken) return null;
         await fetchDeviceCapabilities(deviceId: deviceId);
         // A native reconnect precedes quiet owner proof. Join its existing
         // preparation before private identity reads consume their read budget.
@@ -8435,10 +9193,13 @@ class LitchBleService {
         final LitchOtaControlChannel channel = await _ensureOtaControlChannel(
           deviceId,
         );
-        return generation == _connectionGeneration &&
+        final active =
+            generation == _connectionGeneration &&
                 _isActiveOtaChannel(deviceId, channel)
             ? channel
             : null;
+        verificationChannel = active;
+        return active;
       },
       readVersion: (LitchOtaControlChannel channel) =>
           _readFirmwareVersionFromChannel(deviceId, channel),
@@ -8451,6 +9212,19 @@ class LitchBleService {
       isChannelFresh: (LitchOtaControlChannel channel) =>
           _isActiveOtaChannel(deviceId, channel),
     );
+    final channel = verificationChannel;
+    if ((result is OtaPostRebootVerified ||
+            result is OtaPostRebootDifferentImage) &&
+        channel != null &&
+        _isActiveOtaChannel(deviceId, channel) &&
+        _ownsPendingOtaVerificationLink(
+          target,
+          deviceId,
+          channel.connectionToken,
+        )) {
+      onTerminalProofLink?.call(deviceId, channel.connectionToken);
+    }
+    return result;
   }
 
   bool _isActiveOtaChannel(String deviceId, LitchOtaControlChannel channel) {
@@ -8744,6 +9518,7 @@ class LitchBleService {
     await _connectionController.close();
     await _productReadinessController.close();
     await _ownerPairingStatusController.close();
+    await _pendingOtaVerificationResultController.close();
     await _pairingRecoveryController.close();
     await _otaStatusController.close();
     await _settingsChangedController.close();
@@ -9230,10 +10005,12 @@ class LitchBleService {
     }
 
     try {
-      _consoleSub = _subscribeToCharacteristic(
-        characteristic,
-        onReady: ready,
-      ).listen(onPacket, onError: (Object error) => retry(error), onDone: retry);
+      _consoleSub = _subscribeToCharacteristic(characteristic, onReady: ready)
+          .listen(
+            onPacket,
+            onError: (Object error) => retry(error),
+            onDone: retry,
+          );
     } catch (error) {
       retry(error);
     }

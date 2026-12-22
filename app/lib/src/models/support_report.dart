@@ -163,6 +163,9 @@ class SupportReportBuilder {
       'app_control_recovery_unconfirmed: ${session.controlRecoveryUnconfirmed}',
       'app_notification_repair_scope: service_lifetime; automatic_litchcraft_sequences; retry_attempts_only',
       'app_notification_repairs: ops=${session.notificationRepairOperations}, pending=${session.notificationRepairPending}, attempts=${session.notificationRepairAttempts}, recovered=${session.notificationRepairRecovered}, exhausted=${session.notificationRepairExhausted}, cancelled=${session.notificationRepairCancelled}, saturated=${session.notificationRepairSaturated}',
+      if (session.lastOtaVerificationSupportReason ==
+          LitchSupportSessionDiagnostics.missingPreservedSelectorsReason)
+        'app_ota_verification_reason: missing_preserved_selectors',
       'firmware_settings_storage_error: ${board.incident?.fields['se'] ?? 'unavailable'}',
       'firmware_settings_retry_count: unavailable_over_structured_ble',
       'firmware_settings_completion_count: ${board.incident?.fields['saved'] ?? 'unavailable'}',

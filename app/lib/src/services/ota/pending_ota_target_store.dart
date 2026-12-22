@@ -6,7 +6,14 @@ import 'ota_post_reboot_verifier.dart';
 abstract interface class OtaPendingTargetStore {
   Future<OtaVerificationTarget?> load();
   Future<void> save(OtaVerificationTarget target);
-  Future<void> clear(OtaVerificationTarget target);
+  Future<void> replace(
+    OtaVerificationTarget expected,
+    OtaVerificationTarget target,
+  );
+  Future<bool> clear(
+    OtaVerificationTarget target, {
+    bool Function()? stillValid,
+  });
 }
 
 class PendingOtaTargetStoreException implements Exception {
@@ -76,6 +83,42 @@ class FilePendingOtaTargetStore implements OtaPendingTargetStore {
         'Another unresolved update owns verification.',
       );
     }
+    await _writeAtomically(payload);
+  }
+
+  @override
+  Future<void> replace(
+    OtaVerificationTarget expected,
+    OtaVerificationTarget target,
+  ) async {
+    final payload = _encode(target);
+    if (_decode(payload) == null) {
+      throw const PendingOtaTargetStoreException(
+        'Update intent is incomplete.',
+      );
+    }
+    await _promoteKnownExpectedTemporary(expected);
+    final existing = await load();
+    if (existing == null || !_same(existing, expected)) {
+      throw const PendingOtaTargetStoreException(
+        'The pending update changed before replacement.',
+      );
+    }
+    await _writeAtomically(
+      payload,
+      beforeRename: () => _checkExpectedPrimary(expected),
+    );
+  }
+
+  Future<void> _writeAtomically(
+    Map<String, Object?> payload, {
+    Future<void> Function()? beforeRename,
+  }) async {
+    if (await _temporary.exists()) {
+      throw const PendingOtaTargetStoreException(
+        'An interrupted intent must be resolved before another transfer.',
+      );
+    }
     await file.parent.create(recursive: true);
     final output = await _temporary.open(mode: FileMode.writeOnly);
     try {
@@ -84,11 +127,53 @@ class FilePendingOtaTargetStore implements OtaPendingTargetStore {
     } finally {
       await output.close();
     }
+    await beforeRename?.call();
     await _temporary.rename(file.path);
   }
 
+  Future<void> _promoteKnownExpectedTemporary(
+    OtaVerificationTarget expected,
+  ) async {
+    if (!await _temporary.exists()) return;
+    if (await file.exists()) {
+      final primary = await _read(file);
+      if (!_same(primary, expected)) {
+        throw const PendingOtaTargetStoreException(
+          'The pending update changed before replacement.',
+        );
+      }
+      // A durable primary is authoritative. Validate the staged record before
+      // discarding it, then make room for this explicitly admitted successor.
+      await _read(_temporary);
+      await _temporary.delete();
+      return;
+    }
+
+    final temporary = await _read(_temporary);
+    if (!_same(temporary, expected)) {
+      throw const PendingOtaTargetStoreException(
+        'An interrupted intent must be resolved before another transfer.',
+      );
+    }
+    if (!await file.exists()) {
+      await _temporary.rename(file.path);
+    }
+  }
+
+  Future<void> _checkExpectedPrimary(OtaVerificationTarget expected) async {
+    final current = await _read(file);
+    if (!_same(current, expected)) {
+      throw const PendingOtaTargetStoreException(
+        'The pending update changed before replacement.',
+      );
+    }
+  }
+
   @override
-  Future<void> clear(OtaVerificationTarget target) async {
+  Future<bool> clear(
+    OtaVerificationTarget target, {
+    bool Function()? stillValid,
+  }) async {
     // Validate all surviving paths before changing any of them. A malformed or
     // conflicting temporary record is retained even if the primary resolves.
     final matching = <File>[];
@@ -105,6 +190,7 @@ class FilePendingOtaTargetStore implements OtaPendingTargetStore {
         retained = true;
       }
     }
+    if (stillValid != null && !stillValid()) return false;
     for (final candidate in matching) {
       await candidate.delete();
     }
@@ -113,6 +199,7 @@ class FilePendingOtaTargetStore implements OtaPendingTargetStore {
         'Unresolved intent evidence was retained and blocks another transfer.',
       );
     }
+    return true;
   }
 
   static bool _same(OtaVerificationTarget left, OtaVerificationTarget right) =>

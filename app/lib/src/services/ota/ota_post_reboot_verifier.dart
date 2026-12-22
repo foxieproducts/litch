@@ -31,8 +31,10 @@ sealed class OtaPostRebootVerification {
 }
 
 class OtaPostRebootVerified extends OtaPostRebootVerification {
-  const OtaPostRebootVerified()
+  const OtaPostRebootVerified({this.version})
     : super('Selected firmware verified on this board.');
+
+  final String? version;
 }
 
 class OtaPostRebootPending extends OtaPostRebootVerification {
@@ -290,7 +292,7 @@ class OtaPostRebootVerifier {
         digest.toLowerCase() != target.imageSha256.toLowerCase()) {
       return OtaPostRebootDifferentImage(version: version, imageSha256: digest);
     }
-    return const OtaPostRebootVerified();
+    return OtaPostRebootVerified(version: version);
   }
 
   bool _isExactAdmissionFailure(

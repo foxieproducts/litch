@@ -15,40 +15,36 @@ class FirmwareProvenanceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final (IconData icon, Color color) = switch (provenance.state) {
-      FirmwareProvenanceState.official => (
-        Icons.verified_outlined,
-        Colors.green,
-      ),
-      FirmwareProvenanceState.custom => (Icons.build_outlined, Colors.blue),
-      FirmwareProvenanceState.unverified => (Icons.help_outline, Colors.orange),
-      FirmwareProvenanceState.offline => (
-        Icons.bluetooth_disabled_outlined,
-        Colors.grey,
-      ),
-    };
-
     final strings = litchStrings(context);
-    final (String title, String message) = switch (provenance.state) {
-      FirmwareProvenanceState.official => (
-        strings.provenanceOfficialTitle,
-        strings.provenanceOfficialHelp,
-      ),
-      FirmwareProvenanceState.custom => (
-        strings.provenanceCustomTitle,
-        strings.provenanceCustomHelp,
-      ),
-      FirmwareProvenanceState.unverified => (
-        strings.provenanceUnverifiedTitle,
-        installedVersion?.trim().isNotEmpty == true
-            ? strings.provenanceUnverifiedVersionHelp(installedVersion!)
-            : strings.provenanceUnverifiedHelp,
-      ),
-      FirmwareProvenanceState.offline => (
-        strings.provenanceOfflineTitle,
-        strings.provenanceOfflineHelp,
-      ),
-    };
+    final (icon, color, title, message) = provenance.isOfficial
+        ? (
+            Icons.verified_outlined,
+            Colors.green,
+            strings.provenanceOfficialTitle,
+            strings.provenanceOfficialHelp,
+          )
+        : switch (provenance.state) {
+            FirmwareProvenanceState.custom => (
+              Icons.build_outlined,
+              Colors.blue,
+              strings.provenanceCustomTitle,
+              strings.provenanceCustomHelp,
+            ),
+            FirmwareProvenanceState.offline => (
+              Icons.bluetooth_disabled_outlined,
+              Colors.grey,
+              strings.provenanceOfflineTitle,
+              strings.provenanceOfflineHelp,
+            ),
+            _ => (
+              Icons.help_outline,
+              Colors.orange,
+              strings.provenanceUnverifiedTitle,
+              installedVersion?.trim().isNotEmpty == true
+                  ? strings.provenanceUnverifiedVersionHelp(installedVersion!)
+                  : strings.provenanceUnverifiedHelp,
+            ),
+          };
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),

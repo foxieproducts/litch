@@ -65,6 +65,59 @@ void main() {
   );
 
   test(
+    'exact target replacement atomically preserves only the successor',
+    () async {
+      final store = FilePendingOtaTargetStore(file);
+      final previous = target();
+      final next = target(deviceId: 'other');
+      await store.save(previous);
+      await store.replace(previous, next);
+      final restored = (await FilePendingOtaTargetStore(file).load())!;
+      expect(restored.deviceId, 'other');
+      expect(restored.attempt!.attempt, next.attempt!.attempt);
+      expect(await File('${file.path}.tmp').exists(), isFalse);
+      await expectLater(
+        store.replace(previous, target(deviceId: 'third')),
+        throwsA(isA<PendingOtaTargetStoreException>()),
+      );
+      expect((await store.load())!.deviceId, 'other');
+    },
+  );
+
+  test(
+    'replacement promotes its exact restored temporary predecessor',
+    () async {
+      final store = FilePendingOtaTargetStore(file);
+      final previous = target();
+      final next = target(deviceId: 'other');
+      await store.save(previous);
+      await file.rename('${file.path}.tmp');
+      await store.replace(previous, next);
+      expect((await FilePendingOtaTargetStore(file).load())!.deviceId, 'other');
+      expect(await File('${file.path}.tmp').exists(), isFalse);
+    },
+  );
+
+  test(
+    'replacement removes a valid older staging draft only after confirming primary',
+    () async {
+      final store = FilePendingOtaTargetStore(file);
+      final previous = target();
+      final stagedDraft = target(deviceId: 'staged');
+      final successor = target(deviceId: 'successor');
+      await store.save(previous);
+      final draftFile = File('${file.path}.draft');
+      await FilePendingOtaTargetStore(draftFile).save(stagedDraft);
+      await draftFile.rename('${file.path}.tmp');
+
+      await store.replace(previous, successor);
+
+      expect((await store.load())!.deviceId, 'successor');
+      expect(await File('${file.path}.tmp').exists(), isFalse);
+    },
+  );
+
+  test(
     'corrupt or unknown intent cannot be silently erased or overwritten',
     () async {
       for (final data in ['{', '{"schema":2}', 'x' * 4097]) {

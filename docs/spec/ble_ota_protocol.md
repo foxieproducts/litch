@@ -565,22 +565,26 @@ durably stores one versioned unresolved target before invoking End. The target
 contains exact board/artifact version, image and file hashes, preboot nonce,
 admitted attempt, source/target slots and selector sectors, source and expected
 target sequences. Native connection tokens remain transient fences and are
-not restored as reboot authority. Atomic temporary-file write, flush and
-rename failure prevents End. Corrupt/unknown stored intent fails closed and
-blocks another transfer rather than being discarded or replayed. Once End may
-have been submitted, uncertain send/timeout/disconnect/retirement retains the
-target and returns pending verification without automatic Abort or End replay.
-A terminal error after End can follow selector publication and also remains
-pending; only a positive correlated failure may resolve it; unknown evidence stays pending.
-Recreated services restore the same owner before a new upload or screen setup.
-A sole valid flushed temporary intent is restored read-only as unresolved; it
-is never promoted to End replay. A valid primary can still be verified with a
-retained unknown temporary file. Exact resolution clears only validated matching
-records; corrupt, unknown or conflicting files remain evidence and block a new
-transfer. On the original boot, exact matching Aborted/Failed admission plus
-the preserved running/selected VALID source can resolve an interrupted
-pre-activation attempt, including process death between intent publication and
-End invocation. Missing correlation stays pending.
+not restored as reboot authority. If the temporary write, flush or atomic
+rename fails, the app stops before End. Once End may have been submitted,
+an error, timeout or disconnect leaves the attempt pending for diagnostics.
+The app never automatically replays Abort or End.
+
+A new user-initiated update can replace a valid pending record. The previous
+record remains in place until the new transfer reaches the save before End.
+Replacing a record does not establish the outcome of the earlier attempt.
+A late callback from that attempt cannot clear the new record.
+
+After a restart, a valid primary record takes precedence over a staged write.
+If only a valid temporary record exists, the app restores it as pending.
+Before replacement, the app checks the expected primary and can discard a
+valid interrupted staging file. Corrupt or unsupported records and storage
+errors still prevent a safe write.
+
+On the original boot, a matching Aborted/Failed admission and the preserved
+running/selected VALID source can resolve an interrupted pre-activation
+attempt, including process death between intent publication and End
+invocation. Missing correlation stays pending.
 An accepted preserved source plus the exact admitted target's INVALID/ABORTED
 selector resolves a failed attempt even when the image bytes are identical.
 
@@ -694,9 +698,12 @@ remain unavailable; disabled-before-load settings are not called corrupt.
 The app opens recovery in Setup with Board health: Recovery first, showing the
 cause and safe next action. Play, Craft and ordinary board settings are hidden.
 Contact Support opens an editable partial report independent of owner readiness;
-Board software opens the existing updater and returns to Setup. A pending update
-retains its verification screen; Back to Setup activates the same public health
-read when it was deferred at cold entry.
+Board software opens the current board's firmware page and returns to Setup.
+The current ready board controls Play and firmware availability. A historical
+pending OTA record does not choose a board, redirect normal discovery/navigation,
+or replace current-board firmware status with a stale verification prompt. Any
+post-reboot proof remains bound to its original admitted attempt. Back to Setup
+activates the same public health read when it was deferred at cold entry.
 No automatic reconnect, owner clear, factory reset or SDK/cache bypass is added.
 Exit uses the existing restart; there is no
 in-place promotion to normal mode. Normal healthy LED fade timing is unchanged.
@@ -775,11 +782,14 @@ BLE OTA path retains its explicit target and the full protocol described here.
   actual silence through the existing Begin deadline. None of these failures
   permits image data to be sent. An explicit busy-digest refusal during retry
   waits briefly before rechecking readiness and does not abort the busy work.
-- After finalization, reconnect only the original device through the ordinary
-  bounded connection owner. The app allows up to twenty seconds for the End
-  result, covering the save window and flash acquisition. Acknowledged End
-  starts verification on the original board's replacement connection. The
-  pending owner retains that handoff through screen recreation and retry.
+- After finalization, the service checks the original attempt in the
+  background on a matching link. The app allows up to twenty seconds
+  for the End result, covering the save window and flash acquisition.
+  Acknowledged End starts verification on the original board's replacement
+  connection. The pending owner retains exact proof context through screen
+  recreation and a retry of that same admitted attempt. An unresolved attempt
+  does not override the recently used board, normal saved-alias discovery, or a
+  manual connection choice. A later update requires a newly admitted attempt.
   Uncertain End may query the existing connection to prove a same-boot abort.
   Success requires exact selected version/digest,
   normal-runtime acceptance, a changed Hello boot nonce and the durable admitted
@@ -789,6 +799,10 @@ BLE OTA path retains its explicit target and the full protocol described here.
   an update. Identity reads and proof share the same current native/session
   generation and Hello nonce, rechecked after awaits. Unknown evidence remains
   pending; another live board is never replaced automatically.
+- Customer-facing installed-firmware status is based on the currently connected
+  board's reported image digest and its match to official release recognition.
+  A prior local OTA transaction remains exact diagnostic evidence; it neither
+  substitutes for current-image recognition nor weakens post-reboot proof.
 - Post-reboot verification obtains the exact accepted attempt before asking for
   its digest, so the common path reuses the health owner's full integrity proof
   instead of starting a second image scan. Source integrity before Begin still
@@ -796,20 +810,20 @@ BLE OTA path retains its explicit target and the full protocol described here.
   status owner promptly; a subsequent upload renews that session through the
   existing connection owner before capturing the new attempt's generation.
 - One service-owned durable target survives notification retirement, screen
-  recreation and process death. The recreated connected shell restores the
-  Board update task before ordinary metadata setup. Native tokens are transient
+  recreation and process death as exact diagnostic and proof context. Process
+  recreation does not reopen Board update or redirect ordinary Play, recent
+  board selection, or normal metadata setup. Native tokens are transient
   callback fences, excluded from durable storage; they are not reboot evidence.
-  Missing/corrupt stored authority blocks a new transfer. Clear the exact intent
-  only after a positively resolved outcome and successful durable removal.
-  Retain expected/observed attempt identities in failure diagnostics and restore
-  the observed running version through the existing result surface.
+  The service clears only the matching resolved attempt or replaces it as
+  part of a new deliberate transfer. Technical reasons for incomplete proof
+  belong in Support diagnostics.
 - Missing post-reboot version or digest responses receive bounded automatic
   retries on the same fresh connection. An accepted command write alone is
   not a response. Retries must stop if that connection is replaced, and must
   never turn missing information into a successful verification.
-- After the verification attempt, reload the selected channel's release notes
-  without overwriting its verification result. This also applies when the
-  connected screen is recreated with a pending update.
+- Board update reads the current board's version and firmware status and
+  loads the selected channel's release notes even when an earlier attempt
+  remains unresolved. No manual verification step is required.
 - Once a board has completed its connection and pairing, the app can offer a
   newer compatible firmware version from the selected channel. The offer
   identifies the version ready to install, shows the version running on the
@@ -824,8 +838,10 @@ BLE OTA path retains its explicit target and the full protocol described here.
   notes have their own preference.
 - An idle board already running the selected release offers an explicit
   **Reinstall** action using the same verified release snapshot and OTA flow.
-  This does not advertise a new update. An active transfer or unresolved
-  post-reboot verification prevents starting another transfer.
+  This does not advertise a new update. Concurrent transfers are blocked.
+  After an acknowledged End, the same board must reconnect before the app
+  starts another transfer on it. A saved attempt from an earlier connection
+  does not block **Update Board** or **Reinstall**.
 
 ## OTA V2 Flow
 

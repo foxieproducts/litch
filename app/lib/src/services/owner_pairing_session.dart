@@ -25,9 +25,11 @@ final class OwnerPairingSession {
   OwnerPairingSession(
     this.session, {
     String? expectedOwnerIdentity,
+    bool allowVerifiedOwnerPhysicalPairing = false,
     Duration readinessTimeout = defaultReadinessTimeout,
     Duration nativeSecurityTimeout = defaultNativeSecurityTimeout,
   }) : _expectedOwnerIdentity = expectedOwnerIdentity,
+       _allowVerifiedOwnerPhysicalPairing = allowVerifiedOwnerPhysicalPairing,
        _readinessTimeout = readinessTimeout,
        _nativeSecurityTimeout = nativeSecurityTimeout {
     _subscription = session.states.listen(
@@ -40,6 +42,7 @@ final class OwnerPairingSession {
 
   final ConnectionSession session;
   String? _expectedOwnerIdentity;
+  final bool _allowVerifiedOwnerPhysicalPairing;
   bool get verifyingSavedOwner => _expectedOwnerIdentity != null;
   bool _observedPairingAction = false;
   bool _verificationRefused = false;
@@ -157,10 +160,30 @@ final class OwnerPairingSession {
       }
       if (_expectedOwnerIdentity != null &&
           !(parsed.quietSavedOwner ||
+              // A user-selected OTA alias may need the board's ordinary
+              // physical add-phone flow. This state is provisional until the
+              // same current-link identity halves prove the saved owner below.
+              (_allowVerifiedOwnerPhysicalPairing &&
+                  _claimAttempt == null &&
+                  parsed.canAddPhone &&
+                  parsed.identityDurable &&
+                  parsed.ownerRetained &&
+                  parsed.reason == OwnerPairingSessionReason.wrongConnection) ||
+              (_allowVerifiedOwnerPhysicalPairing &&
+                  parsed.claimPending &&
+                  _claimAttempt != null &&
+                  parsed.attempt == _claimAttempt &&
+                  _provenIdentity == _expectedOwnerIdentity) ||
               (parsed.state == OwnerPairingSessionState.ownerReady &&
                   parsed.connectionOwnerReady &&
-                  parsed.attempt == 0 &&
-                  parsed.reason == OwnerPairingSessionReason.none))) {
+                  parsed.reason == OwnerPairingSessionReason.none &&
+                  ((parsed.attempt == 0 &&
+                          (!_allowVerifiedOwnerPhysicalPairing ||
+                              _claimAttempt == null)) ||
+                      (_allowVerifiedOwnerPhysicalPairing &&
+                          _claimAttempt != null &&
+                          parsed.attempt == _claimAttempt &&
+                          _provenIdentity == _expectedOwnerIdentity))))) {
         _verificationRefused = true;
       }
     } else if (packet.code == 41 || packet.code == 42) {
@@ -263,7 +286,9 @@ final class OwnerPairingSession {
 
   /// Begin only admits the board's physical prompt. Final State is authority.
   Future<ConnectionSessionOutcome> begin({bool phoneInitiated = false}) {
-    if (_expectedOwnerIdentity != null) {
+    if (_expectedOwnerIdentity != null &&
+        (!_allowVerifiedOwnerPhysicalPairing ||
+            _provenIdentity != _expectedOwnerIdentity)) {
       throw StateError('This reconnect only verifies the saved owner.');
     }
     _claimStatusFloor = _statusRevision;

@@ -3,7 +3,6 @@ import '../models/home_assistance_state.dart';
 import '../models/home_board_snapshot.dart';
 import '../models/litch_piece_color.dart';
 import '../models/support_report.dart';
-import '../services/ota/ota_post_reboot_verifier.dart';
 
 Map<int, String> localizedClockPresets(AppLocalizations strings) =>
     <int, String>{
@@ -167,21 +166,6 @@ String localizedUpdateDetail(
 ) => localizedUsesEnglish(strings)
     ? original
     : '$message\n\n${strings.originalDiagnostic(original)}';
-
-String localizedVerification(
-  AppLocalizations strings,
-  OtaPostRebootVerification result,
-) => result is OtaPostRebootVerified
-    ? strings.updateVerified
-    : localizedUpdateDetail(
-        strings,
-        result is OtaPostRebootDifferentImage
-            ? strings.updateFailedRecovery
-            : result is OtaPostRebootMismatch
-            ? strings.updateMismatchRecovery
-            : strings.updatePendingRecovery,
-        result.message,
-      );
 
 /// Translate app-owned questions while preserving the existing bounded report's
 /// diagnostic suffix exactly. A dense report uses a shorter question prompt;

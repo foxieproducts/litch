@@ -41,6 +41,7 @@ import '../widgets/compact_controls.dart';
 import '../widgets/home_notice_presenter.dart';
 import '../widgets/litchcraft_tools.dart';
 import '../widgets/recent_games_section.dart';
+import '../widgets/saved_ota_update_diagnostics_card.dart';
 import 'about_screen.dart';
 import 'bluetooth_pairing_recovery_screen.dart';
 import 'app_console_screen.dart';
@@ -393,7 +394,6 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
       _bleAvailability == BleAvailability.ready;
 
   bool get _updaterOwnsConnection =>
-      _bleService.pendingOtaVerification != null ||
       (_mainScaffoldKey.currentState?._updateInProgress ?? false);
 
   // A return belongs to the last usable board. A new selection, an unavailable
@@ -874,7 +874,8 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
           !setup.usable &&
           (token == setup.token || token == setup.token + 1) &&
           !_bleService.isConnected &&
-          _bleService.pendingOtaVerification?.deviceId != endedTarget &&
+          !(_updaterOwnsConnection &&
+              _bleService.pendingOtaVerification?.deviceId == endedTarget) &&
           !_manualDisconnectRequested;
       final endedBeforeReady = update.deviceId.isNotEmpty && endedDuringSetup;
       if (setup?.usable == true) {
@@ -1144,7 +1145,11 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
 
     final attempt = _startBoardConnection(board.id);
     final connected = await attempt.result;
-    if (!_ownsConnectionResult(board.id, choiceGeneration, attempt.token)) {
+    if (!_ownsConnectionResult(
+      board.id,
+      choiceGeneration,
+      attempt.connectionToken(),
+    )) {
       return;
     }
     final live =
@@ -1152,6 +1157,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
         _bleService.isConnected &&
         _bleService.connectedId == board.id;
     final updatePending =
+        _updaterOwnsConnection &&
         _bleService.pendingOtaVerification?.deviceId == board.id;
     final refused = _bleService.ownerPairingRefusedDeviceId == board.id;
     // A silent native attempt and a transient drop both remain part of the
@@ -1195,9 +1201,12 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     }
   }
 
-  ({Future<bool> result, int token}) _startBoardConnection(String id) {
+  ({Future<bool> result, int Function() connectionToken}) _startBoardConnection(
+    String id,
+  ) {
     final result = _connectionRequest = _bleService.connect(id);
-    return (result: result, token: _bleService.connectionSessionToken);
+    final token = _bleService.connectionSessionToken;
+    return (result: result, connectionToken: () => token);
   }
 
   bool _ownsConnectionResult(String id, int choice, int token) {
@@ -1293,8 +1302,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
       // session and firmware-update recovery retain their own connection flow.
       if (!_startupReadyForConnection &&
           _connectionChoiceGeneration == 0 &&
-          !_hasConnectedSession &&
-          _bleService.pendingOtaVerification == null) {
+          !_hasConnectedSession) {
         _deferredAutomaticConnection = runIfCurrent;
       } else {
         runIfCurrent();
@@ -1428,7 +1436,11 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
 
     final attempt = _startBoardConnection(targetId);
     final connected = await attempt.result;
-    if (!_ownsConnectionResult(targetId, choiceGeneration, attempt.token)) {
+    if (!_ownsConnectionResult(
+      targetId,
+      choiceGeneration,
+      attempt.connectionToken(),
+    )) {
       return;
     }
 
@@ -1476,16 +1488,15 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     }
   }
 
-  String? get _preferredDiscoveryId =>
-      _bleService.pendingOtaVerification?.deviceId ?? _lastConnectedBoardId;
+  String? get _preferredDiscoveryId => _lastConnectedBoardId;
 
   LitchBoard? _visibleReconnectBoard(String targetId) {
     final exact = _boards.where((board) => board.id == targetId).firstOrNull;
     // An active board keeps its exact reconnect target even when another
     // board has an unfinished update. Only ordinary discovery can use aliases.
     if (exact != null ||
+        (_updaterOwnsConnection && _reconnectTargetId == targetId) ||
         !_otaTargetLoaded ||
-        _bleService.pendingOtaVerification != null ||
         _awaitingDestination ||
         _suppressAutoConnect ||
         _bleService.ownerPairingBusy ||
@@ -2242,6 +2253,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
                     SupportReportScreen.open(context, bleService: _bleService),
               ),
             ),
+            const SavedOtaUpdateDiagnosticsCard(),
           ],
         ),
       ),
@@ -2394,7 +2406,8 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
       if (!ready &&
           !_bleService.isConnected &&
           _bleService.ownerPairingRefusedDeviceId == null &&
-          _bleService.pendingOtaVerification?.deviceId != id) {
+          !(_updaterOwnsConnection &&
+              _bleService.pendingOtaVerification?.deviceId == id)) {
         _pendingDestinationBoard = null;
         _hasConnectedSession = false;
         _connectionEnd ??= (deviceId: id, name: name, nativeDrop: false);
@@ -2679,6 +2692,8 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
   get _connectionPresentation {
     final connectedId = _bleService.connectedId;
     final pendingUpdate = _bleService.pendingOtaVerification;
+    final activeUpdateForConnectedBoard =
+        _updaterOwnsConnection && pendingUpdate?.deviceId == connectedId;
     final capabilities = _bleService.deviceCapabilities(connectedId ?? '');
     final pairingBlocked =
         !_manualDisconnectRequested &&
@@ -2687,7 +2702,7 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
         (capabilities.supportsOwnerPairing ||
             _bleService.verifyingSavedOwner) &&
         !_bleService.productReady &&
-        pendingUpdate == null;
+        (!activeUpdateForConnectedBoard || _bleService.verifyingSavedOwner);
     final pairingStatus = _bleService.ownerPairingStatus;
     // Quiet native proof on reconnect needs no new pairing ceremony. Keep the
     // existing page visible but inert; only an actual claim/action or terminal
@@ -3021,10 +3036,12 @@ class _ConnectionGateScreenState extends State<ConnectionGateScreen>
     final pendingUpdate = _bleService.pendingOtaVerification;
     final String? updatingBoardId =
         pendingUpdate != null &&
+            _updaterOwnsConnection &&
             _hasConnectedSession &&
             !_manualDisconnectRequested &&
             !_discoveryBlocked &&
-            (_selectedBoardId ?? _reconnectTargetId) != null
+            (_selectedBoardId ?? _reconnectTargetId) != null &&
+            pendingUpdate.deviceId == (_selectedBoardId ?? _reconnectTargetId)
         ? (_selectedBoardId ?? _reconnectTargetId)
         : null;
     // An early drop can retire the new native session before it is usable.
@@ -4115,11 +4132,6 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
     _currentIndex = widget.initialPageIndex;
     _enableAppConsole = widget.enableAppConsole ?? false;
     if (_recoveryOnly) _currentIndex = 2;
-    if (widget.bleService.pendingOtaVerification != null) {
-      if (_recoveryOnly) _firmwareOriginPage = 2;
-      _currentIndex = 3;
-      _firmwareActivity.value = true;
-    }
     _coldDestinationPending =
         !widget.initialCraftModeResolved &&
         !widget.retainDuringReconnect &&
@@ -4851,9 +4863,7 @@ class _LitchMainScaffoldState extends State<LitchMainScaffold>
         });
       }
       if (recoveryOnly) widget.onPageSelected?.call(_currentIndex);
-      if (recoveryOnly ||
-          _updateInProgress ||
-          widget.bleService.pendingOtaVerification != null) {
+      if (recoveryOnly || _updateInProgress) {
         _reportModeResolved();
         return;
       }

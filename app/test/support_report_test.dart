@@ -171,6 +171,36 @@ SupportReportDraft incidentDraft(
 }
 
 void main() {
+  test('support report includes only the allowlisted OTA selector reason', () {
+    SupportReportDraft build(String? reason) =>
+        const SupportReportBuilder().build(
+          app: const SupportAppInfo(
+            version: 'test',
+            buildNumber: '1',
+            platform: 'ios',
+            osVersion: 'test',
+          ),
+          board: const SupportBoardInfo(connected: false),
+          session: LitchSupportSessionDiagnostics(
+            settingsWriteAttempts: 0,
+            settingsWriteSucceeded: 0,
+            settingsWriteFailed: 0,
+            lastOtaVerificationSupportReason: reason,
+          ),
+        );
+
+    expect(
+      build(
+        LitchSupportSessionDiagnostics.missingPreservedSelectorsReason,
+      ).body,
+      contains('app_ota_verification_reason: missing_preserved_selectors'),
+    );
+    expect(
+      build('arbitrary-board-id-and-raw-message').body,
+      isNot(contains('app_ota_verification_reason:')),
+    );
+  });
+
   test(
     'private crash evidence is bounded, validated and reported as clues',
     () {

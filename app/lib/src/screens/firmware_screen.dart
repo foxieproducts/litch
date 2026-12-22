@@ -10,20 +10,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../constants/firmware_release.dart';
 import '../localization/litch_strings.dart';
-import '../localization/presentation_strings.dart';
 import '../models/app_release_identity.dart';
 import '../models/firmware_provenance.dart';
 import '../models/firmware_release_snapshot.dart';
 import '../models/litch_device_capabilities.dart';
-import '../services/firmware_artifact_validator.dart';
 import '../services/firmware_download_service.dart';
 import '../services/firmware_preference_fallback.dart';
-import '../services/firmware_status_text.dart';
 import '../services/firmware_transfer_estimate.dart';
 import '../services/litch_ble_service.dart';
 import '../services/ota/litch_firmware_uploader.dart';
 import '../services/ota/ota_benchmark_runner.dart';
 import '../services/ota/ota_post_reboot_verifier.dart';
+import '../services/ota/ota_update_diagnostics.dart';
 import '../widgets/firmware_provenance_card.dart';
 import '../widgets/firmware_release_notes_card.dart';
 import '../widgets/firmware_update_card.dart';
@@ -71,22 +69,19 @@ class _FirmwareScreenState extends State<FirmwareScreen>
       FirmwarePreferenceFallback();
   late final FirmwareDownloadService _downloadService =
       widget._downloadService ?? FirmwareDownloadService();
-
   bool _useBetaFirmware = false;
   bool _loadingVersion = false;
   bool _releaseLoadFailed = false;
   bool _downloadingFirmware = false;
   bool _uploadingFirmware = false;
   bool _uploadFlowActive = false;
-  bool _verifyingFirmware = false;
   bool _restoringOtaVerification = true;
   StreamSubscription<ConnectionStateUpdate>? _connectionSub;
   StreamSubscription<bool>? _readinessSub;
-  bool _hasVerificationStatus = false;
+  StreamSubscription<OtaPostRebootVerification>? _pendingVerificationResultSub;
   String? _terminalUploadFailureBoardId;
   bool _showSupportAfterExhaustion = false;
-  bool get _canReplaceRoutineStatus =>
-      !_hasVerificationStatus && _terminalUploadFailureBoardId == null;
+  bool get _canReplaceRoutineStatus => _terminalUploadFailureBoardId == null;
   String _versionDetails = '';
   String Function(AppLocalizations) _status = (strings) =>
       strings.updateInfoAuto;
@@ -232,13 +227,10 @@ class _FirmwareScreenState extends State<FirmwareScreen>
   bool _provenanceVisible = false;
   bool _foreground = true;
   LitchDeviceCapabilities? _capabilities;
-  OtaVerificationTarget? get _pendingOtaVerification =>
-      widget.bleService.pendingOtaVerification;
   bool get _isUpdateModal =>
       _uploadFlowActive ||
       _uploadingFirmware ||
       _downloadingFirmware ||
-      _verifyingFirmware ||
       widget.benchmarkProgress?.isRunning == true;
 
   String get _targetBoardId => widget.bleService.connectedId ?? widget.boardId;
@@ -249,7 +241,6 @@ class _FirmwareScreenState extends State<FirmwareScreen>
 
   String? get _currentInstalledVersion =>
       !_isUpdateModal &&
-          _pendingOtaVerification == null &&
           _versionBoardId != null &&
           _versionConnectionToken != null &&
           _isCurrentBoardRead(_versionBoardId!, _versionConnectionToken!)
@@ -257,7 +248,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
       : null;
 
   String? _updateGuidance(AppLocalizations strings) {
-    if (_isUpdateModal || _pendingOtaVerification != null) return null;
+    if (_isUpdateModal) return null;
     if (!widget.bleService.isConnected) return strings.connectBeforeUpdate;
     final capabilities = _capabilities;
     if (capabilities == null || capabilities.supportsFirmwareUpdate) {
@@ -286,10 +277,14 @@ class _FirmwareScreenState extends State<FirmwareScreen>
     );
     if (widget.benchmarkProgress?.isRunning == true) _revealTransferOnce();
     _readinessSub = widget.bleService.productReadinessStream.listen((ready) {
-      if (ready && !_isUpdateModal && _pendingOtaVerification == null) {
+      if (ready && !_isUpdateModal) {
         unawaited(_refreshConnectedBoard());
       }
     });
+    _pendingVerificationResultSub = widget
+        .bleService
+        .pendingOtaVerificationResultStream
+        .listen(_onPendingVerificationResult);
     _initializeScreen();
   }
 
@@ -322,17 +317,21 @@ class _FirmwareScreenState extends State<FirmwareScreen>
       );
       unawaited(_readinessSub?.cancel());
       _readinessSub = widget.bleService.productReadinessStream.listen((ready) {
-        if (ready && !_isUpdateModal && _pendingOtaVerification == null) {
+        if (ready && !_isUpdateModal) {
           unawaited(_refreshConnectedBoard());
         }
       });
+      unawaited(_pendingVerificationResultSub?.cancel());
+      _pendingVerificationResultSub = widget
+          .bleService
+          .pendingOtaVerificationResultStream
+          .listen(_onPendingVerificationResult);
       ++_releaseLoadGeneration;
       _releaseSnapshot = null;
       _capabilities = null;
       _boardVersion = null;
       _versionBoardId = null;
       _capabilitiesBoardId = null;
-      _hasVerificationStatus = false;
       _connectedBoardRefresh = null;
       _connectedBoardRefreshProbe = null;
       unawaited(_refreshConnectedBoard());
@@ -351,7 +350,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     _restartProvenanceRefresh();
-    if (_foreground && !_isUpdateModal && _pendingOtaVerification == null) {
+    if (_foreground && !_isUpdateModal) {
       unawaited(_loadVersionDetails());
     }
     if (state == AppLifecycleState.resumed && _transferringFirmware) {
@@ -370,7 +369,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
         setState(() {
           _provenance = FirmwareProvenance.offline;
           _capabilities = null;
-          if (!_hasVerificationStatus) _boardVersion = null;
+          _boardVersion = null;
         });
         _notifyAvailability();
       }
@@ -385,12 +384,32 @@ class _FirmwareScreenState extends State<FirmwareScreen>
         });
       }
       _cancelProvenanceRefresh();
-      if (_pendingOtaVerification != null) {
-        unawaited(_verifyPendingUpdate());
-      } else if (!_isUpdateModal) {
+      if (!_isUpdateModal) {
         unawaited(_refreshConnectedBoard());
       }
     }
+  }
+
+  void _onPendingVerificationResult(OtaPostRebootVerification result) {
+    if (!mounted ||
+        _uploadFlowActive ||
+        _uploadingFirmware ||
+        _downloadingFirmware ||
+        widget.benchmarkProgress?.isRunning == true) {
+      return;
+    }
+    if (result is! OtaPostRebootVerified &&
+        result is! OtaPostRebootDifferentImage) {
+      return;
+    }
+    // The service owns exact attempt proof. The screen reports the current
+    // board's live version and provenance instead of exposing attempt details.
+    setState(() {
+      _status = (strings) => strings.updateInfoAuto;
+      if (result is OtaPostRebootVerified) _uploadProgress = 1;
+      if (result is OtaPostRebootDifferentImage) _uploadProgress = 0;
+    });
+    unawaited(_refreshConnectedBoard());
   }
 
   bool _isCurrentBoardRead(String boardId, int connectionToken) =>
@@ -441,6 +460,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
     _transferClock.stop();
     unawaited(_connectionSub?.cancel());
     unawaited(_readinessSub?.cancel());
+    unawaited(_pendingVerificationResultSub?.cancel());
     _downloadService.dispose();
     super.dispose();
   }
@@ -452,42 +472,20 @@ class _FirmwareScreenState extends State<FirmwareScreen>
       if (mounted) {
         setState(() {
           _restoringOtaVerification = false;
-          _hasVerificationStatus = true;
-          _status = (strings) => localizedVerification(
-            strings,
-            const OtaPostRebootPending(
-              'The saved update could not be read. Restart the app and retry. '
-              'If this continues, open Help and send a support report.',
-            ),
-          );
+          _status = (strings) => strings.updateInfoAuto;
         });
       }
-      return;
     }
     if (!mounted) return;
     setState(() => _restoringOtaVerification = false);
-    if (_pendingOtaVerification == null) {
-      // Visible provenance does not wait for optional phone metadata.
-      // Hidden pages prewarm version/capabilities only; pending updates retain
-      // their independent verification owner.
-      unawaited(_refreshProvenance());
-    }
+    // Retained attempt history is support data, not live board status.
+    unawaited(_refreshProvenance());
     await _loadAppVersion();
     await _loadPersistedPreferences();
     if (!mounted) {
       return;
     }
     _preferencesLoaded = true;
-    if (_pendingOtaVerification != null) {
-      await _verifyPendingUpdate();
-      return;
-    }
-    final failed = widget.bleService.failedOtaVerification;
-    if (failed != null && failed.target.deviceId == _targetBoardId) {
-      _hasVerificationStatus = true;
-      _boardVersion = failed.result.version;
-      _status = (strings) => localizedVerification(strings, failed.result);
-    }
     await _refreshCapabilities();
     if (!mounted) return;
     await _loadVersionDetails();
@@ -547,9 +545,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
     _notifyAvailability();
     // Installed identity remains readable over BLE when optional release
     // metadata is offline or unavailable.
-    final installedRead = !_hasVerificationStatus
-        ? _refreshBoardVersion()
-        : Future<void>.value();
+    final installedRead = _refreshBoardVersion();
 
     try {
       final FirmwareReleaseSnapshot snapshot = await _downloadService
@@ -613,11 +609,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
   }
 
   Future<void> _refreshProvenance({bool retry = false}) {
-    if (!mounted ||
-        !_provenanceVisible ||
-        !_foreground ||
-        _isUpdateModal ||
-        _pendingOtaVerification != null) {
+    if (!mounted || !_provenanceVisible || !_foreground || _isUpdateModal) {
       return Future<void>.value();
     }
     if (!retry) _provenanceRetriesRemaining = 10;
@@ -640,8 +632,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
         _isCurrentBoardRead(boardId, connectionToken) &&
         service == widget.bleService &&
         epoch == _provenanceRefreshEpoch &&
-        !_isUpdateModal &&
-        _pendingOtaVerification == null;
+        !_isUpdateModal;
     late final Future<void> refresh;
     refresh = () async {
       try {
@@ -718,12 +709,11 @@ class _FirmwareScreenState extends State<FirmwareScreen>
   }
 
   Future<void> _setAllowBetaUpdates(bool enabled) async {
-    if (_isUpdateModal || _pendingOtaVerification != null) {
+    if (_isUpdateModal) {
       return;
     }
 
     setState(() {
-      _hasVerificationStatus = false;
       _useBetaFirmware = enabled;
       _versionDetails = '';
       _websiteVersion = null;
@@ -796,7 +786,6 @@ class _FirmwareScreenState extends State<FirmwareScreen>
     if (!identical(service, widget.bleService) ||
         (!readyAtStart && service.productReady) ||
         !_isCurrentBoardRead(boardId, connectionToken) ||
-        _hasVerificationStatus ||
         _isUpdateModal) {
       return;
     }
@@ -834,7 +823,6 @@ class _FirmwareScreenState extends State<FirmwareScreen>
     if (_isUpdateModal ||
         _restoringOtaVerification ||
         widget.bleService.otaVerificationStorageUnavailable ||
-        _pendingOtaVerification != null ||
         _loadingVersion ||
         _boardVersion == null ||
         _websiteVersion == null ||
@@ -851,6 +839,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
     if (!_supportsUpdate) return;
 
     _cancelProvenanceRefresh();
+    widget.onRequestShowFirmwareTab();
     widget.onUpdateActivityChanged(true);
     _uploadFlowActive = true;
     _transferRevealEpoch += 1;
@@ -858,13 +847,39 @@ class _FirmwareScreenState extends State<FirmwareScreen>
     final String boardId = _targetBoardId;
     final service = widget.bleService;
     final String? ownerIdentity = service.durableBoardIdentity;
+    final int packageBytes =
+        (snapshot ?? _releaseSnapshot)?.manifest.artifact.sizeBytes ?? 0;
+    final preparationClock = Stopwatch()..start();
+    final capture = service.otaDiagnosticsStore.then((store) async {
+      if (store == null) return null;
+      try {
+        final attempt = await store.beginAttempt(
+          OtaUpdateDiagnostics.initial(totalBytes: packageBytes),
+        );
+        return (store: store, attempt: attempt);
+      } catch (_) {
+        return null;
+      }
+    });
+    void captureDiagnostics(OtaUpdateDiagnostics diagnostics) {
+      unawaited(
+        capture
+            .then((recording) async {
+              if (recording != null) {
+                await recording.store.update(recording.attempt, diagnostics);
+              }
+            })
+            .catchError((Object _) {}),
+      );
+    }
+
+    bool hasUploadDiagnostics = false;
     bool sameBoard() =>
         identical(service, widget.bleService) && _targetBoardId == boardId;
 
     try {
       setState(() {
         _resetTransferPresentation();
-        _hasVerificationStatus = false;
         _terminalUploadFailureBoardId = null;
         _showSupportAfterExhaustion = false;
         _retryStatusVisible = false;
@@ -894,6 +909,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
           });
         },
       );
+      preparationClock.stop();
       if (!mounted) {
         return;
       }
@@ -913,7 +929,6 @@ class _FirmwareScreenState extends State<FirmwareScreen>
           _uploadFlowActive &&
           identical(service, widget.bleService) &&
           (service.connectedId == null || service.connectedId == boardId) &&
-          _pendingOtaVerification == null &&
           !service.otaVerificationStorageUnavailable;
       late OtaUploadResult upload;
       OtaResumeCheckpoint? checkpoint;
@@ -925,6 +940,8 @@ class _FirmwareScreenState extends State<FirmwareScreen>
         final readinessWait = Stopwatch()..start();
         while (true) {
           uploadNumber++;
+          hasUploadDiagnostics = false;
+          final int retries = uploadNumber - 1;
           attemptConnectionToken = service.connectionSessionToken;
           var acceptedBegin = false;
           upload = await service.uploadFirmwareFile(
@@ -932,6 +949,26 @@ class _FirmwareScreenState extends State<FirmwareScreen>
             firmwareFile: prepared.file,
             manifest: selectedSnapshot.manifest,
             checkpoint: checkpoint,
+            onDiagnostics: (snapshot, transport) {
+              hasUploadDiagnostics = true;
+              captureDiagnostics(
+                snapshot.withContext(
+                  OtaUpdateDiagnosticContext(
+                    selectedPacketCeilingBytes:
+                        transport.selectedPacketCeilingBytes,
+                    objectSubmissionCount: transport.objectSubmissionCount,
+                    nativeTransportMilliseconds:
+                        transport.nativeTransportMilliseconds,
+                    grantWaitMilliseconds: transport.grantWaitMilliseconds,
+                    admissionTailMilliseconds:
+                        transport.admissionTailMilliseconds,
+                    preparationMilliseconds:
+                        preparationClock.elapsedMilliseconds,
+                    retryCount: retries,
+                  ),
+                ),
+              );
+            },
             onProgress: (double progress) {
               if (!mounted) {
                 return;
@@ -953,18 +990,31 @@ class _FirmwareScreenState extends State<FirmwareScreen>
                 }
               });
             },
-            onStatus: (String message) {
+            onStatus: (_) {
               if (!mounted) {
                 return;
               }
               if (_retryStatusVisible) return;
-              setState(() {
-                _status = (strings) => localizedUsesEnglish(strings)
-                    ? simplifyFirmwareStatus(message)
-                    : strings.installingUpdate;
-              });
+              setState(() => _status = (strings) => strings.installingUpdate);
             },
           );
+          if (!hasUploadDiagnostics && upload is OtaUploadFailed) {
+            captureDiagnostics(
+              OtaUpdateDiagnostics(
+                stage: OtaDiagnosticStage.finished,
+                outcome: OtaDiagnosticOutcome.transferNotStarted,
+                totalBytes: packageBytes,
+                sentBytes: 0,
+                confirmedRxBytes: 0,
+                elapsedMilliseconds: 0,
+                preparationMilliseconds: preparationClock.elapsedMilliseconds,
+                retryCount: retries,
+                retryReason: upload.detail == 'busy_digest'
+                    ? OtaDiagnosticRetryReason.readinessBusy
+                    : OtaDiagnosticRetryReason.none,
+              ),
+            );
+          }
           if (uploadNumber == 1 ||
               upload is! OtaUploadFailed ||
               !upload.retryableReadiness ||
@@ -1056,7 +1106,12 @@ class _FirmwareScreenState extends State<FirmwareScreen>
           upload is OtaUploadPendingVerification) {
         // The service already retained the exact admitted target before End.
         // A screen may disappear during finalization without losing ownership.
-        await _verifyPendingUpdate();
+        if (mounted) {
+          setState(() {
+            _uploadingFirmware = false;
+            _status = (strings) => strings.updateInfoAuto;
+          });
+        }
       } else if (mounted) {
         setState(() {
           _uploadingFirmware = false;
@@ -1084,20 +1139,24 @@ class _FirmwareScreenState extends State<FirmwareScreen>
                   return strings.updatePersistNotReady;
               }
             }
-            return localizedUpdateDetail(
-              strings,
-              strings.updateFailedRecovery,
-              upload.message,
-            );
+            return strings.updateFailedRecovery;
           };
         });
       }
-    } catch (error) {
-      final invalidPackage =
-          error is FirmwareArtifactValidationException ||
-          error is FirmwareFetchException &&
-              error.cause is FirmwareArtifactValidationException;
-      if (invalidPackage) debugPrint('Firmware package rejected: $error');
+    } catch (_) {
+      if (!hasUploadDiagnostics) {
+        captureDiagnostics(
+          OtaUpdateDiagnostics(
+            stage: OtaDiagnosticStage.finished,
+            outcome: OtaDiagnosticOutcome.preparationFailed,
+            totalBytes: packageBytes,
+            sentBytes: 0,
+            confirmedRxBytes: 0,
+            elapsedMilliseconds: 0,
+            preparationMilliseconds: preparationClock.elapsedMilliseconds,
+          ),
+        );
+      }
       if (mounted) {
         setState(() {
           _downloadingFirmware = false;
@@ -1109,176 +1168,30 @@ class _FirmwareScreenState extends State<FirmwareScreen>
           _transferringFirmware = false;
           _transferUiTick?.cancel();
           _transferUiTick = null;
-          _status = (strings) => localizedUpdateDetail(
-            strings,
-            strings.updateBeforeUploadFailed,
-            invalidPackage
-                ? FirmwareArtifactValidationException.userMessage
-                : 'Update canceled before upload: ${simplifyFirmwareStatus(error.toString())}',
-          );
+          _status = (strings) => strings.updateBeforeUploadFailed;
         });
       }
     } finally {
       _resetTransferPresentation();
       _uploadFlowActive = false;
+      unawaited(
+        capture
+            .then((recording) async {
+              await recording?.store.flush();
+            })
+            .catchError((Object _) {}),
+      );
       if (mounted) {
         setState(() {});
-        if (!_verifyingFirmware) _releaseUpdateActivity();
+        _releaseUpdateActivity();
       }
     }
   }
-
-  Future<void> _verifyPendingUpdate() async {
-    final OtaVerificationTarget? target = _pendingOtaVerification;
-    if (target == null ||
-        !mounted ||
-        _verifyingFirmware ||
-        widget.benchmarkProgress?.isRunning == true) {
-      return;
-    }
-    final waitForReboot = widget.bleService.pendingOtaRebootExpected;
-    _cancelProvenanceRefresh();
-    widget.onRequestShowFirmwareTab();
-    widget.onUpdateActivityChanged(true);
-    if (mounted) {
-      setState(() {
-        _resetTransferPresentation();
-        _uploadingFirmware = false;
-        _verifyingFirmware = true;
-        _terminalUploadFailureBoardId = null;
-        _showSupportAfterExhaustion = false;
-        _provenance = _unverifiedProvenanceFor(target.deviceId);
-        _hasVerificationStatus = true;
-        _status = (strings) => strings.waitingUpdateVerification;
-      });
-    }
-    try {
-      OtaPostRebootVerification verification = await _verifyPendingTarget(
-        target,
-        waitForReboot: waitForReboot,
-      );
-      if (!mounted) {
-        return;
-      }
-      if ((verification is OtaPostRebootVerified ||
-              verification is OtaPostRebootDifferentImage) &&
-          !_isVerificationBoardConnected(target.deviceId)) {
-        verification = const OtaPostRebootPending(
-          'The board connection changed during verification; reconnect the original board and try again.',
-        );
-      }
-      try {
-        if (verification is OtaPostRebootVerified) {
-          if (!await widget.bleService.clearPendingOtaVerification(target)) {
-            throw StateError('The pending update changed during verification.');
-          }
-        } else if (verification is OtaPostRebootDifferentImage) {
-          await widget.bleService.resolveFailedOtaVerification(
-            target,
-            verification,
-          );
-        }
-      } catch (_) {
-        verification = const OtaPostRebootPending(
-          'The result could not be saved. Retry verification before another update.',
-        );
-      }
-      if (!mounted) return;
-      setState(() {
-        _verifyingFirmware = false;
-        _provenance = _unverifiedProvenanceFor(target.deviceId);
-        _status = (strings) => localizedVerification(strings, verification);
-        if (verification is OtaPostRebootVerified) {
-          _uploadProgress = 1;
-          _boardVersion = target.version;
-        } else if (verification is OtaPostRebootDifferentImage) {
-          _uploadProgress = 0;
-          _boardVersion = verification.version;
-        }
-        if (widget.bleService.isConnected &&
-            widget.bleService.connectedId == target.deviceId &&
-            verification is! OtaPostRebootPending) {
-          _versionBoardId = target.deviceId;
-          _versionConnectionToken = widget.bleService.connectionSessionToken;
-        }
-      });
-      _notifyAvailability();
-      // Metadata is not part of the modal verification owner. Its completion
-      // must not release a later verification's activity lock.
-      if (waitForReboot && verification is! OtaPostRebootPending) {
-        unawaited(_refreshCapabilities());
-      }
-      unawaited(_loadVersionDetails());
-    } finally {
-      if (mounted && !_uploadFlowActive) _releaseUpdateActivity();
-    }
-  }
-
-  FirmwareProvenance _unverifiedProvenanceFor(String boardId) =>
-      _isVerificationBoardConnected(boardId)
-      ? FirmwareProvenance.unverified
-      : FirmwareProvenance.offline;
 
   void _releaseUpdateActivity() {
     widget.onUpdateActivityChanged(false);
-    // The upload or the reconnect verifier can be the last owner to finish.
-    // Resume the visible board's lookup only after both have released it.
-    unawaited(_refreshProvenance());
-  }
-
-  Future<OtaPostRebootVerification> _verifyPendingTarget(
-    OtaVerificationTarget target, {
-    required bool waitForReboot,
-  }) async {
-    try {
-      if (widget.bleService.isConnected &&
-          widget.bleService.connectedId != target.deviceId) {
-        return const OtaPostRebootPending(
-          'A different board is connected. Reconnect the original board to verify this update.',
-        );
-      }
-      final bool reconnected =
-          _isVerificationBoardConnected(target.deviceId) ||
-          await widget.bleService.connect(target.deviceId);
-      if (!mounted) {
-        return const OtaPostRebootPending(
-          'Post-reboot verification was canceled.',
-        );
-      }
-      if (!waitForReboot) {
-        if (!reconnected || !_isVerificationBoardConnected(target.deviceId)) {
-          return const OtaPostRebootPending(
-            'The original board did not reconnect. The update remains unverified; reconnect it and try again.',
-          );
-        }
-        final capabilities = await widget.bleService.fetchDeviceCapabilities(
-          deviceId: target.deviceId,
-          refresh: true,
-        );
-        if (!mounted || !_isVerificationBoardConnected(target.deviceId)) {
-          return const OtaPostRebootPending(
-            'The board connection changed during verification; reconnect the original board and try again.',
-          );
-        }
-        _capabilities = capabilities;
-      }
-
-      return await widget.bleService.verifyFirmwareAfterOta(
-        deviceId: target.deviceId,
-        uploadConnectionToken: target.uploadConnectionToken,
-        expectedVersion: target.version,
-        expectedImageSha256: target.imageSha256,
-      );
-    } catch (_) {
-      return const OtaPostRebootPending(
-        'Could not verify the installed update. Reconnect the original board and try again.',
-      );
-    }
-  }
-
-  bool _isVerificationBoardConnected(String deviceId) {
-    return widget.bleService.isConnected &&
-        widget.bleService.connectedId == deviceId;
+    // Re-read only after the active transfer has released its navigation lock.
+    unawaited(_refreshConnectedBoard());
   }
 
   String _benchmarkStatus(
@@ -1311,10 +1224,6 @@ class _FirmwareScreenState extends State<FirmwareScreen>
 
   Future<void> _handlePullToRefresh() async {
     if (_isUpdateModal) {
-      return;
-    }
-    if (_pendingOtaVerification != null) {
-      await _verifyPendingUpdate();
       return;
     }
 
@@ -1352,12 +1261,10 @@ class _FirmwareScreenState extends State<FirmwareScreen>
           allowBeta: _useBetaFirmware,
           channelChangeDisabled:
               _isUpdateModal ||
-              _pendingOtaVerification != null ||
               _restoringOtaVerification ||
               widget.bleService.otaVerificationStorageUnavailable,
           updateDisabled:
               _isUpdateModal ||
-              _pendingOtaVerification != null ||
               _restoringOtaVerification ||
               widget.bleService.otaVerificationStorageUnavailable ||
               _boardVersion == null ||
@@ -1382,7 +1289,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
           transferStatusLabel: _retryStatusVisible && _transferringFirmware
               ? strings.firmwareReconnectingToRetry
               : null,
-          verifying: _verifyingFirmware,
+          verifying: false,
           status: benchmark == null
               ? _status(strings)
               : _benchmarkStatus(strings, benchmark),
@@ -1404,7 +1311,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
                 )
               : null,
         ),
-        if (_releaseLoadFailed && _pendingOtaVerification == null) ...<Widget>[
+        if (_releaseLoadFailed) ...<Widget>[
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerLeft,
@@ -1415,18 +1322,6 @@ class _FirmwareScreenState extends State<FirmwareScreen>
                   : () => unawaited(_handlePullToRefresh()),
               icon: const Icon(Icons.refresh_rounded),
               label: Text(strings.tryAgain),
-            ),
-          ),
-        ],
-        if (_pendingOtaVerification != null) ...<Widget>[
-          const SizedBox(height: 8),
-          Semantics(
-            button: true,
-            label: strings.verifyUpdateSemantics,
-            child: OutlinedButton.icon(
-              onPressed: _isUpdateModal ? null : _verifyPendingUpdate,
-              icon: const Icon(Icons.verified_outlined),
-              label: Text(strings.verifyInstalledUpdate),
             ),
           ),
         ],

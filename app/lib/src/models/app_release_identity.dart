@@ -1,11 +1,11 @@
 import 'package:package_info_plus/package_info_plus.dart';
 
-// Local candidate identity for owner review; build 56 follows the last source
-// record only. Store build availability is unverified, so this is not reserved.
+// Prepared local release identity. Build 57 follows the prior listed app build;
+// store availability is unverified, so it has not been reserved or uploaded.
 const AppReleaseIdentity litchAppReleaseIdentity = AppReleaseIdentity(
-  version: '1.0.6',
-  nativeVersion: '1.0.6',
-  buildNumber: '56',
+  version: '1.0.7',
+  nativeVersion: '1.0.7',
+  buildNumber: '57',
 );
 
 /// Human release identity is separate from native package version/build fields.

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 
 import '../connection_ota_codec.dart';
+import 'ota_update_diagnostics.dart';
 import 'ota_status_event.dart';
 
 typedef OtaControlSender = Future<bool> Function(Map<String, Object> payload);
@@ -157,17 +158,30 @@ class LitchFirmwareUploader {
     void Function(String status)? onStatus,
     // One bounded diagnostic record; never a user-facing status or success gate.
     void Function(String summary)? onDiagnostics,
+
+    /// Immutable local measurements. Callback failures never affect the upload.
+    void Function(OtaUpdateDiagnostics snapshot)? onDiagnosticSnapshot,
   }) async {
     final _OtaUploadMetrics metrics = _OtaUploadMetrics(totalBytes);
+    void emitDiagnosticSnapshot() {
+      try {
+        onDiagnosticSnapshot?.call(metrics.snapshot());
+      } catch (_) {
+        // Diagnostics cannot change OTA behavior.
+      }
+    }
+
     final _OtaUploadSignals signals = _OtaUploadSignals(
       _events,
       metrics,
       disconnects: _disconnects,
       onVerifiedRx: (rxBytes) {
+        metrics.confirmedRxBytes = rxBytes;
         if (metrics.streamStartedUs == null) return;
         if (!metrics.checkpointDiagnosticSent &&
             rxBytes - metrics.startRx >= 24576) {
           metrics.checkpointDiagnosticSent = true;
+          emitDiagnosticSnapshot();
           try {
             onDiagnostics?.call(
               'OTA stream checkpoint: start_rx=${metrics.startRx} '
@@ -212,6 +226,8 @@ class LitchFirmwareUploader {
 
     OtaUploadPendingVerification pendingVerification(String message) {
       metrics.outcome = 'pending_verification';
+      metrics.stage = OtaDiagnosticStage.awaitingVerification;
+      emitDiagnosticSnapshot();
       try {
         onStatus?.call(message);
       } catch (_) {
@@ -224,6 +240,8 @@ class LitchFirmwareUploader {
     }
 
     try {
+      metrics.stage = OtaDiagnosticStage.preparing;
+      emitDiagnosticSnapshot();
       // Arduino's updater can retain the most recent complete sector in RAM.
       // Leave that sector out even when receive progress has acknowledged it.
       final aligned =
@@ -267,6 +285,8 @@ class LitchFirmwareUploader {
         throw StateError('OTA control exceeds the shared limit.');
       }
       beginAttempted = true;
+      metrics.stage = OtaDiagnosticStage.starting;
+      emitDiagnosticSnapshot();
       signals.armForBegin();
       final bool beginSent = await _sendControl(control);
       metrics.beginControlUs = metrics.now;
@@ -285,6 +305,9 @@ class LitchFirmwareUploader {
         final busyDigest =
             beginTerminal.kind == OtaStatusKind.error &&
             beginTerminal.detail == 'busy_digest';
+        if (busyDigest) {
+          metrics.retryReason = OtaDiagnosticRetryReason.readinessBusy;
+        }
         // An explicitly refused Begin did not acquire the OTA transaction.
         if (busyDigest) beginAttempted = false;
         return OtaUploadFailed(
@@ -334,8 +357,11 @@ class LitchFirmwareUploader {
 
       metrics.beginUs = metrics.now;
       metrics.startRx = resumed ? offeredOffset : 0;
+      metrics.acceptedResumeBytes = resumed ? offeredOffset : 0;
       metrics.streamStartedUs = metrics.now;
       metrics.phase = 'stream';
+      metrics.stage = OtaDiagnosticStage.transferring;
+      emitDiagnosticSnapshot();
       if (totalBytes > 0) onProgress?.call(signals.rxBytes / totalBytes);
       final bool modern = _asInt(begin.payload['proto']) >= 2;
       final int chunkBytes = _boundedChunkBytes(begin);
@@ -469,6 +495,8 @@ class LitchFirmwareUploader {
       }
       metrics.streamUs = metrics.now - metrics.streamStartedUs!;
       metrics.phase = 'end';
+      metrics.stage = OtaDiagnosticStage.finalizing;
+      emitDiagnosticSnapshot();
       metrics.endStartedUs = metrics.now;
       final String finalCrc = _formatCrc32(crc32 ^ 0xFFFFFFFF);
       signals.armForRebootDisconnect();
@@ -521,11 +549,13 @@ class LitchFirmwareUploader {
       );
       transferCompleted = true;
       metrics.outcome = 'finalized';
+      metrics.stage = OtaDiagnosticStage.finished;
       return OtaUploadFinalized(
         'Board accepted finalization; post-reboot verification is required.',
         connectionToken: connectionToken,
       );
     } on OtaTransferInterrupted {
+      metrics.retryReason = OtaDiagnosticRetryReason.transferInterrupted;
       if (endMayBeSubmitted) {
         return pendingVerification(
           'Finalization could not be confirmed; verification is pending.',
@@ -602,6 +632,8 @@ class LitchFirmwareUploader {
         await signals.dispose();
       } finally {
         try {
+          metrics.stage = OtaDiagnosticStage.finished;
+          emitDiagnosticSnapshot();
           if (summary != null) onDiagnostics?.call(summary);
         } catch (_) {
           // Diagnostic consumers cannot change transfer/cleanup outcomes.
@@ -880,9 +912,12 @@ class _OtaUploadMetrics {
   final _OtaTiming creditWaits = _OtaTiming();
   final _OtaTiming progressGaps = _OtaTiming();
   String outcome = 'failed';
+  OtaDiagnosticStage stage = OtaDiagnosticStage.preparing;
+  OtaDiagnosticRetryReason retryReason = OtaDiagnosticRetryReason.none;
   String phase = 'begin';
   String mode = 'unknown';
   int chunkBytes = 0, windowBytes = 0, burst = 0, sentBytes = 0, startRx = 0;
+  int confirmedRxBytes = 0, acceptedResumeBytes = 0;
   bool checkpointDiagnosticSent = false;
   int beginUs = 0, streamUs = 0, finalRxUs = 0, endUs = 0, terminalUs = 0;
   int beginControlUs = 0;
@@ -892,6 +927,60 @@ class _OtaUploadMetrics {
   int? streamStartedUs, endStartedUs, terminalStartedUs, lastProgressUs;
 
   int get now => _clock.elapsedMicroseconds;
+
+  OtaUpdateDiagnostics snapshot() {
+    int milliseconds(int microseconds) =>
+        (microseconds / 1000).round().clamp(0, 0x7fffffff).toInt();
+    final OtaDiagnosticOutcome diagnosticOutcome = switch (outcome) {
+      'pending_verification' => OtaDiagnosticOutcome.pendingVerification,
+      'finalized' => OtaDiagnosticOutcome.finalized,
+      _ when stage != OtaDiagnosticStage.finished =>
+        OtaDiagnosticOutcome.inProgress,
+      _ => OtaDiagnosticOutcome.failed,
+    };
+    final int boundedTotal = totalBytes.clamp(0, 0x7fffffff).toInt();
+    final int boundedSent = sentBytes.clamp(0, boundedTotal).toInt();
+    final int boundedRx = confirmedRxBytes.clamp(0, boundedTotal).toInt();
+    final int boundedStartRx = startRx.clamp(0, boundedTotal).toInt();
+    final int activeStreamUs = phase == 'stream' && streamStartedUs != null
+        ? now - streamStartedUs!
+        : streamUs;
+    return OtaUpdateDiagnostics(
+      stage: stage,
+      outcome: diagnosticOutcome,
+      totalBytes: boundedTotal,
+      sentBytes: boundedSent,
+      confirmedRxBytes: boundedRx,
+      startRxBytes: boundedStartRx,
+      elapsedMilliseconds: milliseconds(now),
+      beginMilliseconds: milliseconds(beginUs),
+      beginControlMilliseconds: milliseconds(beginControlUs),
+      streamMilliseconds: milliseconds(activeStreamUs),
+      finalRxWaitMilliseconds: milliseconds(finalRxUs),
+      finalizeMilliseconds: milliseconds(endUs),
+      terminalMilliseconds: milliseconds(terminalUs),
+      transferMode: mode,
+      chunkBytes: chunkBytes,
+      windowBytes: windowBytes,
+      burst: burst,
+      reliableWriteCount: responseWrites.count,
+      reliableWriteMilliseconds: milliseconds(responseWrites.totalUs),
+      maximumReliableWriteMilliseconds: milliseconds(responseWrites.maxUs),
+      unreliableWriteCount: noResponseWrites.count,
+      unreliableWriteMilliseconds: milliseconds(noResponseWrites.totalUs),
+      maximumUnreliableWriteMilliseconds: milliseconds(noResponseWrites.maxUs),
+      creditWaitCount: creditWaits.count,
+      creditWaitMilliseconds: milliseconds(creditWaits.totalUs),
+      maximumCreditWaitMilliseconds: milliseconds(creditWaits.maxUs),
+      progressCount: progressGaps.count,
+      maximumProgressGapMilliseconds: milliseconds(progressGaps.maxUs),
+      firmwareWriteBytes: firmwareWriteBytes,
+      firmwareWriteMilliseconds: firmwareWriteMs,
+      firmwareTransportErrors: firmwareTransportErrors,
+      retryReason: retryReason,
+      acceptedResumeBytes: acceptedResumeBytes,
+    );
+  }
 
   void stop() {
     _clock.stop();

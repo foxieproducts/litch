@@ -84,6 +84,7 @@ void main() {
       );
       expect(result, isA<OtaPostRebootVerified>());
       expect(result.message, 'Selected firmware verified on this board.');
+      expect((result as OtaPostRebootVerified).version, target.version);
     },
   );
 

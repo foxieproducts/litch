@@ -25,27 +25,18 @@ void main() {
     final FirmwareProvenanceService service = FirmwareProvenanceService(
       verifier: _Verifier(null),
     );
-    expect(
-      (await service.inspect(
-        connected: false,
-        readDigest: () async => null,
-      )).state,
-      FirmwareProvenanceState.offline,
-    );
-    expect(
-      (await service.inspect(
-        connected: true,
-        readDigest: () async => null,
-      )).state,
-      FirmwareProvenanceState.unverified,
-    );
-    expect(
-      (await service.inspect(
-        connected: true,
-        readDigest: () async => 'a' * 64,
-      )).state,
-      FirmwareProvenanceState.unverified,
-    );
+    for (final (connected, digest, state) in [
+      (false, null, FirmwareProvenanceState.offline),
+      (true, null, FirmwareProvenanceState.unverified),
+      (true, 'a' * 64, FirmwareProvenanceState.unverified),
+    ]) {
+      final provenance = await service.inspect(
+        connected: connected,
+        readDigest: () async => digest,
+      );
+      expect(provenance.state, state);
+      expect(provenance.isOfficial, isFalse);
+    }
   });
 
   test(
@@ -71,6 +62,7 @@ void main() {
         ),
       ).inspect(connected: true, readDigest: () async => 'a' * 64);
       expect(official.state, FirmwareProvenanceState.official);
+      expect(official.isOfficial, isTrue);
 
       final FirmwareProvenance custom = await FirmwareProvenanceService(
         verifier: HttpFirmwareProvenanceVerifier(
@@ -87,8 +79,32 @@ void main() {
         ),
       ).inspect(connected: true, readDigest: () async => 'b' * 64);
       expect(custom.state, FirmwareProvenanceState.custom);
+      expect(custom.isOfficial, isFalse);
       expect(custom.message, contains('rated or online play'));
       expect(custom.message, contains('Makers rule.'));
+    },
+  );
+
+  test(
+    'recognition of a different digest does not make the board official',
+    () async {
+      final provenance = await FirmwareProvenanceService(
+        verifier: HttpFirmwareProvenanceVerifier(
+          client: MockClient(
+            (_) async => http.Response(
+              jsonEncode({
+                'schema_version': 1,
+                'image_sha256': 'b' * 64,
+                'status': 'official',
+              }),
+              200,
+            ),
+          ),
+        ),
+      ).inspect(connected: true, readDigest: () async => 'a' * 64);
+
+      expect(provenance.state, FirmwareProvenanceState.unverified);
+      expect(provenance.isOfficial, isFalse);
     },
   );
 

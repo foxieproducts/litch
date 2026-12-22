@@ -54,8 +54,7 @@ class _AppUpgradeNoticePromptState extends State<AppUpgradeNoticePrompt>
   bool get _boardActionPending =>
       widget.bleService.identifyConnectionActive ||
       widget.bleService.pairingRecovery != null ||
-      widget.bleService.ownerPairingRefusedDeviceId != null ||
-      widget.bleService.pendingOtaVerification != null;
+      widget.bleService.ownerPairingRefusedDeviceId != null;
 
   bool get _ready =>
       !_boardActionPending &&
@@ -99,22 +98,12 @@ class _AppUpgradeNoticePromptState extends State<AppUpgradeNoticePrompt>
       }
       final notice = await _service.pendingNotice();
       if (!mounted) return;
-      if (notice != null) {
-        // A locally saved firmware update owns its reconnect after a restart.
-        // This reads the existing update intent without opening Bluetooth.
-        try {
-          await widget.bleService.restorePendingOtaVerification();
-        } catch (_) {
-          // The update service retains its storage error for its normal UI.
-        }
-      }
-      if (!mounted) return;
       setState(() {
         _preferences = preferences;
         _notice = notice;
         _loading = false;
       });
-      if (notice == null || widget.bleService.pendingOtaVerification != null) {
+      if (notice == null) {
         widget.onStartupReadyForConnection?.call();
       }
       _scheduleNotice();
@@ -153,7 +142,8 @@ class _AppUpgradeNoticePromptState extends State<AppUpgradeNoticePrompt>
       final route = _dialogRoute;
       if (route != null) {
         final keepVisible =
-            !_boardActionPending && (widget.canContinueReading?.call() ?? _ready);
+            !_boardActionPending &&
+            (widget.canContinueReading?.call() ?? _ready);
         if ((!keepVisible || !_foreground) && route.isActive) {
           // A pairing action, update or lifecycle interruption owns the screen.
           route.navigator?.removeRoute(route, false);

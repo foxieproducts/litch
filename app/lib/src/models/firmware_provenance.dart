@@ -14,6 +14,9 @@ class FirmwareProvenance {
   final String message;
   final String? sha256;
 
+  /// Only a publicly recognized image qualifies as official firmware.
+  bool get isOfficial => state == FirmwareProvenanceState.official;
+
   /// The current board explicitly deferred its digest until boot acceptance.
   final bool awaitingBoardReadiness;
 

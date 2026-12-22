@@ -10,7 +10,7 @@ import 'package:litch_mobile/src/models/litch_device_capabilities.dart';
 import 'package:litch_mobile/src/screens/firmware_screen.dart';
 import 'package:litch_mobile/src/services/firmware_download_service.dart';
 import 'package:litch_mobile/src/services/ota/litch_firmware_uploader.dart';
-import 'package:litch_mobile/src/services/ota/ota_post_reboot_verifier.dart';
+import 'package:litch_mobile/src/services/ota/ota_update_diagnostics.dart';
 import 'package:litch_mobile/src/theme/litch_theme.dart';
 import 'package:litch_mobile/src/widgets/firmware_update_card.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -32,6 +32,8 @@ class _ProgressService extends fixtures.OtaFirmwareBleService {
     OtaResumeCheckpoint? checkpoint,
     void Function(double)? onProgress,
     void Function(String)? onStatus,
+    void Function(OtaUpdateDiagnostics, OtaUpdateDiagnosticContext)?
+    onDiagnostics,
   }) async {
     uploadCalls += 1;
     progress = onProgress;
@@ -278,7 +280,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(card().updateDisabled, isFalse);
         service.release = Completer<void>();
-        service.verificationCompleter = Completer<OtaPostRebootVerification>();
+        service.keepConnectionAfterUpload = true;
         service.uploadResult = const OtaUploadPendingVerification(
           'Pending',
           connectionToken: 7,
@@ -301,14 +303,12 @@ void main() {
         expect(find.textContaining('ETA '), findsNothing);
         service.release.complete();
         await tester.pumpAndSettle();
-        expect(card().verifying, isTrue);
+        expect(card().verifying, isFalse);
         expect(warning, findsNothing);
-        service.verificationCompleter!.complete(const OtaPostRebootVerified());
-        await tester.pumpAndSettle();
-        expect(warning, findsNothing);
+        expect(find.text('Verify installed update'), findsNothing);
         expect(
           find.text('Selected firmware verified on this board.'),
-          findsOneWidget,
+          findsNothing,
         );
       } finally {
         semantics.dispose();

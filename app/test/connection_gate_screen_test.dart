@@ -2177,7 +2177,12 @@ Future<void> _recreateGateAfterReboot(
 }) async {
   service.emitConnection(board.id, DeviceConnectionState.disconnected);
   await tester.pump();
-  expect(find.byType(LitchMainScaffold), findsOneWidget);
+  expect(find.byType(LitchMainScaffold), findsNothing);
+  expect(
+    find.byKey(const ValueKey<String>('connection-gate-content')),
+    findsOneWidget,
+  );
+  expect(find.text('Board update'), findsNothing);
   expect(service.pendingOtaVerification, same(target));
 
   service.emitBoards(<LitchBoard>[board]);
@@ -15502,11 +15507,13 @@ void main() {
       await tester.pump();
       service.emitBoards(sameNameBoards(['alternate', 'nearby']));
       await tester.pump(Duration.zero);
-      expect(service.connectCalls, updating ? ['board-1'] : ['board-1', 'alternate']);
+      expect(service.connectCalls, ['board-1', 'alternate']);
       if (updating) {
+        expect(service.pendingOtaVerification, same(_otaTarget));
         service.emitBoards(sameNameBoards(['board-1', 'alternate']));
         await tester.pump(Duration.zero);
-        expect(service.connectCalls, ['board-1', 'board-1']);
+        expect(service.connectCalls, ['board-1', 'alternate']);
+        expect(service.pendingOtaVerification, same(_otaTarget));
       }
       await tester.pumpWidget(const SizedBox());
     });
@@ -17411,8 +17418,8 @@ void main() {
           loadPackageInfo: () async => PackageInfo(
             appName: 'Foxie Litch',
             packageName: package,
-            version: '1.0.6',
-            buildNumber: '56',
+            version: '1.0.7',
+            buildNumber: '57',
           ),
           readIdentity: () async => identity,
           writeIdentity: (value) async {
@@ -17424,13 +17431,18 @@ void main() {
 
     Widget gate(
       _ConnectionGateBleService service,
-      AppUpgradeNoticeService notes,
-    ) => MaterialApp(
+      AppUpgradeNoticeService notes, {
+      void Function(ValueChanged<bool>)? captureUpdateActivity,
+    }) => MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       home: ConnectionGateScreen(
         bleService: service,
         appUpgradeNoticeService: notes,
+        firmwarePageBuilder: (_, _, _, onUpdateActivityChanged, _) {
+          captureUpdateActivity?.call(onUpdateActivityChanged);
+          return const SizedBox.shrink();
+        },
       ),
     );
 
@@ -17458,12 +17470,12 @@ void main() {
       expect(service.bleAvailability, BleAvailability.checking);
       expect(service.isConnected, isFalse);
       expect(notice, findsOneWidget);
-      expect(find.text('App update: 1.0.6'), findsOneWidget);
+      expect(find.text('App update: 1.0.7'), findsOneWidget);
       final data = jsonDecode(catalog) as Map<String, dynamic>;
       final releases = data['releases'] as List<dynamic>;
       final entry = releases.cast<Map<String, dynamic>>().singleWhere(
         (release) =>
-            release['version'] == '1.0.6' && release['build_number'] == '56',
+            release['version'] == '1.0.7' && release['build_number'] == '57',
       );
       expect(find.text(entry['notes'] as String), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
@@ -17474,7 +17486,7 @@ void main() {
       expect(
         notice,
         findsNothing,
-        reason: 'This installation already displayed build 56.',
+        reason: 'This installation already displayed build 57.',
       );
       await tester.pumpWidget(const SizedBox.shrink());
     });
@@ -17629,13 +17641,12 @@ void main() {
     );
 
     testWidgets(
-      'unfinished firmware verification owns the remembered reconnect',
+      'retained firmware history permits the ordinary remembered reconnect and launch notice',
       (tester) async {
         final catalog = await bundled(tester);
         final savedUpdate = MemoryOtaTargetStore()..target = _otaTarget;
         final service = _ConnectionGateBleService(pendingOtaStore: savedUpdate);
         addTearDown(service.dispose);
-        final previous = identity;
         expect(service.pendingOtaVerification, isNull);
         await tester.pumpWidget(gate(service, release(() async => catalog)));
         await tester.pump();
@@ -17644,31 +17655,66 @@ void main() {
         await tester.pump(Duration.zero);
         expect(service.connectCalls, [board.id]);
         expect(service.pendingOtaVerification, same(_otaTarget));
-        expect(notice, findsNothing);
-        expect(identity, previous);
+        await pumpDialogFrames(tester);
+        expect(notice, findsOneWidget);
         service.completeNextConnect(false);
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
 
-    testWidgets('a new OTA verification interrupts a visible launch note', (
+    testWidgets(
+      'retained OTA history does not interrupt a visible launch note',
+      (tester) async {
+        final catalog = await bundled(tester);
+        final savedUpdate = MemoryOtaTargetStore();
+        final service = _ConnectionGateBleService(pendingOtaStore: savedUpdate);
+        addTearDown(service.dispose);
+        await tester.pumpWidget(gate(service, release(() async => catalog)));
+        await pumpDialogFrames(tester);
+        expect(notice, findsOneWidget);
+
+        await service.rememberPendingOtaVerification(_otaTarget);
+        service.emitAvailability(BleAvailability.ready);
+        await tester.pump();
+        await tester.pump();
+
+        expect(service.pendingOtaVerification, same(_otaTarget));
+        expect(notice, findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets('active firmware transfer interrupts a visible launch note', (
       tester,
     ) async {
       final catalog = await bundled(tester);
-      final savedUpdate = MemoryOtaTargetStore();
-      final service = _ConnectionGateBleService(pendingOtaStore: savedUpdate);
+      final service = _ConnectionGateBleService();
       addTearDown(service.dispose);
-      await tester.pumpWidget(gate(service, release(() async => catalog)));
+      ValueChanged<bool>? updateActivity;
+      await tester.pumpWidget(
+        gate(
+          service,
+          release(() async => catalog),
+          captureUpdateActivity: (callback) => updateActivity = callback,
+        ),
+      );
       await pumpDialogFrames(tester);
       expect(notice, findsOneWidget);
 
-      await service.rememberPendingOtaVerification(_otaTarget);
       service.emitAvailability(BleAvailability.ready);
-      await tester.pump();
-      await tester.pump();
+      service.emitBoards(const [board]);
+      await tester.pump(Duration.zero);
+      expect(service.connectCalls, [board.id]);
+      service.completeNextConnect(true);
+      await tester.pumpAndSettle();
+      expect(updateActivity, isNotNull);
 
-      expect(service.pendingOtaVerification, same(_otaTarget));
+      updateActivity!(true);
+      await pumpDialogFrames(tester);
       expect(notice, findsNothing);
+      updateActivity!(false);
+      await pumpDialogFrames(tester);
+      expect(notice, findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
@@ -21300,6 +21346,7 @@ void main() {
   ) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final _ConnectionGateBleService service = _ConnectionGateBleService()
+      ..boardFirmwareVersion = _otaTarget.version
       ..otaVerification = const OtaPostRebootVerified();
     addTearDown(service.dispose);
     final _OfflineFirmwareDownloadService downloadService =
@@ -21327,10 +21374,11 @@ void main() {
     expect(service.pendingOtaVerification, isNull);
     expect(find.text('Board update'), findsOneWidget);
     expect(
-      find.text(
-        'Selected firmware verified on this board.',
-        skipOffstage: false,
-      ),
+      find.text('Installed version ${_otaTarget.version}'),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('retry-update-details')),
       findsOneWidget,
     );
     expect(service.connectCalls, const <String>['board-1']);

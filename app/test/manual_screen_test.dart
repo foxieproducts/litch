@@ -136,6 +136,8 @@ void main() {
         // manualConnectionBody is not a topic in the current reader.
         expect(start, contains(strings.identifyAction));
         expect(start, contains(strings.identifyAllAction));
+        expect(start, contains(strings.boardUpdateTitle));
+        expect(start, contains(strings.reinstallBoardAction));
         for (final token in ['40', '1.0.4', 'Android', 'iOS']) {
           expect(start, contains(token), reason: '$locale: $token');
         }
@@ -153,6 +155,11 @@ void main() {
         expect(strings.manualFactoryResetBody, contains('Bluetooth'));
         expect(strings.manualRecoveryBody, contains('Bluetooth'));
         expect(strings.manualMovesBody, contains(strings.minimalAnimations));
+        expect(strings.manualMovesBody, contains(strings.noSettling));
+        expect(
+          strings.manualMovesBody.toLowerCase(),
+          contains(strings.placementEffect.toLowerCase()),
+        );
         // Number words and prose directions are localized; the shared recovery
         // paragraph, gesture order and capacity are the maintained contract.
         final timings = switch (locale.languageCode) {

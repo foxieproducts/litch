@@ -118,14 +118,24 @@ void main() {
         hasLength(1),
         reason: 'Store packaging requires exact prepared app release notes',
       );
-      expect(preparedNotes.single['notes'], isNot(isEmpty));
+      expect(
+        preparedNotes.single['notes'],
+        'Improved Bluetooth reconnection and firmware update reliability. '
+        'Fixed an issue that could leave the app stuck on the Board update '
+        'screen after installation. Added firmware update diagnostics and '
+        'improved status messages.',
+      );
       expect(releases.first, preparedNotes.single);
-      expect(litchAppReleaseIdentity.version, '1.0.6');
-      expect(litchAppReleaseIdentity.nativeVersion, '1.0.6');
-      expect(litchAppReleaseIdentity.buildNumber, '56');
+      expect(litchAppReleaseIdentity.version, '1.0.7');
+      expect(litchAppReleaseIdentity.nativeVersion, '1.0.7');
+      expect(litchAppReleaseIdentity.buildNumber, '57');
       expect(
         (preparedNotes.single['source'] as Map<String, dynamic>)['status'],
-        'pending_owner_review',
+        'not_uploaded',
+      );
+      expect(
+        (preparedNotes.single['source'] as Map<String, dynamic>)['kind'],
+        'prepared_shared_listing_copy',
       );
       final installed = DateTime.utc(2026, 11, 20);
       String? observed;
@@ -202,23 +212,23 @@ void main() {
         'installed': fresh.millisecondsSinceEpoch,
       });
       metadata = package(
-        version: '1.0.6',
-        build: '56',
+        version: '1.0.7',
+        build: '57',
         installed: fresh,
         updated: fresh.add(const Duration(days: 1)),
       );
       final currentUpgrade = service();
       final currentNotes = await currentUpgrade.pendingNotice();
-      expect(currentNotes?.version, '1.0.6');
-      expect(currentNotes?.buildNumber, '56');
+      expect(currentNotes?.version, '1.0.7');
+      expect(currentNotes?.buildNumber, '57');
       expect(currentNotes?.notes, preparedNotes.single['notes']);
       expect(jsonDecode(observed!)['build'], '52');
       expect(await currentUpgrade.acknowledge(currentNotes!), isTrue);
       expect(await service().pendingNotice(), isNull);
       final cleanInstall = fresh.add(const Duration(days: 2));
       metadata = package(
-        version: '1.0.6',
-        build: '56',
+        version: '1.0.7',
+        build: '57',
         installed: cleanInstall,
         updated: cleanInstall,
       );
@@ -387,8 +397,8 @@ void main() {
       expect(jsonDecode(nativeIdentity!)['build'], '52');
       expect(await nativeService().pendingNotice(), isNull);
 
-      nativeVersion = '1.0.6';
-      nativeBuild = '56';
+      nativeVersion = '1.0.7';
+      nativeBuild = '57';
       final currentRelease = (storeCatalog['releases'] as List<dynamic>)
           .whereType<Map<String, dynamic>>()
           .singleWhere(

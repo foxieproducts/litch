@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:litch_mobile/l10n/generated/app_localizations.dart';
 import 'package:litch_mobile/src/models/firmware_manifest.dart';
 import 'package:litch_mobile/src/models/firmware_provenance.dart';
+import 'package:litch_mobile/src/screens/connection_gate_screen.dart';
 import 'package:litch_mobile/src/screens/firmware_screen.dart';
 import 'package:litch_mobile/src/services/ota/litch_firmware_uploader.dart';
 import 'package:litch_mobile/src/services/ota/ota_update_diagnostics.dart';
@@ -16,10 +17,22 @@ import 'package:litch_mobile/src/widgets/firmware_update_card.dart';
 import 'package:litch_mobile/src/widgets/ota_update_diagnostics_card.dart';
 import 'package:litch_mobile/src/widgets/saved_ota_update_diagnostics_card.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+// ignore: depend_on_referenced_packages
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'health_render_capture.dart';
 import 'firmware_screen_test.dart' as screen_fixture;
+import 'support/app_upgrade_notice_fixture.dart';
+
+class _FixturePathProvider extends PathProviderPlatform {
+  _FixturePathProvider(this.applicationSupportPath);
+
+  final String applicationSupportPath;
+
+  @override
+  Future<String?> getApplicationSupportPath() async => applicationSupportPath;
+}
 
 class _DiagnosticsFirmwareBleService
     extends screen_fixture.OtaFirmwareBleService {
@@ -72,6 +85,12 @@ class _DiagnosticsFirmwareBleService
     await _verificationResults.close();
     await super.dispose();
   }
+
+  @override
+  Future<void> startScan() async {}
+
+  @override
+  Future<void> stopScan() async {}
 
   @override
   Future<OtaUpdateDiagnosticsStore?> get otaDiagnosticsStore async =>
@@ -274,13 +293,18 @@ void main() {
   );
 
   testWidgets(
-    'FirmwareScreen saves typed OTA diagnostics and shows them offline after remount',
+    'Board update hides diagnostics while offline Setup retains saved evidence',
     (WidgetTester tester) async {
       final Directory directory = (await tester.runAsync(
         () =>
             Directory.systemTemp.createTemp('firmware-ota-diagnostics-screen-'),
       ))!;
-      final File file = File('${directory.path}/diagnostics.json');
+      final previousPathProvider = PathProviderPlatform.instance;
+      PathProviderPlatform.instance = _FixturePathProvider(directory.path);
+      addTearDown(() {
+        PathProviderPlatform.instance = previousPathProvider;
+      });
+      final File file = File('${directory.path}/ota_update_diagnostics.json');
       final store = OtaUpdateDiagnosticsStore(file);
       final bleService = _DiagnosticsFirmwareBleService(store)
         ..uploadResult = const OtaUploadPendingVerification(
@@ -294,6 +318,7 @@ void main() {
       final downloadService = screen_fixture.OtaFirmwareDownloadService();
       bool updateActive = false;
       bool updateWasActive = false;
+      bool diagnosticsPanelVisibleDuringUpdate = false;
       addTearDown(() async {
         await bleService.dispose();
         await tester.runAsync(() async {
@@ -301,7 +326,14 @@ void main() {
         });
       });
 
+      void expectBoardDiagnosticsHidden() {
+        expect(find.byType(SavedOtaUpdateDiagnosticsCard), findsNothing);
+        expect(find.byType(OtaUpdateDiagnosticsCard), findsNothing);
+        expect(find.text('Update diagnostics'), findsNothing);
+      }
+
       await loadHealthReviewFonts(tester);
+      SharedPreferences.setMockInitialValues(<String, Object>{});
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
@@ -317,6 +349,12 @@ void main() {
               onUpdateActivityChanged: (bool active) {
                 updateActive = active;
                 updateWasActive = updateWasActive || active;
+                if (active) {
+                  diagnosticsPanelVisibleDuringUpdate =
+                      find.byType(SavedOtaUpdateDiagnosticsCard).evaluate().isNotEmpty ||
+                      find.byType(OtaUpdateDiagnosticsCard).evaluate().isNotEmpty ||
+                      find.text('Update diagnostics').evaluate().isNotEmpty;
+                }
               },
               downloadService: downloadService,
             ),
@@ -326,6 +364,7 @@ void main() {
       for (int i = 0; i < 20; i++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
+      expectBoardDiagnosticsHidden();
       final Finder updateButton = find.widgetWithText(
         FilledButton,
         'Update Board',
@@ -337,8 +376,13 @@ void main() {
         button.onPressed!();
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
+      expect(bleService.diagnosticsCalls, 1);
+      expect(updateWasActive, isTrue);
+      expect(updateActive, isTrue);
+      expect(diagnosticsPanelVisibleDuringUpdate, isFalse);
+      expectBoardDiagnosticsHidden();
       OtaDiagnosticsReadResult? saved;
-      for (int i = 0; i < 20; i++) {
+      for (int i = 0; i < 60; i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 25)),
         );
@@ -358,6 +402,8 @@ void main() {
       }
 
       expect(bleService.diagnosticsCalls, 1);
+      expect(updateActive, isFalse);
+      expectBoardDiagnosticsHidden();
       expect(saved, isNotNull);
       final OtaDiagnosticsReadResult savedResult = saved!;
       expect(savedResult.availability, OtaDiagnosticsAvailability.available);
@@ -392,6 +438,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('Installed version 1.2.3'), findsOneWidget);
+      expectBoardDiagnosticsHidden();
       expect(
         tester
             .widget<FirmwareUpdateCard>(find.byType(FirmwareUpdateCard))
@@ -406,56 +453,59 @@ void main() {
         OtaDiagnosticOutcome.verified,
       );
       expect(find.text('Installed version 1.2.3'), findsOneWidget);
+      expectBoardDiagnosticsHidden();
       bleService
         ..connected = false
         ..currentConnectedId = null
         ..returnFreshStore = true;
-      final offlineDownloadService =
-          screen_fixture.OtaFirmwareDownloadService();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpWidget(
         MaterialApp(
           theme: buildLitchTheme(),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: Scaffold(
-            body: FirmwareScreen(
-              bleService: bleService,
-              boardId: 'board-1',
-              onRequestShowFirmwareTab: () {},
-              onUpdateActivityChanged: (_) {},
-              downloadService: offlineDownloadService,
-            ),
+          home: ConnectionGateScreen(
+            bleService: bleService,
+            appUpgradeNoticeService: firstInstallNoticeService(),
           ),
         ),
       );
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      for (int i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.tap(
+        find.byKey(const ValueKey('disconnected-destination-setup')),
       );
-      final SavedOtaUpdateDiagnosticsCard savedCard = tester.widget(
-        find.byType(SavedOtaUpdateDiagnosticsCard),
+      for (int i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byType(SavedOtaUpdateDiagnosticsCard), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('open-contact-support')),
+        findsOneWidget,
       );
-      expect(savedCard.reading, isNotNull);
       final OtaDiagnosticsReadResult? remountedRead = await tester.runAsync(
-        () => OtaUpdateDiagnosticsStore(file).load(),
+        () async {
+          final setupStore = await OtaUpdateDiagnosticsStore.open();
+          expect(setupStore.file.path, file.path);
+          return setupStore.load();
+        },
       );
       expect(remountedRead?.availability, OtaDiagnosticsAvailability.available);
       expect(
         remountedRead?.lastVerification?.outcome,
         OtaDiagnosticOutcome.verified,
       );
-      for (int i = 0; i < 10; i++) {
+      for (int i = 0; i < 20; i++) {
+        if (find.byType(OtaUpdateDiagnosticsCard).evaluate().isNotEmpty) break;
         await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
         );
-        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pump(const Duration(milliseconds: 25));
       }
+      await tester.ensureVisible(find.text('Update diagnostics'));
       await tester.tap(find.text('Update diagnostics'));
-      for (int i = 0; i < 5; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
-
-      expect(find.byType(SavedOtaUpdateDiagnosticsCard), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(OtaUpdateDiagnosticsCard), findsOneWidget);
       expect(find.text('Update diagnostics'), findsOneWidget);
       expect(find.text('Selected packet ceiling'), findsOneWidget);

@@ -16,4 +16,5 @@ app/assets/licenses/native_runtime_notices.txt -text -whitespace
 # Preserve imported manufacturing exports byte-for-byte; use their design tools for diffs.
 pcb/*.pdf binary
 manufacturing_models/**/*.dxf binary
+manufacturing_models/**/*.step binary
 manufacturing_models/**/*.stl binary

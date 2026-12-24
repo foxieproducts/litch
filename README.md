@@ -72,7 +72,7 @@ In firmware 1.0.0, Level 11 had a 60-second search limit and could prepare a rep
 | What you need | Where to find it |
 | --- | --- |
 | V3.31 schematic, editable PCB, Gerbers, BOM and placement data | [PCB files](pcb/README.md) |
-| Board layers, trim, buttons, chess pieces and assembly materials | [Manufacturing files](manufacturing_models/README.md) · [V3.31 Production in Onshape](https://cad.onshape.com/documents/36b6c3345bd9da34237c9cc5/v/28bed04f3bcabb4786b0f935/e/386ee92bbe14e6422dd1ab4a) |
+| Board layers, trim, buttons, chess pieces and assembly materials | [Manufacturing files](manufacturing_models/README.md) · [V3.31 STEP parts](manufacturing_models/README.md#step-parts) · [V3.31 Production in Onshape](https://cad.onshape.com/documents/36b6c3345bd9da34237c9cc5/v/28bed04f3bcabb4786b0f935/e/386ee92bbe14e6422dd1ab4a) |
 | Pins, controls, LEDs, sensors and power | [Hardware maps](docs/hardware/hardware_overview.md) |
 | Follow an opening move through firmware and the app | [From the Hall sensor on e2 to Play](docs/e2e4.md) |
 | BLE pairing, updates and app-to-board messages | [Technical reference](docs/spec/README.md) |

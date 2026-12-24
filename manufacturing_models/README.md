@@ -5,16 +5,58 @@ and the exports listed here use [CERN-OHL-S-2.0](../LICENSE-HARDWARE). Section 6
 of the licence describes the warranty disclaimer and liability limits.
 
 The [Litch repository](https://github.com/foxieproducts/litch) is the Source
-Location. For the editable parts and assembly, open [V3.31 Production in Onshape](https://cad.onshape.com/documents/36b6c3345bd9da34237c9cc5/v/28bed04f3bcabb4786b0f935/e/386ee92bbe14e6422dd1ab4a). This fixed version contains the native models for the files below.
+Location. Open [V3.31 Production in Onshape](https://cad.onshape.com/documents/36b6c3345bd9da34237c9cc5/v/28bed04f3bcabb4786b0f935/e/386ee92bbe14e6422dd1ab4a)
+for the native parts, sketches, feature history and assembly constraints.
+Download individual [STEP parts](#step-parts) for use in other CAD tools,
+DXF drawings for flat stock or STL files for 3D printing.
 
 | Export | Contents |
 | --- | --- |
 | DXF | [Acrylic top](<V3.31/V3.31 - Acrylic Top - MANUF.dxf>), [steel sheet](<V3.31/V3.31 - Steel Sheet - MANUF.dxf>), [LR trim](<V3.31/V3.31 - LR Trim - MANUF.dxf>) and [TB trim](<V3.31/V3.31 - TB Trim - MANUF.dxf>) |
 | STL | [Chess pieces](<V3.31/V3.31 - Chess Pieces - CLR_0.075mm/>) and [D-pad, X and O buttons](<V3.31/V3.31 - D-Pad, X + O/>) |
 
-The DXF and STL files provide manufacturing geometry. Use the corresponding
-native Onshape model for parametric changes. See [PCB design and fabrication
-files](../pcb/README.md) for the electronic assembly.
+## STEP parts
+
+The [V3.31 STEP folder](V3.31/STEP/) contains AP242 models in millimetres.
+Quantities cover one board, both sets of chess pieces and Vex.
+The [PCB design and fabrication files](../pcb/README.md) are separate.
+
+| Part | Quantity |
+| --- | ---: |
+| [Acrylic Top](<V3.31/STEP/Acrylic Top.step>) | 1 |
+| [Steel Sheet](<V3.31/STEP/Steel Sheet.step>) | 1 |
+| [Trim Top](<V3.31/STEP/Trim Top.step>) | 1 |
+| [Trim Right](<V3.31/STEP/Trim Right.step>) | 1 |
+| [Trim Bottom](<V3.31/STEP/Trim Bottom.step>) | 1 |
+| [Trim Left](<V3.31/STEP/Trim Left.step>) | 1 |
+| [Light Sensor Shield](<V3.31/STEP/Light Sensor Shield.step>) | 2 |
+| [Bolt](<V3.31/STEP/Bolt.step>) | 8 |
+| [D-Pad](<V3.31/STEP/D-Pad.step>) | 2 |
+| [X Button](<V3.31/STEP/X Button.step>) | 2 |
+| [Circle Button](<V3.31/STEP/Circle Button.step>) | 2 |
+
+### Playing pieces
+
+Use one column for each player. The second set is mirrored in the production
+model. Both versions are included so you can use the original geometry for
+each side. Add one [Vex](<V3.31/STEP/Vex.step>) for Duck Chess.
+
+| Piece | First set | Mirrored set | Per player |
+| --- | --- | --- | ---: |
+| Pawn | [Pawn.step](<V3.31/STEP/Pawn.step>) | [Pawn - Mirrored.step](<V3.31/STEP/Pawn - Mirrored.step>) | 8 |
+| Rook | [Rook.step](<V3.31/STEP/Rook.step>) | [Rook - Mirrored.step](<V3.31/STEP/Rook - Mirrored.step>) | 2 |
+| Knight | [Knight.step](<V3.31/STEP/Knight.step>) | [Knight - Mirrored.step](<V3.31/STEP/Knight - Mirrored.step>) | 2 |
+| Bishop | [Bishop.step](<V3.31/STEP/Bishop.step>) | [Bishop - Mirrored.step](<V3.31/STEP/Bishop - Mirrored.step>) | 2 |
+| Queen | [Queen.step](<V3.31/STEP/Queen.step>) | [Queen - Mirrored.step](<V3.31/STEP/Queen - Mirrored.step>) | 1 |
+| King | [King.step](<V3.31/STEP/King.step>) | [King - Mirrored.step](<V3.31/STEP/King - Mirrored.step>) | 1 |
+
+STEP preserves the exported geometry without the original sketches, feature
+history or assembly constraints. The chess pieces combine CAD surfaces with
+mesh detail. If your importer shows only part of a piece, the
+[printable STLs](<V3.31/V3.31 - Chess Pieces - CLR_0.075mm/>) provide one model
+per piece type.
+
+For the acrylic top, use the DXF above for the center cuts.
 
 ## Assembled board and pieces
 
@@ -76,7 +118,7 @@ Read the section from the visible screw head toward the bottom cover at one
 of the eight shared mounting centers. The trim and the acrylic top cover
 different areas of the board. Use the outlines at the selected center to see
 which layers the screw passes through.
-[Parts laid out before assembly](../docs/images/litch-v3.31/top_parts_view.jpeg) · [Production assembly](https://cad.onshape.com/documents/36b6c3345bd9da34237c9cc5/v/28bed04f3bcabb4786b0f935/e/386ee92bbe14e6422dd1ab4a)
+[Parts laid out before assembly](../docs/images/litch-v3.31/top_parts_view.jpeg) · [STEP parts](#step-parts) · [Production assembly](https://cad.onshape.com/documents/36b6c3345bd9da34237c9cc5/v/28bed04f3bcabb4786b0f935/e/386ee92bbe14e6422dd1ab4a)
 
 | Along the screw axis | Nominal design evidence |
 | --- | --- |

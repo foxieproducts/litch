@@ -6,7 +6,7 @@
 #if defined(LITCH_BLE)
 #include <NimBLEDevice.h>
 #endif
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include "modules/ble_ota_reboot_grace.hpp"
 #include "modules/ble_service_internal.hpp"
@@ -24,13 +24,13 @@ void BleService::Update(const SettingsStore& settings) {
             (!IsConnected() || !m_connectionSession.IsActivated())) {
             // Finalization remains authoritative if the peer retires before
             // its receipt can be submitted; keep the existing grace duration.
-            m_otaRebootArmedAtMs = fxe::Millis();
+            m_otaRebootArmedAtMs = fxc::Millis();
             m_otaRebootGraceArmed = true;
         }
         if (m_otaRebootGraceArmed &&
-            IsBleOtaRebootGraceElapsed(fxe::Millis(), m_otaRebootArmedAtMs) &&
-            OtaSuccessFrameReady(m_otaLedFeedback, fxe::Millis(), m_otaFinalizedAtMs)) {
-            const uint32_t nowMs = fxe::Millis();
+            IsBleOtaRebootGraceElapsed(fxc::Millis(), m_otaRebootArmedAtMs) &&
+            OtaSuccessFrameReady(m_otaLedFeedback, fxc::Millis(), m_otaFinalizedAtMs)) {
+            const uint32_t nowMs = fxc::Millis();
             const uint16_t nativeHandle = m_ownerNativeHandle.load(std::memory_order_acquire);
             if (m_server != nullptr && nativeHandle != ble_internal::INVALID_CONN_HANDLE) {
                 if (!m_otaRebootDisconnectIssued) {
@@ -69,8 +69,8 @@ void BleService::Update(const SettingsStore& settings) {
     if (!m_recoveryOnly) m_settings = const_cast<SettingsStore*>(&settings);
     const bool enabled = m_recoveryOnly || (m_diagnosticRadioOverride
         ? m_diagnosticRadioEnabled : ReadEnabledSetting(settings));
-    const fxe::FixedString<32> desiredName = m_recoveryOnly
-        ? fxe::FixedString<32>(RECOVERY_DEVICE_NAME) : ReadDeviceNameSetting(settings);
+    const fxc::FixedString<32> desiredName = m_recoveryOnly
+        ? fxc::FixedString<32>(RECOVERY_DEVICE_NAME) : ReadDeviceNameSetting(settings);
 
     if (!enabled) {
         if (OwnerPairingEnabled()) {
@@ -159,7 +159,7 @@ void BleService::Update(const SettingsStore& settings) {
 
     if (IsConnected() && !IsOtaInProgress() && !m_bleLinkTestInProgress && m_server != nullptr &&
         m_connectionHandle != ble_internal::INVALID_CONN_HANDLE) {
-        const uint32_t nowMs = fxe::Millis();
+        const uint32_t nowMs = fxc::Millis();
         const uint32_t connectedElapsedMs =
             (m_connectedAtMs == 0U) ? 0U : static_cast<uint32_t>(nowMs - m_connectedAtMs);
         const uint32_t idleElapsedMs =
@@ -181,7 +181,7 @@ void BleService::Update(const SettingsStore& settings) {
     UpdateOtaInactivityTimeout();
 
     if (m_otaInProgress && IsConnected()) {
-        const uint32_t nowMs = fxe::Millis();
+        const uint32_t nowMs = fxc::Millis();
         if (m_lastOtaStatusMs == 0 ||
             (nowMs - m_lastOtaStatusMs) >= ble_internal::OTA_STATUS_HEARTBEAT_INTERVAL_MS) {
             m_lastOtaStatusMs = nowMs;

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstring>
 
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/checksum.hpp"
 
 namespace modules {
 namespace {
@@ -80,7 +80,7 @@ void LitchcraftPersistence::RefreshAdvancedEnvelopeChecksum(
         return;
     }
     WriteLe32(envelope.bytes.data() + envelope.size - ADVANCED_ENVELOPE_TRAILER_BYTES,
-              fxe::Crc32(envelope.bytes.data(),
+              fxc::Crc32(envelope.bytes.data(),
                          envelope.size - ADVANCED_ENVELOPE_TRAILER_BYTES));
 }
 
@@ -120,13 +120,13 @@ LitchcraftPersistence::ReadAdvancedSlot(const AdvancedSlot slot) {
     if (bodySize < litchcraft_animation::ENCODED_HEADER_BYTES ||
         bodySize > litchcraft_animation::MAX_ENCODED_BYTES ||
         size != encodedSize ||
-        fxe::Crc32(bytes, size - ADVANCED_ENVELOPE_TRAILER_BYTES) !=
+        fxc::Crc32(bytes, size - ADVANCED_ENVELOPE_TRAILER_BYTES) !=
             ReadLe32(bytes + size - ADVANCED_ENVELOPE_TRAILER_BYTES)) {
         return AdvancedRecordStatus::Invalid;
     }
     const uint8_t schema = bytes[ADVANCED_BODY_OFFSET];
     if (schema > litchcraft_animation::SCHEMA) {
-        return fxe::Crc32(bytes + ADVANCED_BODY_OFFSET, bodySize) ==
+        return fxc::Crc32(bytes + ADVANCED_BODY_OFFSET, bodySize) ==
                        ReadLe32(bytes + 12U)
             ? AdvancedRecordStatus::FutureVersion
             : AdvancedRecordStatus::Invalid;
@@ -177,7 +177,7 @@ LitchcraftRecordStatus ReadLitchcraftRecord(const JsonDocument& document, Litchc
     uint32_t expectedCrc = 0U;
     if (version == 1U) {
         const auto bytes = V1Bytes(candidate);
-        expectedCrc = fxe::Crc32(bytes.data(), bytes.size());
+        expectedCrc = fxc::Crc32(bytes.data(), bytes.size());
     } else {
         const char* encodedPalette = record[3].as<const char*>();
         if (std::strlen(encodedPalette) != 32U) return LitchcraftRecordStatus::Invalid;
@@ -193,7 +193,7 @@ LitchcraftRecordStatus ReadLitchcraftRecord(const JsonDocument& document, Litchc
                 uint8_t((c << 6U) | d)};
         }
         const auto bytes = V2Bytes(candidate);
-        expectedCrc = fxe::Crc32(bytes.data(), bytes.size());
+        expectedCrc = fxc::Crc32(bytes.data(), bytes.size());
     }
     const uint32_t storedCrc = record[version == 1U ? 3U : 4U].as<uint32_t>();
     if (expectedCrc != storedCrc) {
@@ -229,10 +229,10 @@ bool WriteLitchcraftRecord(JsonDocument& document, const LitchcraftRecord& recor
     array[1] = record.active;
     array[2] = static_cast<const char*>(storage.data());
     array[3] = static_cast<const char*>(paletteStorage.data());
-    array[4] = fxe::Crc32(bytes.data(), bytes.size());
+    array[4] = fxc::Crc32(bytes.data(), bytes.size());
     return !document.overflowed() && array.size() == 5U;
 }
-bool ScrubLitchcraftRecord(JsonDocument& document, fxe::SettingsRemovedKeys* removed) {
+bool ScrubLitchcraftRecord(JsonDocument& document, fxc::SettingsRemovedKeys* removed) {
     LitchcraftRecord record;
     const auto status = ReadLitchcraftRecord(document, record);
     if (status == LitchcraftRecordStatus::Missing || status == LitchcraftRecordStatus::Valid) return false;

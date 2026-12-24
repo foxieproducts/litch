@@ -10,13 +10,13 @@ void HallSensorButtonManager::Begin() {
     m_queue.Clear();
 
     for (size_t i = 0; i < BUTTON_COUNT; ++i) {
-        fxe::Button::Config cfg;
+        fxc::Button::Config cfg;
         cfg.debounceMs = m_cfg.debounceMs;
         cfg.canRepeat = false;
         cfg.longHoldMs = 0;
 
         const uint8_t square = static_cast<uint8_t>(i);
-        cfg.onEvent = [this, square](const fxe::Button::Event evt) {
+        cfg.onEvent = [this, square](const fxc::Button::Event evt) {
             HandleButtonEvent(square, evt);
         };
 
@@ -50,16 +50,16 @@ void HallSensorButtonManager::EnqueueDelta(const uint8_t square, const bool nowO
     (void)m_queue.Push(modules::SquareDelta{square, nowOccupied});
 }
 
-void HallSensorButtonManager::HandleButtonEvent(const uint8_t square, const fxe::Button::Event evt) {
+void HallSensorButtonManager::HandleButtonEvent(const uint8_t square, const fxc::Button::Event evt) {
     switch (evt) {
-        case fxe::Button::Event::Press:
+        case fxc::Button::Event::Press:
             EnqueueDelta(square, true);
             return;
-        case fxe::Button::Event::Release:
+        case fxc::Button::Event::Release:
             EnqueueDelta(square, false);
             return;
-        case fxe::Button::Event::Repeat:
-        case fxe::Button::Event::LongHold:
+        case fxc::Button::Event::Repeat:
+        case fxc::Button::Event::LongHold:
             return;
     }
 }

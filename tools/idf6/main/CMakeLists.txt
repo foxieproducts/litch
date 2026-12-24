@@ -3,15 +3,15 @@ file(GLOB firmware_sources "${LITCH_SOURCE_ROOT}/src/*.cpp")
 # Native Kconfig selects the source-built TinyUSB class profile for every
 # translation unit.
 list(APPEND firmware_sources "${LITCH_SOURCE_ROOT}/src/esp32s3_boot_entry_diagnostic.S")
-file(GLOB foxie_sources "${LITCH_SOURCE_ROOT}/lib/foxie_embedded/src/*.cpp")
+file(GLOB cortex_sources "${LITCH_SOURCE_ROOT}/lib/cortex/src/*.cpp")
 set(sparkfun "${LITCH_SOURCE_ROOT}/lib/SparkFun_Ambient_Light_Sensor_Arduino_Library/src")
 file(GLOB sparkfun_sources "${sparkfun}/*.cpp")
 set(trace_replay "${LITCH_SOURCE_ROOT}/src/trace_replay.cpp")
 
 idf_component_register(
-    SRCS ${firmware_sources} ${foxie_sources} ${sparkfun_sources}
+    SRCS ${firmware_sources} ${cortex_sources} ${sparkfun_sources}
     INCLUDE_DIRS "${LITCH_SOURCE_ROOT}/include"
-    PRIV_INCLUDE_DIRS "${LITCH_SOURCE_ROOT}/lib/foxie_embedded/include"
+    PRIV_INCLUDE_DIRS "${LITCH_SOURCE_ROOT}/lib/cortex/include"
         "${LITCH_SOURCE_ROOT}/lib/PCA95x5" "${sparkfun}" "${LITCH_ARDUINO_JSON}/src"
     PRIV_REQUIRES arduino joltwallet__littlefs litch_nimble arduino_tinyusb
         app_update bootloader_support bt esp_driver_gpio esp_driver_ledc
@@ -26,6 +26,7 @@ endif()
 set(product_flags
     -DLITCH_ESP32=1
     -DLITCH_ESP32S3=1
+    -DFXC_LOG_RTC_SLOW=1
     -DLITCH_OWNER_PAIRING=1
     -DLITCH_BLE=1
     -DLITCH_BLE_OTA=1

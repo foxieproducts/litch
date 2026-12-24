@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/led_text_renderer.hpp"
 #include "modules/promotion_piece_cue.hpp"
 #include "modules/promotion_ux.hpp"
@@ -54,7 +54,7 @@ class QueueUserInput final : public modules::IUserInput {
 
 int main() {
     std::puts("[PROMOTION_UX] start");
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
 
     modules::PromotionUxConfig cfg;
     cfg.inactivityTimeoutMs = 200;
@@ -99,47 +99,47 @@ int main() {
           "unknown CPU suffix has no promotion silhouette");
 
     // Start + basic selection cycling.
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     ux.Start();
     Check(ux.IsActive(), "active after start");
     Check(ux.GetSelection() == modules::PromotionPiece::Queen, "default queen");
 
-    input.Push({modules::UserButton::Right, fxe::Button::Event::Press});
+    input.Push({modules::UserButton::Right, fxc::Button::Event::Press});
     modules::PromotionChoice choice;
-    fxe::ManualMillis::SetNowMs(10);
+    fxc::ManualMillis::SetNowMs(10);
     Check(!ux.Tick(input, choice), "right does not finish");
     Check(ux.GetSelection() == modules::PromotionPiece::Rook, "right selects rook");
 
-    input.Push({modules::UserButton::Right, fxe::Button::Event::Press});
-    fxe::ManualMillis::SetNowMs(11);
+    input.Push({modules::UserButton::Right, fxc::Button::Event::Press});
+    fxc::ManualMillis::SetNowMs(11);
     Check(!ux.Tick(input, choice), "right2 does not finish");
     Check(ux.GetSelection() == modules::PromotionPiece::Bishop, "right selects bishop");
 
-    input.Push({modules::UserButton::Right, fxe::Button::Event::Press});
-    fxe::ManualMillis::SetNowMs(12);
+    input.Push({modules::UserButton::Right, fxc::Button::Event::Press});
+    fxc::ManualMillis::SetNowMs(12);
     Check(!ux.Tick(input, choice), "right3 does not finish");
     Check(ux.GetSelection() == modules::PromotionPiece::Knight, "right selects knight");
 
     // Left cycles back.
-    input.Push({modules::UserButton::Left, fxe::Button::Event::Press});
-    fxe::ManualMillis::SetNowMs(13);
+    input.Push({modules::UserButton::Left, fxc::Button::Event::Press});
+    fxc::ManualMillis::SetNowMs(13);
     Check(!ux.Tick(input, choice), "left does not finish");
     Check(ux.GetSelection() == modules::PromotionPiece::Bishop, "left selects bishop");
 
     // Up/Down ignored.
-    input.Push({modules::UserButton::Down, fxe::Button::Event::Press});
-    fxe::ManualMillis::SetNowMs(14);
+    input.Push({modules::UserButton::Down, fxc::Button::Event::Press});
+    fxc::ManualMillis::SetNowMs(14);
     Check(!ux.Tick(input, choice), "down ignored");
     Check(ux.GetSelection() == modules::PromotionPiece::Bishop, "down no change");
 
-    input.Push({modules::UserButton::Up, fxe::Button::Event::Press});
-    fxe::ManualMillis::SetNowMs(15);
+    input.Push({modules::UserButton::Up, fxc::Button::Event::Press});
+    fxc::ManualMillis::SetNowMs(15);
     Check(!ux.Tick(input, choice), "up ignored");
     Check(ux.GetSelection() == modules::PromotionPiece::Bishop, "up no change");
 
     // Confirm via P1O.
-    input.Push({modules::UserButton::P1O, fxe::Button::Event::Press});
-    fxe::ManualMillis::SetNowMs(16);
+    input.Push({modules::UserButton::P1O, fxc::Button::Event::Press});
+    fxc::ManualMillis::SetNowMs(16);
     Check(ux.Tick(input, choice), "P1O confirms");
     Check(!ux.IsActive(), "inactive after confirm");
     Check(choice.piece == modules::PromotionPiece::Bishop, "choice bishop");
@@ -150,13 +150,13 @@ int main() {
     ux.Start();
     Check(ux.IsActive(), "active after restart");
 
-    input.Push({modules::UserButton::Right, fxe::Button::Event::Press});
-    fxe::ManualMillis::SetNowMs(30);
+    input.Push({modules::UserButton::Right, fxc::Button::Event::Press});
+    fxc::ManualMillis::SetNowMs(30);
     Check(!ux.Tick(input, choice), "restart: right does not finish");
     Check(ux.GetSelection() == modules::PromotionPiece::Rook, "restart: right selects rook");
 
-    input.Push({modules::UserButton::P2O, fxe::Button::Event::Press});
-    fxe::ManualMillis::SetNowMs(31);
+    input.Push({modules::UserButton::P2O, fxc::Button::Event::Press});
+    fxc::ManualMillis::SetNowMs(31);
     Check(ux.Tick(input, choice), "P2O confirms");
     Check(!ux.IsActive(), "inactive after P2O confirm");
     Check(choice.piece == modules::PromotionPiece::Rook, "choice rook");
@@ -164,26 +164,26 @@ int main() {
     Check(!choice.wasTimeout, "not timeout (P2O)");
 
     // Timeout auto-queen.
-    fxe::ManualMillis::SetNowMs(2000);
+    fxc::ManualMillis::SetNowMs(2000);
     ux.Start();
-    fxe::ManualMillis::SetNowMs(2100);
+    fxc::ManualMillis::SetNowMs(2100);
     Check(!ux.Tick(input, choice), "before timeout no result");
-    fxe::ManualMillis::SetNowMs(2200);
+    fxc::ManualMillis::SetNowMs(2200);
     Check(ux.Tick(input, choice), "timeout fires");
     Check(choice.piece == modules::PromotionPiece::Queen, "timeout => queen");
     Check(choice.wasTimeout, "timeout flagged");
 
     // Production defaults must wait for an explicit physical confirmation.
     modules::PromotionUx defaultUx;
-    fxe::ManualMillis::SetNowMs(3000);
+    fxc::ManualMillis::SetNowMs(3000);
     defaultUx.Start();
-    fxe::ManualMillis::SetNowMs(13000);
+    fxc::ManualMillis::SetNowMs(13000);
     Check(!defaultUx.Tick(input, choice),
           "default promotion does not silently choose after 10 seconds");
-    fxe::ManualMillis::SetNowMs(63000);
+    fxc::ManualMillis::SetNowMs(63000);
     Check(!defaultUx.Tick(input, choice),
           "default promotion continues waiting for the player");
-    input.Push({modules::UserButton::P1O, fxe::Button::Event::Press});
+    input.Push({modules::UserButton::P1O, fxc::Button::Event::Press});
     Check(defaultUx.Tick(input, choice),
           "default promotion completes on explicit Circle confirmation");
     Check(choice.piece == modules::PromotionPiece::Queen && !choice.wasTimeout,

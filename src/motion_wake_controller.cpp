@@ -77,7 +77,25 @@ bool MotionWakeController::Begin(
     const hardware::BoardRevision revision,
     const hardware::Lis2dw12Transport& transport,
     const MotionWakePlatform& platform,
-    const fxe::SettingsStore& settings) {
+    const fxc::SettingsStore& settings) {
+    return BeginImpl(revision, transport, platform, settings, false);
+}
+
+bool MotionWakeController::BeginDeferred(
+    const hardware::BoardRevision revision,
+    const hardware::Lis2dw12Transport& transport,
+    const MotionWakePlatform& platform,
+    const fxc::SettingsStore& settings) {
+    return BeginImpl(revision, transport, platform, settings, true);
+}
+
+bool MotionWakeController::BeginImpl(
+    const hardware::BoardRevision revision,
+    const hardware::Lis2dw12Transport& transport,
+    const MotionWakePlatform& platform,
+    const fxc::SettingsStore& settings,
+    const bool deferred) {
+    m_sensor = {};
     m_platform = platform;
     m_diagnostics = {};
     m_settingsRevision = settings.GetRevision();
@@ -99,12 +117,17 @@ bool MotionWakeController::Begin(
     }
 
     m_platform.configureInput(m_platform.context, m_interruptPin);
-    const auto config = hardware::lis2dw12_settings::Read(settings);
-    if (!m_sensor.Begin(transport, config)) {
+    m_requestedConfig = hardware::lis2dw12_settings::Read(settings);
+    const bool ok = deferred ? m_sensor.BeginDeferred(transport)
+                             : m_sensor.Begin(transport, m_requestedConfig);
+    if (!ok) {
         RecordError();
         return false;
     }
-    m_requestedConfig = config;
+    return deferred || FinishBegin();
+}
+
+bool MotionWakeController::FinishBegin() {
     ++m_diagnostics.configurationCount;
 
     hardware::Lis2dw12Event bootEvent;
@@ -117,7 +140,7 @@ bool MotionWakeController::Begin(
 }
 
 bool MotionWakeController::ApplySettings(
-    const fxe::SettingsStore& settings) {
+    const fxc::SettingsStore& settings) {
     if (!m_supported || !m_sensor.IsAvailable()) {
         return !m_supported;
     }
@@ -134,9 +157,16 @@ bool MotionWakeController::ApplySettings(
     return true;
 }
 
-bool MotionWakeController::Update(const fxe::SettingsStore& settings) {
+bool MotionWakeController::Update(const fxc::SettingsStore& settings) {
     if (!m_supported) {
         return true;
+    }
+    if (IsStarting()) {
+        if (!m_sensor.PollBegin(m_requestedConfig)) {
+            RecordError();
+            return false;
+        }
+        return IsStarting() || FinishBegin();
     }
     if (!m_sensor.IsAvailable()) {
         return false;
@@ -156,7 +186,7 @@ bool MotionWakeController::CheckFactoryPresence(const bool runtimeUpdateOk) {
     return m_supported && runtimeUpdateOk && m_sensor.ProbeIdentity();
 }
 
-bool MotionWakeController::ApplyNow(const fxe::SettingsStore& settings) {
+bool MotionWakeController::ApplyNow(const fxc::SettingsStore& settings) {
     return ApplySettings(settings);
 }
 
@@ -166,7 +196,7 @@ bool MotionWakeController::SetInteractiveSampling(const bool enabled) {
 
 bool MotionWakeController::SetInteractiveSampling(
     const InteractiveSamplingOwner owner, const bool enabled) {
-    if (!m_supported) { return !enabled; }
+    if (!m_supported || IsStarting()) { return !enabled; }
     const uint8_t bit = static_cast<uint8_t>(owner);
     if (enabled) {
         m_interactiveSamplingOwners |= bit;
@@ -224,7 +254,7 @@ bool MotionWakeController::PollEvent() {
 }
 
 bool MotionWakeController::PrepareForSleep(
-    const fxe::SettingsStore& settings) {
+    const fxc::SettingsStore& settings) {
     m_wakeReady = false;
     m_interactiveSampling = false;
     m_interactiveSamplingOwners = 0U;
@@ -233,6 +263,7 @@ bool MotionWakeController::PrepareForSleep(
     }
     const hardware::Lis2dw12Config config =
         hardware::lis2dw12_settings::Read(settings);
+    if (IsStarting()) return false;
     if (!m_sensor.IsAvailable()) {
         if (!config.enabled) {
             m_settingsRevision = settings.GetRevision();

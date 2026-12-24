@@ -137,8 +137,8 @@ void ConfigureScanState(runtime::GameStateMachine& state, const bool noSettling)
 
 void CheckDebouncedAtomicLanding(const uint8_t from, const uint8_t transient,
                                  const uint8_t to, const char* label) {
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     TypedAtomicBoardInput input(OPENING_OCCUPANCY);
     hardware::ChessboardHardware board(input);
     board.Resync();
@@ -190,8 +190,8 @@ void CheckDebouncedAtomicLanding(const uint8_t from, const uint8_t transient,
 }
 
 void CheckChangedOnlyAtomicAndSplitScans() {
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(2000U);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(2000U);
     constexpr uint8_t from = 52U, to = 36U;
     constexpr uint64_t landed =
         (OPENING_OCCUPANCY & ~(UINT64_C(1) << from)) | (UINT64_C(1) << to);
@@ -245,8 +245,8 @@ void CheckChangedOnlyAtomicAndSplitScans() {
 
 void CheckChangedOnlyTransientLanding(const uint8_t from, const uint8_t transient,
                                       const uint8_t to, const char* label) {
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(3000U);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(3000U);
     TypedAtomicBoardInput input(OPENING_OCCUPANCY);
     hardware::ChessboardHardware board(input);
     board.Resync();
@@ -284,8 +284,8 @@ void CheckChangedOnlyTransientLanding(const uint8_t from, const uint8_t transien
 }
 
 void CheckChangedOnlySplitTransientLanding() {
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(4000U);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(4000U);
     constexpr uint8_t from = 52U, transient = 44U, to = 36U;  // e2-e3-e4
     TypedAtomicBoardInput input(OPENING_OCCUPANCY);
     hardware::ChessboardHardware board(input);
@@ -322,7 +322,7 @@ void CheckChangedOnlySplitTransientLanding() {
 }
 
 void CheckInstantScans(const bool cpu) {
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
     constexpr uint8_t from = 52U, to = 36U;  // e2-e4
     constexpr uint64_t origin = 1ULL << from, landing = 1ULL << to;
     runtime::ManualClock clock;

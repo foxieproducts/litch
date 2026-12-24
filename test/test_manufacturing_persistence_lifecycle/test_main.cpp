@@ -21,7 +21,7 @@
 #include "owner_pairing_console_test_transport.hpp"
 #include "modules/hint_button_gesture_controller.hpp"
 #include "modules/reset_hold_gesture_controller.hpp"
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/settings_store.hpp"
 #include "hardware/rmt_flash_arbiter.hpp"
 #include "hardware/button_manager.hpp"
 #include "hardware/user_input_timing.hpp"
@@ -179,14 +179,14 @@ struct PersistenceTestBle {
     bool enabled = false;
     bool allowFactoryQuiesce = true;
     void DrainEventQueue() {}
-    void Update(fxe::SettingsStore&) {}
+    void Update(fxc::SettingsStore&) {}
     void SetFactoryVerifierRuntimeAllowed(bool) {}
     void ResetConnectionButtonState() {}
     bool IsOtaInProgress() const { return false; }
     bool IsOtaRuntimeAccepted() const { return true; }
     bool QuiesceFactoryBleDut() { return allowFactoryQuiesce; }
     void SetFactoryVerifierConfiguredEnabled(bool value) { enabled = value; }
-    bool EnableFactoryVerifierEndpoint(fxe::SettingsStore&) { enabled = true; return true; }
+    bool EnableFactoryVerifierEndpoint(fxc::SettingsStore&) { enabled = true; return true; }
 };
 struct PersistenceTestRadio {
     bool radioActive = false, bleProof = false;
@@ -212,7 +212,7 @@ struct BoardInput : modules::IBoardInput {
     void Resync() override {}
 };
 struct FirmwareSystem {
-    fxe::SettingsStore& settings;
+    fxc::SettingsStore& settings;
     firmware::SettingsPersistenceWorker& settingsPersistence;
     bool factoryBootOnly = false, factoryVerifierBoot = false;
     bool factoryRadioReleasedForSave = false, factoryPersistenceStartFailed = false;
@@ -267,7 +267,7 @@ struct FirmwareSystem {
     uint32_t ledPowerPollCostMs = 0U;
     firmware::LedRuntimeAdmission ledRuntimeAdmission;
     struct {
-        bool Update(fxe::SettingsStore&) { return true; }
+        bool Update(fxc::SettingsStore&) { return true; }
         bool CheckFactoryPresence(bool motionOk) { return motionOk; }
     } motionWake;
     struct {
@@ -321,7 +321,7 @@ runtime::SystemContext& GetSystemContext() {
 // debouncer and fresh event timestamp as factory button dispatch.
 void PollButtonsAndDispatch() {
     auto& sys = GetSystem();
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     modules::ButtonEvent event;
     while (sys.factoryButtons.TryReadButtonEvent(event)) {
         if (sys.hardwareTest.IsActive()) sys.hardwareTest.OnButtonEvent(event, nowMs);
@@ -496,9 +496,9 @@ void RunCurrentGameLogWorkerJourney() {
     std::remove(path);
     std::remove("build/t_current_game_transaction.json.bak");
     std::remove("build/t_current_game_transaction.json.tmp");
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = path;
-    fxe::SettingsStore source(config);
+    fxc::SettingsStore source(config);
     Check(source.Load(), "current-line worker fixture loads settings");
     modules::SupportRuntimeStats supportStats;
     const auto sourceRevision = source.GetRevision();
@@ -541,7 +541,7 @@ void RunCurrentGameLogWorkerJourney() {
               "current-line worker transaction reaches durable settings");
     };
     save("untouched game snapshot queues");
-    fxe::SettingsStore firstDisk(config);
+    fxc::SettingsStore firstDisk(config);
     modules::current_game_log::CommitPointer first;
     Check(firstDisk.Load() &&
               modules::current_game_log::ReadCommitPointer(
@@ -562,7 +562,7 @@ void RunCurrentGameLogWorkerJourney() {
               source.Doc(), acknowledgedReplacement),
           "acknowledged replacement fixture writes a new game");
     save("acknowledged replacement snapshot queues");
-    fxe::SettingsStore replacementDisk(config);
+    fxc::SettingsStore replacementDisk(config);
     modules::current_game_log::CommitPointer replacementPointer;
     Check(replacementDisk.Load() &&
               modules::current_game_log::ReadCommitPointer(
@@ -607,7 +607,7 @@ void RunCurrentGameLogWorkerJourney() {
         return worker.GetCompletedSaveCount() > moveCompleted &&
             fixture::workerAtWait.load();
     });
-    fxe::SettingsStore movedDisk(config);
+    fxc::SettingsStore movedDisk(config);
     modules::current_game_log::CommitPointer moved;
     Check(movedDisk.Load() &&
               modules::current_game_log::ReadCommitPointer(
@@ -633,7 +633,7 @@ void RunCurrentGameLogWorkerJourney() {
         return worker.GetFailureCount() > replacementFailures &&
             fixture::workerAtWait.load();
     });
-    fxe::SettingsStore rejectedDisk(config);
+    fxc::SettingsStore rejectedDisk(config);
     modules::current_game_log::CommitPointer retained;
     Check(worker.GetCompletedSaveCount() == replacementCompleted &&
               service.FailureCount() == serviceFailures + 1U &&
@@ -675,7 +675,7 @@ void RunCurrentGameLogWorkerJourney() {
     save("archive acknowledgement snapshot queues");
     bool archiveSucceeded = false;
     modules::current_game_log::CommitPointer archived;
-    fxe::SettingsStore archivedDisk(config);
+    fxc::SettingsStore archivedDisk(config);
     Check(service.TakeArchiveCompletion(archiveSucceeded, archived) &&
               archiveSucceeded && archived.present &&
               !archived.archiveRequired && archivedDisk.Load() &&
@@ -698,7 +698,7 @@ void RunCurrentGameLogWorkerJourney() {
     fixture::Wait([&] {
         return worker.GetFailureCount() > sameIdFailures && fixture::workerAtWait.load();
     });
-    fxe::SettingsStore sameIdDisk(config);
+    fxc::SettingsStore sameIdDisk(config);
     modules::current_game_log::CommitPointer sameIdRetained;
     Check(worker.GetCompletedSaveCount() == sameIdCompleted && sameIdDisk.Load() &&
               modules::current_game_log::ReadCommitPointer(sameIdDisk.Doc(), sameIdRetained) &&
@@ -712,7 +712,7 @@ void RunCurrentGameLogWorkerJourney() {
     Check(modules::WriteGamePersistenceState(source.Doc(), state),
           "current-line worker fixture writes Undo snapshot");
     save("Undo snapshot queues");
-    fxe::SettingsStore undoDisk(config);
+    fxc::SettingsStore undoDisk(config);
     modules::current_game_log::CommitPointer undone;
     Check(undoDisk.Load() &&
               modules::current_game_log::ReadCommitPointer(
@@ -746,9 +746,9 @@ void RunLongCurrentGameSnapshotJourney() {
     for (const char* suffix : {"", ".bak", ".tmp"}) {
         std::remove((std::string(path) + suffix).c_str());
     }
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = path;
-    fxe::SettingsStore source(config);
+    fxc::SettingsStore source(config);
     Check(source.Load(), "long game snapshot loads settings");
     size_t descriptorCount = 0U;
     const auto* descriptors = modules::settings_registry::EnumerateAll(descriptorCount);
@@ -756,14 +756,14 @@ void RunLongCurrentGameSnapshotJourney() {
         const auto& descriptor = descriptors[i];
         if (!descriptor.IsPersisted() || descriptor.IsRetired()) continue;
         switch (descriptor.type) {
-            case fxe::SettingType::Bool:
+            case fxc::SettingType::Bool:
                 source.Doc()[descriptor.key] = descriptor.defaultUint != 0U;
                 break;
-            case fxe::SettingType::UInt32:
+            case fxc::SettingType::UInt32:
                 source.Doc()[descriptor.key] = descriptor.defaultUint;
                 break;
-            case fxe::SettingType::String:
-            case fxe::SettingType::Enum:
+            case fxc::SettingType::String:
+            case fxc::SettingType::Enum:
                 source.Doc()[descriptor.key] = descriptor.defaultStr != nullptr
                     ? descriptor.defaultStr : "";
                 break;
@@ -816,7 +816,7 @@ void RunLongCurrentGameSnapshotJourney() {
           "long source snapshot is valid before worker parsing");
     const bool longSaved = save();
     const bool unchangedSaved = save();
-    fxe::SettingsStore disk(config);
+    fxc::SettingsStore disk(config);
     modules::current_game_log::CommitPointer pointer;
     Check(longSaved && unchangedSaved && disk.Load() &&
               modules::ReadGamePersistenceState(disk.Doc(), decoded) &&
@@ -856,12 +856,12 @@ void RunCoalescedUndoFirstSnapshotJourney() {
     std::remove(path);
     std::remove("build/t_current_game_coalesced_undo.json.bak");
     std::remove("build/t_current_game_coalesced_undo.json.tmp");
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = path;
     CurrentLineMemoryStorage storage;
 
     resetWorkerFixture();
-    fxe::SettingsStore source(config);
+    fxc::SettingsStore source(config);
     Check(source.Load(), "coalesced Undo fixture loads settings");
     const auto undoneState = CurrentLineState(0U, 3U);
     Check(modules::WriteGamePersistenceState(source.Doc(), undoneState),
@@ -876,7 +876,7 @@ void RunCoalescedUndoFirstSnapshotJourney() {
         return worker.GetCompletedSaveCount() > 0U &&
             fixture::workerAtWait.load();
     });
-    fxe::SettingsStore firstDisk(config);
+    fxc::SettingsStore firstDisk(config);
     modules::current_game_log::CommitPointer first;
     Check(firstDisk.Load() &&
               modules::current_game_log::ReadCommitPointer(
@@ -888,7 +888,7 @@ void RunCoalescedUndoFirstSnapshotJourney() {
     fixture::worker.join();
 
     resetWorkerFixture();
-    fxe::SettingsStore restartedSource(config);
+    fxc::SettingsStore restartedSource(config);
     Check(restartedSource.Load(),
           "coalesced Undo authority cold-loads after restart");
     hardware::PersistenceTestArbiter restartedArbiter;
@@ -911,7 +911,7 @@ void RunCoalescedUndoFirstSnapshotJourney() {
         return restartedWorker.GetFailureCount() > failures &&
             fixture::workerAtWait.load();
     });
-    fxe::SettingsStore rejectedDisk(config);
+    fxc::SettingsStore rejectedDisk(config);
     modules::current_game_log::CommitPointer retained;
     Check(rejectedDisk.Load() &&
               modules::current_game_log::ReadCommitPointer(
@@ -1251,7 +1251,7 @@ void RunBoardFirstNewGameArchiveJourney() {
             return frame;
         };
         modules::current_game_log::CommitPointer durable;
-        fxe::SettingsStore disk(config);
+        fxc::SettingsStore disk(config);
         Check(disk.Load() && modules::current_game_log::ReadCommitPointer(disk.Doc(), durable) && durable.archiveRequired,
               "played line has exact durable archive-required authority");
         if (scenario >= 1U && scenario <= 3U) {
@@ -1330,7 +1330,7 @@ void RunBoardFirstNewGameArchiveJourney() {
         const bool savingFailed = scenario == 2U || scenario == 4U;
         if (savingFailed) {
             Check(readbackFault.corruptions.load() != 0U &&
-                      worker.GetLastError() == fxe::SettingsStoreError::VerifyFailed &&
+                      worker.GetLastError() == fxc::SettingsStoreError::VerifyFailed &&
                       settings.HasConfirmedStorageFailure() && settings.HasTerminalSaveFailure(),
                   "real scratch-file hash mismatch establishes terminal storage evidence before promotion");
             modules::GamePersistenceState lastGood;
@@ -1396,8 +1396,8 @@ void RunFactoryOverridePollJourney(const uint32_t bootAtMs) {
     using Owner = modules::UiOwner;
     using Stage = modules::ManufacturingTestStage;
     constexpr uint32_t debounceMs = hardware::user_input_timing::BUTTON_DEBOUNCE_MS;
-    fxe::SettingsStoreConfig config;
-    fxe::SettingsStore source(config);
+    fxc::SettingsStoreConfig config;
+    fxc::SettingsStore source(config);
     firmware::SettingsPersistenceWorker persistence(config);
     FirmwareSystem sys{source, persistence};
     sys.factoryBootOnly = true;
@@ -1409,7 +1409,7 @@ void RunFactoryOverridePollJourney(const uint32_t bootAtMs) {
     fixture::now.store(bootAtMs);
     sys.hardwareTest.Enter(sys.runtimeHardware.detectedRevision, bootAtMs);
     bool xDown = false, oDown = false;
-    fxe::Button::Config buttonConfig;
+    fxc::Button::Config buttonConfig;
     buttonConfig.debounceMs = debounceMs;
     sys.factoryButtons.ConfigureButton(0U, Button::P1X, Owner::P1, buttonConfig, [&] { return xDown; }, true);
     sys.factoryButtons.ConfigureButton(1U, Button::P1O, Owner::P1, buttonConfig, [&] { return oDown; }, true);
@@ -1456,8 +1456,8 @@ void Prepare(firmware::HardwareTestMode& mode, uint32_t scanMs, bool bleProof = 
     mode.ReportLightSensorLinks(true, true, fixture::now.load());
     mode.ReportAutomatedCheck(modules::ManufacturingTestLocalCheck::MotionSensor, true, fixture::now.load());
     auto tap=[&](modules::UserButton b,modules::UiOwner o){
-        mode.OnButtonEvent({b,fxe::Button::Event::Press,o},fixture::now.load());
-        mode.OnButtonEvent({b,fxe::Button::Event::Release,o},fixture::now.load());
+        mode.OnButtonEvent({b,fxc::Button::Event::Press,o},fixture::now.load());
+        mode.OnButtonEvent({b,fxc::Button::Event::Release,o},fixture::now.load());
     };
     for(unsigned channel=0;channel<4U;++channel)tap(modules::UserButton::P1O,modules::UiOwner::P1);
     BoardInput input; input.mask=UINT64_MAX;mode.UpdateSensors(input,fixture::now.load());input.mask=0;mode.UpdateSensors(input,fixture::now.load());
@@ -1484,14 +1484,14 @@ void Prepare(firmware::HardwareTestMode& mode, uint32_t scanMs, bool bleProof = 
 #include "test_runtime_storage_journey.hpp"
 
 int main() {
-    fxe::ScopedMillisProviderOverride clock(&fixture::Millis);
+    fxc::ScopedMillisProviderOverride clock(&fixture::Millis);
     RunFactoryOverridePollJourney(1000U);
     RunFactoryOverridePollJourney(UINT32_MAX - 2500U);
     fixture::now.store(0U);
     const char* path = "build/t_factory_receipt.json";
     std::remove(path); std::remove("build/t_factory_receipt.json.bak"); std::remove("build/t_factory_receipt.json.tmp");
-    fxe::SettingsStoreConfig config; config.path = path;
-    fxe::SettingsStore source(config);
+    fxc::SettingsStoreConfig config; config.path = path;
+    fxc::SettingsStore source(config);
     source.Load();
     modules::HardwareTestRecord prior{modules::HARDWARE_TEST_RECORD_VERSION, hardware::BoardRevision::V2S3,
         modules::ManufacturingTestRadioResult::Bypassed, true, 0U, 1U, 2U, 0U};
@@ -1547,7 +1547,7 @@ int main() {
         fixture::hold.store(false); fixture::changed.notify_all();
         fixture::Wait([&] { return persistence.GetCompletedSaveCount() > completed && fixture::workerAtWait.load(); });
         Check(sys.boardIdentity.IsDurable() == expectedDurable, "actual promotion callback gates exact identity");
-        fxe::SettingsStore transactionDisk(config);
+        fxc::SettingsStore transactionDisk(config);
         Check(transactionDisk.Load() &&
                   transactionDisk.ReadValue(
                       SnapshotTransactionProbe::KEY, 0U) ==
@@ -1800,7 +1800,7 @@ int main() {
               "pending receipt exposes the previous known record without claiming rollback");
         source.Doc()["FACTORY_FIXTURE_LATER_SETTING"] = action + 1U;
         source.MarkMustSaveDirty();
-        if (action == 1U) { source.ReportAsyncSaveFailure(fxe::SettingsStoreError::VerifyFailed); }
+        if (action == 1U) { source.ReportAsyncSaveFailure(fxc::SettingsStoreError::VerifyFailed); }
         const auto priorError = source.GetLastError();
         const auto priorErrors = source.GetErrorCount();
         const auto priorSaves = source.GetSaveCount();
@@ -1836,7 +1836,7 @@ int main() {
         Check(modules::DecodeHardwareTestRecord(source.ReadValue(modules::HARDWARE_TEST_RECORD_SETTING_KEY, ""), reconciled) &&
               reconciled.operatorDurationMs == (action == 3U ? 99U : candidate.operatorDurationMs),
               "late success reconciles the record while preserving a later explicit record mutation");
-        fxe::SettingsStore loaded(config); Check(loaded.Load(), "actual delayed transaction reloads");
+        fxc::SettingsStore loaded(config); Check(loaded.Load(), "actual delayed transaction reloads");
         modules::HardwareTestRecord disk;
         Check(modules::DecodeHardwareTestRecord(loaded.ReadValue(modules::HARDWARE_TEST_RECORD_SETTING_KEY, ""), disk) &&
               disk.operatorDurationMs == candidate.operatorDurationMs &&
@@ -1844,7 +1844,7 @@ int main() {
               "accepted factory write preserves genuine role evidence after stop without granting live service");
         fixture::now.fetch_add(101U); source.Update();
         fixture::Wait([&] { return persistence.GetCompletedSaveCount() >= countBefore + 2U && fixture::workerAtWait.load(); });
-        fxe::SettingsStore latest(config); Check(latest.Load() && latest.ReadValue("FACTORY_FIXTURE_LATER_SETTING", 0U) == action + 1U,
+        fxc::SettingsStore latest(config); Check(latest.Load() && latest.ReadValue("FACTORY_FIXTURE_LATER_SETTING", 0U) == action + 1U,
               "later settings changes survive receipt serialization and normal deferred-owner saving");
         std::printf("[MANUFACTURING_SAVE_JOURNEY] delayed=true action=%u active=%u stage=%u completed=%u disk_radio=%u next=%s\n",
                     action, sys.hardwareTest.IsActive(), static_cast<unsigned>(sys.hardwareTest.GetStage()),
@@ -1929,7 +1929,7 @@ int main() {
             if (!persistence.IsIdle()) {
                 fixture::Wait([&] { return persistence.GetCompletedSaveCount() > intentSaves && fixture::workerAtWait.load(); });
             }
-            fxe::SettingsStore restored(config); restored.Load();
+            fxc::SettingsStore restored(config); restored.Load();
             modules::HardwareTestRecord durable;
             Check(modules::DecodeHardwareTestRecord(restored.ReadValue(modules::HARDWARE_TEST_RECORD_SETTING_KEY, ""), durable) &&
                   !durable.factoryVerifierEnabled, "explicit off intent eventually persists through the actual settings owner");
@@ -1965,7 +1965,7 @@ int main() {
               "explicit saved verifier intent requests clean boot without in-place BLE");
         fixture::now.fetch_add(101U);source.Update();
         fixture::Wait([&]{return persistence.IsIdle()&&fixture::workerAtWait.load();});
-        fxe::SettingsStore restored(config);modules::HardwareTestRecord restoredRecord;
+        fxc::SettingsStore restored(config);modules::HardwareTestRecord restoredRecord;
         Check(restored.Load()&&modules::DecodeHardwareTestRecord(restored.ReadValue(modules::HARDWARE_TEST_RECORD_SETTING_KEY,""),restoredRecord)&&
             restoredRecord.factoryVerifierEnabled==enable&&modules::IsVerifiedFactoryPass(restoredRecord)&&
             actualProvisioning.State()==modules::FactoryProvisioningState::Passed&&persistence.GetCompletedSaveCount()>completed,
@@ -2035,8 +2035,8 @@ int main() {
     firmware_internal::UpdateHardwareTestRadio(sys,fixture::now.load());
     Check(sys.factoryRadio.radioActive,"Required actual Radio stage retains production admission");
     sys.ble.enabled = true; // Previously elected temporary endpoint still exists.
-    sys.hardwareTest.OnButtonEvent({modules::UserButton::P1X, fxe::Button::Event::Press, modules::UiOwner::P1}, fixture::now.load());
-    sys.hardwareTest.OnButtonEvent({modules::UserButton::P1X, fxe::Button::Event::Release, modules::UiOwner::P1}, fixture::now.load());
+    sys.hardwareTest.OnButtonEvent({modules::UserButton::P1X, fxc::Button::Event::Press, modules::UiOwner::P1}, fixture::now.load());
+    sys.hardwareTest.OnButtonEvent({modules::UserButton::P1X, fxc::Button::Event::Release, modules::UiOwner::P1}, fixture::now.load());
     // Production polls current sensors after button dispatch, before radio.
     BoardInput reinspectionInput; reinspectionInput.mask = 0ULL;
     sys.hardwareTest.UpdateSensors(reinspectionInput, fixture::now.load());
@@ -2060,7 +2060,7 @@ int main() {
     arbiter.AdvanceRender();
     fixture::Wait([&]{return persistence.GetFailureCount()>failedClearBefore&&fixture::workerAtWait.load();});
     firmware_internal::UpdateHardwareTestRadio(sys,fixture::now.load());
-    fxe::SettingsStore failedClearDisk(config);modules::HardwareTestRecord retainedVerified;
+    fxc::SettingsStore failedClearDisk(config);modules::HardwareTestRecord retainedVerified;
     Check(actualProvisioning.State()==modules::FactoryProvisioningState::Required&&!sys.ble.enabled&&!firmware_internal::IsHardwareTestSavePending()&&
           failedClearDisk.Load()&&modules::DecodeHardwareTestRecord(failedClearDisk.ReadValue(modules::HARDWARE_TEST_RECORD_SETTING_KEY,""),retainedVerified)&&modules::IsVerifiedFactoryPass(retainedVerified),
           "terminal narrow-removal failure retains Verified record and fences inactive service under durable Required");
@@ -2130,7 +2130,7 @@ int main() {
         fixture::hold.store(false);fixture::changed.notify_all();
         fixture::Wait([&]{return persistence.GetCompletedSaveCount()>beforeClear&&fixture::workerAtWait.load();});
         firmware_internal::UpdateHardwareTestPersistence(sys);
-        fxe::SettingsStore clearedDisk(config);modules::BoardIdentity identityAfterClear;
+        fxc::SettingsStore clearedDisk(config);modules::BoardIdentity identityAfterClear;
         Check(actualProvisioning.State()==modules::FactoryProvisioningState::Required&&factory_provisioning_sdk::writes==nvsBefore+1U&&
               clearedDisk.Load()&&!firmware_internal::IsHardwareTestSavePending()&&!clearedDisk.Doc().containsKey(modules::HARDWARE_TEST_RECORD_SETTING_KEY)&&
               !source.Doc().containsKey(modules::HARDWARE_TEST_RECORD_SETTING_KEY)&&std::string_view(clearedDisk.ReadValue("FACTORY_CLEAR_USER_SENTINEL",""))=="keep-user-data"&&
@@ -2148,7 +2148,7 @@ int main() {
         fixture::now.fetch_add(source.GetMustSaveDelayMs()+1U);source.Update();
         fixture::Wait([&]{return persistence.GetCompletedSaveCount()>beforeOrdinary&&fixture::workerAtWait.load();});
         firmware_internal::UpdateHardwareTestRadio(sys,fixture::now.load());
-        fxe::SettingsStore afterOrdinary(config);modules::BoardIdentity postSaveIdentity;
+        fxc::SettingsStore afterOrdinary(config);modules::BoardIdentity postSaveIdentity;
         Check(afterOrdinary.Load()&&!source.Doc().containsKey(modules::HARDWARE_TEST_RECORD_SETTING_KEY)&&
               !afterOrdinary.Doc().containsKey(modules::HARDWARE_TEST_RECORD_SETTING_KEY)&&!sys.ble.enabled&&
               std::string_view(afterOrdinary.ReadValue("FACTORY_CLEAR_USER_SENTINEL",""))=="keep-user-data"&&
@@ -2168,11 +2168,11 @@ int main() {
     SelectFixtureBootProfile(sys, firmware::FactoryBootIntent::None);
     // Verification succeeds before final promotion. Force main->backup rename
     // to fail once, then let the same prepared transaction retry successfully.
-    fxe::SettingsStore beforePromotionRetry(config);
+    fxc::SettingsStore beforePromotionRetry(config);
     Check(beforePromotionRetry.Load(),
           "promotion-retry journey has a durable settings baseline");
     const uint32_t saveTotalBeforePromotionRetry = beforePromotionRetry.ReadValue(
-        fxe::SETTINGS_SAVE_TOTAL_KEY, 0U);
+        fxc::SETTINGS_SAVE_TOTAL_KEY, 0U);
     const uint32_t completedBeforePromotionRetry =
         persistence.GetCompletedSaveCount();
     const unsigned preparesBeforePromotionRetry = transaction.prepareCalls.load();
@@ -2206,13 +2206,13 @@ int main() {
                    completedBeforePromotionRetry &&
                fixture::workerAtWait.load();
     });
-    fxe::SettingsStore afterPromotionRetry(config);
+    fxc::SettingsStore afterPromotionRetry(config);
     Check(persistence.GetSaveOutcome(promotionRetryReceipt) ==
                   firmware::SettingsPersistenceWorker::SaveOutcome::Saved &&
               persistence.ReleaseSaveReceipt(promotionRetryReceipt) &&
               afterPromotionRetry.Load() &&
               afterPromotionRetry.ReadValue(
-                  fxe::SETTINGS_SAVE_TOTAL_KEY, 0U) ==
+                  fxc::SETTINGS_SAVE_TOTAL_KEY, 0U) ==
                   saveTotalBeforePromotionRetry + 1U &&
               transaction.prepareCalls.load() ==
                   preparesBeforePromotionRetry + 1U &&
@@ -2268,7 +2268,7 @@ int main() {
     const uint32_t rejectedFailures = persistence.GetFailureCount();
     const unsigned rejectedResults = transaction.resultCalls.load();
     const unsigned rejectedFailed = transaction.failedResults.load();
-    fxe::SettingsStore beforeRejected(config);
+    fxc::SettingsStore beforeRejected(config);
     Check(beforeRejected.Load(), "preparation rejection has a durable baseline");
     const unsigned durableMarker = beforeRejected.ReadValue(
         SnapshotTransactionProbe::KEY, 0U);
@@ -2281,7 +2281,7 @@ int main() {
         return persistence.GetFailureCount() > rejectedFailures &&
                fixture::workerAtWait.load();
     });
-    fxe::SettingsStore afterRejected(config);
+    fxc::SettingsStore afterRejected(config);
     Check(persistence.GetSaveOutcome(rejectedReceipt) ==
                   firmware::SettingsPersistenceWorker::SaveOutcome::Failed &&
               persistence.ReleaseSaveReceipt(rejectedReceipt) &&

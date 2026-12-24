@@ -162,11 +162,43 @@ void TestPlacementUsesRippleDefaultAndKeepsHistoricalValues() {
     }
 }
 
+void TestPieceWakeStateV2UsesDefaultAndSavedValue() {
+    modules::SettingsStore settings;
+    const auto legacy = modules::settings_state_wire::EncodeBootDisplay(settings);
+    auto extended = modules::settings_state_wire::EncodeBootDisplayWithPieceWake(settings);
+    TEST_ASSERT_EQUAL_UINT32(6U, legacy.size());
+    TEST_ASSERT_EQUAL_UINT8(1U, legacy[0U]);
+    TEST_ASSERT_EQUAL_UINT32(7U, extended.size());
+    TEST_ASSERT_EQUAL_UINT8(2U, extended[0U]);
+    TEST_ASSERT_EQUAL_UINT8(1U, extended[6U]);
+    TEST_ASSERT_TRUE(modules::settings_registry::PieceWakeEnabled(settings));
+
+    settings.Doc()["PIECE_WAKE_ENABLED"] = false;
+    extended = modules::settings_state_wire::EncodeBootDisplayWithPieceWake(settings);
+    TEST_ASSERT_EQUAL_UINT8(0U, extended[6U]);
+    TEST_ASSERT_FALSE(modules::settings_registry::PieceWakeEnabled(settings));
+    const auto updatedLegacy = modules::settings_state_wire::EncodeBootDisplay(settings);
+    TEST_ASSERT_EQUAL_UINT32(6U, updatedLegacy.size());
+    TEST_ASSERT_EQUAL_MEMORY(legacy.data() + 1U, updatedLegacy.data() + 1U,
+                             updatedLegacy.size() - 1U);
+}
+
 void TestMutationDecodesTypedVisibleValues() {
     StaticJsonDocument<32> document;
     const char* key = nullptr;
     JsonVariantConst value;
-    for (const uint8_t index : {48U, 49U}) {
+    TEST_ASSERT_TRUE(modules::settings_state_wire::DecodeMutation(
+        48U, 0U, key, document, value));
+    TEST_ASSERT_EQUAL_STRING("PIECE_WAKE_ENABLED", key);
+    TEST_ASSERT_FALSE(value.as<bool>());
+    TEST_ASSERT_TRUE(modules::settings_state_wire::DecodeMutation(
+        48U, 1U, key, document, value));
+    TEST_ASSERT_TRUE(value.as<bool>());
+    TEST_ASSERT_FALSE(modules::settings_state_wire::DecodeMutation(
+        48U, 2U, key, document, value));
+    TEST_ASSERT_FALSE(modules::settings_state_wire::DecodeMutation(
+        48U, 256U, key, document, value));
+    for (const uint8_t index : {49U, 255U}) {
         TEST_ASSERT_FALSE(modules::settings_state_wire::DecodeMutation(
             index, 1U, key, document, value));
     }
@@ -245,6 +277,7 @@ int main() {
     RUN_TEST(TestMoveConfirmationOptions);
     RUN_TEST(TestAssistanceIsAdditiveAndKeepsOldSnapshotExact);
     RUN_TEST(TestPlacementUsesRippleDefaultAndKeepsHistoricalValues);
+    RUN_TEST(TestPieceWakeStateV2UsesDefaultAndSavedValue);
     RUN_TEST(TestMutationDecodesTypedVisibleValues);
     RUN_TEST(TestStyleTailPreservesOriginalPrefix);
     return UNITY_END();

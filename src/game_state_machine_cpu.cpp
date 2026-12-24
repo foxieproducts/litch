@@ -169,11 +169,11 @@ bool GameStateMachine::QueueCpuMove(const uint8_t fromSquare,
 
     if (!m_placementModeActive) {
         m_cpuExecution.promptElapsed.Reset();
-        const uint32_t nowMs = fxe::Millis();
+        const uint32_t nowMs = fxc::Millis();
         const uint32_t stableReq = m_config.placementStableRequiredMs;
         m_lastInteractionElapsed.Reset();
         if (stableReq != 0) {
-            m_lastInteractionElapsed = fxe::ElapsedTime(nowMs - stableReq);
+            m_lastInteractionElapsed = fxc::ElapsedTime(nowMs - stableReq);
         }
     }
 

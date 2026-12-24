@@ -1,6 +1,6 @@
 #include "modules/board_health_notification.hpp"
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/console.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/console.hpp"
 #include "runtime/panic_diagnostic.hpp"
 namespace modules {
 namespace {
@@ -34,16 +34,16 @@ BoardHealthConnectionState EncodeBoardHealthConnectionState(
     const bool sessionOnly) {
     BoardHealthConnectionState state{};
     state.runtime[0U] = 1U;
-    fxe::WriteU16LE(health.revision, state.runtime.data() + 1U);
+    fxc::WriteU16LE(health.revision, state.runtime.data() + 1U);
     state.runtime[3U] = static_cast<uint8_t>(health.state);
-    fxe::WriteU16LE(health.causes, state.runtime.data() + 4U);
+    fxc::WriteU16LE(health.causes, state.runtime.data() + 4U);
     state.context[0U] = static_cast<uint8_t>(
         0x40U | static_cast<uint8_t>(persistence) |
         (sessionOnly ? 0x04U : 0U));
     state.context[1U] = progress.resetReason < 0xFFU
         ? static_cast<uint8_t>(progress.resetReason) : 0xFFU;
-    fxe::WriteU32LE(progress.bootCount, state.context.data() + 2U);
-    fxe::WriteU32LE(progress.watchdogRestarts, state.context.data() + 6U);
+    fxc::WriteU32LE(progress.bootCount, state.context.data() + 2U);
+    fxc::WriteU32LE(progress.watchdogRestarts, state.context.data() + 6U);
     return state;
 }
 SupportIncidentLine FormatSupportIncident(const runtime::ProgressSnapshot& p,
@@ -77,7 +77,7 @@ SupportIncidentLine FormatSupportIncident(const runtime::ProgressSnapshot& p,
         RecentStage(p.previous, 4U), RecentStage(p.previous, 5U), RecentStage(p.previous, 6U), RecentStage(p.previous, 7U));
     return line;
 }
-void WriteSupportIncident(fxe::Console& console, const SupportIncidentLine& line) {
+void WriteSupportIncident(fxc::Console& console, const SupportIncidentLine& line) {
     console.BeginBulkOutput();
     console.PrintRaw(line.CStr(), line.Size());
     console.PrintRaw("\r\n", 2U);

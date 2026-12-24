@@ -1,6 +1,6 @@
 #include "modules/litchcraft_animation_codec.hpp"
 
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/checksum.hpp"
 
 namespace modules::litchcraft_animation {
 namespace {
@@ -45,7 +45,7 @@ bool ValidateBytes(const uint8_t* const bytes, const size_t size,
     if (work != nullptr) {
         ++work->checksumCalls;
     }
-    if (fxe::Crc32(bytes, size) != expectedCrc32) {
+    if (fxc::Crc32(bytes, size) != expectedCrc32) {
         return false;
     }
     size_t offset = ENCODED_HEADER_BYTES;
@@ -119,7 +119,7 @@ bool EncodeDocumentToBuffer(const Document& document,
         }
     }
     outSize = size;
-    outCrc32 = fxe::Crc32(bytes, size);
+    outCrc32 = fxc::Crc32(bytes, size);
     return true;
 }
 

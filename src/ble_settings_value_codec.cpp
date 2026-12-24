@@ -7,7 +7,7 @@
 
 namespace modules::ble_settings_value_codec {
 
-bool IsAppVisible(const fxe::SettingDescriptor& descriptor) {
+bool IsAppVisible(const fxc::SettingDescriptor& descriptor) {
     return descriptor.IsVisibleToApp() && !descriptor.IsInternal() &&
            !descriptor.IsRetired();
 }
@@ -18,10 +18,10 @@ bool TryResolveVisibleSettingIndex(const char* key, uint16_t& outIndex) {
     }
 
     size_t descriptorCount = 0;
-    const fxe::SettingDescriptor* descriptors = modules::settings_registry::EnumerateAll(descriptorCount);
+    const fxc::SettingDescriptor* descriptors = modules::settings_registry::EnumerateAll(descriptorCount);
     size_t visibleIndex = 0;
     for (size_t i = 0; descriptors != nullptr && i < descriptorCount; ++i) {
-        const fxe::SettingDescriptor& descriptor = descriptors[i];
+        const fxc::SettingDescriptor& descriptor = descriptors[i];
         if (!descriptor.IsVisibleToApp() || descriptor.IsInternal()) {
             continue;
         }
@@ -41,20 +41,20 @@ bool TryResolveVisibleSettingIndex(const char* key, uint16_t& outIndex) {
 }
 
 bool WriteCurrentValue(const SettingsStore& settings,
-                       const fxe::SettingDescriptor& descriptor,
+                       const fxc::SettingDescriptor& descriptor,
                        JsonVariant valueVariant) {
     switch (descriptor.type) {
-        case fxe::SettingType::UInt32:
+        case fxc::SettingType::UInt32:
             valueVariant.set(modules::settings_registry::ReadCurrentUInt32(
                 settings, descriptor));
             return true;
-        case fxe::SettingType::Bool: {
+        case fxc::SettingType::Bool: {
             const bool defaultBool = descriptor.defaultUint != 0U;
             valueVariant.set(settings.ReadValue(descriptor.key, defaultBool));
             return true;
         }
-        case fxe::SettingType::String:
-        case fxe::SettingType::Enum: {
+        case fxc::SettingType::String:
+        case fxc::SettingType::Enum: {
             const char* defaultStr = (descriptor.defaultStr != nullptr) ? descriptor.defaultStr : "";
             valueVariant.set(settings.ReadValue(descriptor.key, defaultStr));
             return true;
@@ -65,7 +65,7 @@ bool WriteCurrentValue(const SettingsStore& settings,
 }
 
 bool SerializeCurrentValueForSnapshot(const SettingsStore& settings,
-                                      const fxe::SettingDescriptor& descriptor,
+                                      const fxc::SettingDescriptor& descriptor,
                                       char* outValue,
                                       const size_t outCapacity) {
     if (outValue == nullptr || outCapacity == 0U) {
@@ -73,13 +73,13 @@ bool SerializeCurrentValueForSnapshot(const SettingsStore& settings,
     }
 
     switch (descriptor.type) {
-        case fxe::SettingType::UInt32: {
+        case fxc::SettingType::UInt32: {
             const uint32_t value = modules::settings_registry::ReadCurrentUInt32(
                 settings, descriptor);
             const int written = std::snprintf(outValue, outCapacity, "%lu", static_cast<unsigned long>(value));
             return written > 0 && static_cast<size_t>(written) < outCapacity;
         }
-        case fxe::SettingType::Bool: {
+        case fxc::SettingType::Bool: {
             const bool defaultBool = descriptor.defaultUint != 0U;
             const bool value = settings.ReadValue(descriptor.key, defaultBool);
             const char* token = value ? "true" : "false";
@@ -90,8 +90,8 @@ bool SerializeCurrentValueForSnapshot(const SettingsStore& settings,
             std::memcpy(outValue, token, len + 1U);
             return true;
         }
-        case fxe::SettingType::String:
-        case fxe::SettingType::Enum: {
+        case fxc::SettingType::String:
+        case fxc::SettingType::Enum: {
             const char* defaultStr = (descriptor.defaultStr != nullptr) ? descriptor.defaultStr : "";
             const char* value = settings.ReadValue(descriptor.key, defaultStr);
             if (value == nullptr) {

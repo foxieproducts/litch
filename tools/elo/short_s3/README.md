@@ -1,24 +1,13 @@
 # Five-second Hint and nine-second CPU on the development S3
 
-This optional experiment uses the qualified PIE worker, historical six positions and saved-game admission guard. `probe.patch` holds the exact instrumentation used for this measurement. It applies to firmware `32f353b201469b1a78906a09d8b589a6ebdc71f1`, which pins Litch-Max `25c87bb57226b13ae3d5e205f980ccbe1eb419f0`. Build in a temporary checkout with the normal pinned ESP32 tools and libraries.
+This historical experiment used firmware `32f353b201469b1a78906a09d8b589a6ebdc71f1` and Litch-Max `25c87bb57226b13ae3d5e205f980ccbe1eb419f0`. The [original experiment](https://github.com/foxieproducts/litch/tree/1d91f628b51c051d704599d974e1feb419da717a/tools/elo/short_s3) preserves the exact build recipe. The local `probe.patch` retains the source instrumentation, which requires `LITCH_S3_CALIBRATION=1`. Use an existing matching diagnostic image for these measurements. The [current ESP-IDF firmware](../../idf6/README.md) does not enable this probe.
 
-```sh
-study_dir=$(mktemp -d)
-git clone --local . "$study_dir/firmware"
-git -C "$study_dir/firmware" checkout --detach 32f353b201469b1a78906a09d8b589a6ebdc71f1
-git -C "$study_dir/firmware" -c protocol.file.allow=always \
-  -c submodule.lib/litch-max.url="$PWD/lib/litch-max" submodule update --init -- lib/litch-max
-git -C "$study_dir/firmware" apply "$PWD/tools/elo/short_s3/probe.patch"
-python3 "$study_dir/firmware/tools/pio/verify_litch_max.py" "$study_dir/firmware" \
-  --source-sha 32f353b201469b1a78906a09d8b589a6ebdc71f1
-pio run -d "$study_dir/firmware" -e litch-esp32s3-rust-mate-pie
-```
-
-Use the project's exact-device app-only development flash procedure. Supply the rebuilt binary to the reader for runtime digest verification. This diagnostic image holds automatic Hint in RAM on initial boot. `game bench resumehint` releases it once for that boot. To observe an actual human turn, connect the admitted companion before releasing the hold, capture Home assistance transitions, and read `game hint stats` and `game bench shortstatus` after the worker retires. The latter retains board-clock data at request plus 5,000 ms, including the last candidate accepted by the real Hint coordinator. Firmware diagnostics project FEN counters as `0 1`. Use the actual reversible clock from retained history in the host replay.
+Supply the matching binary to the reader for runtime digest verification. This diagnostic image holds automatic Hint in RAM on initial boot. `game bench resumehint` releases it once for that boot. To observe an actual human turn, connect the admitted companion before releasing the hold, capture Home assistance transitions, and read `game hint stats` and `game bench shortstatus` after the worker retires. The latter retains board-clock data at request plus 5,000 ms, including the last candidate accepted by the real Hint coordinator. Firmware diagnostics project FEN counters as `0 1`. Use the actual reversible clock from retained history in the host replay.
 
 Run the reader from the checkout containing these tools. Set `app` to the exact development `.bin`, `port` and `serial` to the designated board, `hint_uci` to the corresponding cold-Hint replay executable, and `cpu_uci` to the matching finite C2 60-second-profile executable. Preserve results in temporary storage.
 
 ```sh
+study_dir=$(mktemp -d)
 python3 tools/elo/short_s3/capture.py hint5 --port "$port" --device "$serial" \
   --firmware "$app" --uci "$hint_uci" --output "$study_dir/hint5.json"
 python3 tools/elo/short_s3/capture.py cpu9 --port "$port" --device "$serial" \

@@ -4,7 +4,7 @@
 #include <initializer_list>
 #include <thread>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/async_think_worker.hpp"
 #include "modules/chess_strings.hpp"
@@ -178,8 +178,8 @@ void Journey(uint8_t level, bool rotate, bool firstP2) {
     std::snprintf(run, sizeof(run), "Qh5-Nf6xh5/CPU%u/rotate%u/firstP%u",
         level, rotate, firstP2 ? 2U : 1U);
     std::snprintf(levelJson, sizeof(levelJson), "%u", level);
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     modules::LitchMaxEngine engine;
     modules::AsyncThinkWorker worker;
     virtual_litch_config config{}; virtual_litch_default_config(&config);

@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "runtime/game_state_machine.hpp"
 
 namespace {
@@ -22,8 +22,8 @@ int main() {
     std::puts("[GAME_STATE_MACHINE_PLACEMENT_CANCEL] start");
 
 #ifndef ARDUINO
-    fxe::ManualMillis::SetNowMs(1000);
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
 
     runtime::GameStateMachineConfig cfg;
     cfg.placementStableRequiredMs = 200;
@@ -35,7 +35,7 @@ int main() {
     sm.SetExpectedOccupancyMask(1ULL << 0);
     sm.DebugSetPhysicalOccupancyMask(0);
 
-    fxe::ManualMillis::AdvanceMs(cfg.placementStableRequiredMs);
+    fxc::ManualMillis::AdvanceMs(cfg.placementStableRequiredMs);
 
     const bool entered = sm.TryEnterPlacementMode();
     Check(entered, "entered placement mode");
@@ -43,7 +43,7 @@ int main() {
     Check(sm.IsPlacementModeActive(), "state=Placing (entered)");
 
     // P1X press must NOT allow exiting placement mode without resolving mismatch.
-    sm.HandleButtonEvent(modules::UserButton::P1X, fxe::Button::Event::Press);
+    sm.HandleButtonEvent(modules::UserButton::P1X, fxc::Button::Event::Press);
 
     Check(sm.IsPlacementModeActive(), "placement mode still active");
     Check(sm.IsPlacementModeActive(), "state=Placing (after press)");

@@ -9,8 +9,8 @@
 #include "allocation_probe.hpp"
 
 #include "bounded_hint_engine.hpp"
-#include "foxie_embedded/checksum.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/checksum.hpp"
+#include "fxc/millis.hpp"
 #include "modules/litchcraft_animation_codec.hpp"
 #include "modules/litchcraft_persistence.hpp"
 #include "modules/ble_event_queue.hpp"
@@ -23,7 +23,7 @@
 namespace {
 using Art = modules::LitchcraftSession;
 using Persistence = modules::LitchcraftPersistence;
-using Admission = fxe::SettingsStore::AsyncSaveAdmission;
+using Admission = fxc::SettingsStore::AsyncSaveAdmission;
 constexpr const char* PATH = "build/test_litchcraft_persistence.json";
 int failures = 0;
 void Check(bool result, const char* message) {
@@ -136,7 +136,7 @@ struct Fixture {
         Check(persistence.Restore() == modules::LitchcraftRecordStatus::Missing, "fresh board has no art record");
     }
     void Tick(uint32_t ms) {
-        fxe::ManualMillis::SetNowMs(ms);
+        fxc::ManualMillis::SetNowMs(ms);
         art.Update();
         persistence.Update();
     }
@@ -237,7 +237,7 @@ void PaletteDebounceAndMigration() {
     record.remove(4U);
     record.remove(3U);
     record[0] = 1U;
-    record[3] = fxe::Crc32(legacyBytes.data(), legacyBytes.size());
+    record[3] = fxc::Crc32(legacyBytes.data(), legacyBytes.size());
     modules::LitchcraftRecord migrated;
     Check(modules::ReadLitchcraftRecord(legacy.Doc(), migrated) ==
                   modules::LitchcraftRecordStatus::Valid &&
@@ -356,7 +356,7 @@ struct AdvancedSink {
                uint8_t* const bytes, const size_t capacity, size_t& size) {
                 auto& self = *static_cast<AdvancedSink*>(context);
                 ++self.reads;
-                fxe::ManualMillis::SetNowMs(fxe::Millis() + self.readCostMs);
+                fxc::ManualMillis::SetNowMs(fxc::Millis() + self.readCostMs);
                 if ((slot == Persistence::AdvancedSlot::Current &&
                      self.failCurrentRead) ||
                     (slot == Persistence::AdvancedSlot::LastGood &&
@@ -518,7 +518,7 @@ struct V2Fixture {
     uint64_t occupancy = 0U;
     explicit V2Fixture(Authority authority = Authority::Advanced,
                        const bool active = true) {
-        fxe::ManualMillis::SetNowMs(0U);
+        fxc::ManualMillis::SetNowMs(0U);
         art.Configure(3U, 1000U);
         art.BeginConnection();
         if (active) {
@@ -838,7 +838,7 @@ void ConnectionOrderedToolUsesDomainOwner() {
     Check(f.art.ApplyConnectionOrdered(2U, play.data(), play.size()) ==
               Art::Status::Ok && f.art.IsAnimationPlaying(),
           "connection Timeline resumes the selected frame");
-    fxe::ManualMillis::AdvanceMs(75U);
+    fxc::ManualMillis::AdvanceMs(75U);
     Check(f.art.ApplyConnectionOrdered(2U, pause.data(), pause.size()) ==
               Art::Status::Ok && !f.art.IsAnimationPlaying() &&
               f.art.AnimationFrameElapsedMs() == 75U,
@@ -1016,11 +1016,11 @@ void V2InspectRepublishesSharedTool() {
         if (!packets.empty()) expectTool(packets.front(), erase, id);
     };
     const auto holdCircle = [&]() {
-        f.art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Press,
+        f.art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Press,
                              modules::UiOwner::P1});
-        fxe::ManualMillis::AdvanceMs(1000U);
+        fxc::ManualMillis::AdvanceMs(1000U);
         f.art.Update();
-        f.art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Release,
+        f.art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Release,
                              modules::UiOwner::P1});
     };
     const auto inspect = [&](const bool effectClock, const bool erase) {
@@ -1318,11 +1318,11 @@ void DuplicateToolReplayPublishesCurrentAuthority() {
         art, Art::Op::Tool, 2U, {0U, 5U, 0x12U, 0x34U, 0x56U});
     art.HandlePacket(draw.bytes.data(), draw.size, true, 0U);
     Drain(art);
-    art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Press,
+    art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Press,
                        modules::UiOwner::P1});
-    fxe::ManualMillis::AdvanceMs(1000U);
+    fxc::ManualMillis::AdvanceMs(1000U);
     art.Update();
-    art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Release,
+    art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Release,
                        modules::UiOwner::P1});
     Drain(art);
     const uint32_t revision = art.Revision();
@@ -1360,14 +1360,14 @@ void PhysicalBrushAuthorityPreemptsBulkAndFencesSessions() {
               packet.bytes[1] == static_cast<uint8_t>(Art::Event::SnapshotChunk),
           "physical brush priority fixture reaches snapshot bulk");
     const uint32_t session = art.SessionId();
-    art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Press,
+    art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Press,
                        modules::UiOwner::P1});
-    fxe::ManualMillis::AdvanceMs(1000U);
-    const uint32_t before = fxe::Millis();
+    fxc::ManualMillis::AdvanceMs(1000U);
+    const uint32_t before = fxc::Millis();
     art.Update();
-    art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Release,
+    art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Release,
                        modules::UiOwner::P1});
-    Check(fxe::Millis() - before < 50U && art.PeekPacket(packet, 244U) &&
+    Check(fxc::Millis() - before < 50U && art.PeekPacket(packet, 244U) &&
               packet.bytes[1] == static_cast<uint8_t>(Art::Event::Tool) &&
               V2Fixture::Read(packet.bytes.data() + 2U, 4U) == session &&
               packet.bytes[15] == 1U,
@@ -1378,11 +1378,11 @@ void PhysicalBrushAuthorityPreemptsBulkAndFencesSessions() {
     fenced.BeginConnection();
     Send(fenced, Art::Op::Enter, 1U);
     Drain(fenced);
-    fenced.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Press,
+    fenced.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Press,
                           modules::UiOwner::P1});
-    fxe::ManualMillis::AdvanceMs(1000U);
+    fxc::ManualMillis::AdvanceMs(1000U);
     fenced.Update();
-    fenced.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Release,
+    fenced.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Release,
                           modules::UiOwner::P1});
     const uint32_t retiredSession = fenced.SessionId();
     Send(fenced, Art::Op::Exit, 2U);
@@ -1412,9 +1412,9 @@ void IdempotentEnterRetiresPriorV2Transfer() {
     Check(f.persistence.AdvancedTransportStorage() != nullptr,
           "v2 snapshot owns the advanced transport lease before Enter");
     const uint32_t session = f.art.SessionId();
-    const uint32_t before = fxe::Millis();
+    const uint32_t before = fxc::Millis();
     Send(f.art, Art::Op::Enter, 500U);
-    Check(fxe::Millis() - before < 50U && f.art.IsActive() &&
+    Check(fxc::Millis() - before < 50U && f.art.IsActive() &&
               f.art.SessionId() == session &&
               f.persistence.AdvancedTransportStorage() == nullptr,
           "idempotent Enter keeps authority and retires prior v2 transfer in-cycle");
@@ -1442,7 +1442,7 @@ void V2EffectClockOptIn() {
         V2Fixture::Put(packet, 1U, 1U);
         f.Ack(packet);
     };
-    fxe::ManualMillis::SetNowMs(1234U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(1234U); f.art.Update();
     inspect();
     const auto frameLow = f.Pop(20U); const auto frameHigh = f.Pop(20U);
     const auto effectLow = f.Pop(20U); const auto effectHigh = f.Pop(20U);
@@ -1457,11 +1457,11 @@ void V2EffectClockOptIn() {
               V2Fixture::Read(effectLow.bytes.data() + 16U, 4U) == 1234U &&
               V2Fixture::Read(effectHigh.bytes.data() + 16U, 4U) == 0U,
           "opt-in Inspect returns one bounded frozen frame/effect clock sample while frames are paused");
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 10U); f.art.Update();
-    fxe::ManualMillis::SetNowMs(9U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 10U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(9U); f.art.Update();
     inspect(); f.Pop(); f.Pop();
     const auto wrappedLow = f.Pop(20U);
-    fxe::ManualMillis::SetNowMs(509U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(509U); f.art.Update();
     const auto wrappedHigh = f.Pop(20U);
     Check(V2Fixture::Read(wrappedLow.bytes.data() + 16U, 4U) == 9U &&
               V2Fixture::Read(wrappedHigh.bytes.data() + 16U, 4U) == 1U &&
@@ -1544,7 +1544,7 @@ void V2TimelineWrapFrozenPairsAndConnectionLifetime() {
     V2Fixture f;
     const auto generation = f.persistence.AdvancedGeneration();
     const auto canvasGeneration = f.art.CanvasGeneration();
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 10U);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 10U);
     f.art.Update();
     f.Ack(V2Edit(f, 2U, {1, 0}));
     auto low = f.Pop(); auto high = f.Pop();
@@ -1552,23 +1552,23 @@ void V2TimelineWrapFrozenPairsAndConnectionLifetime() {
               V2Fixture::Read(low.bytes.data() + 13U, 2U) != 0U &&
               V2Fixture::Read(low.bytes.data() + 13U, 2U) == V2Fixture::Read(high.bytes.data() + 13U, 2U),
           "Play returns one nonzero paired frozen timeline sample");
-    fxe::ManualMillis::SetNowMs(9U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(9U); f.art.Update();
     f.Ack(f.Request(1U));
     low = f.Pop();
-    fxe::ManualMillis::SetNowMs(109U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(109U); f.art.Update();
     high = f.Pop();
     Check(V2Fixture::Read(low.bytes.data() + 16U, 4U) == 20U &&
               V2Fixture::Read(high.bytes.data() + 16U, 4U) == 0U &&
               V2Fixture::Read(low.bytes.data() + 13U, 2U) == V2Fixture::Read(high.bytes.data() + 13U, 2U),
           "uint32 clock wrap advances elapsed and delayed high half stays frozen");
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 100U); f.art.Update();
-    fxe::ManualMillis::SetNowMs(1000U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 100U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(1000U); f.art.Update();
     auto inspect = f.Ack(f.Request(1U)); low = f.Pop(); high = f.Pop();
     Check(V2Fixture::Read(high.bytes.data() + 16U, 4U) == 1U, "accumulated elapsed preserves high 32 bits across repeated clock wraps");
     f.Ack(V2Edit(f, 2U, {0, inspect.bytes[16]}));
     low = f.Pop(); high = f.Pop();
     const auto frozenLow = V2Fixture::Read(low.bytes.data() + 16U, 4U);
-    fxe::ManualMillis::SetNowMs(3000U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(3000U); f.art.Update();
     f.Ack(f.Request(1U)); low = f.Pop(); high = f.Pop();
     Check(V2Fixture::Read(low.bytes.data() + 16U, 4U) == frozenLow && low.bytes[15] == 0U,
           "pause freezes elapsed independently of subsequent input/render cadence");
@@ -1580,13 +1580,13 @@ void V2TimelineWrapFrozenPairsAndConnectionLifetime() {
     f.Ack(V2Edit(f, 2U, {1, 3})); f.Pop(); f.Pop();
     f.Ack(f.Request(1U)); low = f.Pop();
     f.art.EndConnection(); f.art.BeginConnection(); f.next = 1U;
-    fxe::ManualMillis::SetNowMs(3500U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(3500U); f.art.Update();
     f.Ack(f.Request(1U)); low = f.Pop(); high = f.Pop();
     Check(low.bytes[2] == 0x88U && high.bytes[2] == 0x89U && low.bytes[15] == 1U &&
               V2Fixture::Read(low.bytes.data() + 16U, 4U) == expected + 500U,
           "disconnect drops missing pending half; reconnect gets fresh coherent pair while playback continues");
     const auto staleFrame = high.bytes[15];
-    fxe::ManualMillis::SetNowMs(5000U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(5000U); f.art.Update();
     Check(f.art.SelectedFrame() != staleFrame,
           "delivery delay actually advances beyond the app-visible Pause frame");
     auto pauseAcrossBoundary = f.Ack(V2Edit(f, 2U, {0, staleFrame}));
@@ -1606,7 +1606,7 @@ void V2TimelineWrapFrozenPairsAndConnectionLifetime() {
               V2Fixture::Read(low.bytes.data() + 13U, 2U) ==
                   V2Fixture::Read(high.bytes.data() + 13U, 2U),
           "named Pause returns one coherent nonzero paired sample");
-    fxe::ManualMillis::SetNowMs(6500U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(6500U); f.art.Update();
     f.Ack(f.Request(1U)); low = f.Pop(); high = f.Pop();
     Check(low.bytes[15] == 0U && high.bytes[15] == staleFrame &&
               V2Fixture::Read(low.bytes.data() + 16U, 4U) ==
@@ -1634,15 +1634,15 @@ void V2PhysicalEditsConflictWithStagedReplacement() {
     Drain(f.art);
     f.Ack(V2Edit(f, 2U, {2, 1}), Art::Status::Busy);
     f.art.ObserveOccupancy(0U);
-    fxe::ManualMillis::SetNowMs(350U); f.art.Update(); Drain(f.art);
+    fxc::ManualMillis::SetNowMs(350U); f.art.Update(); Drain(f.art);
     f.Ack(f.TransferOp(11U, transfer), Art::Status::RevisionConflict);
     Check(f.persistence.AdvancedGeneration() == revision && f.persistence.AdvancedTransportStorage() == nullptr,
           "staged commit conflict retires bytes and preserves unseen physical work");
     f.Ack(f.Request(6U));
     Check(f.persistence.AdvancedGeneration() == ++revision && f.art.RedoCount() == 1U,
           "app Undo reaches physical history operation");
-    f.art.ObserveButton({modules::UserButton::Press, fxe::Button::Event::Press, modules::UiOwner::P1});
-    f.art.ObserveButton({modules::UserButton::Press, fxe::Button::Event::Release, modules::UiOwner::P1});
+    f.art.ObserveButton({modules::UserButton::Press, fxc::Button::Event::Press, modules::UiOwner::P1});
+    f.art.ObserveButton({modules::UserButton::Press, fxc::Button::Event::Release, modules::UiOwner::P1});
     Check(f.persistence.AdvancedGeneration() == revision &&
               f.art.RedoCount() == 1U,
           "unused physical center cannot consume app Redo history");
@@ -1659,7 +1659,7 @@ void V2PhysicalEditsConflictWithStagedReplacement() {
     const auto beforeTool = f.persistence.AdvancedDocument();
     revision = f.persistence.AdvancedGeneration();
     const auto history = f.art.UndoCount();
-    f.art.ObserveButton({modules::UserButton::Up, fxe::Button::Event::Press, modules::UiOwner::P1});
+    f.art.ObserveButton({modules::UserButton::Up, fxc::Button::Event::Press, modules::UiOwner::P1});
     Check(f.persistence.AdvancedGeneration() == revision + 1U && f.art.UndoCount() == history + 1U &&
               f.persistence.AdvancedDocument().Value().favorites[0].r == f.art.RecentColors()[0].r &&
               f.art.PaletteGeneration() == 0U,
@@ -1707,11 +1707,11 @@ void V2SameFrameAppStrokeCrossesPhysicalBrush() {
     held.art.ObserveOccupancy(UINT64_C(1) << BRUSH);
     Check(held.persistence.AdvancedGeneration() == afterApp,
           "app stroke does not repaint a physical brush that never moved");
-    held.art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Press,
+    held.art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Press,
                             modules::UiOwner::P1});
-    fxe::ManualMillis::AdvanceMs(1000U);
+    fxc::ManualMillis::AdvanceMs(1000U);
     held.art.Update();
-    held.art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Release,
+    held.art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Release,
                             modules::UiOwner::P1});
     const auto& physicallyErased = held.persistence.AdvancedDocument().Value().frames[0].emitters[BRUSH * 4U];
     Check(held.art.IsErasing() && physicallyErased.color.r == 0U &&
@@ -1721,7 +1721,7 @@ void V2SameFrameAppStrokeCrossesPhysicalBrush() {
           "next physical erase accepts the crossed brush and removes its app effect metadata");
     held.art.ObserveOccupancy(UINT64_C(1) << NEXT_BRUSH);
     held.art.ObserveOccupancy(0U);
-    fxe::ManualMillis::AdvanceMs(Art::PHYSICAL_RELEASE_MS);
+    fxc::ManualMillis::AdvanceMs(Art::PHYSICAL_RELEASE_MS);
     held.art.Update();
     Check(held.art.UndoCount() == 3U,
           "app-to-physical continuation is one new physical history boundary");
@@ -1749,10 +1749,10 @@ void V2SameFrameAppStrokeCrossesPhysicalBrush() {
     gap.art.ObserveOccupancy(UINT64_C(1) << BRUSH);
     gap.art.ObserveOccupancy(0U);
     Drain(gap.art);
-    fxe::ManualMillis::AdvanceMs(Art::PHYSICAL_RELEASE_MS - 1U);
+    fxc::ManualMillis::AdvanceMs(Art::PHYSICAL_RELEASE_MS - 1U);
     gap.Ack(V2Edit(gap, 3U, {0U, 77U, 0U, 3U, 1U, 31U, 32U, 33U, APP_ONLY}));
     const auto gapHistory = gap.art.UndoCount();
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     gap.art.Update();
     Check(gapHistory == 2U && gap.art.UndoCount() == gapHistory,
           "same-frame app stroke within the 350 ms release group closes the physical stroke once");
@@ -1763,11 +1763,11 @@ void V2PhysicalEraseClearsEffectMetadata() {
     V2Fixture f;
     f.Ack(V2Edit(f, 4U, {0, 2, 164, 6, 1, 1, 0, 3, 9}));
     const auto history = f.art.UndoCount();
-    f.art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Press,
+    f.art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Press,
                          modules::UiOwner::P1});
-    fxe::ManualMillis::AdvanceMs(1000U);
+    fxc::ManualMillis::AdvanceMs(1000U);
     f.art.Update();
-    f.art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Release,
+    f.art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Release,
                          modules::UiOwner::P1});
     Check(f.art.IsErasing(), "physical O hold selects Erase before stamping");
     Drain(f.art);
@@ -1777,7 +1777,7 @@ void V2PhysicalEraseClearsEffectMetadata() {
               erased.effect == modules::litchcraft_animation::Effect::Off && erased.durationMs == 0U,
           "physical Erase clears selected emitter RGB and effect metadata immediately");
     f.art.ObserveOccupancy(0U);
-    fxe::ManualMillis::SetNowMs(fxe::Millis() + Art::PHYSICAL_RELEASE_MS);
+    fxc::ManualMillis::SetNowMs(fxc::Millis() + Art::PHYSICAL_RELEASE_MS);
     f.art.Update();
     Check(f.art.UndoCount() == history + 1U,
           "physical effect erase closes as one shared artwork history operation");
@@ -1886,21 +1886,21 @@ void V2DocumentMutationsAloneDirtyPersistence() {
     Check(!f.persistence.IsDirty(), "initial authoritative document and mode become durable");
     const auto writes = f.sink.binaryAdmissions;
     f.Ack(V2Edit(f, 2U, {1, 0})); f.Pop(); f.Pop();
-    fxe::ManualMillis::SetNowMs(500U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(500U); f.art.Update();
     auto ack = f.Ack(f.Request(1U)); f.Pop(); f.Pop();
     f.Ack(V2Edit(f, 2U, {0, ack.bytes[16]})); f.Pop(); f.Pop();
     f.Ack(V2Edit(f, 2U, {2, 0})); f.Pop(); f.Pop();
     f.Ack(V2Edit(f, 3U, {0, 1, 0, 3, 1, 0, 0, 0, 1}));
-    fxe::ManualMillis::SetNowMs(6000U); f.art.Update(); f.persistence.Update();
+    fxc::ManualMillis::SetNowMs(6000U); f.art.Update(); f.persistence.Update();
     Check(!f.persistence.IsDirty() && f.sink.binaryAdmissions == writes,
           "timeline/ticks/inspect/no-op painting never request document persistence");
     f.Ack(V2FrameEdit(f, 3U, 0U, 0U, 137U));
     f.Ack(V2Edit(f, 3U, {0, 2, 0, 3, 1, 10, 20, 30, 1}));
     Check(f.persistence.IsDirty() && f.art.CanvasGeneration() == 0U,
           "advanced RGB dirties only sole document authority, never legacy canvas generation");
-    fxe::ManualMillis::SetNowMs(10999U); f.persistence.Update();
+    fxc::ManualMillis::SetNowMs(10999U); f.persistence.Update();
     Check(f.sink.binaryAdmissions == writes, "document persistence retains five-second trailing debounce");
-    fxe::ManualMillis::SetNowMs(11000U); f.persistence.Update();
+    fxc::ManualMillis::SetNowMs(11000U); f.persistence.Update();
     Check(f.sink.binaryAdmissions == writes + 1U, "real advanced edit submits one document snapshot after idle");
     f.sink.CompleteSuccess(); f.persistence.Update();
     Check(!f.persistence.IsDirty() && f.sink.current.size > Persistence::ADVANCED_BODY_OFFSET + 33U &&
@@ -1963,14 +1963,14 @@ void V2EditPauseAndEntryClockReset() {
     const uint8_t play[] = {1U, 0U};
     Check(f.art.ApplyConnectionOrdered(2U, play, sizeof(play)) == Art::Status::Ok,
           "fixture starts playback through explicit Play");
-    fxe::ManualMillis::SetNowMs(50U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(50U); f.art.Update();
     f.Ack(V2Edit(f, 3U, {0, 1, 0, 3, 1, 10, 20, 30, 1}));
     f.Ack(f.Request(1U)); auto low = f.Pop(); auto high = f.Pop();
     Check(low.bytes[15] == 0U && V2Fixture::Read(low.bytes.data() + 16U, 4U) == 50U,
           "accepted edit pauses current elapsed without manufacturing a frame seek");
     const auto generation = f.persistence.AdvancedGeneration();
     f.art.Exit(); Drain(f.art);
-    fxe::ManualMillis::SetNowMs(500U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(500U); f.art.Update();
     f.Ack(f.Request(1U)); low = f.Pop(); high = f.Pop();
     Check(low.bytes[15] == 0U, "inactive session does not play a retained document");
     Send(f.art, Art::Op::Enter, f.next++);
@@ -1980,11 +1980,11 @@ void V2EditPauseAndEntryClockReset() {
     Check(low.bytes[15] == 0U && high.bytes[15] == 0U && V2Fixture::Read(low.bytes.data() + 16U, 4U) == 0U,
           "app re-entry resets frame/time zero and stays paused");
     f.art.Exit(); Drain(f.art);
-    fxe::ManualMillis::SetNowMs(2000U);
-    f.art.ObserveEntryButton({modules::UserButton::P1X, fxe::Button::Event::Press, modules::UiOwner::P1}, 2000U, true);
-    f.art.ObserveEntryButton({modules::UserButton::P1O, fxe::Button::Event::Press, modules::UiOwner::P1}, 2020U, true);
-    f.art.ObserveEntryButton({modules::UserButton::P1X, fxe::Button::Event::Release, modules::UiOwner::P1}, 3500U, true);
-    fxe::ManualMillis::SetNowMs(2000U); f.art.Update(); Drain(f.art);
+    fxc::ManualMillis::SetNowMs(2000U);
+    f.art.ObserveEntryButton({modules::UserButton::P1X, fxc::Button::Event::Press, modules::UiOwner::P1}, 2000U, true);
+    f.art.ObserveEntryButton({modules::UserButton::P1O, fxc::Button::Event::Press, modules::UiOwner::P1}, 2020U, true);
+    f.art.ObserveEntryButton({modules::UserButton::P1X, fxc::Button::Event::Release, modules::UiOwner::P1}, 3500U, true);
+    fxc::ManualMillis::SetNowMs(2000U); f.art.Update(); Drain(f.art);
     f.Ack(f.Request(1U)); low = f.Pop(); high = f.Pop();
     Check(f.art.IsActive() && low.bytes[15] == 0U && high.bytes[15] == 0U &&
               V2Fixture::Read(low.bytes.data() + 16U, 4U) == 0U &&
@@ -2078,16 +2078,16 @@ void V2PhysicalBootHeapAdmitsAdvancedReplacement() {
     // Simplified physical paint controls preserve the fixed history owner.
     // Reject every nonthrowing allocation, not merely the observed large one.
     litchcraft_allocation_probe::maximumBytes = 0U;
-    physical.art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Press, modules::UiOwner::P1});
-    physical.art.ObserveButton({modules::UserButton::Up, fxe::Button::Event::Press, modules::UiOwner::P1});
-    physical.art.ObserveButton({modules::UserButton::Up, fxe::Button::Event::Release, modules::UiOwner::P1});
-    physical.art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Release, modules::UiOwner::P1});
+    physical.art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Press, modules::UiOwner::P1});
+    physical.art.ObserveButton({modules::UserButton::Up, fxc::Button::Event::Press, modules::UiOwner::P1});
+    physical.art.ObserveButton({modules::UserButton::Up, fxc::Button::Event::Release, modules::UiOwner::P1});
+    physical.art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Release, modules::UiOwner::P1});
     Drain(physical.art);
     Check(physical.art.FrameCount() == 1U && physical.art.UndoCount() == 0U,
           "physical O+Up cannot activate animation or create history");
     physical.art.ObserveOccupancy(UINT64_C(1) << 12U);
     physical.art.ObserveOccupancy(0U);
-    fxe::ManualMillis::AdvanceMs(Art::PHYSICAL_RELEASE_MS);
+    fxc::ManualMillis::AdvanceMs(Art::PHYSICAL_RELEASE_MS);
     physical.art.Update();
     Check(physical.art.UndoCount() == 1U, "physical paint creates one bounded history edit");
     Send(physical.art, Art::Op::Undo, physical.next++);
@@ -2391,11 +2391,11 @@ void V2FencingTimeoutAndLeaseRecovery() {
     f.Ack(begin);
     auto competing = f.Begin(bytes);
     f.Ack(competing, Art::Status::Busy);
-    fxe::ManualMillis::SetNowMs(5000U);
+    fxc::ManualMillis::SetNowMs(5000U);
     f.persistence.Update();
     Check(f.sink.binaryAdmissions == 0U, "transport lease interlocks trailing autosave");
     f.Ack(begin); // Replay must not move the inactivity deadline.
-    fxe::ManualMillis::SetNowMs(6000U);
+    fxc::ManualMillis::SetNowMs(6000U);
     f.art.Update();
     Check(f.persistence.AdvancedTransportStorage() == nullptr, "six-second timeout not extended by duplicate Begin");
     f.Ack(f.TransferOp(11U, transfer), Art::Status::Incomplete);
@@ -2431,12 +2431,12 @@ void V2FencingTimeoutAndLeaseRecovery() {
     fresh = f.Begin(bytes); f.Ack(fresh);
     const auto freshId = V2Fixture::Read(fresh.bytes.data() + 7U, 2U);
     for (uint16_t offset = 0U; offset < 35U; ++offset) {
-        fxe::ManualMillis::SetNowMs(6000U + 5000U * (offset + 1U));
+        fxc::ManualMillis::SetNowMs(6000U + 5000U * (offset + 1U));
         auto chunk = f.TransferOp(10U, freshId);
         V2Fixture::Put(chunk, offset, 2U); V2Fixture::Put(chunk, bytes.bytes[offset], 1U);
         f.Ack(chunk);
     }
-    fxe::ManualMillis::SetNowMs(186000U); f.art.Update();
+    fxc::ManualMillis::SetNowMs(186000U); f.art.Update();
     Check(f.persistence.AdvancedTransportStorage() == nullptr, "180-second absolute deadline bounds continuously progressing transfer");
     std::printf("[V2] deadlines/leases/session/base/cancel/reconnect passed\n");
 }
@@ -2449,7 +2449,7 @@ void V2IntegrityReceiptsAndLegacyCompatibility() {
     f.storage.envelope.bytes[100] ^= 1U;
     f.Ack(f.TransferOp(11U, V2Fixture::Read(begin.bytes.data() + 7U, 2U)), Art::Status::IntegrityFailure);
     Check(f.persistence.AdvancedGeneration() == 1U && f.persistence.AdvancedTransportStorage() == nullptr, "CRC failure preserves live body and releases staging");
-    bytes.bytes[0] = 4U; bytes.crc32 = fxe::Crc32(bytes.bytes.data(), bytes.size);
+    bytes.bytes[0] = 4U; bytes.crc32 = fxc::Crc32(bytes.bytes.data(), bytes.size);
     begin = f.Begin(bytes); f.Ack(begin);
     f.Upload(bytes, V2Fixture::Read(begin.bytes.data() + 7U, 2U), 244U);
     f.Ack(f.TransferOp(11U, V2Fixture::Read(begin.bytes.data() + 7U, 2U)), Art::Status::Unsupported);
@@ -2635,7 +2635,7 @@ void V2SessionZeroSnapshotCancelReleasesLeaseWhilePaused() {
     const auto snapshot = SharedV2Packet("snapshot_session_zero_request");
     CheckV2Fixture(f.Ack(snapshot), "snapshot_inactive_ack");
     CheckV2Fixture(f.Pop(), "snapshot_begin");
-    fxe::ManualMillis::SetNowMs(5000U); f.persistence.Update();
+    fxc::ManualMillis::SetNowMs(5000U); f.persistence.Update();
     Check(f.sink.binaryAdmissions == 0U, "paused outgoing snapshot retains autosave lease until cancelled");
     auto cancel = SharedV2Packet("cancel_session_zero_request");
     auto unrelated = cancel; unrelated.bytes[9] = 9U;
@@ -2698,7 +2698,7 @@ void V2InactiveNonzeroSessionSnapshotCancel() {
     const auto transfer = V2Fixture::Read(snapshot.bytes.data() + 7U, 2U);
     f.Ack(snapshot);
     Check(f.Pop().bytes[2] == 0x84U, "inactive nonzero-session snapshot begins while mutations paused");
-    fxe::ManualMillis::SetNowMs(5000U); f.persistence.Update();
+    fxc::ManualMillis::SetNowMs(5000U); f.persistence.Update();
     Check(f.sink.binaryAdmissions == 0U, "inactive nonzero outgoing snapshot interlocks autosave");
     auto cancel = f.TransferOp(12U, transfer);
     auto wrongSession = cancel; wrongSession.bytes[3] ^= 1U;
@@ -2742,20 +2742,20 @@ void AdvancedPersistenceLane() {
           "empty binary transaction lane has no advanced artwork");
 
     auto first = AdvancedDocument(8U, 11U);
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ManualMillis::SetNowMs(100U);
     Check(persistence.SetAdvancedDocument(first, true),
           "configured binary backend accepts an eight-frame authority");
-    fxe::ManualMillis::SetNowMs(5099U);
+    fxc::ManualMillis::SetNowMs(5099U);
     persistence.Update();
     Check(sink.binaryAdmissions == 0U && sink.jsonAdmissions == 0U,
           "advanced artwork remains coalesced at 4999ms and never reaches JSON");
-    fxe::ManualMillis::SetNowMs(5100U);
+    fxc::ManualMillis::SetNowMs(5100U);
     persistence.Update();
     Check(sink.binaryAdmissions == 1U && sink.jsonAdmissions == 0U &&
               sink.pending.size <= Persistence::ADVANCED_SLOT_BYTES,
           "advanced artwork uses only the bounded binary lane at 5000ms");
     auto pendingEdit = AdvancedDocument(8U, 19U);
-    fxe::ManualMillis::SetNowMs(5200U);
+    fxc::ManualMillis::SetNowMs(5200U);
     Check(persistence.SetAdvancedDocument(pendingEdit, true),
           "newer live artwork may change while an older receipt is pending");
     sink.CompleteSuccess();
@@ -2763,19 +2763,19 @@ void AdvancedPersistenceLane() {
     sink.readCostMs = 37U;
     persistence.Update();
     std::printf("[ARTWORK_COMPLETION_LATENCY] injected_read_ms=37 caller_ms=%u reads=%u\n",
-                unsigned(fxe::Millis() - 5200U), sink.reads - readsBeforeCompletion);
-    Check(sink.reads == readsBeforeCompletion && fxe::Millis() == 5200U,
+                unsigned(fxc::Millis() - 5200U), sink.reads - readsBeforeCompletion);
+    Check(sink.reads == readsBeforeCompletion && fxc::Millis() == 5200U,
           "verified worker receipt completes without synchronous flash reads on the input/render caller");
     sink.readCostMs = 0U;
     Check(persistence.IsDirty() && persistence.HasAdvancedDocument() &&
               persistence.AdvancedDocument().Value().sparkleSeed ==
                   pendingEdit.Value().sparkleSeed,
           "verifying older receipt A never overwrites newer live edit B");
-    fxe::ManualMillis::SetNowMs(10199U);
+    fxc::ManualMillis::SetNowMs(10199U);
     persistence.Update();
     Check(sink.binaryAdmissions == 1U,
           "newer edit B retains its own 4999ms trailing deadline");
-    fxe::ManualMillis::SetNowMs(10200U);
+    fxc::ManualMillis::SetNowMs(10200U);
     persistence.Update();
     Check(sink.binaryAdmissions == 2U,
           "newer edit B queues at its own 5000ms trailing deadline");
@@ -2806,10 +2806,10 @@ void AdvancedPersistenceLane() {
           "a transient unreadable current becomes authoritative on a successful retry");
 
     auto second = AdvancedDocument(8U, 29U);
-    fxe::ManualMillis::SetNowMs(11000U);
+    fxc::ManualMillis::SetNowMs(11000U);
     Check(persistence.SetAdvancedDocument(second, false),
           "a later advanced document replaces live authority");
-    fxe::ManualMillis::SetNowMs(16000U);
+    fxc::ManualMillis::SetNowMs(16000U);
     persistence.Update();
     sink.CompleteInterrupted();
     persistence.Update();
@@ -2832,14 +2832,14 @@ void AdvancedPersistenceLane() {
     const size_t futureBodySize =
         static_cast<size_t>(sink.current.bytes[8]) |
         (static_cast<size_t>(sink.current.bytes[9]) << 8U);
-    const uint32_t futureBodyCrc = fxe::Crc32(
+    const uint32_t futureBodyCrc = fxc::Crc32(
         sink.current.bytes.data() + Persistence::ADVANCED_BODY_OFFSET,
         futureBodySize);
     for (size_t byte = 0U; byte < 4U; ++byte) {
         sink.current.bytes[12U + byte] =
             static_cast<uint8_t>(futureBodyCrc >> (8U * byte));
     }
-    const uint32_t futureEnvelopeCrc = fxe::Crc32(
+    const uint32_t futureEnvelopeCrc = fxc::Crc32(
         sink.current.bytes.data(),
         sink.current.size - Persistence::ADVANCED_ENVELOPE_TRAILER_BYTES);
     for (size_t byte = 0U; byte < 4U; ++byte) {
@@ -2967,10 +2967,10 @@ void DirtyAdvancedExitDefersEncodingAndMutexWait() {
     Check(coordinator.ArtPersistence().SetAdvancedDocument(
               AdvancedDocument(8U, 93U), true),
           "deferred encoding fixture adopts dirty advanced authority");
-    const uint32_t before = fxe::Millis();
+    const uint32_t before = fxc::Millis();
     const auto exit = Request(coordinator.Litchcraft(), Art::Op::Exit, 2U);
     coordinator.HandleLitchcraftPacket(exit.bytes.data(), exit.size);
-    Check(fxe::Millis() == before && !coordinator.Litchcraft().IsActive() &&
+    Check(fxc::Millis() == before && !coordinator.Litchcraft().IsActive() &&
               stateMachine.IsPlacementModeActive() && sink.retained == 0U &&
               sink.documentAdmissions == 0U,
           "dirty advanced Exit returns in-cycle while worker mutex is held and Setup owns render");
@@ -3005,7 +3005,7 @@ void DirtyAdvancedExitDefersEncodingAndMutexWait() {
     coordinator.HandleLitchcraftPacket(begin.bytes.data(), begin.size, false);
     Check(coordinator.ArtPersistence().AdvancedTransportStorage() != nullptr,
           "inactive storage transfer retains its bounded transport lease");
-    fxe::ManualMillis::AdvanceMs(6000U);
+    fxc::ManualMillis::AdvanceMs(6000U);
     coordinator.UpdateLitchcraft();
     Check(coordinator.ArtPersistence().AdvancedTransportStorage() == nullptr &&
               presentation.acquired == exitPublications && presentation.released == exitPublications,
@@ -3016,13 +3016,13 @@ void DirtyAdvancedExitDefersEncodingAndMutexWait() {
 void AdvancedBackpressureRapidEditsExitAndReboot() {
     V2Fixture f;
     f.sink.admission = Admission::Deferred;
-    fxe::ManualMillis::SetNowMs(5000U);
+    fxc::ManualMillis::SetNowMs(5000U);
     f.persistence.Update();
     Check(f.sink.binaryAdmissions == 0U && f.persistence.IsDirty() &&
               !f.persistence.HasFailure(),
           "saturated shared worker retains dirty advanced artwork without a false failure");
     for (uint8_t edit = 1U; edit <= 60U; ++edit) {
-        fxe::ManualMillis::SetNowMs(5000U + edit);
+        fxc::ManualMillis::SetNowMs(5000U + edit);
         f.Ack(V2Edit(f, 3U, {0, edit, 0, 3, 1, edit, 8, 9, 1}));
         f.persistence.Update();
     }
@@ -3108,7 +3108,7 @@ void AdvancedExitReentrySnapshotDuringModeSave() {
     Check(f.art.IsActive() && enteredSession != exitedSession,
           "immediate reentry receives new authority while the old inactive save remains pending");
     f.sink.CompleteSuccess(); f.persistence.Update();
-    fxe::ManualMillis::SetNowMs(fxe::Millis() + 100U);
+    fxc::ManualMillis::SetNowMs(fxc::Millis() + 100U);
     f.persistence.Update();
     Check(f.persistence.IsSaving() && !f.sink.pendingAdvanced,
           "reentry's independent 100ms mode save occupies only the static lane");
@@ -4030,9 +4030,9 @@ void V2InactiveStorageRetainedSession() {
         if (transition == 0U) f.Ack(f.TransferOp(12U, transfer));
         else if (transition == 1U) Send(f.art, Art::Op::Enter, f.next++);
         else if (transition == 2U) {
-            f.art.ObserveEntryButton({modules::UserButton::P1X, fxe::Button::Event::Press, modules::UiOwner::P1}, 0U, true);
-            f.art.ObserveEntryButton({modules::UserButton::P1O, fxe::Button::Event::Press, modules::UiOwner::P1}, 10U, true);
-            f.art.ObserveEntryButton({modules::UserButton::P1X, fxe::Button::Event::Release, modules::UiOwner::P1}, 3000U, true);
+            f.art.ObserveEntryButton({modules::UserButton::P1X, fxc::Button::Event::Press, modules::UiOwner::P1}, 0U, true);
+            f.art.ObserveEntryButton({modules::UserButton::P1O, fxc::Button::Event::Press, modules::UiOwner::P1}, 10U, true);
+            f.art.ObserveEntryButton({modules::UserButton::P1X, fxc::Button::Event::Release, modules::UiOwner::P1}, 3000U, true);
         }
         else f.art.EndConnection();
         Check(f.persistence.AdvancedTransportStorage() == nullptr,
@@ -4066,7 +4066,7 @@ int main() {
     V2StoreOnlyMetadataBeforeFirstArtwork();
     V2ReplyShapeBelongsToRequestContract();
     V2ReplacementRetiresStreamWithoutBlankOrRuntimeReversion();
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
     DebounceAndReceiptGenerations();
     ContinuousDrawingAndNoops();
     PaletteDebounceAndMigration();

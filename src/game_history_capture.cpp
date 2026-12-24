@@ -22,7 +22,7 @@ bool ReadAuthority(const Position& position, PositionAuthority& out) {
     out = {};
     const auto variant = position.bytes[POSITION_BYTES - 1U] == INVALID_SQUARE
                              ? Variant::Classic : Variant::Duck;
-    fxe::FixedString<litch_max::FEN_BUFFER_CAPACITY> fen;
+    fxc::FixedString<litch_max::FEN_BUFFER_CAPACITY> fen;
     uint8_t duck = INVALID_SQUARE;
     if (!DecodePosition(position, variant, fen, duck)) return false;
     const auto text = fen.View();

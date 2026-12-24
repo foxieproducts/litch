@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 
 namespace runtime {
 
@@ -54,7 +54,7 @@ class DesyncDetector {
 
     void Reset() {
         m_recoveryActive = false;
-        m_stableElapsed = fxe::ElapsedTime();
+        m_stableElapsed = fxc::ElapsedTime();
         m_wasStable = false;
     }
 
@@ -95,7 +95,7 @@ class DesyncDetector {
 
     bool m_recoveryActive = false;
 
-    fxe::ElapsedTime m_stableElapsed;
+    fxc::ElapsedTime m_stableElapsed;
     bool m_wasStable = false;
 };
 

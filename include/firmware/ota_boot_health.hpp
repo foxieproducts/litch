@@ -3,7 +3,7 @@
 #include <array>
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "modules/ota_post_boot_verifier.hpp"
 
 namespace hardware {
@@ -15,8 +15,8 @@ namespace firmware {
 // One boot's progress belongs to FirmwareSystem. Timers start on its first
 // runtime poll, after setup, rather than during static construction.
 struct RuntimeBootHealthState {
-    fxe::ElapsedTime sinceLoopStart;
-    fxe::ElapsedTime sinceCommitAttempt;
+    fxc::ElapsedTime sinceLoopStart;
+    fxc::ElapsedTime sinceCommitAttempt;
     bool boundaryReached = false;
     uint32_t startupCompletedAtMs = UINT32_MAX;
     bool commitFinished = false;

@@ -1,7 +1,8 @@
+#include "modules/setting_category.hpp"
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/settings_store.hpp"
 #include "hardware/lis2dw12_settings.hpp"
 #include "modules/settings_registry.hpp"
 
@@ -20,17 +21,17 @@ void Check(const bool condition, const char* message) {
 void CheckDescriptors() {
     struct Expected {
         const char* key;
-        fxe::SettingType type;
+        fxc::SettingType type;
     };
     static constexpr Expected EXPECTED[] = {
-        {"MOTION_WAKE_ENABLED", fxe::SettingType::Bool},
-        {"MOTION_WAKE_MODE", fxe::SettingType::Enum},
-        {"MOTION_WAKE_THRESHOLD_MG", fxe::SettingType::UInt32},
-        {"MOTION_WAKE_DURATION_MS", fxe::SettingType::UInt32},
-        {"TAP_WAKE_THRESHOLD_MG", fxe::SettingType::UInt32},
-        {"TAP_WAKE_SHOCK_MS", fxe::SettingType::UInt32},
-        {"P1_X_DEEP_WAKE_ENABLED", fxe::SettingType::Bool},
-        {"P1_X_WAKE_HOLD_MS", fxe::SettingType::UInt32},
+        {"MOTION_WAKE_ENABLED", fxc::SettingType::Bool},
+        {"MOTION_WAKE_MODE", fxc::SettingType::Enum},
+        {"MOTION_WAKE_THRESHOLD_MG", fxc::SettingType::UInt32},
+        {"MOTION_WAKE_DURATION_MS", fxc::SettingType::UInt32},
+        {"TAP_WAKE_THRESHOLD_MG", fxc::SettingType::UInt32},
+        {"TAP_WAKE_SHOCK_MS", fxc::SettingType::UInt32},
+        {"P1_X_DEEP_WAKE_ENABLED", fxc::SettingType::Bool},
+        {"P1_X_WAKE_HOLD_MS", fxc::SettingType::UInt32},
     };
 
     for (const auto& expected : EXPECTED) {
@@ -40,7 +41,7 @@ void CheckDescriptors() {
         if (descriptor != nullptr) {
             Check(descriptor->type == expected.type,
                   "settings: descriptor type matches contract");
-            Check(descriptor->category == fxe::SettingCategory::Hardware,
+            Check(descriptor->category == modules::setting_category::Hardware,
                   "settings: motion tuning is hardware category");
             Check(descriptor->IsVisibleToApp(),
                   "settings: motion tuning is app-visible and BLE-enumerated");
@@ -55,9 +56,9 @@ void CheckDescriptors() {
 }
 
 void CheckReadDefaultsAndMutations() {
-    fxe::SettingsStoreConfig storeConfig;
+    fxc::SettingsStoreConfig storeConfig;
     storeConfig.path = "build/test_lis2dw12_settings.json";
-    fxe::SettingsStore settings(storeConfig);
+    fxc::SettingsStore settings(storeConfig);
 
     const auto defaults = hardware::lis2dw12_settings::Read(settings);
     Check(defaults.enabled &&

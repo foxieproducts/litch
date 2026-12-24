@@ -2,8 +2,8 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/test_assert.hpp"
 
 #include <litch_max/chess_notation.hpp>
 #include "modules/coach_insight.hpp"
@@ -301,7 +301,7 @@ void ObserveExpectedBoard(runtime::GameStateMachine& sm,
     runtime::InteractionDispatcher dispatcher(sm, coordinator);
     const uint64_t occupied = sm.GetExpectedOccupancyMask();
     (void)dispatcher.DispatchBoardObservation({
-        fxe::Millis(), sm.GetLastBoardObservationSequence() + 1U,
+        fxc::Millis(), sm.GetLastBoardObservationSequence() + 1U,
         sm.GetPhysicalOccupancyMask() ^ occupied, occupied});
 }
 
@@ -337,7 +337,7 @@ HintCaseResult RunCompletedHintCase(const char* path,
     (void)coord.LoadOrInitialize();
     ObserveExpectedBoard(sm, coord);
     coord.Update();
-    fxe::ManualMillis::AdvanceMs(500U);
+    fxc::ManualMillis::AdvanceMs(500U);
     coord.Update();
 
     HintCaseResult out;
@@ -346,7 +346,7 @@ HintCaseResult RunCompletedHintCase(const char* path,
     return out;
 }
 
-void CheckHintCase(fxe::test_support::TestResults& results,
+void CheckHintCase(fxc::test_support::TestResults& results,
                    const HintCaseResult& actual,
                    const uint8_t expectedFrom,
                    const uint8_t expectedTo,
@@ -357,14 +357,14 @@ void CheckHintCase(fxe::test_support::TestResults& results,
     results.Check(actual.toSquare == expectedTo, "calculated hint destination matches engine result");
 }
 
-void CheckRejectedHintCase(fxe::test_support::TestResults& results,
+void CheckRejectedHintCase(fxc::test_support::TestResults& results,
                            const HintCaseResult& actual, const char* message) {
     results.Check(!actual.hintValid, message);
     results.Check(actual.startCount == 2U,
                   "missing calculated result retries after backoff instead of inventing a legal move");
 }
 
-void CheckTerminalPosition(fxe::test_support::TestResults& results,
+void CheckTerminalPosition(fxc::test_support::TestResults& results,
                            const char* path,
                            const char* fen,
                            const TerminalState terminalState) {
@@ -404,7 +404,7 @@ struct DeferredCastleCase {
 };
 
 void CheckResultReadyAtCastleCommitIsRejected(
-    fxe::test_support::TestResults& results,
+    fxc::test_support::TestResults& results,
     const DeferredCastleCase& fixture) {
     constexpr const char* PATH =
         "build/test_hint_result_ready_at_castle_commit.json";
@@ -415,7 +415,7 @@ void CheckResultReadyAtCastleCommitIsRejected(
     results.Check(settings.Load(), "stale-result castle settings load");
     settings.Doc()[modules::KEY_GAME_FEN] = fixture.fen;
 
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     DeferredCastleHintEngine engine(fixture.move);
     runtime::GameStateMachine sm(MakeStateMachineConfig());
     sm.Reset();
@@ -429,7 +429,7 @@ void CheckResultReadyAtCastleCommitIsRejected(
     uint64_t observed = 0ULL;
     const auto observe = [&](const uint64_t occupancy) {
         sequence = dispatcher.DispatchBoardObservation({
-            fxe::Millis(), sequence + 1U, observed ^ occupancy, occupancy});
+            fxc::Millis(), sequence + 1U, observed ^ occupancy, occupancy});
         observed = occupancy;
         coord.Update();
     };
@@ -503,7 +503,7 @@ void CheckResultReadyAtCastleCommitIsRejected(
         accepted ? 1U : 0U);
 }
 
-void CheckDeferredHintDuringCastle(fxe::test_support::TestResults& results,
+void CheckDeferredHintDuringCastle(fxc::test_support::TestResults& results,
                                   const DeferredCastleCase& fixture,
                                   const bool firstPlayerIsP2,
                                   const bool boardRotate) {
@@ -522,7 +522,7 @@ void CheckDeferredHintDuringCastle(fxe::test_support::TestResults& results,
     settings.Doc()[modules::ui_color_keys::P2_END_PIECE_WHEEL] = 0U;
     modules::player_end_palette::SynchronizeLegacyAliases(settings.Doc());
     const bool squareRotate = modules::ComputeSquareRotate(boardRotate, firstPlayerIsP2);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     DeferredCastleHintEngine engine(fixture.move);
     runtime::GameStateMachine sm(MakeStateMachineConfig());
     sm.Reset();
@@ -537,7 +537,7 @@ void CheckDeferredHintDuringCastle(fxe::test_support::TestResults& results,
     uint64_t observed = 0ULL;
     const auto observe = [&](const uint64_t occupancy) {
         sequence = dispatcher.DispatchBoardObservation({
-            fxe::Millis(), sequence + 1U, observed ^ occupancy, occupancy});
+            fxc::Millis(), sequence + 1U, observed ^ occupancy, occupancy});
         observed = occupancy;
         coord.Update();
     };
@@ -551,8 +551,8 @@ void CheckDeferredHintDuringCastle(fxe::test_support::TestResults& results,
                   "production coordinator owns one unfinished background hint");
 
     observe(before & ~(UINT64_C(1) << fixture.kingFrom));
-    fxe::ManualMillis::AdvanceMs(200U);
-    dispatcher.DispatchTick(fxe::Millis());
+    fxc::ManualMillis::AdvanceMs(200U);
+    dispatcher.DispatchTick(fxc::Millis());
     observe(kingPlaced);
 
     bool sawRookPieceOn = false;
@@ -577,7 +577,7 @@ void CheckDeferredHintDuringCastle(fxe::test_support::TestResults& results,
             sm, &coord.GetEngineDerivedState(), &coord,
             boardRotate, firstPlayerIsP2, squareRotate);
         const bool replayParity = replayFrame.board ==
-            fxe::HashRgbFrame(frame.data(), hardware::BOARD_LED_COUNT);
+            fxc::HashRgbFrame(frame.data(), hardware::BOARD_LED_COUNT);
         results.Check(replayParity,
                       "coordinator-backed replay preserves moved-piece ownership and castle prompts");
         uint32_t edgeEnergy = 0U;
@@ -699,12 +699,12 @@ void CheckDeferredHintDuringCastle(fxe::test_support::TestResults& results,
                         moverTurnVisible && !unrelatedEdgeVisible && hintEdgeParity);
     };
     checkpoint("worker-running-king-placed");
-    fxe::ManualMillis::AdvanceMs(200U);
-    dispatcher.DispatchTick(fxe::Millis());
+    fxc::ManualMillis::AdvanceMs(200U);
+    dispatcher.DispatchTick(fxc::Millis());
     coord.Update();
     checkpoint("worker-running-rook-pulse");
-    fxe::ManualMillis::AdvanceMs(400U);
-    dispatcher.DispatchTick(fxe::Millis());
+    fxc::ManualMillis::AdvanceMs(400U);
+    dispatcher.DispatchTick(fxc::Millis());
     coord.Update();
     checkpoint("worker-running-bloom-expired");
     results.Check(sawRookPieceOn && sawRookPieceOff,
@@ -712,15 +712,15 @@ void CheckDeferredHintDuringCastle(fxe::test_support::TestResults& results,
 
     engine.ReleaseResult();
     for (uint8_t i = 0U; i < 3U; ++i) {
-        fxe::ManualMillis::AdvanceMs(100U);
-        dispatcher.DispatchTick(fxe::Millis());
+        fxc::ManualMillis::AdvanceMs(100U);
+        dispatcher.DispatchTick(fxc::Millis());
         coord.Update();
     }
     checkpoint("worker-done-rook-still-awaited");
     results.Check(engine.resultsConsumed == 1U && !sm.IsHintThinkingActive(),
                   "completed hint is consumed while the castle still awaits its rook");
-    fxe::ManualMillis::AdvanceMs(4100U);
-    dispatcher.DispatchTick(fxe::Millis());
+    fxc::ManualMillis::AdvanceMs(4100U);
+    dispatcher.DispatchTick(fxc::Millis());
     coord.Update();
     checkpoint("worker-consumed-five-second-rook-wait");
     observe(kingPlaced & ~(UINT64_C(1) << fixture.rookFrom));
@@ -739,10 +739,10 @@ void CheckDeferredHintDuringCastle(fxe::test_support::TestResults& results,
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("HINT_FAILURE_RECOVERY");
+    fxc::test_support::TestResults results("HINT_FAILURE_RECOVERY");
     results.Start();
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
 
     const DeferredCastleCase captured{
         "captured-white-kingside",
@@ -849,7 +849,7 @@ int main() {
         uint8_t toSquare = 0U;
         results.Check(!sm.TryGetHintMoveSquares(fromSquare, toSquare),
                       "failed start has no calculated Hint");
-        fxe::ManualMillis::AdvanceMs(500U);
+        fxc::ManualMillis::AdvanceMs(500U);
         coord.Update();
         results.Check(sm.TryGetHintMoveSquares(fromSquare, toSquare),
                       "successful retry reveals its actual calculated move after the initial window");
@@ -877,12 +877,12 @@ int main() {
         ObserveExpectedBoard(sm, coord);
         engine.SetLegalFailures(1U);
 
-        fxe::ManualMillis::SetNowMs(2000U);
+        fxc::ManualMillis::SetNowMs(2000U);
         coord.Update();
         coord.Update();
         results.Check(engine.StartCount() == 0U, "legal-cache failure is not retried in a tight loop");
 
-        fxe::ManualMillis::SetNowMs(2250U);
+        fxc::ManualMillis::SetNowMs(2250U);
         coord.Update();
         uint8_t fromSquare = 0U;
         uint8_t toSquare = 0U;
@@ -892,7 +892,7 @@ int main() {
         results.Check(sm.TryGetHintMoveSquares(fromSquare, toSquare) &&
                           fromSquare == 48U && toSquare == 40U,
                       "legal-cache retry caches its exact scripted a2-a3 result");
-        fxe::ManualMillis::AdvanceMs(500U);
+        fxc::ManualMillis::AdvanceMs(500U);
         coord.Update();
         results.Check(engine.StartCount() == 1U &&
                           sm.TryGetHintMoveSquares(fromSquare, toSquare) &&
@@ -917,7 +917,7 @@ int main() {
         results.Check(coord.LoadOrInitialize(), "coach-insight coordinator load");
         ObserveExpectedBoard(sm, coord);
         coord.Update();
-        fxe::ManualMillis::AdvanceMs(500U);
+        fxc::ManualMillis::AdvanceMs(500U);
         coord.Update();
         coord.Update();
         results.Check(engine.HasContinuousSearchBudget() &&
@@ -1015,7 +1015,7 @@ int main() {
         sm.SetHintDisplayRequested(true);
         engine.SetThinkResult(failure);
         coord.SetCoachingHintActive(true);
-        fxe::ManualMillis::AdvanceMs(500U);
+        fxc::ManualMillis::AdvanceMs(500U);
         coord.Update();
         uint8_t fromSquare = 0U;
         uint8_t toSquare = 0U;
@@ -1059,7 +1059,7 @@ int main() {
         coord.SetCoachingHintActive(false);
         coord.SetCoachingHintActive(true);
         coord.Update();
-        fxe::ManualMillis::AdvanceMs(500U);
+        fxc::ManualMillis::AdvanceMs(500U);
         coord.Update();
         uint8_t fromSquare = 64U;
         uint8_t toSquare = 64U;

@@ -7,7 +7,7 @@ void TestConnectedHintTransportAdmission() {
     namespace hint = modules::connected_hint_wire;
     std::array<uint8_t, hint::MAX_OBJECT_BYTES> largest{};
     largest[0U] = hint::VERSION; largest[1U] = hint::REQUEST_KIND;
-    fxe::WriteU32LE(1U, largest.data() + 2U);
+    fxc::WriteU32LE(1U, largest.data() + 2U);
     largest[29U] = hint::MAX_PREFIX_MOVES; largest[30U] = hint::MAX_FEN_BYTES;
     std::fill_n(largest.data() + hint::REQUEST_HEADER_BYTES, hint::MAX_FEN_BYTES, uint8_t(' '));
     uint32_t decodedId = 0U;
@@ -55,9 +55,9 @@ void TestConnectedHintTransportAdmission() {
                   modules::ConnectionSession::OBJECT_CAPACITY, 234U),
               "connected engine activates the real common session");
         std::array<uint8_t, 8U> body{};
-        fxe::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, body.data());
+        fxc::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, body.data());
         body[3U] = modules::ConnectionSession::ORDERED_CAPACITY;
-        fxe::WriteU16LE(10U, body.data() + 4U);
+        fxc::WriteU16LE(10U, body.data() + 4U);
         std::array<uint8_t, 20U> packet{};
         size_t size = 0U;
         Check(wire::Codec::Encode({{wire::Kind::Control, uint8_t(wire::Control::Open),
@@ -142,10 +142,10 @@ void TestConnectedHintTransportCapacity() {
     using Peer = modules::BleServiceConnectionEpochTestPeer;
     namespace wire = modules::connection_session_codec;
     namespace hint = modules::connected_hint_wire;
-    const auto priorTime = fxe::ManualMillis::NowMs();
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    const auto priorTime = fxc::ManualMillis::NowMs();
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     for (const uint16_t packetMaximum : {uint16_t(20U), uint16_t(244U)}) {
-        fxe::ManualMillis::SetNowMs(1000U);
+        fxc::ManualMillis::SetNowMs(1000U);
         modules::SettingsStoreConfig settingsConfig;
         settingsConfig.path = "/tmp/litch-connected-transport-fixture.json";
         settingsConfig.deferredSaveDelayMs = 100000U;
@@ -166,7 +166,7 @@ void TestConnectedHintTransportCapacity() {
         state.Reset(); Check(settings.Load(), "transport capacity settings load"); engine.Reset();
         Check(game.LoadOrInitialize(), "transport capacity real coordinator initializes");
         const auto occupancy = state.GetExpectedOccupancyMask();
-        (void)ingress.DispatchBoardObservation({fxe::Millis(), 1U, occupancy, occupancy});
+        (void)ingress.DispatchBoardObservation({fxc::Millis(), 1U, occupancy, occupancy});
         game.Update();
         Check(Peer::Configure(service, settings, control), "transport capacity queues initialize");
         service.SetLitchcraftCoordinator(&game);
@@ -177,9 +177,9 @@ void TestConnectedHintTransportCapacity() {
                   modules::ConnectionSession::OBJECT_CAPACITY, packetMaximum - 10U),
               "transport capacity negotiates actual minimum or extended Object body");
         std::array<uint8_t, 8U> open{};
-        fxe::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, open.data());
+        fxc::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, open.data());
         open[3U] = modules::ConnectionSession::ORDERED_CAPACITY;
-        fxe::WriteU16LE(10U, open.data() + 4U);
+        fxc::WriteU16LE(10U, open.data() + 4U);
         std::array<uint8_t, 20U> packet{};
         size_t size = 0U;
         Check(wire::Codec::Encode({{wire::Kind::Control, uint8_t(wire::Control::Open),
@@ -224,7 +224,7 @@ void TestConnectedHintTransportCapacity() {
             std::array<uint8_t, 10U> result{
                 hint::VERSION, uint8_t(hint::Action::Result), 0U, 0U, 0U, 0U,
                 52U, 36U, 0U, 0xffU};
-            fxe::WriteU32LE(game.ConnectedHintRequestId(), result.data() + 2U);
+            fxc::WriteU32LE(game.ConnectedHintRequestId(), result.data() + 2U);
             Check(wire::Codec::Encode({{wire::Kind::Ordered, hint::ORDERED_OPCODE,
                           Peer::OrderedToken(service), 2U}, {result.data(), result.size()}},
                       {packet.data(), packet.size()}, size) == wire::Error::None,
@@ -248,5 +248,5 @@ void TestConnectedHintTransportCapacity() {
         std::remove("/tmp/litch-connected-transport-fixture.json.bak");
         std::remove("/tmp/litch-connected-transport-fixture.json.tmp");
     }
-    fxe::ManualMillis::SetNowMs(priorTime);
+    fxc::ManualMillis::SetNowMs(priorTime);
 }

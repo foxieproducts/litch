@@ -8,12 +8,12 @@ void RunDisabledStorageWorkerLane() {
     worker_fixture::stopping = false;
     worker_fixture::paused = true;
     worker_fixture::atWait.store(false);
-    fxe::ManualMillis::SetNowMs(30000U);
+    fxc::ManualMillis::SetNowMs(30000U);
     firmware::LitchcraftFrameFile frameFiles;
     Check(frameFiles.Remove(), "disabled storage starts with no frame banks");
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_disabled_storage_worker.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     settings.Doc()["GAME_RAM"] = "preserved";
     hardware::ArtworkTestArbiter arbiter;
     MemoryStorage memory;
@@ -25,7 +25,7 @@ void RunDisabledStorageWorkerLane() {
     uint32_t receipt = 0U;
     Check(worker.EnqueueLitchcraftArtworkTracked(artwork.data(), artwork.size(), receipt),
           "artwork is admitted before degradation");
-    settings.ReportAsyncSaveFailure(fxe::SettingsStoreError::WriteFailed);
+    settings.ReportAsyncSaveFailure(fxc::SettingsStoreError::WriteFailed);
     settings.DisablePersistenceForSession();
     worker.NotifyLitchcraftFrameSession(false, 700U, true);
     worker.NotifyLitchcraftFrameRuntimeReady();
@@ -69,7 +69,7 @@ void RunDisabledStorageWorkerLane() {
               persisted.WriteFrame(token, 0U, first) == store::Status::Ok &&
               persisted.Commit(token) == store::Status::Ok,
           "degradation journey seeds a real durable frame");
-    fxe::SettingsStore healthy(config);
+    fxc::SettingsStore healthy(config);
     Worker paintWorker(config);
     Check((paintWorker.SetStorageAccessTestHook(&hardware::ArtworkTestArbiter::ObserveStorage, &arbiter), paintWorker.Begin(healthy)), "paint degradation starts healthy worker");
     paintWorker.NotifyLitchcraftFrameRuntimeReady();
@@ -80,9 +80,9 @@ void RunDisabledStorageWorkerLane() {
     }, "paint degradation presents durable frame");
     Check(stream.PaintDisplayed(0U, 0U, 1U, {91U, 92U, 93U}, true),
           "human brush edit is acknowledged in RAM");
-    healthy.ReportAsyncSaveFailure(fxe::SettingsStoreError::WriteFailed);
+    healthy.ReportAsyncSaveFailure(fxc::SettingsStoreError::WriteFailed);
     healthy.DisablePersistenceForSession();
-    fxe::ManualMillis::SetNowMs(40000U);
+    fxc::ManualMillis::SetNowMs(40000U);
     paintWorker.NotifyLitchcraftFramePlayback(false);
     worker_fixture::Wait([&] {
         return paintWorker.IsIdle() && worker_fixture::atWait.load();

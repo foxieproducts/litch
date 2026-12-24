@@ -3,7 +3,7 @@
 #include <atomic>
 #include <cstdint>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace hardware {
 
@@ -151,11 +151,11 @@ class RmtFlashArbiter final {
     }
 
     void RecordFlashStart() {
-        m_flashStartedAtMs.store(fxe::Millis());
+        m_flashStartedAtMs.store(fxc::Millis());
         m_flashAccesses.fetch_add(1U);
     }
     void RecordFlashHold() {
-        const uint32_t heldMs = fxe::Millis() - m_flashStartedAtMs.load();
+        const uint32_t heldMs = fxc::Millis() - m_flashStartedAtMs.load();
         m_lastFlashHoldMs.store(heldMs);
         if (heldMs > m_maxFlashHoldMs.load()) m_maxFlashHoldMs.store(heldMs);
     }

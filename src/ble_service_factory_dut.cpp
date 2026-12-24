@@ -13,7 +13,7 @@
 #endif
 
 #include "firmware/settings_factory_task_storage.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/ble_service_internal.hpp"
 #include "modules/factory_radio_role_gate.hpp"
 #include "runtime/progress_watchdog.hpp"
@@ -55,7 +55,7 @@ class FactoryPeerScan final : public NimBLEScanCallbacks {
         const auto address = advertised->getAddress();
         const uint64_t identity = AddressIdentity(address);
         if (identity >= m_identity || !FactoryRadioRoleGate::PeerEligible(m_self, identity, m_lowerOnly) ||
-            !m_attempts.CanTry(identity, fxe::Millis())) return;
+            !m_attempts.CanTry(identity, fxc::Millis())) return;
         m_address = address;
         m_identity = identity;
     }
@@ -144,7 +144,7 @@ void BleService::ExecuteFactoryBleDut() {
                                     m_factoryDutCancel);
         (void)m_factoryDutClient->disconnect();
         if (!m_factoryDutVerified) {
-            m_factoryPeerAttempts.Failed(peer.Identity(), fxe::Millis());
+            m_factoryPeerAttempts.Failed(peer.Identity(), fxc::Millis());
             m_factoryDutCandidate.store(false, std::memory_order_release);
         }
     }
@@ -177,7 +177,7 @@ FactoryBleDutResult BleService::PollFactoryBleDut(
     const auto state = m_factoryDutJobState.load(std::memory_order_acquire);
     if (state == FactoryDutJobState::Running) {
         constexpr uint32_t OPERATION_TIMEOUT_MS = 5000U;
-        if (static_cast<uint32_t>(fxe::Millis() - m_factoryDutStartedMs) >=
+        if (static_cast<uint32_t>(fxc::Millis() - m_factoryDutStartedMs) >=
             OPERATION_TIMEOUT_MS) {
             FactoryClientAccess access(m_factoryDutClientAccess);
             if (!access || m_factoryDutJobState.load(std::memory_order_acquire) != FactoryDutJobState::Running ||
@@ -234,7 +234,7 @@ FactoryBleDutResult BleService::PollFactoryBleDut(
             return FactoryBleDutResult::NoPeer;
         }
     }
-    m_factoryDutStartedMs = fxe::Millis();
+    m_factoryDutStartedMs = fxc::Millis();
     m_factoryDutCandidate.store(false, std::memory_order_release);
     m_factoryDutProof = FactoryBleProof{sessionId, dutNonce, 0U};
     m_factoryDutLowerOnly = lowerAddressOnly;

@@ -2,8 +2,8 @@
 #include <cstdio>
 #include <cstdlib>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/test_assert.hpp"
 
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -11,11 +11,11 @@
 #include "runtime/game_state_machine.hpp"
 
 int main() {
-    fxe::test_support::TestResults results("CASTLING_ROOK_FORCED_DEST_HINTS");
+    fxc::test_support::TestResults results("CASTLING_ROOK_FORCED_DEST_HINTS");
     results.Start();
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000);
 
     modules::SettingsStoreConfig storeCfg;
     storeCfg.path = "build/test_castling_rook_forced_dest_hints.json";

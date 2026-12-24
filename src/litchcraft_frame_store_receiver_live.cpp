@@ -1,6 +1,6 @@
 #include "modules/litchcraft_frame_store_receiver.hpp"
 
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 #include "modules/litchcraft_frame_stream.hpp"
 
 namespace modules::litchcraft_frame_store {
@@ -8,16 +8,16 @@ namespace modules::litchcraft_frame_store {
 void StoreReceiver::HandleLiveSnapshot(const uint8_t* bytes,
                                        const uint32_t ownerEpoch,
                                        StoreIngressResult& result) {
-    const uint32_t session = fxe::ReadU32LE(bytes + 3U);
-    const uint16_t request = fxe::ReadU16LE(bytes + 7U);
+    const uint32_t session = fxc::ReadU32LE(bytes + 3U);
+    const uint16_t request = fxc::ReadU16LE(bytes + 7U);
     if (request == 0U || ownerEpoch == 0U || session == 0U ||
         session != m_projection.session || !m_projection.active) {
         return State(request, WireStatus::StaleSession, result);
     }
-    const uint32_t generation = fxe::ReadU32LE(bytes + 9U);
-    const uint32_t cursor = fxe::ReadU32LE(bytes + 13U);
-    const uint16_t selector = fxe::ReadU16LE(bytes + 17U);
-    const uint32_t revision = fxe::ReadU32LE(bytes + 19U);
+    const uint32_t generation = fxc::ReadU32LE(bytes + 9U);
+    const uint32_t cursor = fxc::ReadU32LE(bytes + 13U);
+    const uint16_t selector = fxc::ReadU16LE(bytes + 17U);
+    const uint32_t revision = fxc::ReadU32LE(bytes + 19U);
     if ((selector >= FRAME_COUNT && selector != 0xffffU && selector != 0xfffeU) ||
         (selector == 0xffffU && cursor != 0U)) {
         return State(request, WireStatus::Malformed, result);
@@ -59,9 +59,9 @@ void StoreReceiver::LiveSnapshotChunk(const uint16_t request, const uint32_t cur
     response[0U] = 0x4dU;
     response[1U] = 2U;
     response[2U] = STORE_SNAPSHOT_CHUNK;
-    fxe::WriteU32LE(m_projection.session, response.data() + 3U);
-    fxe::WriteU32LE(m_store.Generation(), response.data() + 7U);
-    fxe::WriteU16LE(request, response.data() + 11U);
+    fxc::WriteU32LE(m_projection.session, response.data() + 3U);
+    fxc::WriteU32LE(m_store.Generation(), response.data() + 7U);
+    fxc::WriteU16LE(request, response.data() + 11U);
     result.responseSize = HEADER_BYTES;
     response[13U] = static_cast<uint8_t>(WireStatus::RevisionConflict);
     if (m_liveStream != nullptr && m_liveStream->HasPendingBlankDocument()) {
@@ -89,24 +89,24 @@ void StoreReceiver::LiveSnapshotChunk(const uint16_t request, const uint32_t cur
         (manifest.playbackOnEntry ? 16U : 0U) | 64U |
         (m_liveRead.layout ? 128U : 32U);
     response[15U] = manifest.topology;
-    fxe::WriteU16LE(snapshot.frameCount, response.data() + 16U);
-    fxe::WriteU16LE(snapshot.frameIndex, response.data() + 18U);
-    fxe::WriteU32LE(m_liveRead.bodyBytes, response.data() + 20U);
-    fxe::WriteU32LE(m_liveRead.bodyCrc32, response.data() + 24U);
-    fxe::WriteU32LE(cursor, response.data() + 28U);
-    fxe::WriteU32LE(manifest.sparkleSeed, response.data() + 32U);
+    fxc::WriteU16LE(snapshot.frameCount, response.data() + 16U);
+    fxc::WriteU16LE(snapshot.frameIndex, response.data() + 18U);
+    fxc::WriteU32LE(m_liveRead.bodyBytes, response.data() + 20U);
+    fxc::WriteU32LE(m_liveRead.bodyCrc32, response.data() + 24U);
+    fxc::WriteU32LE(cursor, response.data() + 28U);
+    fxc::WriteU32LE(manifest.sparkleSeed, response.data() + 32U);
     for (size_t index = 0U; index < manifest.favorites.size(); ++index) {
         const auto& color = manifest.favorites[index];
         response[36U + index * 3U] = color.r;
         response[37U + index * 3U] = color.g;
         response[38U + index * 3U] = color.b;
     }
-    fxe::WriteU32LE(snapshot.revision, response.data() + 60U);
-    fxe::WriteU32LE(snapshot.documentEpoch, response.data() + 64U);
-    fxe::WriteU32LE(snapshot.baseRevision, response.data() + 68U);
+    fxc::WriteU32LE(snapshot.revision, response.data() + 60U);
+    fxc::WriteU32LE(snapshot.documentEpoch, response.data() + 64U);
+    fxc::WriteU32LE(snapshot.baseRevision, response.data() + 68U);
     response[72U] = static_cast<uint8_t>(snapshot.scope);
-    fxe::WriteU16LE(snapshot.scopeIndex, response.data() + 73U);
-    fxe::WriteU16LE(snapshot.scopeAux, response.data() + 75U);
+    fxc::WriteU16LE(snapshot.scopeIndex, response.data() + 73U);
+    fxc::WriteU16LE(snapshot.scopeAux, response.data() + 75U);
     response[77U] = 0U;
     result.responseSize = static_cast<uint16_t>(HEADER_BYTES + bodySize);
 }

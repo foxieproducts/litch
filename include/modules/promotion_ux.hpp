@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "modules/user_input.hpp"
 
 namespace modules {
@@ -95,7 +95,7 @@ class PromotionUx final {
 
         ButtonEvent evt;
         while (input.TryReadButtonEvent(evt)) {
-            const bool pressLike = (evt.event == fxe::Button::Event::Press) || (evt.event == fxe::Button::Event::Repeat);
+            const bool pressLike = (evt.event == fxc::Button::Event::Press) || (evt.event == fxc::Button::Event::Repeat);
             if (!pressLike) {
                 if (!m_config.consumeUnhandledEvents) {
                     return false;
@@ -158,7 +158,7 @@ class PromotionUx final {
 
     bool m_active = false;
     PromotionPiece m_selection = PromotionPiece::Queen;
-    fxe::ElapsedTime m_lastInteractionElapsed;
+    fxc::ElapsedTime m_lastInteractionElapsed;
 };
 
 } // namespace modules

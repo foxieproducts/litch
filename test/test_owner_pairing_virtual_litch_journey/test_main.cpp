@@ -3,7 +3,7 @@
 #include <cstdlib>
 
 #include "bounded_hint_engine.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/board_owner_pairing_runtime.hpp"
 #include "modules/quick_settings_items.hpp"
@@ -63,7 +63,7 @@ virtual_litch_config Config(virtual_litch_hardware hardware = VIRTUAL_LITCH_HARD
     return config;
 }
 struct Fixture {
-    fxe::ScopedMillisProviderOverride clock{&fxe::ManualMillisProvider};
+    fxc::ScopedMillisProviderOverride clock{&fxc::ManualMillisProvider};
     Persistence persistence;
     Pairing pairing{persistence};
     const bool dedicatedControls;
@@ -548,7 +548,7 @@ void CompletedClearSurvivesFeedbackExpiryBeforeMenuSync() {
     effect = f.pairing.Custody().PendingEffect();
     f.pairing.Custody().AcknowledgeSuccess(effect.token);
     f.pairing.Poll();
-    fxe::ManualMillis::SetNowMs(fxe::Millis() + Pairing::CLEAR_FEEDBACK_MS + 1U);
+    fxc::ManualMillis::SetNowMs(fxc::Millis() + Pairing::CLEAR_FEEDBACK_MS + 1U);
     f.pairing.Poll();
     Check(f.pairing.Presentation().cue != Pairing::PhysicalCue::Cleared &&
               f.pairing.LocalClearMenuCompleted(),
@@ -1388,7 +1388,7 @@ void ConsentFadeCannotFlashWhenClockCrossesExpiry() {
         ConsentExpiryClock::reads = 0U;
         modules::status_led_frame_adapter::FixedPhysicalStatusOverlay overlay;
         {
-            fxe::ScopedMillisProviderOverride clock(&ConsentExpiryClock::Read);
+            fxc::ScopedMillisProviderOverride clock(&ConsentExpiryClock::Read);
             f.pairing.ComposePhysicalCue(overlay);
         }
         hardware::PhysicalLedFrame underlying;

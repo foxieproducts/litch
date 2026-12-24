@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace modules {
 LitchcraftSession::Status LitchcraftSession::Apply(const Op op, const uint8_t* payload, const size_t size, const uint16_t request, const bool eligible, const uint64_t occupancy) {
@@ -142,7 +142,7 @@ LitchcraftSession::Status LitchcraftSession::Apply(const Op op, const uint8_t* p
             legacy->replacement[offset + i] = {payload[2U + i * 3U], payload[3U + i * 3U], payload[4U + i * 3U]};
             legacy->received[offset + i] = true;
         }
-        m_replaceAtMs = fxe::Millis();
+        m_replaceAtMs = fxc::Millis();
         return Status::Ok;
     }
     if (size != 0U) {
@@ -185,7 +185,7 @@ LitchcraftSession::Status LitchcraftSession::Apply(const Op op, const uint8_t* p
             if (legacy == nullptr) return Status::Unsupported;
             legacy->received.reset();
             m_replacing = true;
-            m_replaceAtMs = fxe::Millis();
+            m_replaceAtMs = fxc::Millis();
             return Status::Ok;
         case Op::ReplaceCommit:
             if (legacy == nullptr) return Status::Unsupported;

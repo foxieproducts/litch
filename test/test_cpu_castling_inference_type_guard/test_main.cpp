@@ -1,17 +1,17 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/test_assert.hpp"
 
 #include "runtime/game_state_machine.hpp"
 
 int main() {
-    fxe::test_support::TestResults results("CPU_CASTLING_INFERENCE_TYPE_GUARD");
+    fxc::test_support::TestResults results("CPU_CASTLING_INFERENCE_TYPE_GUARD");
     results.Start();
 
     {
-        fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-        fxe::ManualMillis::SetNowMs(1000);
+        fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+        fxc::ManualMillis::SetNowMs(1000);
 
         runtime::GameStateMachineConfig cfg;
         cfg.placementStableRequiredMs = 0;
@@ -55,7 +55,7 @@ int main() {
         results.Check(sm.IsMoveSettlingActive(), "cpu move enters Settling after finalize");
 
         // Let settle elapse.
-        fxe::ManualMillis::SetNowMs(1100);
+        fxc::ManualMillis::SetNowMs(1100);
         sm.Tick();
         results.Check(sm.GetChessInteractionModel().phase.tag ==
                           runtime::ChessInteractionPhase::AwaitingAction,

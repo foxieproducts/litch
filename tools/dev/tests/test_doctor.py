@@ -77,6 +77,21 @@ class DoctorTests(unittest.TestCase):
                 self.assertEqual(doctor._compiler_check(Path("/repo"), runner).ok, ok)
 
 
+    def test_firmware_doctor_reports_pinned_engine_failure_and_cache(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = mock.Mock(root=Path(directory))
+            runner = mock.Mock()
+            def invoke(argv, **kwargs):
+                if str(argv[1]).endswith("verify_litch_max.py"):
+                    raise doctor.DevError("wrong gitlink")
+                return mock.Mock(stdout="passed", stderr="")
+            runner.run.side_effect = invoke
+            output = StringIO()
+            with mock.patch("sys.stdout", output), self.assertRaisesRegex(doctor.DevError, "litch-max"):
+                doctor.run_doctor(workspace, "firmware", runner)
+            self.assertIn(str(doctor._cache(workspace.root)), output.getvalue())
+            self.assertIn("wrong gitlink", output.getvalue())
+
     def test_render_includes_remediation_for_failure(self) -> None:
         rendered = render_checks((Check("thing", False, "missing", "install it"),))
         self.assertIn("FAIL thing", rendered)

@@ -9,7 +9,7 @@ uint32_t GameStateMachine::GetUndoPromptElapsedMs() const {
         return 0U;
     }
 
-    const fxe::ElapsedTime sinceStart(m_undoPromptStartMs);
+    const fxc::ElapsedTime sinceStart(m_undoPromptStartMs);
     return sinceStart.ElapsedMs();
 }
 
@@ -263,7 +263,7 @@ void GameStateMachine::ClearQuietSettleContinuation() {
 }
 
 uint32_t GameStateMachine::GetIllegalFlashElapsedMs() const {
-    return fxe::Millis() - m_illegalFlashStartMs;
+    return fxc::Millis() - m_illegalFlashStartMs;
 }
 
 uint32_t GameStateMachine::GetIllegalFlashPeriodMs() const {
@@ -271,7 +271,7 @@ uint32_t GameStateMachine::GetIllegalFlashPeriodMs() const {
 }
 
 uint32_t GameStateMachine::GetCaptureReturnFlashElapsedMs() const {
-    return fxe::Millis() - m_captureReturnFlashStartMs;
+    return fxc::Millis() - m_captureReturnFlashStartMs;
 }
 
 uint32_t GameStateMachine::GetLastInteractionElapsedMs() const {
@@ -362,7 +362,7 @@ bool GameStateMachine::TryGetCpuMoveTargetOccupancyMask(uint64_t& outOcc64) cons
 
 bool GameStateMachine::IsCaptureReturnFlashOn() const {
     const uint32_t period = (m_config.captureReturnFlashMs == 0U) ? 1U : m_config.captureReturnFlashMs;
-    const uint32_t elapsedMs = fxe::Millis() - m_captureReturnFlashStartMs;
+    const uint32_t elapsedMs = fxc::Millis() - m_captureReturnFlashStartMs;
     return ((elapsedMs / period) % 2U) == 0U;
 }
 
@@ -485,7 +485,7 @@ void GameStateMachine::SetHintThinkingActive(const bool active) {
 
 void GameStateMachine::CancelHintRefinement() {
     runtime::ClearHintRefinement(m_renderState);
-    m_renderState.hintFeedbackElapsed = fxe::ElapsedTime{};
+    m_renderState.hintFeedbackElapsed = fxc::ElapsedTime{};
 }
 
 void GameStateMachine::ClearHintMove() {
@@ -548,7 +548,7 @@ bool GameStateMachine::IsHumanOConfirmSettleActive() const {
 
 #ifndef ARDUINO
 void GameStateMachine::DebugSetPhysicalOccupancyMask(const uint64_t occ64) {
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     m_chessInteractionModel.board.valid = true;
     m_chessInteractionModel.board.changedMask = 0ULL;
     m_chessInteractionModel.board.occupiedMask = occ64;

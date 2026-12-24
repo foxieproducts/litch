@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -46,8 +46,8 @@ bool TryFindFirstLegalMove(modules::IEngine& engine,
 }
 
 void BootPreparationWaitsForUserAction() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     modules::SettingsStoreConfig config;
     config.path = "build/test_game_boot_no_write.json";
     std::remove(config.path);
@@ -66,12 +66,12 @@ void BootPreparationWaitsForUserAction() {
     engine.Reset();
     modules::GamePersistenceCoordinator coordinator(settings, engine, state);
     Check(coordinator.LoadOrInitialize(), "automatic boot game prepares in RAM");
-    fxe::ManualMillis::AdvanceMs(10000U);
+    fxc::ManualMillis::AdvanceMs(10000U);
     settings.Update();
     Check(requests == 0U, "automatic boot New Game schedules no settings save");
     Check(coordinator.RequestControlNewGame(1U) == modules::ControlCoordinatorResult::Applied,
           "explicit user New Game is accepted");
-    fxe::ManualMillis::AdvanceMs(config.mustSaveDelayMs + 1U);
+    fxc::ManualMillis::AdvanceMs(config.mustSaveDelayMs + 1U);
     settings.Update();
     Check(requests == 1U, "explicit user New Game retains its durable save request");
 }
@@ -83,8 +83,8 @@ int main() {
     BootPreparationWaitsForUserAction();
     if (std::getenv("LITCH_BOOT_NO_WRITE") != nullptr) return g_failures == 0 ? 0 : 1;
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000);
 
     modules::SettingsStoreConfig cfg;
     cfg.path = "build/test_game_persistence_vs_cpu_loop.json";
@@ -139,7 +139,7 @@ int main() {
 
     // Default: rotate=0, firstplayer=P1 => White moves first, so CPU (Black) should NOT move first.
     clock.SetNowMs(1205);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     coord.Update();
     Check((sm.GetChessInteractionModel().phase.tag == runtime::ChessInteractionPhase::Idle), "opening: cpu does not move first when rotate=0 and firstplayer=P1");
@@ -163,7 +163,7 @@ int main() {
     coord.Update();
     Check(engine.GetSideToMove() == modules::SideToMove::Black, "engine switches to black to move");
     clock.AdvanceMs(1U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     coord.Update();
     const uint32_t blackClockBeforeCpuTurn = coord.GetGameClock().GetRemainingMs(
@@ -195,7 +195,7 @@ int main() {
     Check(blackClockAtCpuPrompt < blackClockBeforeCpuTurn,
           "CPU clock runs before its physical move is queued");
     clock.AdvanceMs(10U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     coord.Update();
     Check(coord.GetGameClock().GetRemainingMs(runtime::ClockSide::Black) ==
@@ -289,7 +289,7 @@ int main() {
         smAfterReboot.HandleSensorChange(queuedFrom, false);
         physical |= 1ULL << queuedTo;
         smAfterReboot.HandleSensorChange(queuedTo, true);
-        fxe::ManualMillis::AdvanceMs(smCfg.settleDurationMs);
+        fxc::ManualMillis::AdvanceMs(smCfg.settleDurationMs);
         smAfterReboot.Tick();
         Check(smAfterReboot.IsMoveActionAwaitingResult(),
               "cpu placement reaches pre-ack boundary");
@@ -372,13 +372,13 @@ int main() {
             }
         }
         clock.AdvanceMs(1);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
         sm.Tick();
         Check(!sm.IsKingQueenSwapPromptActive(), "kq-swap prompt cleared");
     };
 
     clock.SetNowMs(2000);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     coord.Update();
 
@@ -401,7 +401,7 @@ int main() {
     sm.DebugSetPhysicalOccupancyMask(sm.GetExpectedOccupancyMask());
 
     clock.SetNowMs(3000);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     coord.Update();
 
@@ -417,7 +417,7 @@ int main() {
         // Clearing the prompt resets the coordinator's "idle" timing; ensure we
         // wait long enough for the CPU idle delay before asserting CpuMoving.
         clock.AdvanceMs(smCfg.cpuIdleDelayMs + 5U);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
         sm.Tick();
         coord.Update();
     }
@@ -436,7 +436,7 @@ int main() {
 
     // With CPU now playing Black at White-to-move, CPU must not requeue.
     clock.AdvanceMs(smCfg.cpuIdleDelayMs + 5U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     coord.Update();
     Check(!sm.HasQueuedCpuMove(), "firstplayer=1: cpu does not queue opening move");
@@ -456,7 +456,7 @@ int main() {
     sm.DebugSetPhysicalOccupancyMask(sm.GetExpectedOccupancyMask());
 
     clock.AdvanceMs(smCfg.cpuIdleDelayMs + 5U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     coord.Update();
     Check(sm.HasQueuedCpuMove(), "cpu=P1: White opening move is queued");
@@ -483,7 +483,7 @@ int main() {
     sm.HandleSensorChange(cpuOpeningFrom, false);
     sm.HandleSensorChange(cpuOpeningTo, true);
     clock.AdvanceMs(smCfg.settleDurationMs + 1U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     coord.Update();
     Check(engine.GetSideToMove() == modules::SideToMove::Black,
@@ -491,7 +491,7 @@ int main() {
     Check(coord.GetGameClock().GetActiveSide() == runtime::ClockSide::Black,
           "cpu=P1: physical CPU commit switches the active clock to human Black");
     clock.AdvanceMs(10U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     coord.Update();
     Check(!coord.GetGameClock().IsPaused() &&
@@ -520,7 +520,7 @@ int main() {
           "cpu=P1: opening undo restores untouched White boundary");
 
     clock.AdvanceMs(smCfg.cpuIdleDelayMs + 5U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     coord.Update();
     Check(sm.HasQueuedCpuMove(),
@@ -533,7 +533,7 @@ int main() {
     sm.HandleSensorChange(cpuOpeningFrom, false);
     sm.HandleSensorChange(cpuOpeningTo, true);
     clock.AdvanceMs(smCfg.settleDurationMs + 1U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     coord.Update();
     Check(engine.GetSideToMove() == modules::SideToMove::Black &&
@@ -548,7 +548,7 @@ int main() {
     coord.UpdateLegalDestinationsMask();
     sm.HandleSensorChange(humanTo, true);
     clock.AdvanceMs(smCfg.settleDurationMs + 1U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     coord.Update();
     Check(engine.GetSideToMove() == modules::SideToMove::White,

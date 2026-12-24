@@ -10,11 +10,11 @@
 
 #include "console.hpp"
 #include "virtual_litch_session.hpp"
-#include "foxie_embedded/test_support/console_test_helpers.hpp"
+#include "fxc/test_support/console_test_helpers.hpp"
 #include "modules/game_console_commands.hpp"
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "hardware/board_hardware_profile.hpp"
 #include "modules/brightness_scale_policy.hpp"
@@ -158,7 +158,7 @@ struct DiagnosticSnapshotTestAccess {
 namespace {
 
 using Session = runtime::virtual_litch_internal::Session;
-using Results = fxe::test_support::TestResults;
+using Results = fxc::test_support::TestResults;
 enum class PendingBoundary { None, Undo, Timeout };
 enum class CpuExpiry { None, BeforeRoot, AfterFullRoot };
 std::atomic<uint32_t> s_nowMs{0U};
@@ -248,7 +248,7 @@ class GatedEngine final : public modules::IEngine {
             }
             std::this_thread::yield();
         }
-        calculationStartedAtMs = fxe::Millis();
+        calculationStartedAtMs = fxc::Millis();
         return m_engine.PollThinkProgress(progress, best);
     }
     bool GetLastThinkStats(modules::ThinkStats& stats) const override {
@@ -345,7 +345,7 @@ class GatedEngine final : public modules::IEngine {
         CheckLane();
         ++starts;
         lastConfig = config;
-        startedAtMs = fxe::Millis();
+        startedAtMs = fxc::Millis();
         budget = config.maxNodes;
         continuousHint = config.continuousAnalysis;
         originalObserver = config.progressObserver;
@@ -420,7 +420,7 @@ class GatedEngine final : public modules::IEngine {
                 // admission/queued idle, so production first-reveal gating can
                 // complete without an unbounded release hold at teardown.
                 if (self.lastConfig.continuousAnalysis && self.controlledNodesPerSecond == 0U &&
-                    fxe::Millis() - self.calculationStartedAtMs < self.lastConfig.minimumCalculationMs) {
+                    fxc::Millis() - self.calculationStartedAtMs < self.lastConfig.minimumCalculationMs) {
                     s_nowMs.store(self.calculationStartedAtMs + self.lastConfig.minimumCalculationMs,
                                   std::memory_order_release);
                 }
@@ -481,13 +481,13 @@ std::string ReadDiagnosticConsole(Session& session) {
                                 modules::ControlMutationService& mutation,
                                 modules::GamePersistenceCoordinator& coordinator) {
         MemoryConsoleTransport transport; Console console(transport);
-        fxe::test_support::ConsoleOutputCapture capture; capture.Attach(transport);
+        fxc::test_support::ConsoleOutputCapture capture; capture.Attach(transport);
         modules::GameConsoleCommandContext command;
         // Only the diagnostic command is executed; its unused reducer slot is
         // fixture-local. Search/cache/time are the real Session coordinator.
         runtime::GameStateMachine unusedState;
         modules::RegisterGameConsoleCommands(console, settings, coordinator, unusedState, command, &mutation);
-        fxe::test_support::RunCommand(console, transport, "game hint stats");
+        fxc::test_support::RunCommand(console, transport, "game hint stats");
         *static_cast<std::string*>(context) = capture.Str();
     }, &text);
     return text;
@@ -3169,7 +3169,7 @@ void CheckBenchmarkDiagnosticIsolation(Results& results) {
     results.Check(owner.LoadOrInitialize(), "benchmark cache owner loads terminal position");
     runtime::InteractionDispatcher dispatcher(state, owner);
     const auto expected = state.GetExpectedOccupancyMask();
-    (void)dispatcher.DispatchBoardObservation({fxe::Millis(), 1U, expected, expected});
+    (void)dispatcher.DispatchBoardObservation({fxc::Millis(), 1U, expected, expected});
     owner.Update();
     // Supporting cache fixture only: the full107 production journey is separate.
     modules::DiagnosticSnapshotTestAccess::SeedPriorDiagnosticHistory(owner, worker);
@@ -4549,7 +4549,7 @@ void CheckCauldronBrewingJourney(Results& results, const bool black, const bool 
     constexpr const char* PATH="build/cauldron_brewing_owned_search.json";
     constexpr const char* WHITE="r2n1rk1/ppp2p2/5p1p/2bPp3/2P5/5PP1/PP2N2P/2KR1B1R w - - 2 14";
     constexpr const char* BLACK="r2n1rk1/ppp2p2/5p1p/2bPp3/2P5/5PP1/PP2N2P/2KR1B1R b - - 2 14";
-    fxe::ScopedMillisProviderOverride clock(&AtomicMillis);
+    fxc::ScopedMillisProviderOverride clock(&AtomicMillis);
     s_nowMs.store(1000U);
     results.Check(SaveFixture(PATH,false,black,false,rotate,black?BLACK:WHITE,0U,0U),
         "Cauldron restores a genuine human position with factory/unset Hint style");
@@ -4782,7 +4782,7 @@ void CheckCauldronBrewingJourney(Results& results, const bool black, const bool 
 
 void CheckCauldronCpuThinking(Results& results,const bool black,const bool rotate) {
     constexpr const char* PATH="build/cauldron_cpu_thinking.json";
-    fxe::ScopedMillisProviderOverride clock(&AtomicMillis);s_nowMs.store(1000U);
+    fxc::ScopedMillisProviderOverride clock(&AtomicMillis);s_nowMs.store(1000U);
     results.Check(SaveFixture(PATH,false,black,false,rotate),"Cauldron CPU journey restores an actual CPU position with unset default style");
     modules::AsyncThinkWorker worker;GatedEngine engine(worker);engine.holdStart=UINT32_MAX;
     virtual_litch_config config{};virtual_litch_default_config(&config);
@@ -5144,7 +5144,7 @@ void CheckDuckPlacementRestore(Results& results, bool coaching, bool duckHeld) {
 } // namespace
 
 void CheckDuckPlacementPublicationPanel(Results& results) {
-    fxe::ScopedMillisProviderOverride clock(&AtomicMillis);
+    fxc::ScopedMillisProviderOverride clock(&AtomicMillis);
     for (unsigned schedule = 0; schedule < 3U; ++schedule)
         for (unsigned visibility = 0; visibility < 3U; ++visibility)
             CheckDuckPlacementPublicationHandoff(results, schedule, visibility);
@@ -5153,7 +5153,7 @@ void CheckDuckPlacementPublicationPanel(Results& results) {
 }
 
 void CheckCpuThinkingJourneys(Results& results) {
-    fxe::ScopedMillisProviderOverride clock(&AtomicMillis);
+    fxc::ScopedMillisProviderOverride clock(&AtomicMillis);
     CheckDuckPlacementPublicationPanel(results);
     CheckCauldronBrewingJourney(results, false, false, CauldronContext::CoachingAndPairing);
     for(bool black:{false,true})for(bool rotate:{false,true}) {

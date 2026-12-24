@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/checksum.hpp"
 #include <litch_max/chess_notation.hpp>
 #include <litch_max/duck_chess_rules.hpp>
 #include "modules/assistance_preferences.hpp"
@@ -96,7 +96,7 @@ bool GamePersistenceCoordinator::DeferLocalSearch() const {
         ClassicHasUnrepresentedRepetitionContext(m_undoHistoryFields, m_undoHistoryFieldCount)))
         return false;
     return m_connectedUpdateCount != 0U ||
-        static_cast<uint32_t>(fxe::Millis() - m_connectedRequestAtMs) < FIRST_PHONE_RESULT_MS;
+        static_cast<uint32_t>(fxc::Millis() - m_connectedRequestAtMs) < FIRST_PHONE_RESULT_MS;
 }
 
 bool GamePersistenceCoordinator::ConnectedCpuFallbackDue(const uint32_t selectedLevel) const {
@@ -109,7 +109,7 @@ bool GamePersistenceCoordinator::ConnectedCpuFallbackDue(const uint32_t selected
 void GamePersistenceCoordinator::NoteConnectedEvent(SearchEvent event) {
     m_connectedEvent = event;
     m_connectedEventMs = static_cast<uint16_t>(
-        std::min<uint32_t>(65535U, fxe::Millis() - m_connectedRequestAtMs));
+        std::min<uint32_t>(65535U, fxc::Millis() - m_connectedRequestAtMs));
 }
 
 const char* GamePersistenceCoordinator::ConnectedHintLastEvent() const {
@@ -137,7 +137,7 @@ const char* GamePersistenceCoordinator::ConnectedHintLastEvent() const {
 void GamePersistenceCoordinator::CancelConnectedHint(SearchEvent reason) {
     if (m_connectedRequestActive) {
         if (reason == SearchEvent::Changed) {
-            if (static_cast<uint32_t>(fxe::Millis() - m_connectedRequestAtMs) >= m_connectedBudgetMs)
+            if (static_cast<uint32_t>(fxc::Millis() - m_connectedRequestAtMs) >= m_connectedBudgetMs)
                 reason = SearchEvent::TimedOut;
             else if (m_connectedPurpose == 2U &&
                      (m_pendingCpuMoveUciValid || m_stateMachine.HasQueuedCpuMove()))
@@ -250,7 +250,7 @@ bool GamePersistenceCoordinator::ConnectedHintContextValid() const {
         m_connectedPositionRevision != m_stateMachine.GetChessInteractionModel().acknowledged.revision ||
         (!placement && m_connectedPhase != (IsDuckGame() ? 1U : 0U)) ||
         m_connectedDuckSquare != (IsDuckGame() ? m_duckSquare : INVALID_DUCK_SQUARE) ||
-        static_cast<uint32_t>(fxe::Millis() - m_connectedRequestAtMs) >= m_connectedBudgetMs)
+        static_cast<uint32_t>(fxc::Millis() - m_connectedRequestAtMs) >= m_connectedBudgetMs)
         return false;
     if (!IsDuckGame() &&
         ClassicHasUnrepresentedRepetitionContext(m_undoHistoryFields, m_undoHistoryFieldCount))
@@ -342,7 +342,7 @@ bool GamePersistenceCoordinator::BeginConnectedHint(const uint8_t purpose,
     m_connectedSelectedLevel = selectedLevel;
     m_connectedDuckSquare = IsDuckGame() ? m_duckSquare : INVALID_DUCK_SQUARE;
     m_connectedPositionRevision = m_stateMachine.GetChessInteractionModel().acknowledged.revision;
-    m_connectedRequestAtMs = fxe::Millis();
+    m_connectedRequestAtMs = fxc::Millis();
     m_connectedReceiptFlags = 0U;
     m_connectedDepth = 0U;
     m_connectedFloorDepth = config.completedRootFloor.completedDepth;
@@ -625,12 +625,12 @@ void GamePersistenceCoordinator::CapturePhoneDecision() {
     body[0] = 0x10U | m_connectedPurpose | (IsDuckGame() ? 4U : 0U) |
         (m_engineDerived.sideToMove == SideToMove::Black ? 8U : 0U);
     Put16(body.data() + 1U, static_cast<uint16_t>(
-        std::min<uint32_t>(65535U, fxe::Millis() - m_connectedRequestAtMs)));
+        std::min<uint32_t>(65535U, fxc::Millis() - m_connectedRequestAtMs)));
     const bool placement = m_connectedPhase == 2U;
     const char* const homeFen = placement ? GetHomePresentationFen() : nullptr;
-    const uint32_t fenCrc = placement ? fxe::Crc32(reinterpret_cast<const uint8_t*>(homeFen), std::strlen(homeFen))
-        : fxe::Crc32(m_connectedRequestBytes + 31U, m_connectedRequestBytes[30]);
-    Put32(body.data() + 3U, fxe::Crc32(&m_connectedDuckSquare, 1U, ~fenCrc));
+    const uint32_t fenCrc = placement ? fxc::Crc32(reinterpret_cast<const uint8_t*>(homeFen), std::strlen(homeFen))
+        : fxc::Crc32(m_connectedRequestBytes + 31U, m_connectedRequestBytes[30]);
+    Put32(body.data() + 3U, fxc::Crc32(&m_connectedDuckSquare, 1U, ~fenCrc));
     const uint8_t from = placement ? m_pendingDuckTurn.undoFields[5] : m_connectedFrom;
     const uint8_t to = placement ? m_pendingDuckTurn.undoFields[6] : m_connectedTo;
     const auto suffix = placement ? m_pendingDuckTurn.undoFields[4] : m_connectedPromotion;

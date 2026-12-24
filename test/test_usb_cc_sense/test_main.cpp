@@ -28,9 +28,9 @@ int main() {
     Check(thresholds.level1500 == 580U, "default 1.5A threshold matches calibrated value");
     Check(thresholds.level3000 == 850U, "default 3.0A threshold matches calibrated value");
 
-    const fxe::SettingDescriptor* registry500 = modules::settings_registry::LookupByKey("USB_CC_THRESH_500");
-    const fxe::SettingDescriptor* registry1500 = modules::settings_registry::LookupByKey("USB_CC_THRESH_1500");
-    const fxe::SettingDescriptor* registry3000 = modules::settings_registry::LookupByKey("USB_CC_THRESH_3000");
+    const fxc::SettingDescriptor* registry500 = modules::settings_registry::LookupByKey("USB_CC_THRESH_500");
+    const fxc::SettingDescriptor* registry1500 = modules::settings_registry::LookupByKey("USB_CC_THRESH_1500");
+    const fxc::SettingDescriptor* registry3000 = modules::settings_registry::LookupByKey("USB_CC_THRESH_3000");
     Check(registry500 != nullptr && registry500->defaultUint == thresholds.level500,
           "registry publishes calibrated 500mA default");
     Check(registry1500 != nullptr && registry1500->defaultUint == thresholds.level1500,

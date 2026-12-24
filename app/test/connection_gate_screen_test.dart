@@ -15568,7 +15568,10 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: buildLitchTheme(),
-            home: ConnectionGateScreen(bleService: service),
+            home: ConnectionGateScreen(
+              bleService: service,
+              appUpgradeNoticeService: firstInstallNoticeService(),
+            ),
           ),
         );
         await tester.pump();
@@ -17087,6 +17090,7 @@ void main() {
           MaterialApp(
             home: ConnectionGateScreen(
               bleService: service,
+              appUpgradeNoticeService: firstInstallNoticeService(),
               craftController: craft,
               craftLibrary: library,
             ),
@@ -17118,7 +17122,12 @@ void main() {
         addTearDown(service.dispose);
         final DateTime started = tester.binding.clock.now();
         await tester.pumpWidget(
-          MaterialApp(home: ConnectionGateScreen(bleService: service)),
+          MaterialApp(
+            home: ConnectionGateScreen(
+              bleService: service,
+              appUpgradeNoticeService: firstInstallNoticeService(),
+            ),
+          ),
         );
         await tester.pump();
         expect(find.byType(ConnectionGateScreen), findsOneWidget);
@@ -17162,7 +17171,12 @@ void main() {
         final _ConnectionGateBleService service = _ConnectionGateBleService();
         addTearDown(service.dispose);
         await tester.pumpWidget(
-          MaterialApp(home: ConnectionGateScreen(bleService: service)),
+          MaterialApp(
+            home: ConnectionGateScreen(
+              bleService: service,
+              appUpgradeNoticeService: firstInstallNoticeService(),
+            ),
+          ),
         );
         await tester.pump();
         const LitchBoard first = LitchBoard(
@@ -17228,7 +17242,10 @@ void main() {
             child: child!,
           ),
         ),
-        home: ConnectionGateScreen(bleService: service),
+        home: ConnectionGateScreen(
+          bleService: service,
+          appUpgradeNoticeService: firstInstallNoticeService(),
+        ),
       ),
     );
     await tester.pump();
@@ -17294,6 +17311,7 @@ void main() {
         MaterialApp(
           home: ConnectionGateScreen(
             bleService: service,
+            appUpgradeNoticeService: firstInstallNoticeService(),
             craftController: craft,
             craftLibrary: library,
           ),
@@ -17788,7 +17806,12 @@ void main() {
     final _ConnectionGateBleService service = _ConnectionGateBleService();
     addTearDown(service.dispose);
     await tester.pumpWidget(
-      MaterialApp(home: ConnectionGateScreen(bleService: service)),
+      MaterialApp(
+        home: ConnectionGateScreen(
+          bleService: service,
+          appUpgradeNoticeService: firstInstallNoticeService(),
+        ),
+      ),
     );
     await tester.pump();
     await tester.pump(const Duration(seconds: 10));
@@ -17811,7 +17834,12 @@ void main() {
       final _ConnectionGateBleService service = _ConnectionGateBleService();
       addTearDown(service.dispose);
       await tester.pumpWidget(
-        MaterialApp(home: ConnectionGateScreen(bleService: service)),
+        MaterialApp(
+          home: ConnectionGateScreen(
+            bleService: service,
+            appUpgradeNoticeService: firstInstallNoticeService(),
+          ),
+        ),
       );
       await tester.pump();
       const LitchBoard first = LitchBoard(
@@ -18584,6 +18612,7 @@ void main() {
             MaterialApp(
               home: ConnectionGateScreen(
                 bleService: service,
+                appUpgradeNoticeService: firstInstallNoticeService(),
                 craftController: craft,
                 craftLibrary: library,
               ),

@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_display_text_overlay.hpp"
 
 namespace {
@@ -60,15 +60,15 @@ int main() {
 
     std::array<modules::Rgb, modules::led_text_renderer::GRID_PIXELS> out{};
 
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
 
     // Inactive passthrough.
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     overlay.Compose(snapshotA, out);
     Check(FramesEqual(out, snapshotA), "inactive: passthrough");
 
     // Start overlay and confirm background is dimmed snapshot.
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     overlay.Start("A", modules::RGB_WHITE, snapshotA);
     overlay.Compose(snapshotB, out);
 
@@ -77,19 +77,19 @@ int main() {
     Check(out[0].g == 0 && out[0].b == 0, "active: background color preserved");
 
     // At full alpha (during hold), text should add some non-black component beyond the dimmed background.
-    fxe::ManualMillis::SetNowMs(12);
+    fxc::ManualMillis::SetNowMs(12);
     overlay.Compose(snapshotB, out);
     Check(AnyNonBlack(out), "hold: produces visible output");
 
     // Restart while active with a different snapshot should not change background snapshot (no flicker).
-    fxe::ManualMillis::SetNowMs(13);
+    fxc::ManualMillis::SetNowMs(13);
     overlay.Start("B", modules::RGB_WHITE, snapshotB);
     overlay.Compose(snapshotB, out);
     Check(out[0].g == 0, "restart: preserves previous snapshot (no flicker)");
 
     // After total duration, overlay becomes inactive and passthrough resumes.
     // Restart occurred at t=13; total duration is 30ms, so overlay ends at t=43.
-    fxe::ManualMillis::SetNowMs(45);
+    fxc::ManualMillis::SetNowMs(45);
     overlay.Compose(snapshotB, out);
     Check(FramesEqual(out, snapshotB), "after: inactive passthrough");
 

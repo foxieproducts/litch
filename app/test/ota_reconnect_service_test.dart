@@ -116,6 +116,7 @@ class _Journey {
 
   Future<void> dispose() async {
     await disposeBoard(service, ble);
+    await diagnosticsStore.flush();
     await directory.delete(recursive: true);
   }
 }
@@ -528,11 +529,7 @@ void main() {
         );
         final duplicate = journey.service.verifyPendingOtaOnReadyLink();
 
-        for (
-          var turn = 0;
-          turn < 250 && journey.service.pendingOtaVerification != null;
-          turn++
-        ) {
+        for (var turn = 0; turn < 250 && results.isEmpty; turn++) {
           await Future<void>.delayed(const Duration(milliseconds: 20));
         }
         expect(journey.service.pendingOtaVerification, isNull);
@@ -572,11 +569,7 @@ void main() {
       expect(results, isEmpty);
 
       await journey.service.setAppForegroundActive(true);
-      for (
-        var turn = 0;
-        turn < 250 && journey.service.pendingOtaVerification != null;
-        turn++
-      ) {
+      for (var turn = 0; turn < 250 && results.isEmpty; turn++) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
       expect(journey.service.pendingOtaVerification, isNull);
@@ -737,15 +730,13 @@ void main() {
         );
         expect(await connecting.timeout(const Duration(seconds: 5)), isTrue);
         expect(board.pairingCommands, isEmpty);
-        for (
-          var turn = 0;
-          turn < 500 && journey.service.pendingOtaVerification != null;
-          turn++
-        ) {
+        // Clearing the intent precedes diagnostics and result delivery.
+        for (var turn = 0; turn < 500 && results.isEmpty; turn++) {
           await Future<void>.delayed(const Duration(milliseconds: 20));
         }
         expect(results, hasLength(1));
         expect(results.single, isA<OtaPostRebootVerified>());
+        expect(journey.service.pendingOtaVerification, isNull);
         expect(store.target, isNull);
       } finally {
         await subscription.cancel();

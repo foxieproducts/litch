@@ -6,7 +6,7 @@
 #include "firmware/firmware_app_internal.hpp"
 
 #include "firmware/firmware_internal.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/factory_provisioning_policy.hpp"
 #include "runtime/progress_watchdog.hpp"
 #include "modules/hardware_test_record.hpp"
@@ -293,7 +293,7 @@ bool HardwareTestCommand(Console& console, const Console::Args& args) {
     }
 
     if (sub == "fault") {
-        if (!args.Has(2) || args.Has(3) || !sys.hardwareTest.SetDiagnosticFault(args.Get(2), fxe::Millis())) {
+        if (!args.Has(2) || args.Has(3) || !sys.hardwareTest.SetDiagnosticFault(args.Get(2), fxc::Millis())) {
             console.PrintLn("hwtest: fault rejected; active unsaved run only: motion|light1|light2|expander1|expander2|expander3|expander4|clear");
             return false;
         }
@@ -331,7 +331,7 @@ bool HardwareTestCommand(Console& console, const Console::Args& args) {
         return false;
     }
     if (sub == "forceexit") {
-        if (args.Has(2) || !sys.hardwareTest.ForceExit(fxe::Millis())) return false;
+        if (args.Has(2) || !sys.hardwareTest.ForceExit(fxc::Millis())) return false;
         ReleaseHardwareTestInput(sys);
         console.PrintLn("hwtest: override saving in factory mode; normal reboot follows durable completion; no verified PASS granted");
         return true;
@@ -349,7 +349,7 @@ bool HardwareTestCommand(Console& console, const Console::Args& args) {
                 "hwtest: LED confirmation rejected until the guided scan and local checks reach confirmation");
             return false;
         }
-        sys.hardwareTest.ConfirmLedEmission(true, fxe::Millis());
+        sys.hardwareTest.ConfirmLedEmission(true, fxc::Millis());
         console.PrintLn("hwtest: LED emission confirmed by operator/fixture");
         return true;
     }

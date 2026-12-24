@@ -1,7 +1,8 @@
+#include "modules/setting_category.hpp"
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/settings_store.hpp"
 #include "modules/settings_registry.hpp"
 #include "modules/checkmate_animation_setting.hpp"
 #include "modules/hint_thinking_style_setting.hpp"
@@ -89,9 +90,9 @@ void CheckLookupBehavior() {
     Check(modules::settings_registry::LookupByKey(static_cast<const char*>(nullptr)) == nullptr,
           "null c-string key lookup returns nullptr");
 
-    fxe::SettingsStoreConfig cfg;
+    fxc::SettingsStoreConfig cfg;
     cfg.path = "build/test_settings_registry_lookup_ci.json";
-    fxe::SettingsStore settings(cfg);
+    fxc::SettingsStore settings(cfg);
 
     StaticJsonDocument<64> doc;
     doc.set(4U);
@@ -159,7 +160,7 @@ void CheckSpecificMetadata() {
 
     Check(brightness != nullptr, "brightness descriptor exists");
     if (brightness != nullptr) {
-        Check(brightness->type == fxe::SettingType::UInt32, "brightness type is UInt32");
+        Check(brightness->type == fxc::SettingType::UInt32, "brightness type is UInt32");
         Check(brightness->defaultUint == 5U, "brightness default is 5");
         Check(brightness->min == 0U && brightness->max == 8U, "brightness range is 0..8");
         Check(brightness->IsVisibleToApp(), "brightness visible flag set");
@@ -167,7 +168,7 @@ void CheckSpecificMetadata() {
 
     Check(turnAnim != nullptr, "turn animation descriptor exists");
     if (turnAnim != nullptr) {
-        Check(turnAnim->type == fxe::SettingType::Enum, "turn animation type is Enum");
+        Check(turnAnim->type == fxc::SettingType::Enum, "turn animation type is Enum");
         Check(turnAnim->allowedCount == 6U, "turn animation appends None");
         const char* expected[] = {"active_end_only", "active_end_pingpong_sides", "both_ends", "side_middle_band", "away_from_active_end", "none"};
         for (uint8_t i = 0U; i < 6U; ++i) {
@@ -179,7 +180,7 @@ void CheckSpecificMetadata() {
 
     Check(checkmateAnim != nullptr, "checkmate animation descriptor exists");
     if (checkmateAnim != nullptr) {
-        Check(checkmateAnim->type == fxe::SettingType::Enum,
+        Check(checkmateAnim->type == fxc::SettingType::Enum,
               "checkmate animation type is Enum");
         Check(checkmateAnim->allowedCount == 5U,
               "checkmate animation has 5 allowed values");
@@ -207,9 +208,9 @@ void CheckSpecificMetadata() {
     Check(minimalAnimations != nullptr,
           "minimal animations descriptor exists");
     if (minimalAnimations != nullptr) {
-        Check(minimalAnimations->type == fxe::SettingType::Bool,
+        Check(minimalAnimations->type == fxc::SettingType::Bool,
               "minimal animations is a bool setting");
-        Check(minimalAnimations->category == fxe::SettingCategory::Animation,
+        Check(minimalAnimations->category == modules::setting_category::Animation,
               "minimal animations is an animation setting");
         Check(minimalAnimations->defaultUint == 0U,
               "minimal animations defaults off");
@@ -221,8 +222,8 @@ void CheckSpecificMetadata() {
 
     Check(settleAnim != nullptr, "placement effect descriptor exists");
     if (settleAnim != nullptr) {
-        Check(settleAnim->type == fxe::SettingType::Enum &&
-                  settleAnim->category == fxe::SettingCategory::Animation,
+        Check(settleAnim->type == fxc::SettingType::Enum &&
+                  settleAnim->category == modules::setting_category::Animation,
               "placement effect is a named animation choice");
         Check(settleAnim->defaultStr != nullptr &&
                   std::strcmp(settleAnim->defaultStr, "ripple") == 0,
@@ -249,16 +250,16 @@ void CheckSpecificMetadata() {
           "missing or stale style falls back to Ripple and an explicit Mini orbit uses its saved style");
 
     const auto* promotion = modules::settings_registry::LookupByKey("PROMOTION_MODE");
-    Check(promotion != nullptr && promotion->type == fxe::SettingType::Enum &&
-              promotion->category == fxe::SettingCategory::Behavior && promotion->IsPersisted() &&
-              (promotion->flags & fxe::VISIBLE_TO_APP) != 0U && std::strcmp(promotion->defaultStr, "queen") == 0 &&
+    Check(promotion != nullptr && promotion->type == fxc::SettingType::Enum &&
+              promotion->category == modules::setting_category::Behavior && promotion->IsPersisted() &&
+              (promotion->flags & fxc::VISIBLE_TO_APP) != 0U && std::strcmp(promotion->defaultStr, "queen") == 0 &&
               promotion->allowedCount == 2U &&
               std::strcmp(promotion->allowedValues[0], "queen") == 0 &&
               std::strcmp(promotion->allowedValues[1], "choose") == 0,
           "promotion appends a persisted Queen-default / Choose Behavior enum");
 
     Check(lightSquareMode != nullptr &&
-              lightSquareMode->type == fxe::SettingType::Enum &&
+              lightSquareMode->type == fxc::SettingType::Enum &&
               lightSquareMode->defaultStr != nullptr &&
               std::strcmp(lightSquareMode->defaultStr, "white") == 0 &&
               lightSquareMode->allowedCount == 2U &&
@@ -266,11 +267,11 @@ void CheckSpecificMetadata() {
               std::strcmp(lightSquareMode->allowedValues[1], "color") == 0,
           "light-square mode offers explicit White then Color and defaults to White");
     Check(lightSquareHue != nullptr &&
-              lightSquareHue->type == fxe::SettingType::UInt32 &&
+              lightSquareHue->type == fxc::SettingType::UInt32 &&
               lightSquareHue->min == 0U && lightSquareHue->max == 255U,
           "light-square hue exposes the continuous color wheel");
     Check(lightSquareBrightness != nullptr &&
-              lightSquareBrightness->type == fxe::SettingType::UInt32 &&
+              lightSquareBrightness->type == fxc::SettingType::UInt32 &&
               lightSquareBrightness->defaultUint == 4U &&
               lightSquareBrightness->min == 1U &&
               lightSquareBrightness->max == 8U,
@@ -278,19 +279,19 @@ void CheckSpecificMetadata() {
 
     Check(gameFen != nullptr, "game fen descriptor exists");
     if (gameFen != nullptr) {
-        Check(gameFen->type == fxe::SettingType::String, "game fen type is String");
+        Check(gameFen->type == fxc::SettingType::String, "game fen type is String");
         Check(gameFen->IsInternal(), "game fen marked internal");
     }
 
     Check(rotate != nullptr, "board rotate descriptor exists");
     if (rotate != nullptr) {
-        Check(rotate->type == fxe::SettingType::Bool, "board rotate type is Bool");
+        Check(rotate->type == fxc::SettingType::Bool, "board rotate type is Bool");
         Check(!rotate->IsForceSave(), "board rotate uses deferred save semantics");
     }
 
     Check(firstPlayer != nullptr, "game first player descriptor exists");
     if (firstPlayer != nullptr) {
-        Check(firstPlayer->type == fxe::SettingType::UInt32, "game first player type is UInt32");
+        Check(firstPlayer->type == fxc::SettingType::UInt32, "game first player type is UInt32");
         Check(firstPlayer->defaultUint == 1U, "game first player default is 1");
         Check(firstPlayer->min == 1U && firstPlayer->max == 2U, "game first player range is 1..2");
         Check(!firstPlayer->IsForceSave(),
@@ -299,7 +300,7 @@ void CheckSpecificMetadata() {
 
     Check(cpuPlayer != nullptr, "VS CPU player descriptor exists");
     if (cpuPlayer != nullptr) {
-        Check(cpuPlayer->type == fxe::SettingType::UInt32, "VS CPU player type is UInt32");
+        Check(cpuPlayer->type == fxc::SettingType::UInt32, "VS CPU player type is UInt32");
         Check(cpuPlayer->defaultUint == 2U, "VS CPU player defaults to P2");
         Check(cpuPlayer->min == 1U && cpuPlayer->max == 2U,
               "VS CPU player range is 1..2");
@@ -309,7 +310,7 @@ void CheckSpecificMetadata() {
 
     Check(sleepTimeout != nullptr, "sleep timeout descriptor exists");
     if (sleepTimeout != nullptr) {
-        Check(sleepTimeout->type == fxe::SettingType::Enum, "sleep timeout type is Enum");
+        Check(sleepTimeout->type == fxc::SettingType::Enum, "sleep timeout type is Enum");
         Check(sleepTimeout->allowedCount == 4U, "sleep timeout has 4 allowed values");
         Check(sleepTimeout->defaultStr != nullptr, "sleep timeout default string exists");
         Check(std::strcmp(sleepTimeout->defaultStr, "60m") == 0,
@@ -319,10 +320,10 @@ void CheckSpecificMetadata() {
     Check(v3ButtonLedEmulation != nullptr,
           "V3 button LED emulation descriptor exists");
     if (v3ButtonLedEmulation != nullptr) {
-        Check(v3ButtonLedEmulation->type == fxe::SettingType::Bool &&
+        Check(v3ButtonLedEmulation->type == fxc::SettingType::Bool &&
                   v3ButtonLedEmulation->defaultUint == 0U &&
                   v3ButtonLedEmulation->category ==
-                      fxe::SettingCategory::Display &&
+                      modules::setting_category::Display &&
                   v3ButtonLedEmulation->IsRetired() &&
                   !v3ButtonLedEmulation->IsPersisted() &&
                   !modules::settings_registry::IsDirectAppAccessible(*v3ButtonLedEmulation),
@@ -337,10 +338,10 @@ void CheckSpecificMetadata() {
     Check(takebackGrace != nullptr,
           "takeback grace descriptor exists");
     if (takebackGrace != nullptr) {
-        Check(takebackGrace->type == fxe::SettingType::UInt32,
+        Check(takebackGrace->type == fxc::SettingType::UInt32,
               "takeback grace type is UInt32");
         Check(takebackGrace->category ==
-                  fxe::SettingCategory::Behavior,
+                  modules::setting_category::Behavior,
               "takeback grace is a behavior setting");
         Check(takebackGrace->defaultUint == 1U,
               "takeback grace defaults to the shortest enabled window");
@@ -361,10 +362,10 @@ void CheckSpecificMetadata() {
     Check(boardSetupAssistance != nullptr,
           "board setup assistance descriptor exists");
     if (boardSetupAssistance != nullptr) {
-        Check(boardSetupAssistance->type == fxe::SettingType::Bool,
+        Check(boardSetupAssistance->type == fxc::SettingType::Bool,
               "board setup assistance is a bool setting");
         Check(boardSetupAssistance->category ==
-                  fxe::SettingCategory::Behavior,
+                  modules::setting_category::Behavior,
               "board setup assistance is a behavior setting");
         Check(boardSetupAssistance->defaultUint == 1U,
               "board setup assistance defaults on");
@@ -423,7 +424,7 @@ void CheckSpecificMetadata() {
     }
     Check(takebackPrecedesMotion,
           "new BLE descriptors append after every deployed visible index");
-    const size_t legacyCount = descriptorCount >= 7U ? descriptorCount - 7U : 0U;
+    const size_t legacyCount = descriptorCount >= 8U ? descriptorCount - 8U : 0U;
     Check(descriptors != nullptr && legacyCount >= 12U &&
               std::strcmp(descriptors[legacyCount - 12U].key,
                           "P1_X_WAKE_HOLD_MS") == 0 &&
@@ -460,6 +461,11 @@ void CheckSpecificMetadata() {
     Check(std::strcmp(startup.key,"BOOT_DISPLAY")==0 && startup.IsPersisted() &&
               !startup.IsVisibleToApp() && startup.allowedCount==3U,
           "startup choice appends after assistance without exposing a legacy fallback");
+    const auto& pieceWake = descriptors[legacyCount + 7U];
+    Check(std::strcmp(pieceWake.key, "PIECE_WAKE_ENABLED") == 0 &&
+              pieceWake.type == fxc::SettingType::Bool && pieceWake.defaultUint == 1U &&
+              pieceWake.IsPersisted() && !pieceWake.IsVisibleToApp(),
+          "piece wake appends after assistance and startup as default-on persisted state");
 }
 
 void CheckCategoryAndFlagFiltering() {
@@ -474,10 +480,10 @@ void CheckCategoryAndFlagFiltering() {
     size_t retiredCount = 0;
     for (size_t i = 0; i < count; ++i) {
         const auto& descriptor = all[i];
-        if (descriptor.category == fxe::SettingCategory::Display) {
+        if (descriptor.category == modules::setting_category::Display) {
             ++displayCount;
         }
-        if (descriptor.category == fxe::SettingCategory::Internal) {
+        if (descriptor.category == modules::setting_category::Internal) {
             ++internalCount;
         }
         if (descriptor.IsRetired()) {
@@ -491,11 +497,11 @@ void CheckCategoryAndFlagFiltering() {
             if (descriptor.IsInternal()) {
                 ++visibleInternalCount;
             }
-            if (descriptor.type == fxe::SettingType::String) {
+            if (descriptor.type == fxc::SettingType::String) {
                 Check(false,
                       "app-visible strings require an explicit 31-byte snapshot bound");
             }
-            if (descriptor.type == fxe::SettingType::Enum) {
+            if (descriptor.type == fxc::SettingType::Enum) {
                 Check(descriptor.defaultStr != nullptr &&
                           std::strlen(descriptor.defaultStr) < 32U,
                       "visible enum default fits BLE snapshot value");
@@ -558,9 +564,9 @@ void CheckDefaultsAndFlags() {
 }
 
 void CheckValidateAndSet() {
-    fxe::SettingsStoreConfig cfg;
+    fxc::SettingsStoreConfig cfg;
     cfg.path = "build/test_settings_registry_validation.json";
-    fxe::SettingsStore settings(cfg);
+    fxc::SettingsStore settings(cfg);
 
     StaticJsonDocument<64> doc;
 
@@ -859,9 +865,9 @@ void CheckPlayerEndPaletteCompatibility() {
               migrated["P2_END_PIECE_WHEEL"].as<uint32_t>() == 0U,
           "legacy-only upgrade imports same-player palettes regardless of first mover");
 
-    fxe::SettingsStoreConfig cfg;
+    fxc::SettingsStoreConfig cfg;
     cfg.path = "build/test_settings_registry_palette_compat.json";
-    fxe::SettingsStore settings(cfg);
+    fxc::SettingsStore settings(cfg);
     settings.Doc().set(migrated.as<JsonVariantConst>());
     settings.NotifyDocChanged();
 
@@ -972,10 +978,10 @@ void CheckPaletteMigrationProvenanceRoundtrip() {
           "migration marker is private provenance, not an app-visible setting");
     for (const uint32_t firstPlayer : {1U, 2U}) {
         clean();
-        fxe::SettingsStoreConfig cfg;
+        fxc::SettingsStoreConfig cfg;
         cfg.path = path;
         {
-            fxe::SettingsStore firstUpgrade(cfg);
+            fxc::SettingsStore firstUpgrade(cfg);
             auto& doc = firstUpgrade.Doc();
             doc["GAME_FIRST_PLAYER"] = firstPlayer;
             doc["P1_END_PIECE_WHEEL"] = 40U;
@@ -996,7 +1002,7 @@ void CheckPaletteMigrationProvenanceRoundtrip() {
         {
             // Generic SettingsStore is the old alias-only firmware seam: it
             // does not know the private marker, but preserves it through I/O.
-            fxe::SettingsStore older(cfg);
+            fxc::SettingsStore older(cfg);
             Check(older.Load() && older.Doc()[marker].as<uint32_t>() == 1U,
                   "older settings reader retains unknown provenance key");
             older.Doc()["P1_PIECE_WHEEL"] = 85U;
@@ -1006,7 +1012,7 @@ void CheckPaletteMigrationProvenanceRoundtrip() {
             return modules::settings_registry::CanonicalizeLoadedSettings(doc);
         };
         {
-            fxe::SettingsStore upgraded(cfg);
+            fxc::SettingsStore upgraded(cfg);
             Check(upgraded.Load() &&
                       upgraded.Doc()["P1_END_PIECE_WHEEL"].as<uint32_t>() == 85U &&
                       upgraded.Doc()["P2_END_PIECE_WHEEL"].as<uint32_t>() == 200U &&
@@ -1018,12 +1024,12 @@ void CheckPaletteMigrationProvenanceRoundtrip() {
             auto oldCfg = cfg;
             oldCfg.migrateFunc = {};
             {
-                fxe::SettingsStore older(oldCfg);
+                fxc::SettingsStore older(oldCfg);
                 Check(older.Load(), "downgrade reset reloads persisted palette provenance");
                 older.Doc().remove(resetP1 ? "P1_PIECE_WHEEL" : "P2_PIECE_WHEEL");
                 Check(older.SaveNow(), "older firmware persists an alias reset by removal");
             }
-            fxe::SettingsStore upgraded(cfg);
+            fxc::SettingsStore upgraded(cfg);
             Check(upgraded.Load() &&
                       upgraded.Doc()["P1_END_PIECE_WHEEL"].as<uint32_t>() == (resetP1 ? 170U : 85U) &&
                       upgraded.Doc()["P2_END_PIECE_WHEEL"].as<uint32_t>() == 0U &&
@@ -1044,10 +1050,10 @@ void CheckPlacementMigrationRoundtrip() {
     };
     for (const char* previous : {"glow", "pulse", "mini_orbit"}) {
         clean();
-        fxe::SettingsStoreConfig config;
+        fxc::SettingsStoreConfig config;
         config.path = path;
         {
-            fxe::SettingsStore older(config);
+            fxc::SettingsStore older(config);
             Check(older.Load(), "old settings file loads before the upgrade");
             older.Doc()["SETTLE_ANIM_STYLE"] = previous;
             older.Doc()["BRIGHTNESS"] = 3U;
@@ -1059,7 +1065,7 @@ void CheckPlacementMigrationRoundtrip() {
         };
         const char* expected = std::strcmp(previous, "glow") == 0 ? "landing_flash" : "mini_orbit";
         {
-            fxe::SettingsStore current(config);
+            fxc::SettingsStore current(config);
             Check(current.Load() && std::strcmp(current.ReadValue("SETTLE_ANIM_STYLE", ""), expected) == 0 &&
                       current.ReadValue("BRIGHTNESS", 0U) == 3U &&
                       std::strcmp(current.ReadValue("UNCHANGED_SETTING", ""), "retained") == 0,
@@ -1067,7 +1073,7 @@ void CheckPlacementMigrationRoundtrip() {
             Check(current.SaveNow(), "canonical choice is durably saved through the existing settings owner");
         }
         config.migrateFunc = {};
-        fxe::SettingsStore reloaded(config);
+        fxc::SettingsStore reloaded(config);
         Check(reloaded.Load() && std::strcmp(reloaded.ReadValue("SETTLE_ANIM_STYLE", ""), expected) == 0 &&
                   reloaded.ReadValue("BRIGHTNESS", 0U) == 3U,
               "a second real reload reads the canonical saved value without an alias fallback");
@@ -1087,9 +1093,9 @@ void CheckBoardSetupAssistancePersistence() {
     (void)std::remove(TMP_PATH);
 
     {
-        fxe::SettingsStoreConfig cfg;
+        fxc::SettingsStoreConfig cfg;
         cfg.path = PATH;
-        fxe::SettingsStore settings(cfg);
+        fxc::SettingsStore settings(cfg);
         Check(settings.Load(),
               "board setup assistance persistence writer loads defaults");
         Check(settings.ReadValue("BOARD_SETUP_ASSISTANCE", true),
@@ -1130,9 +1136,9 @@ void CheckBoardSetupAssistancePersistence() {
     }
 
     {
-        fxe::SettingsStoreConfig cfg;
+        fxc::SettingsStoreConfig cfg;
         cfg.path = PATH;
-        fxe::SettingsStore settings(cfg);
+        fxc::SettingsStore settings(cfg);
         Check(settings.Load(),
               "board setup assistance persistence reader loads saved value");
         Check(settings.Doc()["AUTO_BRIGHTNESS"].is<bool>() &&
@@ -1159,7 +1165,7 @@ void CheckBoardSetupAssistancePersistence() {
 
 int main() {
     {
-        fxe::SettingsStore settings;
+        fxc::SettingsStore settings;
         StaticJsonDocument<256> value;
         for (const char* text : {"\"hello\\u0000hidden\"", "\"hello\\nworld\"", "\"hello\\u001b[31m\""}) {
             Check(!deserializeJson(value, text), "hostile string fixture parses");

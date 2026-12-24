@@ -442,8 +442,10 @@ class GameLibraryRepository {
   Future<void> markBoardGameUnfinished(
     String boardGameId, {
     required DateTime observedAt,
+    bool Function()? isCurrent,
   }) => _serialize<void>(() async {
     final current = await _store.load();
+    if (isCurrent?.call() == false) return;
     final archive = _singleBoardMatch(current.games, boardGameId);
     if (archive == null ||
         archive.origin != GameArchiveOrigin.board ||
@@ -467,6 +469,10 @@ class GameLibraryRepository {
       observedAt: observation,
     );
     await _store.save(unfinished);
+    if (isCurrent?.call() == false) {
+      await _store.save(archive);
+      return;
+    }
     _notifyChange(game: unfinished);
   });
 

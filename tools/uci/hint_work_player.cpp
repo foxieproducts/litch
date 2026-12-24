@@ -5,7 +5,7 @@
 #include <iostream>
 #include <string>
 
-#include <foxie_embedded/millis.hpp>
+#include <fxc/millis.hpp>
 #include <litch_max/chess_notation.hpp>
 #include "modules/classic_search_config.hpp"
 
@@ -51,7 +51,7 @@ struct Sample {
         // instant the 500ms release hold has elapsed. Opening that hold for
         // all eligible roots below this work boundary yields the same latest
         // root for an unheld stable display; it does not model first-cue time.
-        fxe::ManualMillis::SetNowMs(CLOCK_START + SAMPLE_MS);
+        fxc::ManualMillis::SetNowMs(CLOCK_START + SAMPLE_MS);
     }
 
     static void Completed(void* context, const modules::ThinkCandidate& root) {
@@ -106,8 +106,8 @@ void RunColdHintWorkSample(modules::LitchMaxEngine& engine, modules::ThinkConfig
     config.maxDepth = 0U;
     config.progressObserver = {&Sample::Progress, &sample};
     config.candidateObserver = {&Sample::Published, &sample, &Sample::Completed};
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(CLOCK_START);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(CLOCK_START);
     const bool started = preflight && engine.StartThink(config);
     modules::UciMove finalCompute;
     uint8_t progress = 0U;

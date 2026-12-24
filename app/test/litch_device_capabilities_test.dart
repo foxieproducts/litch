@@ -537,6 +537,32 @@ void main() {
     );
   });
 
+  test('piece wake is supported only by settings-capable V3 hardware', () {
+    for (final (revision, supported) in <(int, bool)>[
+      (1, false),
+      (2, false),
+      (3, true),
+      (4, true),
+    ]) {
+      final capabilities = LitchDeviceCapabilities.fromPayload(
+        <String, Object?>{
+          'i': <Object?>[3, revision, LitchDeviceCapabilities.settingsBit],
+        },
+      )!;
+      expect(capabilities.supportsPieceWakeHardware, supported);
+    }
+    final withoutSettings = LitchDeviceCapabilities.fromPayload(
+      <String, Object?>{
+        'i': <Object?>[3, 3, 0],
+      },
+    )!;
+    expect(withoutSettings.supportsPieceWakeHardware, isFalse);
+    expect(
+      LitchDeviceCapabilities.unavailable.supportsPieceWakeHardware,
+      isFalse,
+    );
+  });
+
   test('unsupported contracts and oversized capability masks fail closed', () {
     expect(
       LitchDeviceCapabilities.fromPayload(<String, Object?>{

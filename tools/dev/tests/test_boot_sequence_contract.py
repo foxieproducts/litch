@@ -67,7 +67,7 @@ class BootSequenceContractTest(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         for entry in (app_entry, arduino_entry):
             self.assertIn("esp_timer_get_time() / 1000ULL", entry)
-            self.assertNotIn("fxe::Millis()", entry)
+            self.assertNotIn("fxc::Millis()", entry)
             self.assertNotIn("PlatformBootTiming()", entry)
         self.assertIn("BootPlatformTiming g_platformBootTiming{};", timing)
         self.assertIn("defined(ARDUINO) && defined(LITCH_HW_VARIANT_S3)", timing)
@@ -93,9 +93,9 @@ class BootSequenceContractTest(unittest.TestCase):
         self.assertNotIn("NativeUsbDeepSleepRecovery", boot + runtime)
 
     def test_settings_load_does_not_own_a_second_rtc_crash_loop_guard(self):
-        load = (ROOT / "lib/foxie_embedded/src/settings_store_load.cpp").read_text()
-        io = (ROOT / "lib/foxie_embedded/src/settings_store_io.cpp").read_text()
-        internal = (ROOT / "lib/foxie_embedded/src/settings_store_internal.hpp").read_text()
+        load = (ROOT / "lib/cortex/src/settings_store_load.cpp").read_text()
+        io = (ROOT / "lib/cortex/src/settings_store_io.cpp").read_text()
+        internal = (ROOT / "lib/cortex/src/settings_store_internal.hpp").read_text()
         combined = load + io + internal
         self.assertNotIn("SettingsLoadCrashLoop", combined)
         self.assertNotIn("SETTINGS_CRASH_LOOP_MAGIC", combined)
@@ -107,16 +107,33 @@ class BootSequenceContractTest(unittest.TestCase):
     def test_ambient_begin_owns_the_only_boot_power_on(self):
         boot = (ROOT / "src/firmware_app_boot_services.cpp").read_text()
         setup = boot.split("void FinishStartup() {", 1)[1]
-        self.assertEqual(setup.count("sys.ambientLights.Begin(Wire);"), 2)
+        self.assertEqual(setup.count("sys.ambientLights.Begin(Wire);"), 1)
         factory, normal = setup.split("    sys.gamePersistence.SetRngSeed(sys.rngSeed);", 1)
         self.assertEqual(factory.count("sys.ambientLights.Begin(Wire);"), 1)
-        self.assertEqual(normal.count("sys.ambientLights.Begin(Wire);"), 1)
+        self.assertNotIn("sys.ambientLights.Begin(Wire);", normal)
         self.assertFalse("sys.ambientLights.PowerOn();" in setup,
                          "Begin already owns the boot power-on transition")
+        runtime = (ROOT / "src/firmware_app_runtime.cpp").read_text()
+        startup = runtime.split("bool AdvanceSensorStartup(FirmwareSystem& sys) {", 1)[1]
+        startup = startup.split("bool WakeButtonsReleasedBeforeSleep", 1)[0]
+        self.assertIn("!StartupPresentationComplete(sys)", startup)
+        self.assertIn("light.BeginDeferred(Wire);", startup)
+        self.assertIn("light.PollBegin();", startup)
+        self.assertLess(startup.index("!StartupPresentationComplete(sys)"),
+                        startup.index("light.BeginDeferred(Wire);"))
+        self.assertIn("if (sys.ambientLights.IsStarting()) return false;", runtime)
         driver = (ROOT / "src/ambient_light_sensors.cpp").read_text()
         begin = driver.split("void AmbientLightSensors::Begin(TwoWire& wire)", 1)[1]
-        begin = begin.split("void AmbientLightSensors::PowerOn()", 1)[0]
-        self.assertEqual(begin.count("PowerOn();"), 1)
+        self.assertIn("BeginDeferred(wire);", begin)
+        self.assertIn("delay(SparkFun_Ambient_Light::POWER_ON_MS);", begin)
+        deferred = driver.split("void AmbientLightSensors::BeginDeferred(TwoWire& wire)", 1)[1]
+        deferred = deferred.split("bool AmbientLightSensors::PollBegin()", 1)[0]
+        self.assertEqual(deferred.count("startPowerOn(wire);"), 2)
+        finish = driver.split("void AmbientLightSensors::FinishBegin()", 1)[1]
+        finish = finish.split("void AmbientLightSensors::PowerOn()", 1)[0]
+        self.assertNotIn("startPowerOn", finish)
+        self.assertNotIn("powerOn()", finish,
+                         "Finishing the deferred probe must not start a second power cycle")
 
     def test_first_nonzero_diagnostic_does_not_claim_visibility(self):
         output = (ROOT / "src/firmware_led_boot_receipt.cpp").read_text()
@@ -508,8 +525,8 @@ int main() {
         self.assertLess(loop.index("const auto result = RenderLeds(sys.factoryCompletion.IsPending());"),
                         loop.index("sys.factoryCompletion.NoteFrameAcknowledged("))
         gate = (ROOT / "include/firmware/factory_completion_reboot.hpp").read_text()
-        self.assertIn("m_acknowledgedAtMs = fxe::Millis();", gate)
-        self.assertIn("fxe::Millis() - m_acknowledgedAtMs", gate)
+        self.assertIn("m_acknowledgedAtMs = fxc::Millis();", gate)
+        self.assertIn("fxc::Millis() - m_acknowledgedAtMs", gate)
         self.assertIn("!operationBusy && otaHealthy", gate)
         owner = (ROOT / "src/firmware_hardware_test_runtime.cpp").read_text()
         self.assertIn("if (complete && sys.factoryBootOnly && !sys.factoryVerifierBoot)", owner)

@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -265,7 +265,7 @@ void TestPromotionRebootRoundTrip() {
                                             (before & ~FROM) | TO,
                                             1000U,
                                             2U);
-        fxe::ManualMillis::SetNowMs(1020U);
+        fxc::ManualMillis::SetNowMs(1020U);
         stateMachine.Tick();
         coordinator.Update();
         Check(stateMachine.IsPromotionActive(),
@@ -330,7 +330,7 @@ void TestPromotionRebootRoundTrip() {
               "promotion action token restored exactly");
 
         stateMachine.HandleButtonEvent(modules::UserButton::P1O,
-                                       fxe::Button::Event::Press);
+                                       fxc::Button::Event::Press);
         coordinator.Update();
         char afterFen[128] = {};
         Check(engine.GetFen(afterFen, sizeof(afterFen)),
@@ -383,7 +383,7 @@ void TestPartialCastleRebootRoundTrip() {
                                             partialPhysical,
                                             2000U,
                                             3U);
-        fxe::ManualMillis::SetNowMs(2020U);
+        fxc::ManualMillis::SetNowMs(2020U);
         stateMachine.Tick();
         coordinator.Update();
         Check(stateMachine.GetChessInteractionModel().phase.tag ==
@@ -573,8 +573,8 @@ void TestCpuCaptureRebootRoundTrip() {
 
 int main() {
     std::puts("[CHESS_INTERACTION_PERSISTENCE] start");
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     TestDurableCodec();
     TestPromotionRebootRoundTrip();
     TestPartialCastleRebootRoundTrip();

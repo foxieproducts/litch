@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 
 namespace modules::litchcraft_frame_slot_codec {
 namespace {
@@ -68,7 +68,7 @@ bool FrameSlotCodec::Encode(const litchcraft_frame_store::Frame& frame,
         if (!EncodeEffect(emitter, code)) return false;
     }
     output[0] = SLOT_TAG;
-    fxe::WriteU16LE(frame.durationMs, output + 1U);
+    fxc::WriteU16LE(frame.durationMs, output + 1U);
     std::fill_n(output + EFFECT_OFFSET,
                 PACKED_FRAME_BYTES - EFFECT_OFFSET, 0U);
     for (size_t index = 0U; index < frame.emitters.size(); ++index) {
@@ -97,7 +97,7 @@ bool FrameSlotCodec::Decode(const uint8_t* const bytes, const size_t size,
         bytes[0] != SLOT_TAG) {
         return false;
     }
-    const uint16_t durationMs = fxe::ReadU16LE(bytes + 1U);
+    const uint16_t durationMs = fxc::ReadU16LE(bytes + 1U);
     if (!ValidDuration(durationMs)) return false;
     for (size_t index = 0U; index < litchcraft_frame_store::EMITTER_COUNT;
          ++index) {

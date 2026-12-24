@@ -29,7 +29,7 @@ void Sensor(runtime::ManualClock& clock, runtime::GameStateMachine& sm, const ui
 
 void PressP1(runtime::ManualClock& clock, runtime::GameStateMachine& sm) {
     runtime::DispatchAppEventToStateMachine(
-        sm, runtime::AppEvent::MakeButton(clock.NowMs(), modules::UserButton::P1X, fxe::Button::Event::Press));
+        sm, runtime::AppEvent::MakeButton(clock.NowMs(), modules::UserButton::P1X, fxc::Button::Event::Press));
 }
 
 } // namespace
@@ -37,7 +37,7 @@ void PressP1(runtime::ManualClock& clock, runtime::GameStateMachine& sm) {
 int main() {
     std::puts("[GAME_STATE_MACHINE_CPU_THINKING] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
     runtime::ManualClock clock;
 
     runtime::GameStateMachineConfig cfg;

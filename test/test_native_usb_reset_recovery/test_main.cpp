@@ -6,7 +6,7 @@
 #include <tusb.h>
 
 #include "firmware/native_usb_reset_recovery.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #define USB0 ObservedNativeUsbResetUSB0
 #include <soc/usb_struct.h>
 #include <esp_intr_alloc.h>
@@ -25,7 +25,7 @@ unsigned ObservedUsbResetReason() { return g_resetReason; }
 bool ObservedUsbDisconnect() { ++g_detaches; return true; }
 bool ObservedUsbConnect() {
     ++g_attaches;
-    g_attachedAtMs = fxe::Millis();
+    g_attachedAtMs = fxc::Millis();
     return true;
 }
 
@@ -82,21 +82,21 @@ void CheckRecovery(const unsigned reason, const uint32_t start) {
     const unsigned beforeDetach = g_detaches;
     const unsigned beforeAttach = g_attaches;
     g_resetReason = reason;
-    fxe::ManualMillis::SetNowMs(start);
+    fxc::ManualMillis::SetNowMs(start);
     firmware_internal::ObservedBeginNativeUsbResetRecovery();
     Check(g_detaches == beforeDetach + 1U, "warm reset gives host a new detach boundary");
     Check(g_attaches == beforeAttach, "setup returns with host still detached");
     for (unsigned ms = 0U; ms < 500U; ++ms) {
-        fxe::ManualMillis::SetNowMs(start + ms);
+        fxc::ManualMillis::SetNowMs(start + ms);
         firmware_internal::ObservedPollNativeUsbResetRecovery();
         Check(g_attaches == beforeAttach, "loop remains detached during recovery dwell");
     }
-    fxe::ManualMillis::SetNowMs(start + 500U);
+    fxc::ManualMillis::SetNowMs(start + 500U);
     firmware_internal::ObservedPollNativeUsbResetRecovery();
     Check(g_attaches == beforeAttach + 1U && g_attachedAtMs == start + 500U,
           "loop reconnects once at recovery deadline, including clock rollover");
     for (unsigned ms = 501U; ms < 510U; ++ms) {
-        fxe::ManualMillis::SetNowMs(start + ms);
+        fxc::ManualMillis::SetNowMs(start + ms);
         firmware_internal::ObservedPollNativeUsbResetRecovery();
     }
     Check(g_attaches == beforeAttach + 1U, "normal loop cannot repeat the attachment");
@@ -105,7 +105,7 @@ void CheckRecovery(const unsigned reason, const uint32_t start) {
 } // namespace
 
 int main() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     g_resetReason = 1U;
     firmware_internal::ObservedBeginNativeUsbResetRecovery();
     firmware_internal::ObservedPollNativeUsbResetRecovery();

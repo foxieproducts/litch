@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/chessboard_hardware.hpp"
 #include "modules/runtime_health.hpp"
 #include "runtime/clock.hpp"
@@ -51,7 +51,7 @@ void Poll(const uint32_t nowMs,
           hardware::ChessboardHardware& board,
           modules::BoardInputRuntimeHealth& health,
           runtime::InteractionDispatcher& dispatcher) {
-    fxe::ManualMillis::SetNowMs(nowMs);
+    fxc::ManualMillis::SetNowMs(nowMs);
     const modules::BoardScanAttemptResult attempt = board.CaptureScanAttempt();
     const modules::BoardInputHealthDecision decision =
         health.ObserveScanAttempt(nowMs, attempt);
@@ -73,7 +73,7 @@ void Poll(const uint32_t nowMs,
 
 int main() {
     std::puts("[RUNTIME_HEALTH_INTEGRATION] start");
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
 
     constexpr uint64_t OCCUPANCY = 1ULL << 52U;
     constexpr uint64_t MOVED_OCCUPANCY = 1ULL << 44U;

@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cstdio>
 
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/checksum.hpp"
 #include "modules/litchcraft_frame_slot_codec.hpp"
 #include "modules/litchcraft_wire_codec.hpp"
 
@@ -107,8 +107,8 @@ void DenseFirstFrameUsesBoundedRawFallbackAndRoundTrips() {
     Check(size == wire::MAX_ENCODED_FRAME_BYTES,
           "adversarial dense frame is bounded by exact raw fallback");
     std::printf("[LITCHCRAFT_WIRE_FIXTURE] raw_crc32=%08lx\n",
-                static_cast<unsigned long>(fxe::Crc32(encoded.data(), size)));
-    Check(fxe::Crc32(encoded.data(), size) == 0x77821a36U,
+                static_cast<unsigned long>(fxc::Crc32(encoded.data(), size)));
+    Check(fxc::Crc32(encoded.data(), size) == 0x77821a36U,
           "raw fallback matches the shared app/firmware fixture CRC32");
 
     store::Frame decoded;
@@ -130,7 +130,7 @@ void OptInRgbFramesUseExactBytesAndRoundTrip() {
               encoded[2] == 0x03U && encoded[3] == 0U &&
               encoded[6] == 1U && encoded[7] == 3U && encoded[8] == 7U,
           "opt-in RGB raw anchor matches app byte fixture");
-    Check(fxe::Crc32(encoded.data(), size) == 0x9da85fb6U,
+    Check(fxc::Crc32(encoded.data(), size) == 0x9da85fb6U,
           "opt-in RGB raw anchor matches full app fixture CRC32");
     store::Frame decoded{};
     Check(wire::FrameCodec::Decode(nullptr, encoded.data(), size, decoded,
@@ -350,7 +350,7 @@ void PackedStorageSlotRoundTripsEveryValidEffectState() {
                   encodedSize == slot::PACKED_FRAME_BYTES,
               "fixed-size storage slot accepts every valid effect state");
         if (batch == 0U) {
-            Check(fxe::Crc32(packed.data(), packed.size()) == 0x02cdac7bU,
+            Check(fxc::Crc32(packed.data(), packed.size()) == 0x02cdac7bU,
                   "packed slot bytes retain the on-disk fixture identity");
         }
         store::Frame decoded{};

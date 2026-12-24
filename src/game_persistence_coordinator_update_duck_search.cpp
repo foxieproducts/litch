@@ -64,7 +64,7 @@ bool GamePersistenceCoordinator::PollDuckSearch(
                 progress, best, elapsedMs, nodeCount);
         }
     } else {
-        const auto pollElapsed = fxe::ElapsedTime::StartNow();
+        const auto pollElapsed = fxc::ElapsedTime::StartNow();
         ThinkWorker().RecordSynchronousPollStarted();
         state = m_engine.PollThinkProgress(progress, best);
         elapsedMs = pollElapsed.ElapsedMs();
@@ -342,7 +342,7 @@ bool GamePersistenceCoordinator::StartDuckSearchIfReady(
     }
     if (isCpuTurn) {
         PrepareImmediateDecision(config, ThinkRequestKind::Cpu);
-        m_cpuRetryElapsed = fxe::ElapsedTime{};
+        m_cpuRetryElapsed = fxc::ElapsedTime{};
     }
     ThinkWorker().RecordPreflight();
     if (!m_engine.StartDuckThink(
@@ -397,7 +397,7 @@ bool GamePersistenceCoordinator::UpdateDuckSearch(
         cpuPlayerIsP2);
     m_stateMachine.SetHintFeedbackPending(!isCpuTurn &&
         NextHintDifficulty() != 0U);
-    if (!isCpuTurn) { m_cpuRetryElapsed = fxe::ElapsedTime{}; }
+    if (!isCpuTurn) { m_cpuRetryElapsed = fxc::ElapsedTime{}; }
     if (isCpuTurn) {
         m_stateMachine.SetHintDisplayRequested(false);
         m_stateMachine.ClearHintMove();

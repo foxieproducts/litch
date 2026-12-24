@@ -7,6 +7,23 @@ including address records with no remaining saved key. The board keeps its own
 Bluetooth identity. Physical Factory Reset also schedules this cleanup before a
 new first phone can pair; interrupted cleanup resumes on the next boot.
 
+## Implementation boundary
+
+The [Litch profile](../../include/modules/board_owner_pairing_controller.hpp)
+supplies the peer limit, physical selectors and persistence types to the
+[Cortex controller](../../lib/cortex/include/fxc/owner_pairing.hpp). The
+board runtime checks the physical gesture, inspects native security, performs
+the requested effects and gates product commands. Recovery preserves the
+saved peer set when an additional pairing fails. A missing inventory or an
+unreleased storage receipt cannot grant access.
+
+The [app adapter](../../app/lib/src/services/owner_pairing_session.dart)
+supplies the deadlines and stream codes. Cortex checks status, identity and
+attempt freshness. The [BLE service](../../app/lib/src/services/litch_ble_service.dart)
+runs native operations and decides when to expose board features. A replacement
+connection cannot inherit a pending open, a queued write or a bond event from
+the retired link.
+
 ## Protocol
 
 The S3 remembers three devices and admits one connected owner at a time. Litch sets `MAX_SAVED_PHONES` and NimBLE's `CONFIG_BT_NIMBLE_MAX_BONDS` to three. The firmware reserves six notification subscriptions per saved device. A larger capacity would also require an updated pairing journal so an interrupted addition can preserve all earlier devices. [Product limit](../../include/modules/board_owner_peer.hpp) · [S3 build configuration](../../tools/idf6/sdkconfig.defaults) · [Espressif bond storage](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/api-reference/kconfig-reference.html#config-bt-nimble-max-bonds)

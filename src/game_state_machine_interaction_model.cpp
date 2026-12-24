@@ -41,7 +41,7 @@ void GameStateMachine::ReduceInteraction(
         // Relifting a provisional landing reopens an existing move. Its legal
         // guidance returns at full strength rather than replaying the pickup.
         reveal = phase.selectedSquare == unfinishedMoveFrom
-            ? fxe::ElapsedTime{} : fxe::ElapsedTime::StartNow();
+            ? fxc::ElapsedTime{} : fxc::ElapsedTime::StartNow();
     } else if (beforeOccupancy != m_chessInteractionModel.board.occupiedMask) {
         // Further handling can keep the same source during correction. End
         // the reveal so recovery returns directly to steady guidance.
@@ -276,7 +276,7 @@ bool GameStateMachine::RestoreInteractionDurableState(
     }
     ClearQuietSettleContinuation();
     ClearValidDestMask();
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     m_chessInteractionModel.board.valid = true;
     m_chessInteractionModel.board.changedMask = 0ULL;
     m_chessInteractionModel.board.timestampMs = nowMs;

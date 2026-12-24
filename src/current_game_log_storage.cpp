@@ -1,4 +1,5 @@
 #include "firmware/current_game_log_storage.hpp"
+#include "fxc/file_access.hpp"
 
 #ifdef ARDUINO
 
@@ -13,7 +14,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
-#include "foxie_embedded/fixed_string.hpp"
+#include "fxc/fixed_string.hpp"
 #include "runtime/progress_watchdog.hpp"
 
 namespace firmware {
@@ -34,19 +35,8 @@ constexpr const char* TemporaryPath(const Slot slot) {
     return nullptr;
 }
 
-bool MountedPath(const char* const path, fxe::FixedString<64U>& out) {
+bool MountedPath(const char* const path, fxc::FixedString<64U>& out) {
     return path != nullptr && out.Assign("/littlefs") && out.Append(path);
-}
-
-bool WriteComplete(File& file,
-                   const uint8_t* const bytes,
-                   const size_t length) {
-    if (length != 0U &&
-        (bytes == nullptr || file.write(bytes, length) != length)) {
-        return false;
-    }
-    file.flush();
-    return true;
 }
 
 } // namespace
@@ -91,7 +81,7 @@ void CurrentGameLogStorage::CompleteBatchOperation() {
     if (m_batchActive) runtime::FeedProgressWatchdog();
 }
 
-void CurrentGameLogStorage::NoteIoFailure(const fxe::SettingsStoreError error) {
+void CurrentGameLogStorage::NoteIoFailure(const fxc::SettingsStoreError error) {
     if (errno == EIO) m_worker.NoteSnapshotStorageFailure(error);
 }
 
@@ -115,22 +105,19 @@ StorageStatus CurrentGameLogStorage::Stat(
     if (!lease.IsAcquired() || !esp_littlefs_mounted("spiffs")) {
         return StorageStatus::IoFailure;
     }
-    fxe::FixedString<64U> path;
+    fxc::FixedString<64U> path;
     if (!MountedPath(SlotPath(slot), path)) return StorageStatus::IoFailure;
     struct stat info {};
     errno = 0;
     if (::stat(path.CStr(), &info) != 0) {
-        self->NoteIoFailure(fxe::SettingsStoreError::ReadFailed);
+        self->NoteIoFailure(fxc::SettingsStoreError::ReadFailed);
         return errno == ENOENT ? StorageStatus::Missing
                                : StorageStatus::IoFailure;
     }
-    if (!S_ISREG(info.st_mode) || info.st_size < 0 ||
-        static_cast<uint64_t>(info.st_size) > UINT32_MAX) {
-        return StorageStatus::IoFailure;
-    }
-    outSize = static_cast<uint32_t>(info.st_size);
-    self->CompleteBatchOperation();
-    return StorageStatus::Present;
+    const auto status = fxc::file_access::Classify<StorageStatus>(
+        S_ISREG(info.st_mode), info.st_size, outSize);
+    if (status == StorageStatus::Present) self->CompleteBatchOperation();
+    return status;
 }
 
 bool CurrentGameLogStorage::Read(
@@ -173,17 +160,17 @@ bool CurrentGameLogStorage::Read(
         file = &localFile;
     }
     if (!*file) {
-        self->NoteIoFailure(fxe::SettingsStoreError::ReadFailed);
+        self->NoteIoFailure(fxc::SettingsStoreError::ReadFailed);
         return false;
     }
     const size_t size = file->size();
-    if (offset > size || length > size - offset) {
+    if (!fxc::file_access::InRange(size, offset, length)) {
         if (!self->m_batchActive) file->close();
         return false;
     }
     errno = 0;
     if (!file->seek(offset, SeekSet)) {
-        self->NoteIoFailure(fxe::SettingsStoreError::ReadFailed);
+        self->NoteIoFailure(fxc::SettingsStoreError::ReadFailed);
         if (!self->m_batchActive) file->close();
         return false;
     }
@@ -202,7 +189,7 @@ bool CurrentGameLogStorage::Read(
     } else {
         complete = length == 0U || file->read(out, length) == length;
     }
-    if (!complete) self->m_worker.NoteSnapshotStorageFailure(fxe::SettingsStoreError::ReadFailed);
+    if (!complete) self->m_worker.NoteSnapshotStorageFailure(fxc::SettingsStoreError::ReadFailed);
     if (!self->m_batchActive) file->close();
     self->CompleteBatchOperation();
     return complete;
@@ -224,24 +211,24 @@ bool CurrentGameLogStorage::Replace(
     errno = 0;
     File file = LittleFS.open(temporary, "w");
     if (!file) {
-        self->NoteIoFailure(fxe::SettingsStoreError::WriteFailed);
+        self->NoteIoFailure(fxc::SettingsStoreError::WriteFailed);
         return false;
     }
-    const bool written = WriteComplete(file, bytes, length);
+    const bool written = fxc::file_access::WriteComplete(file, bytes, length);
     errno = 0;
     const size_t writtenSize = file.size();
     const int sizeError = errno;
     file.close();
-    if (sizeError == EIO) self->m_worker.NoteSnapshotStorageFailure(fxe::SettingsStoreError::ReadFailed);
+    if (sizeError == EIO) self->m_worker.NoteSnapshotStorageFailure(fxc::SettingsStoreError::ReadFailed);
     if (!written || writtenSize != length) {
-        if (!written) self->m_worker.NoteSnapshotStorageFailure(fxe::SettingsStoreError::WriteFailed);
+        if (!written) self->m_worker.NoteSnapshotStorageFailure(fxc::SettingsStoreError::WriteFailed);
         // Arduino size() can return cached metadata after a resource/stat
         // refusal. Size alone is not a completed byte readback comparison.
         return false;
     }
     errno = 0;
     const bool promoted = LittleFS.rename(temporary, path);
-    if (!promoted) self->NoteIoFailure(fxe::SettingsStoreError::WriteFailed);
+    if (!promoted) self->NoteIoFailure(fxc::SettingsStoreError::WriteFailed);
     self->CompleteBatchOperation();
     return promoted;
 }
@@ -261,7 +248,7 @@ bool CurrentGameLogStorage::Append(
     errno = 0;
     File file = LittleFS.open(path, "a");
     if (!file) {
-        self->NoteIoFailure(fxe::SettingsStoreError::WriteFailed);
+        self->NoteIoFailure(fxc::SettingsStoreError::WriteFailed);
         return false;
     }
     const size_t before = file.size();
@@ -269,14 +256,14 @@ bool CurrentGameLogStorage::Append(
         file.close();
         return false;
     }
-    const bool written = WriteComplete(file, bytes, length);
+    const bool written = fxc::file_access::WriteComplete(file, bytes, length);
     errno = 0;
     const size_t after = file.size();
     const int sizeError = errno;
     file.close();
-    if (sizeError == EIO) self->m_worker.NoteSnapshotStorageFailure(fxe::SettingsStoreError::ReadFailed);
+    if (sizeError == EIO) self->m_worker.NoteSnapshotStorageFailure(fxc::SettingsStoreError::ReadFailed);
     const bool complete = written && after == before + length;
-    if (!written) self->m_worker.NoteSnapshotStorageFailure(fxe::SettingsStoreError::WriteFailed);
+    if (!written) self->m_worker.NoteSnapshotStorageFailure(fxc::SettingsStoreError::WriteFailed);
     self->CompleteBatchOperation();
     return complete;
 }
@@ -290,11 +277,11 @@ bool CurrentGameLogStorage::Truncate(
     const FlashLease lease(*self);
     if (!lease.IsAcquired()) return false;
     self->CloseBatchRead();
-    fxe::FixedString<64U> path;
+    fxc::FixedString<64U> path;
     if (!MountedPath(SlotPath(slot), path)) return false;
     errno = 0;
     const bool truncated = ::truncate(path.CStr(), static_cast<off_t>(length)) == 0;
-    if (!truncated) self->NoteIoFailure(fxe::SettingsStoreError::WriteFailed);
+    if (!truncated) self->NoteIoFailure(fxc::SettingsStoreError::WriteFailed);
     self->CompleteBatchOperation();
     return truncated;
 }

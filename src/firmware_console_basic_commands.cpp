@@ -17,9 +17,9 @@
 #include "firmware/ota_platform_adapter.hpp"
 #include "modules/game_console_commands.hpp"
 
-#include "foxie_embedded/fixed_string.hpp"
-#include "foxie_embedded/heap_stats.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/fixed_string.hpp"
+#include "fxc/heap_stats.hpp"
+#include "fxc/millis.hpp"
 
 namespace firmware_internal::console_commands {
 
@@ -39,7 +39,7 @@ void PrintOtaAttemptEvidence(Console& console) {
                     copied && evidence.available ? 1U : 0U,
                     static_cast<unsigned long>(evidence.sample),
                     static_cast<unsigned long>(copied
-                        ? fxe::Millis() - evidence.capturedAtMs : 0U));
+                        ? fxc::Millis() - evidence.capturedAtMs : 0U));
     if (copied && evidence.available) {
         const auto& snapshot = evidence.snapshot;
         console.PrintLn(
@@ -51,7 +51,7 @@ void PrintOtaAttemptEvidence(Console& console) {
             static_cast<unsigned>(evidence.runningState));
         constexpr char SELECTOR_HEX_DIGITS[] = "0123456789abcdef";
         for (size_t index = 0U; index < snapshot.selectors.size(); ++index) {
-            fxe::FixedString<2U * modules::OTA_POST_BOOT_SELECTOR_BYTES + 1U> raw;
+            fxc::FixedString<2U * modules::OTA_POST_BOOT_SELECTOR_BYTES + 1U> raw;
             for (const uint8_t byte : snapshot.selectors[index]) {
                 (void)raw.PushBack(SELECTOR_HEX_DIGITS[byte >> 4U]);
                 (void)raw.PushBack(SELECTOR_HEX_DIGITS[byte & 0x0FU]);
@@ -135,7 +135,7 @@ bool PerfCommand(Console& console, const Console::Args& args) {
     if (args.Has(1U) && args.Get(1U) == "reset") {
         GetSystemContext().telemetry->ResetServiceGaps();
         console.PrintLn("cadence_window_start_ms=%lu first_interval=excluded",
-                        static_cast<unsigned long>(fxe::Millis()));
+                        static_cast<unsigned long>(fxc::Millis()));
     }
     const auto snapshot = GetSystemContext().telemetry->GetSnapshot();
     console.PrintLn("loops=%lu last_dt_ms=%lu min_dt_ms=%lu max_dt_ms=%lu",
@@ -148,7 +148,7 @@ bool PerfCommand(Console& console, const Console::Args& args) {
                     static_cast<unsigned long>(snapshot.i2cErrors),
                     static_cast<unsigned long>(snapshot.minFreeHeapBytes));
     console.PrintLn("service_gaps: at_ms=%lu input_available=%u input_completion_max_ms=%lu ble_available=%u ble_completion_max_ms=%lu",
-                    static_cast<unsigned long>(fxe::Millis()),
+                    static_cast<unsigned long>(fxc::Millis()),
                     unsigned(snapshot.inputCompletionGapMs != UINT32_MAX),
                     static_cast<unsigned long>(snapshot.inputCompletionGapMs == UINT32_MAX ? 0U : snapshot.inputCompletionGapMs),
                     unsigned(snapshot.bleCompletionGapMs != UINT32_MAX),
@@ -164,7 +164,7 @@ bool PerfCommand(Console& console, const Console::Args& args) {
     const auto leds = sys.ledAnimation.IsStarted()
         ? animation.delivery : sys.Leds().GetDeliverySnapshot();
     console.PrintLn("led_delivery: at_ms=%lu attempts=%lu submitted=%lu confirmed=%lu",
-                    static_cast<unsigned long>(fxe::Millis()),
+                    static_cast<unsigned long>(fxc::Millis()),
                     static_cast<unsigned long>(leds.attempts),
                     static_cast<unsigned long>(leds.submissions),
                     static_cast<unsigned long>(leds.confirmations));
@@ -202,7 +202,7 @@ bool PerfCommand(Console& console, const Console::Args& args) {
 }
 
 bool HeapCommand(Console& console, const Console::Args&) {
-    const fxe::HeapStats stats = fxe::GetHeapStats();
+    const fxc::HeapStats stats = fxc::GetHeapStats();
     if (!stats.supported) {
         console.PrintLn("heap: unsupported");
         return false;

@@ -9,7 +9,7 @@
 #include "modules/chess_strings.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/vs_cpu_difficulty.hpp"
-#include <foxie_embedded/millis.hpp>
+#include <fxc/millis.hpp>
 #include <litch_max/chess_notation.hpp>
 #include <litch_max/duck_chess_rules.hpp>
 
@@ -34,7 +34,7 @@ struct Observation {
     static void Published(void* context, const modules::ThinkCandidate& candidate) {
         auto& self = *static_cast<Observation*>(context);
         const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - self.start).count();
-        const uint32_t firmwareMs = fxe::Millis() - self.firmwareStart;
+        const uint32_t firmwareMs = fxc::Millis() - self.firmwareStart;
         ++self.callbacks;
         if (!candidate.isDuck ||
             candidate.source != modules::ThinkCandidateSource::Search || !candidate.IsAvailable() ||
@@ -109,7 +109,7 @@ void Run(const std::string& line) {
         cfg.duckRepeatedFrom = prior.fromSquare;
         cfg.duckRepeatedTo = prior.toSquare;
     }
-    Observation obs{Clock::now(), uint64_t(ms) * 1000U, fxe::Millis()};
+    Observation obs{Clock::now(), uint64_t(ms) * 1000U, fxc::Millis()};
     cfg.candidateObserver = {&Observation::Published, &obs};
     if (!engine.StartDuckThink(fen.c_str(), duckSq, cfg)) return Error("start_failed");
     modules::UciMove ignored;
@@ -122,7 +122,7 @@ void Run(const std::string& line) {
         std::cout << "{\"error\":\"no_scored_publication_before_cutoff\",\"callbacks\":" << obs.callbacks
                   << ",\"scored\":" << obs.scored << ",\"early\":" << obs.early << ",\"late\":" << obs.late
                   << ",\"elapsed_us\":" << elapsed << ",\"firmware_elapsed_ms\":"
-                  << uint32_t(fxe::Millis() - obs.firmwareStart) << "}\n" << std::flush;
+                  << uint32_t(fxc::Millis() - obs.firmwareStart) << "}\n" << std::flush;
         return;
     }
 

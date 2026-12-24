@@ -1,17 +1,17 @@
 #include <cstdio>
 #include <string>
 
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "modules/game_persistence.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/settings_store.hpp"
 
 int main() {
-    fxe::test_support::TestResults results("SETTINGS_SNAPSHOT_DOCUMENT");
+    fxc::test_support::TestResults results("SETTINGS_SNAPSHOT_DOCUMENT");
     results.Start();
     {
-        StaticJsonDocument<fxe::SETTINGS_STORE_JSON_CAPACITY> current;
-        StaticJsonDocument<fxe::SETTINGS_STORE_JSON_CAPACITY> candidate;
+        StaticJsonDocument<fxc::SETTINGS_STORE_JSON_CAPACITY> current;
+        StaticJsonDocument<fxc::SETTINGS_STORE_JSON_CAPACITY> candidate;
         modules::GamePersistenceState blank;
         blank.fen.Assign("4k3/8/8/8/8/8/8/4K3 w - - 0 1");
         current[modules::KEY_GAME_CPU_MOVE]["from"] = 52U;

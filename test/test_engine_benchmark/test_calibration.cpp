@@ -3,12 +3,12 @@
 #include <string>
 #include <thread>
 #include <ArduinoJson.h>
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "virtual_litch_session.hpp"
 
-void CheckParkedCpuCalibration(fxe::test_support::TestResults& results) {
+void CheckParkedCpuCalibration(fxc::test_support::TestResults& results) {
     modules::LitchMaxEngine engine;
     modules::AsyncThinkWorker worker;
     virtual_litch_config config{};

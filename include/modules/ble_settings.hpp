@@ -6,7 +6,8 @@
 #include <cstdint>
 #include <string_view>
 
-#include "foxie_embedded/setting_descriptor.hpp"
+#include "fxc/connection_epoch.hpp"
+#include "fxc/setting_descriptor.hpp"
 #include "modules/control_mutation_service.hpp"
 #include "modules/ble_event_queue.hpp"
 #include "modules/settings_store.hpp"
@@ -77,10 +78,10 @@ class BleSettings {
     std::atomic<uint32_t>* m_droppedEvents = nullptr;
     NimBLECharacteristic* m_enumerateCharacteristic = nullptr;
     NimBLECharacteristic* m_readWriteCharacteristic = nullptr;
-    std::atomic<uint16_t> m_subscriptionValue{0U};
-    std::atomic<uint16_t> m_ingressSubscriptionValue{0U};
-    std::atomic<uint32_t> m_ingressSubscriptionEpoch{0U};
-    std::atomic<uint32_t> m_ingressSubscriptionRevision{0U};
+    fxc::ConnectionEpoch m_connection{};
+    static void ReleasePreviousRequests(void* context) {
+        static_cast<BleSettings*>(context)->ReleaseTrackedControlRequests();
+    }
 #if defined(LITCH_NATIVE)
     void (*m_subscriptionActivationTestHook)(void*) = nullptr;
     void* m_subscriptionActivationTestContext = nullptr;
@@ -88,8 +89,6 @@ class BleSettings {
     uint32_t m_lastNotifiedRevision = 0;
     uint64_t m_pendingChangedIndices = 0;
     size_t m_enumerateCursor = 0;
-    std::atomic<uint32_t> m_ingressConnectionEpoch{1U};
-    std::atomic<uint32_t> m_activeConnectionEpoch{1U};
     static constexpr size_t TRACKED_CONTROL_REQUEST_CAPACITY =
         ControlMutationService::COMPLETION_CAPACITY + 1U;
     uint16_t m_trackedControlRequestIds[TRACKED_CONTROL_REQUEST_CAPACITY] = {};
@@ -104,7 +103,7 @@ class BleSettings {
     bool ScanSnapshot(const SettingsStore& settings, SnapshotPass pass);
     bool EnqueueSettingRequest(const char* key, const char* valueJson, bool hasValue) const;
     void SendReadWriteSuccess(const SettingsStore& settings,
-                              const fxe::SettingDescriptor& descriptor,
+                              const fxc::SettingDescriptor& descriptor,
                               uint16_t requestId = 0U);
     void SendReadWriteFailure(const char* key,
                               const char* error,
@@ -114,7 +113,7 @@ class BleSettings {
         size_t payloadLen, bool ok, const char* compactPayload = nullptr,
         size_t compactPayloadLen = 0U);
     [[nodiscard]] bool NotifySettingChanged(const SettingsStore& settings,
-        const fxe::SettingDescriptor& descriptor, uint16_t index);
+        const fxc::SettingDescriptor& descriptor, uint16_t index);
     void TrackControlRequest(uint16_t requestId);
     void ReleaseTrackedControlRequests();
     void RemoveTrackedControlRequestAt(size_t index);

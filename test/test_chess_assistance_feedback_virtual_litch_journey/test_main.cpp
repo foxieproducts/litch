@@ -8,7 +8,7 @@
 #include <string>
 
 #include "bounded_hint_engine.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/async_think_worker.hpp"
 #include "modules/control_led_feedback.hpp"
@@ -318,7 +318,7 @@ public:
         ++legalReads;
         if (legalPreparationMs != 0U) {
             const uint32_t elapsed = legalPreparationMs; legalPreparationMs = 0U;
-            fxe::ManualMillis::AdvanceMs(elapsed);
+            fxc::ManualMillis::AdvanceMs(elapsed);
         }
         if (failLegal) { mask = 0ULL; return false; }
         return rules.GetLegalDestinationsMask(from, mask);
@@ -2873,8 +2873,8 @@ void PreflightChargesSearchWindow() {
     const char* run = "HintPreflightTime/production-coordinator";
     std::puts("[CHESS_ASSISTANCE_SEAM] legal query advances ManualMillis to measure admission allowance, without changing legality.");
     for (const uint32_t preparation : {5000U, 90000U}) {
-        fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
-        fxe::ManualMillis::SetNowMs(1000U);
+        fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
+        fxc::ManualMillis::SetNowMs(1000U);
         modules::SettingsStoreConfig cfg; cfg.path = "build/test_chess_assistance_preflight_time.json";
         (void)std::remove(cfg.path); (void)std::remove("build/test_chess_assistance_preflight_time.json.bak");
         (void)std::remove("build/test_chess_assistance_preflight_time.json.tmp");
@@ -2894,20 +2894,20 @@ void PreflightChargesSearchWindow() {
         } else {
             Check(engine.starts == 0U && !sm.GetRenderState().hintFeedbackPending,
                   run, "exhausting the position window in legality preparation cannot start search or leave pending feedback");
-            fxe::ManualMillis::AdvanceMs(4000U); coordinator.Update();
+            fxc::ManualMillis::AdvanceMs(4000U); coordinator.Update();
             Check(engine.starts == 0U, run, "exhausted preparation cannot restart the same-position window");
         }
         std::printf("[CHESS_ASSISTANCE_PREFLIGHT_TIME] preparation=%u starts=%u budget=%u now=%u pending=%u\n",
-                    preparation, engine.starts, engine.startedMaxThinkMs, fxe::Millis(), sm.GetRenderState().hintFeedbackPending);
+                    preparation, engine.starts, engine.startedMaxThinkMs, fxc::Millis(), sm.GetRenderState().hintFeedbackPending);
     }
 }
 
 void FailedPreflightDeadlineAndWrap() {
     const char* run = "HintPreflightFailure/production-coordinator-wrap";
     std::puts("[CHESS_ASSISTANCE_SEAM] wrap uses production coordinator/dispatcher with ManualMillis; VirtualLitch intentionally rejects time overflow.");
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
     constexpr uint32_t START = UINT32_MAX - 45000U;
-    fxe::ManualMillis::SetNowMs(START);
+    fxc::ManualMillis::SetNowMs(START);
     modules::SettingsStoreConfig cfg; cfg.path = "build/test_chess_assistance_feedback_wrap.json";
     (void)std::remove(cfg.path); (void)std::remove("build/test_chess_assistance_feedback_wrap.json.bak");
     (void)std::remove("build/test_chess_assistance_feedback_wrap.json.tmp");
@@ -2922,22 +2922,22 @@ void FailedPreflightDeadlineAndWrap() {
     coordinator.RequestHintToggle(); coordinator.Update();
     const uint32_t firstReads = engine.legalReads;
     Check(sm.GetRenderState().hintFeedbackPending && engine.starts == 0U, run, "failed real legality seam has pending request without starting mutable search");
-    fxe::ManualMillis::AdvanceMs(249U); coordinator.Update();
+    fxc::ManualMillis::AdvanceMs(249U); coordinator.Update();
     Check(engine.legalReads == firstReads, run, "preflight retry honors initial250ms backoff");
-    fxe::ManualMillis::AdvanceMs(1U); coordinator.Update();
+    fxc::ManualMillis::AdvanceMs(1U); coordinator.Update();
     Check(engine.legalReads > firstReads, run, "preflight retries after initial backoff");
-    for (uint8_t i = 0U; i < 6U; ++i) { fxe::ManualMillis::AdvanceMs(4000U); coordinator.Update(); }
+    for (uint8_t i = 0U; i < 6U; ++i) { fxc::ManualMillis::AdvanceMs(4000U); coordinator.Update(); }
     const uint32_t beforeBackoff = engine.legalReads;
-    fxe::ManualMillis::AdvanceMs(3999U); coordinator.Update();
+    fxc::ManualMillis::AdvanceMs(3999U); coordinator.Update();
     Check(engine.legalReads == beforeBackoff, run, "repeated preflight failures cap retry backoff at4seconds");
-    fxe::ManualMillis::SetNowMs(static_cast<uint32_t>(START + 90000U)); coordinator.Update();
+    fxc::ManualMillis::SetNowMs(static_cast<uint32_t>(START + 90000U)); coordinator.Update();
     const uint32_t exhaustedReads = engine.legalReads;
     Check(!sm.GetRenderState().hintFeedbackPending && sm.IsHintDisplayRequested(), run,
           "same-position first attempt expires90seconds across wrap while retaining request ownership");
-    fxe::ManualMillis::AdvanceMs(8000U); coordinator.Update();
+    fxc::ManualMillis::AdvanceMs(8000U); coordinator.Update();
     Check(engine.legalReads == exhaustedReads && engine.starts == 0U, run, "exhausted preflight stops retries and cannot restart analysis");
     std::printf("[CHESS_ASSISTANCE_PREFLIGHT] started=%u now=%u reads=%u starts=%u pending=%u next=hide-Hint-or-play-a-legal-move\n",
-                START, fxe::Millis(), engine.legalReads, engine.starts, sm.GetRenderState().hintFeedbackPending);
+                START, fxc::Millis(), engine.legalReads, engine.starts, sm.GetRenderState().hintFeedbackPending);
 }
 
 
@@ -3351,8 +3351,8 @@ void ReportedLateHintJourney() {
     constexpr uint64_t OCCUPANCY = UINT64_C(0x5566a40148b929b4);
     // A single provider spans the real worker lifetime. Session calls restore
     // this provider, rather than switching an active engine to another clock.
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     test_support::BoundedHintEngine engine;
     modules::AsyncThinkWorker worker;
     auto config = Config();
@@ -3468,8 +3468,8 @@ void CoachingNoPublicationDeadlineJourney() {
     constexpr const char* FEN =
         "2r1kb1r/p2q1p2/Q2ppn1p/3P2p1/P7/2N2N1P/1PP2PP1/R1B1R1K1 w k - 0 1";
     uint64_t occupancy = UINT64_C(0x5566a40148b929b4);
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     PublicationEngine engine; engine.finish = true;
     modules::AsyncThinkWorker worker;
     auto config = Config(); config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
@@ -3581,8 +3581,8 @@ void PinnedLiftKingExposureJourney() {
     constexpr const char* FEN = "k3r3/8/8/8/8/8/4R3/4K3 w - - 0 1";
     const uint64_t occupancy = Bit(0U)|Bit(4U)|Bit(52U)|Bit(60U);
     const uint64_t destinations = Bit(4U)|Bit(12U)|Bit(20U)|Bit(28U)|Bit(36U)|Bit(44U);
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     PublicationEngine engine; engine.finish = true;
     modules::AsyncThinkWorker worker;
     auto config = Config(); config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
@@ -3744,8 +3744,8 @@ void PinnedOffRayRecoveryJourney() {
 
 void ImmobilePinnedHintJourney() {
     const char* run = "PinnedLift/Black-Knight/real-Hint-worker/rotated-Minimal";
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     PublicationEngine engine; engine.finish = true;
     modules::AsyncThinkWorker worker;
     auto config = Config(true); config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;

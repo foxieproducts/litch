@@ -4,8 +4,8 @@
 #include <array>
 #include <cstring>
 
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/checksum.hpp"
 
 namespace modules::litchcraft_frame_store_layout {
 namespace {
@@ -35,31 +35,31 @@ void EncodeRoot(const Root& root, const uint8_t copy, uint8_t* const out) {
     out[5] = root.retired ? RETIRED : COMMITTED;
     out[6] = root.resident;
     out[7] = copy;
-    fxe::WriteU32LE(root.generation, out + 8U);
-    fxe::WriteU32LE(root.serial, out + 12U);
-    fxe::WriteU16LE(root.manifest.frameCount, out + 16U);
+    fxc::WriteU32LE(root.generation, out + 8U);
+    fxc::WriteU32LE(root.serial, out + 12U);
+    fxc::WriteU16LE(root.manifest.frameCount, out + 16U);
     out[18] = root.manifest.topology;
     out[19] = (root.manifest.active ? 1U : 0U) |
               (root.manifest.playbackOnEntry ? 2U : 0U) |
               (root.manifest.predecessorDeltas ? 4U : 0U);
-    fxe::WriteU32LE(root.manifest.sparkleSeed, out + 20U);
+    fxc::WriteU32LE(root.manifest.sparkleSeed, out + 20U);
     for (size_t index = 0U; index < root.manifest.favorites.size(); ++index) {
         const auto color = root.manifest.favorites[index];
         out[24U + index * 3U] = color.r;
         out[25U + index * 3U] = color.g;
         out[26U + index * 3U] = color.b;
     }
-    fxe::WriteU32LE(root.bodyBytes, out + 48U);
-    fxe::WriteU32LE(root.bodyCrc32, out + 52U);
-    fxe::WriteU16LE(root.stageIndex, out + 56U);
+    fxc::WriteU32LE(root.bodyBytes, out + 48U);
+    fxc::WriteU32LE(root.bodyCrc32, out + 52U);
+    fxc::WriteU16LE(root.stageIndex, out + 56U);
     std::copy(root.slots.begin(), root.slots.end(), out + MAP_OFFSET);
     for (size_t index = 0U; index < WIRE_BLOCK_COUNT; ++index) {
-        fxe::WriteU32LE(root.blockBytes[index],
+        fxc::WriteU32LE(root.blockBytes[index],
                         out + BLOCK_OFFSET + index * 8U);
-        fxe::WriteU32LE(root.blockCrc32[index],
+        fxc::WriteU32LE(root.blockCrc32[index],
                         out + BLOCK_OFFSET + index * 8U + 4U);
     }
-    fxe::WriteU32LE(fxe::Crc32(out, ROOT_CRC_OFFSET), out + ROOT_CRC_OFFSET);
+    fxc::WriteU32LE(fxc::Crc32(out, ROOT_CRC_OFFSET), out + ROOT_CRC_OFFSET);
 }
 
 bool DecodeRoot(const uint8_t* const bytes, const uint8_t resident,
@@ -69,22 +69,22 @@ bool DecodeRoot(const uint8_t* const bytes, const uint8_t resident,
         (bytes[5] != COMMITTED && bytes[5] != RETIRED) ||
         bytes[6] != resident || bytes[7] != copy ||
         bytes[58] != 0U || bytes[59] != 0U ||
-        fxe::ReadU32LE(bytes + ROOT_CRC_OFFSET) !=
-            fxe::Crc32(bytes, ROOT_CRC_OFFSET)) {
+        fxc::ReadU32LE(bytes + ROOT_CRC_OFFSET) !=
+            fxc::Crc32(bytes, ROOT_CRC_OFFSET)) {
         return false;
     }
     litchcraft_frame_store::Manifest manifest{};
-    const uint32_t generation = fxe::ReadU32LE(bytes + 8U);
-    const uint32_t serial = fxe::ReadU32LE(bytes + 12U);
-    const uint32_t bodyBytes = fxe::ReadU32LE(bytes + 48U);
-    const uint16_t stageIndex = fxe::ReadU16LE(bytes + 56U);
-    manifest.frameCount = fxe::ReadU16LE(bytes + 16U);
+    const uint32_t generation = fxc::ReadU32LE(bytes + 8U);
+    const uint32_t serial = fxc::ReadU32LE(bytes + 12U);
+    const uint32_t bodyBytes = fxc::ReadU32LE(bytes + 48U);
+    const uint16_t stageIndex = fxc::ReadU16LE(bytes + 56U);
+    manifest.frameCount = fxc::ReadU16LE(bytes + 16U);
     manifest.topology = bytes[18];
     if ((bytes[19] & ~7U) != 0U) return false;
     manifest.active = (bytes[19] & 1U) != 0U;
     manifest.playbackOnEntry = (bytes[19] & 2U) != 0U;
     manifest.predecessorDeltas = (bytes[19] & 4U) != 0U;
-    manifest.sparkleSeed = fxe::ReadU32LE(bytes + 20U);
+    manifest.sparkleSeed = fxc::ReadU32LE(bytes + 20U);
     for (size_t index = 0U; index < manifest.favorites.size(); ++index) {
         manifest.favorites[index] =
             {bytes[24U + index * 3U], bytes[25U + index * 3U],
@@ -103,14 +103,14 @@ bool DecodeRoot(const uint8_t* const bytes, const uint8_t resident,
     out.serial = serial;
     out.manifest = manifest;
     out.bodyBytes = bodyBytes;
-    out.bodyCrc32 = fxe::ReadU32LE(bytes + 52U);
+    out.bodyCrc32 = fxc::ReadU32LE(bytes + 52U);
     out.stageIndex = stageIndex;
     std::copy_n(bytes + MAP_OFFSET, out.slots.size(), out.slots.begin());
     for (size_t index = 0U; index < WIRE_BLOCK_COUNT; ++index) {
         out.blockBytes[index] =
-            fxe::ReadU32LE(bytes + BLOCK_OFFSET + index * 8U);
+            fxc::ReadU32LE(bytes + BLOCK_OFFSET + index * 8U);
         out.blockCrc32[index] =
-            fxe::ReadU32LE(bytes + BLOCK_OFFSET + index * 8U + 4U);
+            fxc::ReadU32LE(bytes + BLOCK_OFFSET + index * 8U + 4U);
     }
     return true;
 }
@@ -123,8 +123,8 @@ Status ClassifyRoot(const uint8_t* const bytes, const uint8_t resident,
         bytes[2] == '5' && bytes[3] == 'R' && bytes[4] == 5U &&
         (bytes[5] == COMMITTED || bytes[5] == RETIRED) &&
         bytes[6] == resident && bytes[7] == copy &&
-        fxe::ReadU32LE(bytes + ROOT_CRC_OFFSET) ==
-            fxe::Crc32(bytes, ROOT_CRC_OFFSET)) {
+        fxc::ReadU32LE(bytes + ROOT_CRC_OFFSET) ==
+            fxc::Crc32(bytes, ROOT_CRC_OFFSET)) {
         return Status::PrelaunchLC5;
     }
     const bool blankZero = std::all_of(bytes, bytes + ROOT_BYTES,
@@ -143,18 +143,18 @@ bool Newer(const uint32_t left, const uint32_t right) {
 void Layout::EncodeSummaryHeader(const Root& root, const uint8_t copy,
                                   uint8_t* const out) const {
     EncodeRoot(root, copy, m_scratch);
-    const uint32_t rootCrc = fxe::ReadU32LE(m_scratch + ROOT_CRC_OFFSET);
+    const uint32_t rootCrc = fxc::ReadU32LE(m_scratch + ROOT_CRC_OFFSET);
     std::fill_n(out, litchcraft_frame_store::WIRE_SUMMARY_HEADER_BYTES, 0U);
     out[0U] = 'L'; out[1U] = 'C'; out[2U] = 'W'; out[3U] = 'C';
     out[4U] = 1U;
     out[6U] = root.resident;
     out[7U] = copy;
-    fxe::WriteU32LE(rootCrc, out + 8U);
-    fxe::WriteU32LE(root.generation, out + 12U);
-    fxe::WriteU32LE(root.serial, out + 16U);
-    fxe::WriteU32LE(root.bodyBytes, out + 20U);
-    fxe::WriteU32LE(root.bodyCrc32, out + 24U);
-    fxe::WriteU16LE(root.manifest.frameCount, out + 28U);
+    fxc::WriteU32LE(rootCrc, out + 8U);
+    fxc::WriteU32LE(root.generation, out + 12U);
+    fxc::WriteU32LE(root.serial, out + 16U);
+    fxc::WriteU32LE(root.bodyBytes, out + 20U);
+    fxc::WriteU32LE(root.bodyCrc32, out + 24U);
+    fxc::WriteU16LE(root.manifest.frameCount, out + 28U);
     out[30U] = root.manifest.predecessorDeltas ? 1U : 0U;
 }
 
@@ -279,10 +279,10 @@ Status Layout::ReadSlot(const size_t offset,
         !m_ops.read(m_ops.context, offset, m_scratch, FRAME_SLOT_BYTES)) {
         return Status::IoFailure;
     }
-    const uint16_t length = fxe::ReadU16LE(m_scratch);
+    const uint16_t length = fxc::ReadU16LE(m_scratch);
     if (length != litchcraft_frame_slot_codec::PACKED_FRAME_BYTES ||
-        fxe::ReadU32LE(m_scratch + 2U) !=
-            fxe::Crc32(m_scratch + 6U, length) ||
+        fxc::ReadU32LE(m_scratch + 2U) !=
+            fxc::Crc32(m_scratch + 6U, length) ||
         !litchcraft_frame_slot_codec::FrameSlotCodec::Decode(
             m_scratch + 6U, length, out)) {
         return Status::Corrupt;
@@ -312,8 +312,8 @@ Status Layout::WriteEncodedSlot(const size_t offset,
         encoded != litchcraft_frame_slot_codec::PACKED_FRAME_BYTES) {
         return Status::InvalidArgument;
     }
-    fxe::WriteU16LE(static_cast<uint16_t>(encoded), m_scratch);
-    fxe::WriteU32LE(fxe::Crc32(m_scratch + 6U, encoded), m_scratch + 2U);
+    fxc::WriteU16LE(static_cast<uint16_t>(encoded), m_scratch);
+    fxc::WriteU32LE(fxc::Crc32(m_scratch + 6U, encoded), m_scratch + 2U);
     return m_ops.write(m_ops.context, offset, m_scratch, FRAME_SLOT_BYTES)
         ? Status::Ok : Status::IoFailure;
 }

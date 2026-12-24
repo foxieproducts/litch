@@ -235,7 +235,7 @@ bool MotionCommand(MotionConsoleCommandContext& context,
 
 void RegisterMotionConsoleCommands(
     Console& console,
-    fxe::SettingsStore& settings,
+    fxc::SettingsStore& settings,
     firmware::MotionWakeController& controller,
     MotionConsoleCommandContext& context) {
     context.console = &console;

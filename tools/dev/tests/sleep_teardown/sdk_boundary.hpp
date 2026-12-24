@@ -15,7 +15,9 @@ constexpr esp_err_t ESP_OK = 0, ESP_FAIL = -1, ESP_ERR_INVALID_STATE = 0x103,
 constexpr unsigned LOW = 0U, HIGH = 1U, INPUT = 1U, INPUT_PULLUP = 2U,
                    OUTPUT = 3U, OUTPUT_OPEN_DRAIN = 4U;
 constexpr unsigned SDA = 3U, SCL = 4U;
-enum esp_reset_reason_t { ESP_RST_POWERON = 1, ESP_RST_DEEPSLEEP = 8 };
+// Match the pinned ESP-IDF esp_reset_reason_t values used by the sleep owner.
+enum esp_reset_reason_t { ESP_RST_UNKNOWN = 0, ESP_RST_POWERON = 1, ESP_RST_EXT = 2,
+                          ESP_RST_SW = 3, ESP_RST_DEEPSLEEP = 8 };
 #define CONFIG_IDF_TARGET_ESP32S3 1
 #define RTC_NOINIT_ATTR
 #define RTC_DATA_ATTR
@@ -34,6 +36,8 @@ struct BlockedBleStop {};
 struct Pin {
     bool high = true, rtc = false, pullup = false;
     bool pulldown = true, held = true, inputOnly = false;
+    bool interruptEnabled = true, wakeEnabled = false, sleepSelected = true;
+    gpio_int_type_t interruptType = GPIO_INTR_NEGEDGE;
 };
 struct State {
     std::array<Pin, 49U> pins{};
@@ -47,6 +51,9 @@ struct State {
     bool ulpRequested = false, ulpRunning = false, rtcPowerOn = false;
     bool deepEntered = false, usbDetached = false, railOff = false;
     bool failExt1 = false, failUlp = false, failRtc = false, failTimer = false;
+    int failSleepSelectPin = -1;
+    bool failGpioWakeEnable = false;
+    uint64_t armedLowAtGpioWakeEnable = 0U;
     bool blockBleStop = false, assertDuringBleStop = false;
     esp_sleep_wakeup_cause_t wakeCause = ESP_SLEEP_WAKEUP_UNDEFINED;
     esp_reset_reason_t resetReason = ESP_RST_POWERON;
@@ -65,6 +72,10 @@ esp_err_t gpio_pulldown_dis(gpio_num_t pin);
 esp_err_t gpio_hold_dis(gpio_num_t pin);
 esp_err_t gpio_wakeup_enable(gpio_num_t pin, gpio_int_type_t mode);
 esp_err_t gpio_wakeup_disable(gpio_num_t pin);
+esp_err_t gpio_set_intr_type(gpio_num_t pin, gpio_int_type_t mode);
+esp_err_t gpio_intr_enable(gpio_num_t pin);
+esp_err_t gpio_intr_disable(gpio_num_t pin);
+esp_err_t gpio_sleep_sel_dis(gpio_num_t pin);
 bool rtc_gpio_is_valid_gpio(gpio_num_t pin);
 esp_err_t rtc_gpio_init(gpio_num_t pin);
 esp_err_t rtc_gpio_deinit(gpio_num_t pin);

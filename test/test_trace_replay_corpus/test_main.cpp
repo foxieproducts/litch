@@ -59,8 +59,8 @@ void Check(const bool cond, const char* msg) {
 int main() {
     std::puts("[TRACE_REPLAY_CORPUS] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
 
     const auto files = ListJsonlFiles("test/data/traces");
     Check(files.size() >= 1, "found at least one trace file");

@@ -227,7 +227,7 @@ void main() {
     'no registry',
     'ambiguous alias',
     'unknown alias',
-    'pending OTA',
+    'restored OTA history',
     'claim',
     'cancel',
     'background',
@@ -263,15 +263,16 @@ void main() {
           ..flags = 5
           ..includeIdentity = scenario != 'identity arrives after neutral';
         final store = MemoryOtaTargetStore();
-        if (scenario == 'pending OTA') {
+        if (scenario == 'restored OTA history') {
           store.target = const OtaVerificationTarget(
             deviceId: boardId,
-            uploadConnectionToken: 12,
+            uploadConnectionToken: -1,
             version: '1.0.6',
             imageSha256:
                 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
           );
         }
+        final restored = store.target;
         final trace = _RetryTrace();
         final service = _Service(board, store, trace);
         var paused = false;
@@ -357,6 +358,9 @@ void main() {
               scenario == 'rediscovery before queued disconnect';
           final retried = [
             'timeout',
+            // Only an acknowledged End on its original live link fences
+            // reconnect. A restored record has no live session authority.
+            'restored OTA history',
             'background resume',
             'identity arrives after neutral',
             'native drop and exact rediscovery',
@@ -375,6 +379,11 @@ void main() {
               },
           ]);
           expect(board.connections, hasLength(retried ? 2 : 1));
+          if (restored != null) {
+            expect(service.pendingOtaRebootExpected, isFalse);
+            expect(service.pendingOtaVerification, same(restored));
+            expect(store.target, same(restored));
+          }
           if (!retried) {
             if (scenario == 'healthy' || scenario == 'late-before-deadline') {
               expect(service.productReady, isTrue);
@@ -446,6 +455,10 @@ void main() {
           board.setState(5, nextFlags: 7);
           await settleTransport(tester);
           expect(service.productReady, isTrue);
+          if (restored != null) {
+            expect(service.pendingOtaVerification, same(restored));
+            expect(store.target, same(restored));
+          }
           if (scenario == 'usable link starts a new journey') {
             link(board, DeviceConnectionState.disconnected);
             await settleTransport(tester);

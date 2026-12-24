@@ -2,8 +2,8 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/test_assert.hpp"
 
 #include "hardware/led_mapping.hpp"
 #include "hardware/led_layout.hpp"
@@ -239,11 +239,11 @@ std::array<bool, 64> Occ64ToOccupiedPhysical(const uint64_t occ64) {
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("CPU_PROMOTION_OVERLAY_PRELUDE");
+    fxc::test_support::TestResults results("CPU_PROMOTION_OVERLAY_PRELUDE");
     results.Start();
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0);
 
     modules::SettingsStoreConfig settingsCfg;
     settingsCfg.path = "build/test_cpu_promotion_overlay_prelude.json";
@@ -294,7 +294,7 @@ int main() {
         in.settings = &settings;
         in.firstPlayerIsP2 = false;
 
-        fxe::ManualMillis::SetNowMs(0);
+        fxc::ManualMillis::SetNowMs(0);
         test_support::ComposeWithSnapshot(
             in, sm, derived, &engine, ledFrame, edgeFrame, gridFrame);
 
@@ -313,7 +313,7 @@ int main() {
         in.settings = &settings;
         in.firstPlayerIsP2 = false;
 
-        fxe::ManualMillis::SetNowMs(800);
+        fxc::ManualMillis::SetNowMs(800);
         test_support::ComposeWithSnapshot(
             in, sm, derived, &engine, ledFrame, edgeFrame, gridFrame);
 

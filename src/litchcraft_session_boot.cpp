@@ -1,4 +1,4 @@
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/litchcraft_session.hpp"
 
 namespace modules {
@@ -21,7 +21,7 @@ void LitchcraftSession::UpdateBootArtwork() {
 void LitchcraftSession::NoteBootArtworkPresented() {
     if (IsBootArtworkPlaying() && (m_bootArtworkFlags & 8U) != 0U &&
         m_streamFrameStarted && !m_streamAwaitingInitialFrame) {
-        m_streamFrameStartedAtMs = fxe::Millis();
+        m_streamFrameStartedAtMs = fxc::Millis();
         m_bootArtworkFlags &= static_cast<uint8_t>(~8U);
     }
 }

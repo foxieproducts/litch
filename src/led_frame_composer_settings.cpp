@@ -12,16 +12,16 @@
 namespace modules::led_frame_composer {
 namespace {
 
-fxe::CachedSetting<uint32_t> s_p1EndWheelCache(
+fxc::CachedSetting<uint32_t> s_p1EndWheelCache(
     modules::ui_color_keys::P1_END_PIECE_WHEEL,
     modules::player_end_palette::P1_END_DEFAULT_WHEEL);
-fxe::CachedSetting<uint32_t> s_p2EndWheelCache(
+fxc::CachedSetting<uint32_t> s_p2EndWheelCache(
     modules::ui_color_keys::P2_END_PIECE_WHEEL,
     modules::player_end_palette::P2_END_DEFAULT_WHEEL);
 
 } // namespace
 
-ComposeSettings CaptureComposeSettings(const fxe::SettingsStore& settings) {
+ComposeSettings CaptureComposeSettings(const fxc::SettingsStore& settings) {
     ComposeSettings captured;
     const uint32_t displayLevel = white_squares_setting::ReadBrightness0To8(settings);
     captured.minimumBrightness = displayLevel == 0U;

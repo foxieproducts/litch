@@ -12,7 +12,7 @@ bool GamePersistenceCoordinator::ResetEngine() {
     if (m_litchcraft.IsActive() || GuidedResumeActive()) return false;
     ControlDispatchContext context{*this};
     const uint32_t sequence = m_eventIngress.Dispatch(
-        runtime::AppEvent::MakeResetRequested(fxe::Millis()),
+        runtime::AppEvent::MakeResetRequested(fxc::Millis()),
         &context,
         &GamePersistenceCoordinator::DispatchControlEvent);
     return sequence != 0U && context.result;

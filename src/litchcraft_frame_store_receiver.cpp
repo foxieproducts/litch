@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <cstring>
 
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/checksum.hpp"
 #include "modules/connection_session.hpp"
 #include "modules/litchcraft_frame_stream.hpp"
 
@@ -23,11 +23,11 @@ static_assert(STORE_RESPONSE_MAX_BYTES + connection_session_codec::HEADER_BYTES 
               ConnectionSession::REVERSE_OBJECT_PACKET_BYTES);
 
 void Put16(uint8_t* const out, const uint16_t value) {
-    fxe::WriteU16LE(value, out);
+    fxc::WriteU16LE(value, out);
 }
 
 void Put32(uint8_t* const out, const uint32_t value) {
-    fxe::WriteU32LE(value, out);
+    fxc::WriteU32LE(value, out);
 }
 
 bool ValidProjection(const StoreProjection& projection) {
@@ -199,7 +199,7 @@ void StoreReceiver::AdvanceRead(const StoreIngressResult& result,
         return;
     }
     const uint32_t next = m_readCursor + result.responseSize - headerBytes;
-    const uint32_t total = fxe::ReadU32LE(result.response.data() + 20U);
+    const uint32_t total = fxc::ReadU32LE(result.response.data() + 20U);
     if (next < total) m_readCursor = next;
     else if (m_liveCaptured) m_readRequest = 0U;
     else RetireRead();
@@ -495,8 +495,8 @@ void StoreReceiver::Handle(const uint8_t* const bytes, const size_t size,
     }
     result.handled = true;
     if (size < HEADER_BYTES) return State(0U, WireStatus::Malformed, result);
-    const uint32_t session = fxe::ReadU32LE(bytes + 3U);
-    const uint16_t transfer = fxe::ReadU16LE(bytes + 7U);
+    const uint32_t session = fxc::ReadU32LE(bytes + 3U);
+    const uint16_t transfer = fxc::ReadU16LE(bytes + 7U);
     if (m_liveStream != nullptr &&
         (m_liveStream->HasPendingBlankDocument() ||
          (!m_store.HasArtwork() && m_liveStream->Generation() != 0U &&
@@ -530,11 +530,11 @@ void StoreReceiver::Handle(const uint8_t* const bytes, const size_t size,
                 ? WireStatus::StaleSession : WireStatus::Malformed, result);
         }
         RetireRead();
-        const uint32_t generation = fxe::ReadU32LE(bytes + 9U);
-        const uint32_t cursor = fxe::ReadU32LE(bytes + 13U);
+        const uint32_t generation = fxc::ReadU32LE(bytes + 9U);
+        const uint32_t cursor = fxc::ReadU32LE(bytes + 13U);
         uint16_t frameIndex = FRAME_COUNT;
         if (size == 19U) {
-            frameIndex = fxe::ReadU16LE(bytes + 17U);
+            frameIndex = fxc::ReadU16LE(bytes + 17U);
             if (frameIndex == 0xffffU) {
                 // The storage worker samples current selection once. Playback
                 // may advance while the same captured record is streamed.
@@ -550,7 +550,7 @@ void StoreReceiver::Handle(const uint8_t* const bytes, const size_t size,
         if (result.responseReady && result.responseSize > 60U &&
             result.response[13U] == static_cast<uint8_t>(WireStatus::Ok)) {
             const uint32_t next = cursor + result.responseSize - 60U;
-            const uint32_t total = fxe::ReadU32LE(result.response.data() + 20U);
+            const uint32_t total = fxc::ReadU32LE(result.response.data() + 20U);
             if (next < total) {
                 m_readGeneration = generation;
                 m_readSession = session;
@@ -584,7 +584,7 @@ void StoreReceiver::Handle(const uint8_t* const bytes, const size_t size,
     if (m_commitAccepted) {
         if (operation == STORE_COMMIT &&
             ownerEpoch == m_ownerEpoch && session == m_transferSession &&
-            transfer == m_transfer && fxe::Crc32(bytes, size) ==
+            transfer == m_transfer && fxc::Crc32(bytes, size) ==
                 m_commitIdentity) {
             return;
         }
@@ -596,8 +596,8 @@ void StoreReceiver::Handle(const uint8_t* const bytes, const size_t size,
                 ? WireStatus::Busy : WireStatus::Malformed, result);
         }
         const Status status = m_store.SelectResident(
-            bytes[9U], fxe::ReadU32LE(bytes + 10U),
-            fxe::ReadU32LE(bytes + 14U));
+            bytes[9U], fxc::ReadU32LE(bytes + 10U),
+            fxc::ReadU32LE(bytes + 14U));
         if (status == Status::Ok) {
             RetireRead();
             const Manifest& manifest = m_store.CurrentManifest();
@@ -610,7 +610,7 @@ void StoreReceiver::Handle(const uint8_t* const bytes, const size_t size,
         result.playbackReady = status == Status::Ok;
         return;
     }
-    const uint32_t identity = fxe::Crc32(bytes, size);
+    const uint32_t identity = fxc::Crc32(bytes, size);
     if ((m_transfer == 0U || operation == STORE_CHECKPOINT) &&
         (operation == STORE_CHECKPOINT || operation == STORE_COMMIT ||
          operation == STORE_CANCEL) &&
@@ -633,16 +633,16 @@ void StoreReceiver::Handle(const uint8_t* const bytes, const size_t size,
             return State(transfer, WireStatus::Busy, result);
         }
         Manifest manifest{};
-        const uint32_t expectedGeneration = fxe::ReadU32LE(bytes + 9U);
-        const uint32_t bodyBytes = fxe::ReadU32LE(bytes + 13U);
-        const uint32_t bodyCrc = fxe::ReadU32LE(bytes + 17U);
-        manifest.frameCount = fxe::ReadU16LE(bytes + 21U);
+        const uint32_t expectedGeneration = fxc::ReadU32LE(bytes + 9U);
+        const uint32_t bodyBytes = fxc::ReadU32LE(bytes + 13U);
+        const uint32_t bodyCrc = fxc::ReadU32LE(bytes + 17U);
+        manifest.frameCount = fxc::ReadU16LE(bytes + 21U);
         manifest.topology = bytes[23U];
         const uint8_t flags = bytes[24U];
         manifest.active = (flags & 1U) != 0U;
         manifest.playbackOnEntry = (flags & 2U) != 0U;
         manifest.predecessorDeltas = (flags & 4U) != 0U;
-        manifest.sparkleSeed = fxe::ReadU32LE(bytes + 25U);
+        manifest.sparkleSeed = fxc::ReadU32LE(bytes + 25U);
         for (size_t index = 0U; index < manifest.favorites.size(); ++index) {
             manifest.favorites[index] = {bytes[29U + index * 3U],
                                          bytes[30U + index * 3U],
@@ -697,7 +697,7 @@ void StoreReceiver::Handle(const uint8_t* const bytes, const size_t size,
         if (size <= CURSOR_BYTES || m_transferFailure != WireStatus::Ok) {
             return;
         }
-        const uint32_t cursor = fxe::ReadU32LE(bytes + 9U);
+        const uint32_t cursor = fxc::ReadU32LE(bytes + 9U);
         Status status = cursor == m_bodyCursor
             ? BufferBody(bytes + CURSOR_BYTES, size - CURSOR_BYTES)
             : Status::InvalidArgument;
@@ -716,7 +716,7 @@ void StoreReceiver::Handle(const uint8_t* const bytes, const size_t size,
     if (size != CURSOR_BYTES) {
         return State(transfer, WireStatus::Malformed, result);
     }
-    const uint32_t cursor = fxe::ReadU32LE(bytes + 9U);
+    const uint32_t cursor = fxc::ReadU32LE(bytes + 9U);
     if (cursor == m_bodyCursor && m_transferFailure == WireStatus::Ok) {
         uint16_t unlimited = FRAME_COUNT;
         const Status flush = FlushPendingBody(frameBudget == nullptr ? unlimited : *frameBudget);

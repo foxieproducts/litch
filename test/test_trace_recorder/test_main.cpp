@@ -1,8 +1,8 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/test_support/manual_millis_guard.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/manual_millis_guard.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "logger.hpp"
 #include "runtime/clock.hpp"
 #include "trace/trace_recorder.hpp"
@@ -32,14 +32,14 @@ struct Capture {
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("TRACE_RECORDER");
+    fxc::test_support::TestResults results("TRACE_RECORDER");
     results.Start();
 
     logger::SetMinLevel(logger::Level::TRACE);
     logger::ClearBufferedLines();
 
     runtime::ManualClock clock;
-    fxe::test_support::ManualMillisGuard millisGuard;
+    fxc::test_support::ManualMillisGuard millisGuard;
     clock.SetNowMs(1000);
 
     trace::TraceRecorder recorder;

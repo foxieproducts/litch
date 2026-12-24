@@ -3,7 +3,7 @@
 #include <array>
 #include <cstring>
 
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/checksum.hpp"
 
 namespace modules::game_history {
 namespace {
@@ -88,7 +88,7 @@ bool GameHistoryJournal::SerializeState(
     WriteLe32(out + 40U, state.pendingOldest);
     WriteLe32(out + 44U, state.pendingNext);
     WriteLe32(out + 48U, state.pendingBytes);
-    WriteLe32(out + 52U, fxe::Crc32(out, 52U));
+    WriteLe32(out + 52U, fxc::Crc32(out, 52U));
     return true;
 }
 
@@ -98,7 +98,7 @@ bool GameHistoryJournal::DeserializeState(const uint8_t* const bytes,
     if (bytes == nullptr || length != JOURNAL_STATE_BYTES ||
         std::memcmp(bytes, STATE_MAGIC, sizeof(STATE_MAGIC)) != 0 ||
         bytes[4U] != STATE_VERSION || bytes[6U] != 0U || bytes[7U] != 0U ||
-        ReadLe32(bytes + 52U) != fxe::Crc32(bytes, 52U)) {
+        ReadLe32(bytes + 52U) != fxc::Crc32(bytes, 52U)) {
         return false;
     }
     State candidate;

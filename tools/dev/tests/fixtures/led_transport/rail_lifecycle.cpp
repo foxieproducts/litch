@@ -15,13 +15,13 @@
 #include "firmware/recovery_led_frame.hpp"
 #include "modules/budget_aware_led_pipeline.hpp"
 #include "modules/status_led_frame_adapter.hpp"
-#include "foxie_embedded/console_transport.hpp"
+#include "fxc/console_transport.hpp"
 #include "rmt_fixture.hpp"
 
 class Console {
  public:
-    fxe::ConsoleInputSource source = fxe::ConsoleInputSource::Local;
-    fxe::ConsoleInputSource CommandInputSource() const { return source; }
+    fxc::ConsoleInputSource source = fxc::ConsoleInputSource::Local;
+    fxc::ConsoleInputSource CommandInputSource() const { return source; }
     struct Args {
         unsigned argc = 2U;
         std::string_view mode;
@@ -152,9 +152,9 @@ unsigned RailLifecycleChecks() {
         const auto beforeRepeatedPwm = fixture::pwm::state.calls;
         const auto beforeRepeatedFrame = fixture::starts;
         sys.recoveryFrameInitialized = true;
-        for (const auto source : {fxe::ConsoleInputSource::Remote,
-                                  fxe::ConsoleInputSource::Unknown,
-                                  fxe::ConsoleInputSource::Local}) {
+        for (const auto source : {fxc::ConsoleInputSource::Remote,
+                                  fxc::ConsoleInputSource::Unknown,
+                                  fxc::ConsoleInputSource::Local}) {
             console.source = source;
             check(command("on") && sys.powerRail.Is5vEnabled() &&
                       fixture::events.size() == beforeRepeatedOn &&

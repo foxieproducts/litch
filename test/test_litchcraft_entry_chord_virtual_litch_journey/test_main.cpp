@@ -1,7 +1,7 @@
 #include <cstdio>
 
 #include "bounded_hint_engine.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_mapping.hpp"
 #include "modules/orientation.hpp"
 #include "virtual_litch_session.hpp"
@@ -498,18 +498,18 @@ void RunCrossOwnerBufferIsolation() {
 }
 
 void RunCapturedTimestampClassifier() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     modules::LitchcraftSession art;
     art.Configure(3U, 1U);
     const modules::ButtonEvent x{modules::UserButton::P1X,
-                                 fxe::Button::Event::Press,
+                                 fxc::Button::Event::Press,
                                  modules::UiOwner::P1};
     const modules::ButtonEvent o{modules::UserButton::P1O,
-                                 fxe::Button::Event::Press,
+                                 fxc::Button::Event::Press,
                                  modules::UiOwner::P1};
     const modules::ButtonEvent xRelease{modules::UserButton::P1X,
-                                        fxe::Button::Event::Release,
+                                        fxc::Button::Event::Release,
                                         modules::UiOwner::P1};
     Check(art.ObserveEntryButton(x, 100U, true) ==
                   modules::LitchcraftSession::ModeChordResult::Pending &&
@@ -525,7 +525,7 @@ void RunCapturedTimestampClassifier() {
     Check(art.TakeEntryButtonForReplay(replay, replayTimeMs) &&
               replayTimeMs == 100U,
           "fallback retains the original queued edge timestamp");
-    fxe::ManualMillis::SetNowMs(2000U);
+    fxc::ManualMillis::SetNowMs(2000U);
     Check(art.ObserveEntryButton(x, 500U, true) ==
                   modules::LitchcraftSession::ModeChordResult::Pending &&
               art.ObserveEntryButton(

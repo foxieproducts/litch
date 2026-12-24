@@ -1,6 +1,7 @@
+#include "modules/setting_category.hpp"
 #include <cstdio>
 
-#include "foxie_embedded/setting_descriptor.hpp"
+#include "fxc/setting_descriptor.hpp"
 
 namespace {
 
@@ -22,10 +23,10 @@ constexpr const char* const kAnimationModes[] = {
     nullptr,
 };
 
-constexpr fxe::SettingDescriptor kAnimationDescriptor(
+constexpr fxc::SettingDescriptor kAnimationDescriptor(
     "anim.mode",
-    fxe::SettingType::Enum,
-    fxe::SettingCategory::Animation,
+    fxc::SettingType::Enum,
+    modules::setting_category::Animation,
     1u,
     "subtle",
     0u,
@@ -33,14 +34,14 @@ constexpr fxe::SettingDescriptor kAnimationDescriptor(
     kAnimationModes,
     3u,
     "Animation mode",
-    fxe::VISIBLE_TO_APP | fxe::PERSISTED);
+    fxc::VISIBLE_TO_APP | fxc::PERSISTED);
 
-static_assert(kAnimationDescriptor.type == fxe::SettingType::Enum, "type must be constexpr");
-static_assert(kAnimationDescriptor.category == fxe::SettingCategory::Animation,
+static_assert(kAnimationDescriptor.type == fxc::SettingType::Enum, "type must be constexpr");
+static_assert(kAnimationDescriptor.category == modules::setting_category::Animation,
               "category must be constexpr");
 static_assert(kAnimationDescriptor.defaultUint == 1u, "default uint must be constexpr");
 static_assert(kAnimationDescriptor.allowedCount == 3u, "allowed count must be constexpr");
-static_assert(kAnimationDescriptor.HasFlag(fxe::VISIBLE_TO_APP), "flag helper must be constexpr");
+static_assert(kAnimationDescriptor.HasFlag(fxc::VISIBLE_TO_APP), "flag helper must be constexpr");
 static_assert(kAnimationDescriptor.IsPersisted(), "persisted helper must be constexpr");
 static_assert(!kAnimationDescriptor.IsForceSave(), "force-save helper must be constexpr");
 

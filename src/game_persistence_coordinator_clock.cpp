@@ -39,7 +39,7 @@ bool IsAuthorizedOpeningHumanProgress(
 
 uint32_t LaterRecentTimestamp(const uint32_t first,
                               const uint32_t second) {
-    const uint32_t now = fxe::Millis();
+    const uint32_t now = fxc::Millis();
     return now - first <= now - second ? first : second;
 }
 
@@ -179,7 +179,7 @@ bool GamePersistenceCoordinator::RestoreGameClockFromPersistence(
         restored.running && !restored.timedOut;
     if (restored.timedOut) {
         m_clockTerminalWinner = restoredWinner;
-        m_clockTerminalStartMs = fxe::Millis();
+        m_clockTerminalStartMs = fxc::Millis();
         if (!RestoreClockTerminalPresentation(
                 durable.terminalDuckChessMove.View())) {
             // Presentation is optional; its failure cannot discard the valid
@@ -210,13 +210,17 @@ bool GamePersistenceCoordinator::AuthorizeRestoredClockResumeAfterBoot(
 void GamePersistenceCoordinator::SetRuntimeHealthSnapshot(
     const runtime::RuntimeHealthSnapshot& runtimeHealth) {
     m_runtimeHealthClocksAllowed = runtimeHealth.advice.clocksAllowed;
+    if (!m_runtimeHealthClocksAllowed) m_rerack.Cancel();
     if (!m_runtimeHealthClocksAllowed && m_gameClock.IsRunning()) {
         m_gameClock.SetPaused(true);
     }
 }
 
 void GamePersistenceCoordinator::SetBoardSettingsActive(const bool active) {
-    if (active) StopBenchmark();
+    if (active) {
+        m_rerack.Cancel();
+        StopBenchmark();
+    }
     if (active && !m_boardSettingsActive) {
         m_stateMachine.CancelHintRefinement();
     }
@@ -341,7 +345,7 @@ void GamePersistenceCoordinator::UpdateGameClock() {
                 m_pregameClockProgressStartedAtMs =
                     humanProgress
                         ? m_stateMachine.GetLastBoardObservationTimestampMs()
-                        : fxe::Millis();
+                        : fxc::Millis();
             }
         } else if (playReady) {
             if (!m_pregameClockGraceArmed ||

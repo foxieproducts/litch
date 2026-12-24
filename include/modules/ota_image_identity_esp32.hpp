@@ -5,7 +5,7 @@
 #include <esp_err.h>
 #include <esp_partition.h>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/ota_image_identity.hpp"
 
 namespace hardware {
@@ -16,9 +16,9 @@ namespace modules {
 
 struct Esp32ImageReadWindow {
     static constexpr uint32_t TIMEOUT_MS = 18000U;
-    uint32_t startedMs = fxe::Millis();
+    uint32_t startedMs = fxc::Millis();
     const std::atomic<bool>* urgentRequest = nullptr;
-    bool Expired() const { return static_cast<uint32_t>(fxe::Millis() - startedMs) >= TIMEOUT_MS; }
+    bool Expired() const { return static_cast<uint32_t>(fxc::Millis() - startedMs) >= TIMEOUT_MS; }
 };
 
 /** Full software verification, with bounded flash leases and no SHA/GDMA heap. */

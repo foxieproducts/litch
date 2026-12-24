@@ -18,7 +18,7 @@ constexpr std::array<LedMode, SAMPLE_LED_MODE_COUNT> SAMPLE_MODES = {
     LedMode::White,
 };
 
-void PrintMeasurementLine(fxe::Console& console, const char* label, const Measurement& measurement) {
+void PrintMeasurementLine(fxc::Console& console, const char* label, const Measurement& measurement) {
     if (!measurement.recorded) {
         console.PrintLn("amptest: %s=pending", label);
         return;
@@ -27,7 +27,7 @@ void PrintMeasurementLine(fxe::Console& console, const char* label, const Measur
     console.PrintLn("amptest: %s=%lu mA", label, static_cast<unsigned long>(measurement.milliAmps));
 }
 
-void PrintInterpolatedLine(fxe::Console& console,
+void PrintInterpolatedLine(fxc::Console& console,
                            const char* label,
                            const char* baselineLabel,
                            const InterpolatedEstimate& estimate) {
@@ -52,7 +52,7 @@ void PrintInterpolatedLine(fxe::Console& console,
 
 } // namespace
 
-void Session::PrintCurrentStep(fxe::Console& console) const {
+void Session::PrintCurrentStep(fxc::Console& console) const {
     if (IsSamplePhase()) {
         const Measurement& measurement = m_ledMeasurements[CurrentSampleModeIndex()][m_level1To30 - 1U];
         console.PrintLn("amptest: step %lu/%lu mode=%s level=%u/%u pwm=%u recorded_levels=%lu current_level=%s",
@@ -95,7 +95,7 @@ void Session::PrintCurrentStep(fxe::Console& console) const {
                     (measurement && measurement->recorded) ? "recorded" : "pending");
 }
 
-void Session::PrintSummary(fxe::Console& console) const {
+void Session::PrintSummary(fxc::Console& console) const {
     const uint16_t ledCount = firmware_internal::GetSystem().Leds().GetLedCount();
     console.BeginBulkOutput();
     console.PrintLn("amptest: recorded_entries=%lu",
@@ -177,7 +177,7 @@ void Session::PrintSummary(fxe::Console& console) const {
     console.EndBulkOutput();
 }
 
-bool Session::Advance(fxe::Console& console) {
+bool Session::Advance(fxc::Console& console) {
     if (!m_active) {
         return false;
     }
@@ -223,7 +223,7 @@ bool Session::Advance(fxe::Console& console) {
     return true;
 }
 
-void Session::RecordCurrent(fxe::Console& console, const uint32_t milliAmps) {
+void Session::RecordCurrent(fxc::Console& console, const uint32_t milliAmps) {
     Measurement* measurement = CurrentMeasurement();
     if (!measurement) {
         return;
@@ -234,7 +234,7 @@ void Session::RecordCurrent(fxe::Console& console, const uint32_t milliAmps) {
     console.PrintLn("amptest: recorded %lu mA", static_cast<unsigned long>(milliAmps));
 }
 
-void Session::RecordSample(fxe::Console& console, const uint32_t milliAmps) {
+void Session::RecordSample(fxc::Console& console, const uint32_t milliAmps) {
     Measurement* measurement = CurrentMeasurement();
     const SampleSeries* samples = CurrentSamples();
     const Measurement* baseline = LedLoadBaseline();
@@ -261,7 +261,7 @@ void Session::RecordSample(fxe::Console& console, const uint32_t milliAmps) {
     }
 }
 
-bool Session::HandleEnteredLine(fxe::Console& console, const std::string_view line) {
+bool Session::HandleEnteredLine(fxc::Console& console, const std::string_view line) {
     if (!m_active) {
         return false;
     }
@@ -319,8 +319,8 @@ bool Session::HandleButtonEvent(const modules::ButtonEvent& event) {
         return true;
     }
 
-    const bool isPressLike = (event.event == fxe::Button::Event::Press) ||
-                             (event.event == fxe::Button::Event::Repeat);
+    const bool isPressLike = (event.event == fxc::Button::Event::Press) ||
+                             (event.event == fxc::Button::Event::Repeat);
     if (!isPressLike || (event.button != modules::UserButton::Up && event.button != modules::UserButton::Down)) {
         return true;
     }
@@ -340,8 +340,8 @@ bool Session::HandleButtonEvent(const modules::ButtonEvent& event) {
     m_level1To30 = static_cast<uint8_t>(next);
     ApplyCurrentHardwareState();
 
-    fxe::Console* console = firmware_internal::GetSystemContext().console;
-    if (console && (event.event == fxe::Button::Event::Press || !m_lastLevelPrintElapsed.Started() ||
+    fxc::Console* console = firmware_internal::GetSystemContext().console;
+    if (console && (event.event == fxc::Button::Event::Press || !m_lastLevelPrintElapsed.Started() ||
                     m_lastLevelPrintElapsed.HasElapsed(120U))) {
         PrintCurrentStep(*console);
         m_lastLevelPrintElapsed.Reset();
@@ -350,7 +350,7 @@ bool Session::HandleButtonEvent(const modules::ButtonEvent& event) {
     return true;
 }
 
-void Session::PrintStatus(fxe::Console& console) const {
+void Session::PrintStatus(fxc::Console& console) const {
     if (!m_active && !m_hasResults) {
         console.PrintLn("amptest: idle");
         return;

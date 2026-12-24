@@ -4,8 +4,8 @@
 #include <cstdint>
 #include <string_view>
 
-#include "foxie_embedded/elapsed_time.hpp"
-#include "foxie_embedded/fixed_string.hpp"
+#include "fxc/elapsed_time.hpp"
+#include "fxc/fixed_string.hpp"
 #include "modules/game_display_overlay_shared.hpp"
 #include "modules/grid_foreground_layer.hpp"
 #include "modules/led_text_renderer.hpp"
@@ -48,7 +48,7 @@ class GameDisplayTextOverlay final {
         if (pinned) {
             // Re-pinning cancels any in-progress unpin fade.
             m_unpinFadeOutActive = false;
-            m_unpinFadeOutElapsed = fxe::ElapsedTime();
+            m_unpinFadeOutElapsed = fxc::ElapsedTime();
         }
 
         m_pinned = pinned;
@@ -64,7 +64,7 @@ class GameDisplayTextOverlay final {
         m_textColor = RGB_WHITE;
         m_pinned = false;
         m_unpinFadeOutActive = false;
-        m_unpinFadeOutElapsed = fxe::ElapsedTime();
+        m_unpinFadeOutElapsed = fxc::ElapsedTime();
     }
 
     // Starts or restarts the overlay.
@@ -175,14 +175,14 @@ class GameDisplayTextOverlay final {
 
     game_display_overlay_shared::TimedSnapshotOverlayState<led_text_renderer::GRID_PIXELS> m_state{};
 
-    fxe::FixedString<32> m_text;
+    fxc::FixedString<32> m_text;
     Rgb m_textColor = RGB_WHITE;
 
     bool m_pinned = false;
 
     // One-shot fade-out timer when pinned is released.
     bool m_unpinFadeOutActive = false;
-    fxe::ElapsedTime m_unpinFadeOutElapsed;
+    fxc::ElapsedTime m_unpinFadeOutElapsed;
 };
 
 } // namespace modules

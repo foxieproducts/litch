@@ -26,17 +26,17 @@ bool TryGetSingleSquareFromMask(const uint64_t mask64, uint8_t& outSquare) {
 } // namespace
 
 void GameStateMachine::RestartIllegalFlashCadence() {
-    m_illegalFlashStartMs = fxe::Millis();
+    m_illegalFlashStartMs = fxc::Millis();
 }
 
 void GameStateMachine::RestartCaptureReturnFlashCadence() {
-    m_captureReturnFlashStartMs = fxe::Millis();
+    m_captureReturnFlashStartMs = fxc::Millis();
 }
 
 void GameStateMachine::ApplyResetOptions(const uint32_t nowMs, const ResetOptions& options) {
     m_lastInteractionElapsed.Reset();
     if (options.stabilizePlacement && m_config.placementStableRequiredMs != 0U) {
-        m_lastInteractionElapsed = fxe::ElapsedTime(nowMs - m_config.placementStableRequiredMs);
+        m_lastInteractionElapsed = fxc::ElapsedTime(nowMs - m_config.placementStableRequiredMs);
     }
 
     if (options.resetHumanSettlePolicy) {
@@ -110,7 +110,7 @@ void GameStateMachine::ApplyResetOptions(const uint32_t nowMs, const ResetOption
 }
 
 void GameStateMachine::Reset() {
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     ReduceInteraction(ChessInteractionEvent{});
     m_interactionInvariantStatus = InteractionInvariantStatus{};
     ApplyResetOptions(nowMs, ResetOptions{});

@@ -60,6 +60,10 @@ The retained V1 prototype profile maps one bank of four directions and two face 
   and older V3, P1 O, P2 X and P2 O also wake via EXT1. Every S3 handles
   P1 X/GPIO0 separately: the ULP latches the press and wakes on stable release.
   V1 uses the directional inputs only.
+- V3 and V3.3/V3.31 can also wake when a piece is lifted or placed. **Wake
+  on piece movement** defaults to on. Ordinary sleep uses light sleep while
+  this setting is on. Turning it off selects deep sleep. Both modes retain
+  the button controls and the separate motion setting.
 - After wake, input is ignored until all buttons are released and 200 ms has
   elapsed. Before sleep teardown the wake controls must be released and the
   selected source must have been configured successfully.

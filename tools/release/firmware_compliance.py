@@ -54,6 +54,8 @@ NATIVE_PUBLIC_HOST_PATH_FIXTURES = {
 NATIVE_POLICY_PATH = Path(__file__).with_name("firmware_native_sources.json")
 ARCHIVED_NATIVE_POLICY = "5670749a0a9512ed42d9b256e2829b2214a557fc07d5c18ee9f1c066f6fb6e06"
 ARCHIVED_NATIVE_POLICY_BLOB = "477197e26ed0daabf5e0dc0bfc417486efdd4fcf"
+PRE_CORTEX_NATIVE_POLICY = "fc33b3f9b2b0380ba3e4698188eca13e18dbcbefb8f26fb26930bbfb3f3f657d"
+PRE_CORTEX_NATIVE_POLICY_BLOB = "d2d19996ec962dd477238bc303a0a5232c99ac74"
 SOURCE_POLICY_PATH = Path(__file__).with_name("firmware_relink_sources.json")
 LICENSE_POLICY_PATH = Path(__file__).with_name("firmware_license_manifest.json")
 LITCH_MAX_LEGAL_PATHS = frozenset({
@@ -105,12 +107,140 @@ def reject_private_material(name: str, data: bytes) -> None:
         raise ValueError("private key or host-path material in compliance input")
 
 
+CORTEX_REPOSITORY = "https://github.com/foxieproducts/cortex"
+CORTEX_FILES = frozenset({
+    "LICENSE",
+    "PROVENANCE.md",
+    "include/fxc/bit_utils.hpp",
+    "include/fxc/button.hpp",
+    "include/fxc/byte_order.hpp",
+    "include/fxc/checksum.hpp",
+    "include/fxc/connection_epoch.hpp",
+    "include/fxc/connection_session_codec.hpp",
+    "include/fxc/console.hpp",
+    "include/fxc/console_input_buffer.hpp",
+    "include/fxc/console_transport.hpp",
+    "include/fxc/console_transport_memory.hpp",
+    "include/fxc/console_transport_stream.hpp",
+    "include/fxc/core.hpp",
+    "include/fxc/crash_record.hpp",
+    "include/fxc/crash_report.hpp",
+    "include/fxc/deadline_timer.hpp",
+    "include/fxc/deadline_timer_manager.hpp",
+    "include/fxc/detail/owner_pairing_impl.hpp",
+    "include/fxc/elapsed_time.hpp",
+    "include/fxc/file_access.hpp",
+    "include/fxc/fixed_byte_buffer.hpp",
+    "include/fxc/fixed_byte_span.hpp",
+    "include/fxc/fixed_function.hpp",
+    "include/fxc/fixed_ring_buffer.hpp",
+    "include/fxc/fixed_string.hpp",
+    "include/fxc/fixed_vector.hpp",
+    "include/fxc/format.hpp",
+    "include/fxc/frame_hash.hpp",
+    "include/fxc/heap_stats.hpp",
+    "include/fxc/hex_dump.hpp",
+    "include/fxc/logger.hpp",
+    "include/fxc/millis.hpp",
+    "include/fxc/ordered_receive_window.hpp",
+    "include/fxc/object_framing.hpp",
+    "include/fxc/object_transfer.hpp",
+    "include/fxc/ota_transaction.hpp",
+    "include/fxc/owner_pairing.hpp",
+    "include/fxc/pairing_wire.hpp",
+    "include/fxc/performance_telemetry.hpp",
+    "include/fxc/result.hpp",
+    "include/fxc/retained_state.hpp",
+    "include/fxc/rgb.hpp",
+    "include/fxc/setting_descriptor.hpp",
+    "include/fxc/settings_store.hpp",
+    "include/fxc/span.hpp",
+    "include/fxc/state_sync.hpp",
+    "include/fxc/storage.hpp",
+    "include/fxc/support_history.hpp",
+    "include/fxc/support_snapshot.hpp",
+    "include/fxc/support_transfer.hpp",
+    "include/fxc/virtual_hardware.hpp",
+    "include/fxc/test_support/console_test_helpers.hpp",
+    "include/fxc/test_support/manual_millis_guard.hpp",
+    "include/fxc/test_support/test_assert.hpp",
+    "src/button.cpp",
+    "src/checksum.cpp",
+    "src/connection_session_codec.cpp",
+    "src/console.cpp",
+    "src/console_builtins_debug.cpp",
+    "src/console_builtins_help.cpp",
+    "src/console_builtins_helpers.hpp",
+    "src/console_builtins_logs.cpp",
+    "src/console_builtins_set.cpp",
+    "src/console_builtins_settings.cpp",
+    "src/console_builtins_settings_paste.cpp",
+    "src/console_completion.cpp",
+    "src/console_execute.cpp",
+    "src/console_history.cpp",
+    "src/console_input.cpp",
+    "src/console_paste.cpp",
+    "src/console_transport.cpp",
+    "src/crash_report.cpp",
+    "src/heap_stats.cpp",
+    "src/hex_dump.cpp",
+    "src/logger.cpp",
+    "src/millis.cpp",
+    "src/settings_store.cpp",
+    "src/settings_store_file_ops.cpp",
+    "src/settings_store_internal.cpp",
+    "src/settings_store_internal.hpp",
+    "src/settings_store_io.cpp",
+    "src/settings_store_load.cpp",
+    "src/settings_store_recovery.cpp",
+    "src/settings_store_reformat.cpp",
+    "src/settings_store_save.cpp",
+    "tests/test_checksum/test_main.cpp",
+    "tests/test_console_settings_paste/test_main.cpp",
+    "tests/test_console_settings_save_semantics/test_main.cpp",
+    "tests/test_console_tab_completion/test_main.cpp",
+    "tests/test_deadline_timer/test_main.cpp",
+    "tests/test_elapsed_time/test_main.cpp",
+    "tests/test_fixed_string/test_main.cpp",
+    "tests/test_ordered_receive_window/test_main.cpp",
+    "tests/test_perf_guard/test_main.cpp",
+    "tests/test_performance_telemetry/test_main.cpp",
+    "tests/test_settings_store/test_main.cpp",
+    "tests/test_settings_store/test_persistence_guard.hpp",
+    "tests/test_settings_store/test_repair_pending.hpp",
+    "tests/test_settings_store/test_scoped_recovery.hpp",
+    "tests/test_settings_store/test_scratch_cleanup.hpp",
+})
+
+
+def verify_cortex_source(data: bytes | None, records: dict) -> str:
+    """Bind the reviewed set of integrated Cortex files to its upstream revision."""
+    if not data or len(data) > MAX_MANIFEST_SIZE:
+        raise ValueError("Cortex source pin missing or oversized")
+    pin = json.loads(data)
+    if (not isinstance(pin, dict) or set(pin) != {"repository", "commit", "license", "files"}
+            or pin["repository"] != CORTEX_REPOSITORY or pin["license"] != "MPL-2.0"
+            or not isinstance(pin["commit"], str) or not SOURCE_SHA.fullmatch(pin["commit"])
+            or not isinstance(pin["files"], dict) or set(pin["files"]) != CORTEX_FILES
+            or any(not isinstance(h, str) or not SHA256.fullmatch(h) for h in pin["files"].values())):
+        raise ValueError("invalid Cortex source pin")
+    observed = {name.removeprefix("lib/cortex/"): record for name, record in records.items()
+                if name.startswith("lib/cortex/")}
+    expected = {name: {"mode": "100644", "sha256": value}
+                for name, value in {**pin["files"], "SOURCE.json": digest(data)}.items()}
+    if observed != expected:
+        raise ValueError("Cortex source or license differs from its pin")
+    return pin["commit"]
+
+
 def native_inspection_policy(expected_sha: str | None) -> dict:
     data = NATIVE_POLICY_PATH.read_bytes()
     if expected_sha is None or digest(data) == expected_sha:
         return json.loads(data)
-    if expected_sha == ARCHIVED_NATIVE_POLICY:
-        old = subprocess.run(["git", "cat-file", "blob", ARCHIVED_NATIVE_POLICY_BLOB],
+    historical = {ARCHIVED_NATIVE_POLICY: ARCHIVED_NATIVE_POLICY_BLOB,
+                  PRE_CORTEX_NATIVE_POLICY: PRE_CORTEX_NATIVE_POLICY_BLOB}
+    if expected_sha in historical:
+        old = subprocess.run(["git", "cat-file", "blob", historical[expected_sha]],
                              cwd=Path(__file__).resolve().parents[2], capture_output=True)
         if old.returncode == 0 and digest(old.stdout) == expected_sha:
             return json.loads(old.stdout)
@@ -341,6 +471,7 @@ def inspect_bundle(path: Path, expected_firmware_sha256: str,
                    expected_license_sha256: str | None = None,
                    expected_litch_max_license_sha256: str | None = None,
                    expected_litch_max_snapshot_sha256: str | None = None,
+                   expected_cortex_pin_sha256: str | None = None,
                    expected_relink_policy_sha256: str | None = None,
                    expected_native_source_policy_sha256: str | None = None) -> dict[str, object]:
     """Validate exact bounded asset identity, paths, inventory and every member."""
@@ -531,6 +662,14 @@ def inspect_bundle(path: Path, expected_firmware_sha256: str,
                     "notices/NOTICE.md", "notices/LITCH-LICENSE.txt",
                     "notices/LITCH-MAX-LICENSE.txt", "notices/sparkfun_veml6030.md"}
         native_policy = native_inspection_policy(policy_sha)
+        if "lib/cortex/" in native_policy["project_prefixes"]:
+            pin_name = "source/project/lib/cortex/SOURCE.json"
+            verify_cortex_source(member_bytes(pin_name) if pin_name in observed else None, source_records)
+            if (expected_cortex_pin_sha256 is not None
+                    and observed[pin_name]["sha256"] != expected_cortex_pin_sha256):
+                raise ValueError("Cortex pin differs from the selected product commit")
+        elif expected_cortex_pin_sha256 is not None:
+            raise ValueError("Cortex pin requires a source policy that includes Cortex")
         if policy_sha != ARCHIVED_NATIVE_POLICY:
             native_notices = {"notices/native/" + name: value
                               for name, value in native_policy["supplemental_notices"].items()}

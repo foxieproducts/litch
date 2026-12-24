@@ -88,7 +88,7 @@ struct JsonlEventRecord {
     bool hasButton = false;
     modules::UserButton button = modules::UserButton::None;
     bool hasButtonEvent = false;
-    fxe::Button::Event buttonEvent = fxe::Button::Event::Press;
+    fxc::Button::Event buttonEvent = fxc::Button::Event::Press;
 
     // semantic control
     std::string_view control = {};
@@ -352,7 +352,7 @@ inline bool TryParseJsonlEventRecord(const char* line, JsonlEventRecord& out) {
 
         std::string_view event;
         if (jsonl::TryGetStringView(line, "evt", event) && !event.empty()) {
-            fxe::Button::Event e = fxe::Button::Event::Press;
+            fxc::Button::Event e = fxc::Button::Event::Press;
             if (TryParseTraceButtonEvent(event, e)) {
                 out.hasButtonEvent = true;
                 out.buttonEvent = e;

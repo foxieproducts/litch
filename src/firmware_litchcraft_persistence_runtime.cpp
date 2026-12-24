@@ -12,10 +12,10 @@ namespace {
 using ArtPersistence = modules::LitchcraftPersistence;
 using Worker = firmware::SettingsPersistenceWorker;
 
-fxe::SettingsStore::AsyncSaveAdmission Enqueue(
+fxc::SettingsStore::AsyncSaveAdmission Enqueue(
     void* context, const JsonDocument& document, uint32_t& receipt) {
     auto& sys = *static_cast<FirmwareSystem*>(context);
-    auto admission = fxe::SettingsStore::AsyncSaveAdmission::Rejected;
+    auto admission = fxc::SettingsStore::AsyncSaveAdmission::Rejected;
     if (!sys.settings.IsDisabled()) {
         (void)sys.settingsPersistence.EnqueueTracked(document, receipt, &admission);
     }

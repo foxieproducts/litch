@@ -2,7 +2,7 @@
 #include <cstring>
 #include "bounded_hint_engine.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/settings_store.hpp"
 #include "runtime/game_state_machine.hpp"
@@ -48,7 +48,7 @@ struct QueuedQuietGame {
           }()),
           coordinator(settings, engine, stateMachine),
           dispatcher(stateMachine, coordinator) {
-        fxe::ManualMillis::SetNowMs(startMs);
+        fxc::ManualMillis::SetNowMs(startMs);
         CheckQueuedQuiet(settings.Load(), "queued quiet: settings load");
         settings.Doc()["TAKEBACK_GRACE_SECONDS"] = graceSeconds;
         settings.Doc()["VS_CPU_LEVEL"] = 1U;
@@ -61,20 +61,20 @@ struct QueuedQuietGame {
         const uint64_t lifted = initial & ~(1ULL << 52U);
         Observe(initial, lifted);
         Observe(lifted, lifted | (1ULL << 36U));
-        fxe::ManualMillis::AdvanceMs(11U);
+        fxc::ManualMillis::AdvanceMs(11U);
         stateMachine.Tick();
         coordinator.Update();
         afterMove = stateMachine.GetExpectedOccupancyMask();
-        moveCommittedAt = fxe::Millis();
+        moveCommittedAt = fxc::Millis();
     }
 
     void Observe(const uint64_t before, const uint64_t after) {
         dispatcher.DispatchBoardObservation(runtime::BoardObservationEvent{
-            fxe::Millis(), sequence++, before ^ after, after});
+            fxc::Millis(), sequence++, before ^ after, after});
     }
 
     void TickFor(const uint32_t elapsedMs) {
-        fxe::ManualMillis::AdvanceMs(elapsedMs);
+        fxc::ManualMillis::AdvanceMs(elapsedMs);
         stateMachine.Tick();
         coordinator.Update();
     }
@@ -101,7 +101,7 @@ struct QueuedQuietGame {
     void LiftAndReturnAt(const uint32_t liftElapsedMs,
                          const uint32_t returnDelayMs,
                          const char* const label) {
-        const uint32_t currentElapsedMs = fxe::Millis() - moveCommittedAt;
+        const uint32_t currentElapsedMs = fxc::Millis() - moveCommittedAt;
         if (liftElapsedMs > currentElapsedMs) {
             TickFor(liftElapsedMs - currentElapsedMs);
         }
@@ -230,7 +230,7 @@ void TestQueuedReplyExpiresAtBoundaryAndWhenDisabled() {
     (void)std::remove("build/test_queued_cpu_quiet_expiry.json");
     QueuedQuietGame game("build/test_queued_cpu_quiet_expiry.json", 140000U);
     game.TickFor(21U);
-    const uint32_t elapsedMs = fxe::Millis() - game.moveCommittedAt;
+    const uint32_t elapsedMs = fxc::Millis() - game.moveCommittedAt;
     game.TickFor(5000U - elapsedMs);
     const uint64_t lifted = game.afterMove & ~(1ULL << 36U);
     game.Observe(game.afterMove, lifted);

@@ -1,7 +1,7 @@
 #include <cstdint>
 #include <cstring>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "logger.hpp"
 #include <litch_max/chess_notation.hpp>
 #include "modules/game_persistence_coordinator.hpp"
@@ -61,7 +61,7 @@ bool GamePersistenceCoordinator::UpdateVsCpu(const uint32_t vsCpuLevel,
     // VsCPU: after idle delay, start thinking for the CPU side and queue the
     // resulting move as a physical CpuMoving prompt.
     if (!isVsCpuTurn) {
-        m_cpuRetryElapsed = fxe::ElapsedTime{};
+        m_cpuRetryElapsed = fxc::ElapsedTime{};
         return false;
     }
 
@@ -117,10 +117,10 @@ bool GamePersistenceCoordinator::UpdateVsCpu(const uint32_t vsCpuLevel,
             // and idle interaction. Quick Classic can act on that same tick.
             if (m_stateMachine.ConsumeCpuIdleTimeoutFired() || CLASSIC_QUICK_LEVELS ||
                 ConnectedCpuFallbackDue(vsCpuLevel)) {
-                m_cpuRetryElapsed = fxe::ElapsedTime{};
+                m_cpuRetryElapsed = fxc::ElapsedTime{};
                 ThinkConfig cfg = MakeCpuThinkConfig(vsCpuLevel);
                 if (CLASSIC_QUICK_LEVELS || (!IsDuckGame() && vsCpuLevel == 11U)) {
-                    cfg.cpuRequestAtMs = fxe::Millis();
+                    cfg.cpuRequestAtMs = fxc::Millis();
                     cfg.cpuRequestAtValid = true;
                 }
                 RetirePriorCpuReceipt();
@@ -187,8 +187,8 @@ bool GamePersistenceCoordinator::UpdateVsCpu(const uint32_t vsCpuLevel,
                     progress, best, elapsedMs, nodeCount);
             }
         } else {
-            const fxe::ElapsedTime pollElapsed =
-                fxe::ElapsedTime::StartNow();
+            const fxc::ElapsedTime pollElapsed =
+                fxc::ElapsedTime::StartNow();
             ThinkWorker().RecordSynchronousPollStarted();
             st = m_engine.PollThinkProgress(progress, best);
             elapsedMs = pollElapsed.ElapsedMs();

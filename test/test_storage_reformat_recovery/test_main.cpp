@@ -8,10 +8,10 @@
 #include <string>
 #include <thread>
 
-#include "foxie_embedded/console.hpp"
-#include "foxie_embedded/console_transport_memory.hpp"
-#include "foxie_embedded/settings_store.hpp"
-#include "foxie_embedded/test_support/console_test_helpers.hpp"
+#include "fxc/console.hpp"
+#include "fxc/console_transport_memory.hpp"
+#include "fxc/settings_store.hpp"
+#include "fxc/test_support/console_test_helpers.hpp"
 #include "freertos/task.h"
 #include "runtime/progress_watchdog.hpp"
 
@@ -90,7 +90,7 @@ using UBaseType_t = uint32_t;
 
 #ifdef LITCH_STORAGE_REFORMAT_FILESYSTEM_TEST
 #define ARDUINO 1
-#include "../../lib/foxie_embedded/src/settings_store_reformat.cpp"
+#include "../../lib/cortex/src/settings_store_reformat.cpp"
 #undef ARDUINO
 #endif
 
@@ -99,19 +99,19 @@ using recovery_fixture::Check;
 using Worker = firmware::RecoverySettingsPersistenceWorker;
 
 void ConsoleConfirmationGuard() {
-    fxe::SettingsStore settings;
-    fxe::MemoryConsoleTransport transport;
-    fxe::test_support::ConsoleOutputCapture output;
+    fxc::SettingsStore settings;
+    fxc::MemoryConsoleTransport transport;
+    fxc::test_support::ConsoleOutputCapture output;
     output.Attach(transport);
-    fxe::Console console(transport);
+    fxc::Console console(transport);
     console.SetSettingsStore(&settings);
-    fxe::test_support::RunCommand(console, transport, "settings format");
+    fxc::test_support::RunCommand(console, transport, "settings format");
     Check(output.Str().find("To confirm: settings format ERASE_BOARD_STORAGE") !=
               std::string::npos, "bare format discloses exact explicit confirmation");
     Check(output.Str().find("storage_format=unavailable reboot_required=0") !=
               std::string::npos, "no recovery owner is truthful unavailable");
-    using Action = fxe::Console::StorageReformatAction;
-    using Status = fxe::Console::StorageReformatStatus;
+    using Action = fxc::Console::StorageReformatAction;
+    using Status = fxc::Console::StorageReformatStatus;
     uint32_t confirmations = 0U;
     uint32_t observations = 0U;
     Status state = Status::Idle;
@@ -121,26 +121,26 @@ void ConsoleConfirmationGuard() {
         return state;
     });
     for (const char* command : {"settings format", "settings format status"}) {
-        fxe::test_support::RunCommand(console, transport, command);
+        fxc::test_support::RunCommand(console, transport, command);
     }
     Check(confirmations == 0U && observations == 2U,
           "bare format and status cannot admit erasure");
     for (const char* command : {"settings format yes", "settings format erase_board_storage",
         "settings format ERASE_BOARD_STORAGE extra", "settings format ERASE_BOARD_STORAGE;"}) {
-        fxe::test_support::RunCommand(console, transport, command);
+        fxc::test_support::RunCommand(console, transport, command);
     }
     Check(confirmations == 0U && observations == 2U,
           "invalid token and extra arguments cannot invoke recovery owner");
     state = Status::Pending;
     output.Clear();
-    fxe::test_support::RunCommand(console, transport, "settings format ERASE_BOARD_STORAGE");
+    fxc::test_support::RunCommand(console, transport, "settings format ERASE_BOARD_STORAGE");
     Check(confirmations == 1U &&
               output.Str().find("storage_format=pending reboot_required=0") != std::string::npos,
           "exact token admits asynchronous work without claiming completion");
     for (const Status status : {Status::Running, Status::Busy, Status::Failed, Status::Succeeded}) {
         state = status;
         output.Clear();
-        fxe::test_support::RunCommand(console, transport, "settings format status");
+        fxc::test_support::RunCommand(console, transport, "settings format status");
         const bool requiresReboot = output.Str().find("reboot_required=1") != std::string::npos;
         Check(requiresReboot == (status == Status::Succeeded),
               "only verified recovery completion requires restart");
@@ -149,10 +149,10 @@ void ConsoleConfirmationGuard() {
 
 void DisabledWorkerAndRetainedRecovery(const std::filesystem::path& root) {
     const std::string path = (root / "worker.json").string();
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = path.c_str();
     config.allowSynchronousDeferredSaves = false;
-    fxe::SettingsStore source(config);
+    fxc::SettingsStore source(config);
     source.Doc()["CURRENT_GAME"] = "keep RAM game";
     source.Doc()["BOARD_ID"] = "test-board";
     { std::ofstream file(path); file << "rejected original bytes"; }
@@ -170,7 +170,7 @@ void DisabledWorkerAndRetainedRecovery(const std::filesystem::path& root) {
     Worker::SaveReceipt receipt = 0U;
     Check(worker.EnqueueTracked(source.Doc(), receipt), "pre-disable snapshot queued");
     Check(!worker.RequestStorageReformat(safe), "queued save retains storage ownership");
-    source.ReportAsyncSaveFailure(fxe::SettingsStoreError::WriteFailed);
+    source.ReportAsyncSaveFailure(fxc::SettingsStoreError::WriteFailed);
     source.DisablePersistenceForSession();
     recovery_fixture::Resume();
     recovery_fixture::Wait([&] { return worker.GetSaveOutcome(receipt) == Worker::SaveOutcome::Failed; });
@@ -196,14 +196,14 @@ void DisabledWorkerAndRetainedRecovery(const std::filesystem::path& root) {
 #ifdef LITCH_STORAGE_REFORMAT_FILESYSTEM_TEST
     Check(worker.GetStorageReformatState() == Worker::StorageReformatState::Succeeded,
           "real confirmed format, remount, write and promoted readback succeed");
-    fxe::SettingsStore restored(config);
+    fxc::SettingsStore restored(config);
     Check(restored.Load() && restored.Doc()["BOARD_ID"].as<std::string>() == "test-board" &&
               restored.Doc()["LED_BROWNOUT_LIMIT_LATCH"].as<bool>() &&
               !restored.Doc().containsKey("CURRENT_GAME"),
           "reboot restores frozen identity and protection without RAM game");
 #else
     Check(worker.GetStorageReformatState() == Worker::StorageReformatState::Failed &&
-              worker.GetLastError() == fxe::SettingsStoreError::Unsupported,
+              worker.GetLastError() == fxc::SettingsStoreError::Unsupported,
           "native unavailable formatter cannot claim recovered from mounting alone");
 #endif
     Check(source.IsDisabled() && source.Doc()["CURRENT_GAME"].as<std::string>() == "keep RAM game" &&
@@ -222,10 +222,10 @@ void FilesystemFaultMatrix(const std::filesystem::path& root) {
                              Fault::Read, Fault::Corrupt, Fault::Open}) {
         reformat_sdk::Reset(root, fault);
         const std::string path = (root / "settings.json").string();
-        fxe::SettingsStoreConfig config;
+        fxc::SettingsStoreConfig config;
         config.path = path.c_str();
         config.verifyWrites = false;
-        fxe::SettingsStore writer(config);
+        fxc::SettingsStore writer(config);
         writer.Doc()["BOARD_ID"] = "preserved";
         writer.Doc()["LED_BROWNOUT_LIMIT_LATCH"] = true;
         { std::ofstream file(root / "artwork.bin"); file << "erasable board artwork"; }
@@ -251,7 +251,7 @@ void FilesystemFaultMatrix(const std::filesystem::path& root) {
                   writer.Doc()["LED_BROWNOUT_LIMIT_LATCH"].as<bool>(),
               "formatter retains bounded safe snapshot on all failures");
         if (fault == Fault::Read || fault == Fault::Corrupt || fault == Fault::Open) {
-            Check(writer.GetLastError() == fxe::SettingsStoreError::VerifyFailed,
+            Check(writer.GetLastError() == fxc::SettingsStoreError::VerifyFailed,
                   "promoted file readback failure cannot report recovery success");
         }
     }

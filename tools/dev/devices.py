@@ -473,7 +473,6 @@ def wait_for_exact_usb_transition(
             )
 
     deadline = monotonic() + timeout_seconds
-    source_gone = False
     target_streak = 0
     latest_target: UsbParent | None = None
     first_poll = True
@@ -506,7 +505,6 @@ def wait_for_exact_usb_transition(
                 "multiple USB parents claim the selected serial and location"
             )
         if not exact:
-            source_gone = True
             target_streak = 0
             latest_target = None
             continue
@@ -514,13 +512,9 @@ def wait_for_exact_usb_transition(
         current = exact[0]
         current_pair = current.vid, current.pid
         if current_pair == (from_vid, from_pid):
-            # Serial/JTAG can enumerate again before TinyUSB starts. Its PID
-            # is controller identity, not proof that the candidate is in ROM.
-            # Only post-flash observation admits this bounded intermediate.
-            if source_gone and (from_pid, to_pid) != (ESP32S3_ROM_PID, LITCH_APP_PID):
-                raise DeviceInventoryError(
-                    "source USB parent reappeared after disappearing"
-                )
+            # During either handoff the OS may briefly show the old interface
+            # again. It never counts toward a stable target or extends the
+            # deadline. The serial, location and VID/PID checks still apply.
             target_streak = 0
             latest_target = None
             continue
@@ -530,7 +524,6 @@ def wait_for_exact_usb_transition(
                 f"{current.vid:04x}:{current.pid:04x}"
             )
 
-        source_gone = True
         target_streak += 1
         latest_target = current
         if target_streak >= stable_target_reads:

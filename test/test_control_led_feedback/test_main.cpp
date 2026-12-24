@@ -1,7 +1,7 @@
 #include <array>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/control_led_feedback.hpp"
 #include "modules/control_led_thinking_feedback.hpp"
 #include "hardware/board_led_output_mapping.hpp"
@@ -27,11 +27,11 @@ void RunPressedAcknowledgmentPreservesThinking() {
     for(const auto style:{hint_thinking_style_setting::Style::Beachball,
         hint_thinking_style_setting::Style::PlayerClockwise,hint_thinking_style_setting::Style::FoxieSweep})
     for(const auto pressed:{ControlRole::Up,ControlRole::Down}) {
-        fxe::ManualMillis::SetNowMs(1000U);
+        fxc::ManualMillis::SetNowMs(1000U);
         ControlLedFeedback feedback;
         feedback.Trigger(ControlFeedbackAction::Acknowledge,owner,pressed,{0U,255U,0U});
         for(const uint32_t elapsed:{0U,75U,150U}) {
-            fxe::ManualMillis::SetNowMs(1000U+elapsed);
+            fxc::ManualMillis::SetNowMs(1000U+elapsed);
             Overlay before;
             ComposeControlLedThinkingFeedback({owner,137U+elapsed,style,{20U,190U,90U}},before);
             before.controlAlpha255[owner==UiOwner::P2?1U:0U]=alpha;
@@ -49,7 +49,7 @@ void RunPressedAcknowledgmentPreservesThinking() {
         }
     }
     for(const uint8_t alpha:{127U,129U}) {
-        fxe::ManualMillis::SetNowMs(2000U);
+        fxc::ManualMillis::SetNowMs(2000U);
         ControlLedFeedback feedback;
         feedback.Trigger(ControlFeedbackAction::Acknowledge,UiOwner::P1,ControlRole::Up,{0U,255U,0U});
         Overlay partial;partial.controlMask=1U<<static_cast<uint8_t>(ControlRole::Right);
@@ -64,14 +64,14 @@ void RunPressedAcknowledgmentPreservesThinking() {
 
 }
 void RunFeedback() {
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ManualMillis::SetNowMs(100U);
     ControlLedFeedback feedback;
     ControlLedFeedbackInputs inputs;
     Overlay out;
     feedback.Compose(inputs,out);
     Check(out.controlMask==0U,"ordinary idle controls are off");
 
-    fxe::ManualMillis::SetNowMs(500U);
+    fxc::ManualMillis::SetNowMs(500U);
     ControlLedFeedback guidedFeedback;
     ControlLedFeedbackInputs guidedInputs;
     guidedInputs.newGameGuidanceActive = true;
@@ -89,7 +89,7 @@ void RunFeedback() {
     // A normal feedback event on the same press must not erase the teaching cue.
     guidedFeedback.Trigger(ControlFeedbackAction::Acknowledge,
         UiOwner::P1, ControlRole::X);
-    fxe::ManualMillis::SetNowMs(700U);
+    fxc::ManualMillis::SetNowMs(700U);
     Overlay guidedBright;
     guidedFeedback.Compose(guidedInputs, guidedBright);
     for (const auto owner : {UiOwner::P1, UiOwner::P2}) {
@@ -99,20 +99,20 @@ void RunFeedback() {
                   "single-button cue brightens the paired X/O controls at both ends");
         }
     }
-    fxe::ManualMillis::SetNowMs(1600U);
+    fxc::ManualMillis::SetNowMs(1600U);
     Overlay guidedAfterPulse;
     guidedFeedback.Compose(guidedInputs, guidedAfterPulse);
     Check(Pixel(guidedAfterPulse, UiOwner::P1, ControlRole::X).g > 0U &&
           Pixel(guidedAfterPulse, UiOwner::P2, ControlRole::O).g > 0U,
           "single-press pulse expires while persistent guidance remains gentle green");
 
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ManualMillis::SetNowMs(100U);
     feedback.Trigger(ControlFeedbackAction::Undo,UiOwner::P1,ControlRole::X);
     out={}; feedback.Compose(inputs,out);
     Check(Energy(Pixel(out,UiOwner::P1,ControlRole::Right))>0U &&
           Energy(Pixel(out,UiOwner::P1,ControlRole::Left))==0U &&
           (out.controlMask&0xFC0U)==0U,"Undo begins on owning Right without touching other bank");
-    fxe::ManualMillis::SetNowMs(190U); out={}; feedback.Compose(inputs,out);
+    fxc::ManualMillis::SetNowMs(190U); out={}; feedback.Compose(inputs,out);
     Check(Energy(Pixel(out,UiOwner::P1,ControlRole::Left))>0U,"Undo travels toward Left at midpoint");
     feedback.Trigger(ControlFeedbackAction::Acknowledge,UiOwner::P2,ControlRole::Up,{255U,0U,0U});
     feedback.Trigger(ControlFeedbackAction::Acknowledge,UiOwner::P2,ControlRole::Down,{0U,255U,0U});
@@ -120,7 +120,7 @@ void RunFeedback() {
     Check(Energy(Pixel(out,UiOwner::P2,ControlRole::Up))==0U &&
           Pixel(out,UiOwner::P2,ControlRole::Down).g>0U,
           "newest event replaces earlier transient independently on P2");
-    fxe::ManualMillis::SetNowMs(500U); out={}; feedback.Compose(inputs,out);
+    fxc::ManualMillis::SetNowMs(500U); out={}; feedback.Compose(inputs,out);
     Check(out.controlMask==0U,"all transient effects expire without a queue");
     inputs.coaching={true,false}; out={}; feedback.Compose(inputs,out);
     Check(Energy(Pixel(out,UiOwner::P1,ControlRole::O))>0U &&
@@ -177,7 +177,7 @@ void RunFeedback() {
         if(feature==3U)in.holds[0][0]={ControlRole::X,900U,1000U,true};
         if(feature==5U){in.scene=ControlFeedbackScene::QuickSetup;in.availableControls={0x3FU,0x3FU};}
         Overlay frame;disabled.Compose(in,frame);
-        if(feature==5U){fxe::ManualMillis::SetNowMs(700U);frame={};disabled.Compose(in,frame);}
+        if(feature==5U){fxc::ManualMillis::SetNowMs(700U);frame={};disabled.Compose(in,frame);}
         if(feature<=3U||feature==5U)
             Check(frame.controlMask==0U,"disabled cosmetic effect contributes no illumination");
         if(feature==4U)
@@ -198,8 +198,8 @@ void RunCompletionAuthority() {
         UiOwner owner=UiOwner::None;
         ControlActionState initial=ControlActionState::Idle;
     } context;
-    fxe::SettingsStoreConfig config;config.path="unused_rgb_completion.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStoreConfig config;config.path="unused_rgb_completion.json";
+    fxc::SettingsStore settings(config);
     ControlMutationCallbacks cb;cb.context=&context;
     cb.requestUndo=[](void* c,uint16_t,uint8_t) {
         auto& x=*static_cast<Context*>(c);
@@ -294,45 +294,45 @@ void RunEstablishedGestureCorpus() {
         const auto button=owner==UiOwner::P2?UserButton::P2O:UserButton::P1O;
         HintButtonGestureController hint;
         HintButtonAction action;
-        fxe::ManualMillis::SetNowMs(100U);
-        Check(hint.HandleButtonEvent({button,fxe::Button::Event::Press,owner},action) &&
+        fxc::ManualMillis::SetNowMs(100U);
+        Check(hint.HandleButtonEvent({button,fxc::Button::Event::Press,owner},action) &&
               action.type==Type::None,"Hint press retains established delayed tap semantics");
-        fxe::ManualMillis::SetNowMs(1099U);
+        fxc::ManualMillis::SetNowMs(1099U);
         Check(!hint.Tick(action),"Hint remains below threshold at999ms");
-        hint.HandleButtonEvent({button,fxe::Button::Event::Release,owner},action);
+        hint.HandleButtonEvent({button,fxc::Button::Event::Release,owner},action);
         Check(action.type==Type::ToggleHint && action.owner==owner,"early release remains one ordinary Hint tap");
-        fxe::ManualMillis::SetNowMs(2000U);
-        hint.HandleButtonEvent({button,fxe::Button::Event::Press,owner},action);
-        fxe::ManualMillis::SetNowMs(3000U);
+        fxc::ManualMillis::SetNowMs(2000U);
+        hint.HandleButtonEvent({button,fxc::Button::Event::Press,owner},action);
+        fxc::ManualMillis::SetNowMs(3000U);
         Check(hint.Tick(action)&&action.type==Type::BeginnerModeHold&&action.owner==owner,
               "Hint recognizes the same exact1000ms hold boundary");
         Check(!hint.Tick(action),"Hint hold never repeats");
-        hint.HandleButtonEvent({button,fxe::Button::Event::Release,owner},action);
+        hint.HandleButtonEvent({button,fxc::Button::Event::Release,owner},action);
         Check(action.type==Type::None,"Hint hold release never also taps");
-        hint.HandleButtonEvent({button,fxe::Button::Event::Press,owner},action);
+        hint.HandleButtonEvent({button,fxc::Button::Event::Press,owner},action);
         hint.Reset();
-        hint.HandleButtonEvent({button,fxe::Button::Event::Release,owner},action);
+        hint.HandleButtonEvent({button,fxc::Button::Event::Release,owner},action);
         Check(action.type==Type::None&&!hint.IsHeld(owner),"Hint cancellation retires held state");
 
-        fxe::ManualMillis::SetNowMs(4000U);
-        hint.HandleButtonEvent({button,fxe::Button::Event::Press,owner},action,4000U);
-        fxe::ManualMillis::SetNowMs(4400U);
+        fxc::ManualMillis::SetNowMs(4000U);
+        hint.HandleButtonEvent({button,fxc::Button::Event::Press,owner},action,4000U);
+        fxc::ManualMillis::SetNowMs(4400U);
         hint.Cancel(owner);
-        hint.HandleButtonEvent({button,fxe::Button::Event::Press,owner},action,4000U);
+        hint.HandleButtonEvent({button,fxc::Button::Event::Press,owner},action,4000U);
         Check(!hint.IsHeld(owner)&&action.type==Type::None,
               "CPU cancellation rejects a chord-buffered older Press");
-        hint.HandleButtonEvent({button,fxe::Button::Event::Press,owner},action,4400U);
+        hint.HandleButtonEvent({button,fxc::Button::Event::Press,owner},action,4400U);
         Check(!hint.IsHeld(owner),"same-timestamp Press cannot cross the cancellation barrier");
-        fxe::ManualMillis::SetNowMs(5400U);
+        fxc::ManualMillis::SetNowMs(5400U);
         Check(!hint.Tick(action),"cancelled buffered Press cannot fire a late Coaching hold");
-        hint.HandleButtonEvent({button,fxe::Button::Event::Release,owner},action,5400U);
+        hint.HandleButtonEvent({button,fxc::Button::Event::Release,owner},action,5400U);
         Check(action.type==Type::None,"cancelled release cannot become a Hint tap");
-        fxe::ManualMillis::SetNowMs(5500U);
-        hint.HandleButtonEvent({button,fxe::Button::Event::Press,owner},action,5500U);
-        fxe::ManualMillis::SetNowMs(6500U);
+        fxc::ManualMillis::SetNowMs(5500U);
+        hint.HandleButtonEvent({button,fxc::Button::Event::Press,owner},action,5500U);
+        fxc::ManualMillis::SetNowMs(6500U);
         Check(hint.Tick(action)&&action.type==Type::BeginnerModeHold&&action.owner==owner,
               "fresh post-cancellation Press retains the original one-second hold");
-        hint.HandleButtonEvent({button,fxe::Button::Event::Release,owner},action,6500U);
+        hint.HandleButtonEvent({button,fxc::Button::Event::Release,owner},action,6500U);
         Check(action.type==Type::None,"recovered hold release never also taps");
     }
     std::printf("[RGB_CONTROL_MEMORY] feedback=%zu tap_hold=%zu hint_wrapper=%zu mutation_callbacks=%zu\n",
@@ -341,7 +341,7 @@ void RunEstablishedGestureCorpus() {
 }
 }
 int main() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     RunPressedAcknowledgmentPreservesThinking(); RunFeedback(); RunCompletionAuthority(); RunMappedOutputEnvelope(); RunEstablishedGestureCorpus();
     return failures==0?0:1;
 }

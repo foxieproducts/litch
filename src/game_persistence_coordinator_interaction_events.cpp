@@ -93,7 +93,7 @@ bool GamePersistenceCoordinator::RequestUndo(const uint8_t moveCount) {
     if (m_litchcraft.IsActive()) return false;
     ControlDispatchContext context{*this};
     (void)m_eventIngress.Dispatch(
-        runtime::AppEvent::MakeUndoRequested(fxe::Millis(), moveCount),
+        runtime::AppEvent::MakeUndoRequested(fxc::Millis(), moveCount),
         &context,
         &GamePersistenceCoordinator::DispatchControlEvent);
     return context.result;
@@ -413,7 +413,7 @@ void GamePersistenceCoordinator::DispatchInteractionPositionAcknowledged(
         return;
     }
 
-    position.tMs = fxe::Millis();
+    position.tMs = fxc::Millis();
     const uint32_t eventSequence = m_eventIngress.DispatchPositionAcknowledged(position, captureLegality);
     if (m_traceRecorder != nullptr && m_traceRecorder->IsActive()) {
         m_traceRecorder->RecordPositionAcknowledged(
@@ -452,7 +452,7 @@ void GamePersistenceCoordinator::DispatchPendingInteractionActionResult(
     const uint32_t token = model.phase.pendingActionToken;
     const uint32_t eventSequence = m_eventIngress.Dispatch(
         runtime::AppEvent::MakeActionResult(
-            fxe::Millis(),
+            fxc::Millis(),
             token,
             succeeded));
     if (m_traceRecorder != nullptr && m_traceRecorder->IsActive()) {
@@ -474,7 +474,7 @@ void GamePersistenceCoordinator::DispatchInteractionAdapterResult(
     const uint32_t eventSequence = m_eventIngress.Dispatch(
         runtime::AppEvent::MakeAdapterResult(
             type,
-            fxe::Millis(),
+            fxc::Millis(),
             0,
             succeeded));
     if (m_traceRecorder != nullptr && m_traceRecorder->IsActive()) {

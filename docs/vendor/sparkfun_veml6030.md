@@ -1,6 +1,6 @@
 # SparkFun VEML6030 ambient light library
 
-The ESP32 firmware uses SparkFun’s VEML6030 library 1.0.4 at commit `efde0817bd6857863067bd1653a2cfafe6c68732`. Litch records failed register reads so an I²C error can be distinguished from a valid dark reading.
+The ESP32 firmware uses SparkFun’s VEML6030 library 1.0.4 at commit `efde0817bd6857863067bd1653a2cfafe6c68732`. Litch records failed register reads so an I²C error can be distinguished from a valid dark reading. The local driver also exposes separate power-on and probe steps so both sensors can stabilize together while the input loop continues. The synchronous API retains the same 4 ms wait.
 
 ## License and attribution disposition
 

@@ -89,8 +89,8 @@ class VerifyOtaRollbackHookTests(unittest.TestCase):
 
     def test_rejects_arduino_weak_default_provider(self) -> None:
         path = self._map(
-            "verifyRollbackLater  .pio/build/litch-esp32s3/"
-            "libFrameworkArduino.a(esp32-hal-misc.c.o)\n"
+            "verifyRollbackLater  esp-idf/arduino/"
+            "libarduino.a(esp32-hal-misc.c.obj)\n"
         )
         with self.assertRaisesRegex(RuntimeError, "did not resolve"):
             verify_ota_rollback_hook(path)
@@ -127,7 +127,7 @@ class VerifyOtaRollbackHookSourceTests(unittest.TestCase):
     def test_rejects_project_owner_call_before_runtime_init(self) -> None:
         source = self._source(
             'extern "C" bool verifyRollbackLater() {\n'
-            '  firmware::PlatformBootTiming().arduinoBeginMs = fxe::Millis();\n'
+            '  firmware::PlatformBootTiming().arduinoBeginMs = fxc::Millis();\n'
             '  return true;\n'
             '}\n'
         )

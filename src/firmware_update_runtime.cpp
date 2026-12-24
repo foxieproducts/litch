@@ -8,7 +8,7 @@
 #include "firmware/ota_boot_health.hpp"
 #include "firmware/support_diagnostics.hpp"
 #include "firmware/ota_platform_adapter.hpp"
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "logger.hpp"
 #include "modules/ota_runtime_acceptance.hpp"
 
@@ -36,7 +36,7 @@ void InitializeEarlyUpdater(FirmwareSystem& sys) {
     if (sys.otaPlatformAdapterBound) return;
     // A failed worker creation can retry at an explicit startup/recovery entry;
     // the boot identity must remain stable across that retry.
-    auto elapsed = fxe::ElapsedTime::StartNow();
+    auto elapsed = fxc::ElapsedTime::StartNow();
     auto* const adapter =
         firmware::InitializeEsp32OtaPlatformAdapter(sys.rmtFlashArbiter);
     sys.ble.SetOtaPlatformAdapter(adapter);

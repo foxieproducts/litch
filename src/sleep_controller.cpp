@@ -35,7 +35,7 @@ bool TryParseSleepTimeoutTokenMs(const char* token, uint32_t& outMs) {
 
 } // namespace
 
-uint32_t SleepController::ReadSleepTimeoutMs(const fxe::SettingsStore& settings) {
+uint32_t SleepController::ReadSleepTimeoutMs(const fxc::SettingsStore& settings) {
     uint32_t timeoutMs = 0;
     const char* token = settings.ReadValue("SLEEP_TIMEOUT", "60m");
     if (TryParseSleepTimeoutTokenMs(token, timeoutMs)) {
@@ -107,7 +107,7 @@ bool SleepController::RequestSleep(const SleepRequestOrigin origin,
 }
 
 void SleepController::UpdateAutoSleepRequest(
-    const fxe::SettingsStore& settings,
+    const fxc::SettingsStore& settings,
     const uint32_t nowMs) {
     if (settings.IsDisabled() || !m_idleActivityElapsed.Started()) {
         m_idleActivityElapsed.Reset();
@@ -133,7 +133,7 @@ void SleepController::UpdateAutoSleepRequest(
     m_idleActivityElapsed.Reset();
 }
 
-void SleepController::Update(const fxe::SettingsStore& settings,
+void SleepController::Update(const fxc::SettingsStore& settings,
                              const uint32_t nowMs,
                              const SleepSuppression suppression) {
     if (suppression == SleepSuppression::HigherPriority) {

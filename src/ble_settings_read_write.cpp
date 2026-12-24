@@ -195,17 +195,11 @@ void BleSettings::OnReadWritePayload(const std::string_view payload) {
 }
 
 void BleSettings::OnReadWriteSubscribe(const uint16_t subValue) {
-    const uint32_t connectionEpoch = CurrentConnectionEpoch();
-    m_ingressSubscriptionValue.store(subValue, std::memory_order_relaxed);
-    m_ingressSubscriptionEpoch.store(connectionEpoch, std::memory_order_release);
-    m_ingressSubscriptionRevision.fetch_add(1U, std::memory_order_acq_rel);
-    if (OwnsConnectionEpoch(connectionEpoch)) {
-        m_subscriptionValue.store(subValue, std::memory_order_release);
-    }
+    m_connection.OnReadWriteSubscribe(subValue);
 }
 
 bool BleSettings::HasReadWriteSubscription() const {
-    return (m_subscriptionValue.load(std::memory_order_acquire) & 0x03U) != 0U;
+    return m_connection.HasReadWriteSubscription();
 }
 
 bool BleSettings::EnqueueSettingRequest(const char* key,
@@ -218,8 +212,7 @@ bool BleSettings::EnqueueSettingRequest(const char* key,
     BleEvent event;
     event.type = BleEventType::SettingWrite;
     event.payload.setting.hasValue = hasValue;
-    event.payload.setting.connectionEpoch =
-        m_ingressConnectionEpoch.load(std::memory_order_acquire);
+    event.payload.setting.connectionEpoch = CurrentConnectionEpoch();
 
     const size_t keyLen = std::strlen(key);
     if (keyLen == 0U || keyLen >= sizeof(event.payload.setting.key)) {
@@ -328,7 +321,7 @@ void BleSettings::HandleSettingWriteEvent(
         }
     }
 
-    const fxe::SettingDescriptor* descriptor =
+    const fxc::SettingDescriptor* descriptor =
         modules::settings_registry::LookupByKey(event.key);
     if (descriptor == nullptr ||
         !modules::settings_registry::IsDirectAppAccessible(*descriptor)) {
@@ -366,7 +359,7 @@ void BleSettings::HandleSettingWriteEvent(
 }
 
 void BleSettings::SendReadWriteSuccess(const SettingsStore& settings,
-                                       const fxe::SettingDescriptor& descriptor,
+                                       const fxc::SettingDescriptor& descriptor,
                                        const uint16_t requestId) {
     if (m_readWriteCharacteristic == nullptr) {
         return;
@@ -392,7 +385,7 @@ void BleSettings::SendReadWriteSuccess(const SettingsStore& settings,
         return;
     }
     const uint16_t subscriptionValue =
-        m_subscriptionValue.load(std::memory_order_acquire);
+        m_connection.SubscriptionValue();
     if ((subscriptionValue & 0x03U) == 0U) {
         return;
     }
@@ -429,7 +422,7 @@ void BleSettings::SendReadWriteFailure(const char* key,
         return;
     }
     const uint16_t subscriptionValue =
-        m_subscriptionValue.load(std::memory_order_acquire);
+        m_connection.SubscriptionValue();
     if ((subscriptionValue & 0x03U) == 0U) {
         return;
     }
@@ -469,7 +462,7 @@ bool BleSettings::SendControlOutcome(const ControlMutationOutcome& outcome) {
     const size_t compactLen = FormatControlMutationCompactResponse(
         outcome, compact, sizeof(compact));
     const uint16_t subscriptionValue =
-        m_subscriptionValue.load(std::memory_order_acquire);
+        m_connection.SubscriptionValue();
     if (!m_productAccess.load(std::memory_order_acquire)) return false;
     const bool accepted = SendAdmittedResponse(
         subscriptionValue, payload, payloadLen,

@@ -2,7 +2,7 @@
 
 #include <cstring>
 
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/checksum.hpp"
 
 namespace modules::game_history {
 namespace {
@@ -108,7 +108,7 @@ bool ReadGamePrefix(const uint8_t* const bytes,
 
 bool ValidEncodedPosition(const Position& position,
                           const Variant variant) {
-    fxe::FixedString<litch_max::FEN_BUFFER_CAPACITY> fen;
+    fxc::FixedString<litch_max::FEN_BUFFER_CAPACITY> fen;
     uint8_t duckSquare = INVALID_SQUARE;
     return DecodePosition(position, variant, fen, duckSquare);
 }
@@ -394,7 +394,7 @@ bool EncodeRecord(const Record& record,
     out[2] = static_cast<uint8_t>(payloadLength);
     WriteLe32(out + 3U, record.outboxSequence);
     const size_t crcOffset = RECORD_HEADER_BYTES + payloadLength;
-    WriteLe32(out + crcOffset, fxe::Crc32(out, crcOffset));
+    WriteLe32(out + crcOffset, fxc::Crc32(out, crcOffset));
     outLength = crcOffset + RECORD_CRC_BYTES;
     return outLength <= MAX_RECORD_BYTES;
 }
@@ -410,7 +410,7 @@ bool DecodeRecord(const uint8_t* const bytes,
     const size_t payloadLength = bytes[2];
     const size_t crcOffset = RECORD_HEADER_BYTES + payloadLength;
     if (!KnownRecordType(type) || crcOffset + RECORD_CRC_BYTES != length ||
-        ReadLe32(bytes + crcOffset) != fxe::Crc32(bytes, crcOffset)) {
+        ReadLe32(bytes + crcOffset) != fxc::Crc32(bytes, crcOffset)) {
         return false;
     }
     Record candidate;

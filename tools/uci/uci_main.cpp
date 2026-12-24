@@ -463,7 +463,7 @@ int main() {
             modules::ThinkCandidate immediate;
             const auto requestStart = std::chrono::steady_clock::now();
             if (litchCpuPolicy && modules::CLASSIC_QUICK_LEVELS) {
-                cfg.cpuRequestAtMs = fxe::Millis();
+                cfg.cpuRequestAtMs = fxc::Millis();
                 cfg.cpuRequestAtValid = true;
             }
             if (litchCpuPolicy && engine.GetImmediateThinkCandidate(immediate, cfg)) {

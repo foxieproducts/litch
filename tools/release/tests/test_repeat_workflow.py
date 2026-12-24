@@ -184,7 +184,11 @@ class RepeatWorkflowTests(unittest.TestCase):
                         (destination / name).write_bytes(archived_assets[tag][name])
                     return ""
 
-                with (patch.object(job, "releases", return_value=history),
+                # prepare also calls git show-ref directly. Resolve tags in the
+                # fixture so a real checkout's published tags cannot leak in.
+                with (patch.dict(os.environ, {"GIT_DIR": str(repo / ".git"),
+                                              "GIT_WORK_TREE": str(repo)}),
+                      patch.object(job, "releases", return_value=history),
                       patch.object(job, "read_after_write", return_value=draft),
                       patch.object(job, "compare_assets"),
                       patch.object(promotion, "preflight"),

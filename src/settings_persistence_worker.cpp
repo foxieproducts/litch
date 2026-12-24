@@ -5,8 +5,8 @@
 #include <cstring>
 #include <utility>
 
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/millis.hpp"
 
 #if defined(LITCH_ESP32S3)
 #include "modules/litchcraft_frame_store.hpp"
@@ -21,7 +21,7 @@
 #include <esp_partition.h>
 #endif
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "logger.hpp"
 
 namespace firmware {
@@ -169,7 +169,7 @@ void* SettingsPersistenceWorker::ActiveSnapshotTransactionScratch(
         : nullptr;
 }
 
-bool SettingsPersistenceWorker::Begin(fxe::SettingsStore& source) {
+bool SettingsPersistenceWorker::Begin(fxc::SettingsStore& source) {
     if (IsStarted()) {
         return true;
     }
@@ -180,7 +180,7 @@ bool SettingsPersistenceWorker::Begin(fxe::SettingsStore& source) {
     }
 
     const uint32_t persistedTotal =
-        source.Doc()[fxe::SETTINGS_SAVE_TOTAL_KEY] | 0U;
+        source.Doc()[fxc::SETTINGS_SAVE_TOTAL_KEY] | 0U;
     m_persistedSaveTotal.store(persistedTotal, std::memory_order_release);
     m_source = &source;
 #if defined(LITCH_ESP32S3)
@@ -217,7 +217,7 @@ bool SettingsPersistenceWorker::Begin(fxe::SettingsStore& source) {
             ServiceLitchcraftFramePagingDuringSettings();
 #endif
         });
-    m_writer.SetSaveOperationCallback([this](const fxe::SettingsSaveOperation& operation) {
+    m_writer.SetSaveOperationCallback([this](const fxc::SettingsSaveOperation& operation) {
         if (m_settingsPhysicalAccess.IsRecordingTransaction()) {
             SettingsPhysicalAccessMicroCounter::Add(m_activePersistenceTiming.fileCalls, 1U);
             SettingsPhysicalAccessMicroCounter::Add(m_activePersistenceTiming.fileMs, operation.durationMs);
@@ -226,7 +226,7 @@ bool SettingsPersistenceWorker::Begin(fxe::SettingsStore& source) {
         // Copying two scalars-only records never extends a flash lease.
         if (xSemaphoreTake(m_mutex, portMAX_DELAY) != pdTRUE) return;
         const uint32_t generation = m_settingsOperationActiveGeneration;
-        const bool newSave = m_settingsLastOperation.kind == fxe::SettingsSaveOperationKind::None ||
+        const bool newSave = m_settingsLastOperation.kind == fxc::SettingsSaveOperationKind::None ||
             m_settingsOperationWorkerGeneration != generation ||
             (generation == 0U && m_settingsLastOperation.saveGeneration != operation.saveGeneration);
         m_settingsOperationWorkerGeneration = generation;
@@ -265,7 +265,7 @@ bool SettingsPersistenceWorker::Begin(fxe::SettingsStore& source) {
     m_started.store(true, std::memory_order_release);
     source.SetAsyncSaveAdmissionCallback(
         [this](const JsonDocument& document) {
-            auto admission = fxe::SettingsStore::AsyncSaveAdmission::Rejected;
+            auto admission = fxc::SettingsStore::AsyncSaveAdmission::Rejected;
             Enqueue(document, nullptr, &admission);
             return admission;
         });
@@ -286,7 +286,7 @@ bool SettingsPersistenceWorker::Enqueue(const JsonDocument& document) {
 
 bool SettingsPersistenceWorker::EnqueueTracked(
     const JsonDocument& document, SaveReceipt& outReceipt,
-    fxe::SettingsStore::AsyncSaveAdmission* const admission,
+    fxc::SettingsStore::AsyncSaveAdmission* const admission,
     std::atomic<SaveReceipt>* const publishedReceipt,
     const TrackedPrerequisite prerequisite, void* const prerequisiteContext,
     const char* const omittedSetting, const char* const replacement) {
@@ -330,7 +330,7 @@ SettingsPersistenceWorker::ReadLitchcraftArtwork(
     if (!IsStarted() || m_mutex == nullptr) {
         return LitchcraftArtworkStorage::Status::IoFailure;
     }
-    const fxe::ElapsedTime elapsed = fxe::ElapsedTime::StartNow();
+    const fxc::ElapsedTime elapsed = fxc::ElapsedTime::StartNow();
     while (!elapsed.HasElapsed(DIRECT_STORAGE_WAIT_TIMEOUT_MS)) {
         if (xSemaphoreTake(m_mutex, portMAX_DELAY) != pdTRUE) {
             return LitchcraftArtworkStorage::Status::IoFailure;
@@ -356,10 +356,10 @@ SettingsPersistenceWorker::ReadLitchcraftArtwork(
 
 bool SettingsPersistenceWorker::EnqueueLitchcraftArtworkTracked(
     const uint8_t* const bytes, const size_t size, SaveReceipt& outReceipt,
-    fxe::SettingsStore::AsyncSaveAdmission* const admission) {
+    fxc::SettingsStore::AsyncSaveAdmission* const admission) {
     outReceipt = 0U;
     if (admission != nullptr) {
-        *admission = fxe::SettingsStore::AsyncSaveAdmission::Rejected;
+        *admission = fxc::SettingsStore::AsyncSaveAdmission::Rejected;
     }
     if (!IsStarted() || m_mutex == nullptr || m_task == nullptr ||
         m_source == nullptr || m_source->IsDisabled() ||
@@ -369,14 +369,14 @@ bool SettingsPersistenceWorker::EnqueueLitchcraftArtworkTracked(
         return false;
     }
     if (xSemaphoreTake(m_mutex, 0U) != pdTRUE) {
-        if (admission != nullptr) *admission = fxe::SettingsStore::AsyncSaveAdmission::Deferred;
+        if (admission != nullptr) *admission = fxc::SettingsStore::AsyncSaveAdmission::Deferred;
         return false;
     }
     if (m_receiptGeneration.load(std::memory_order_acquire) != 0U ||
         m_litchcraftFrameStorageActive || m_litchcraftFrameIngressPending ||
         m_litchcraftArtworkState != BufferState::Free) {
         if (admission != nullptr) {
-            *admission = fxe::SettingsStore::AsyncSaveAdmission::Deferred;
+            *admission = fxc::SettingsStore::AsyncSaveAdmission::Deferred;
         }
         xSemaphoreGive(m_mutex);
         return false;
@@ -384,7 +384,7 @@ bool SettingsPersistenceWorker::EnqueueLitchcraftArtworkTracked(
     for (const BufferState state : m_bufferState) {
         if (state != BufferState::Free) {
             if (admission != nullptr) {
-                *admission = fxe::SettingsStore::AsyncSaveAdmission::Deferred;
+                *admission = fxc::SettingsStore::AsyncSaveAdmission::Deferred;
             }
             xSemaphoreGive(m_mutex);
             return false;
@@ -403,7 +403,7 @@ bool SettingsPersistenceWorker::EnqueueLitchcraftArtworkTracked(
     m_receiptGeneration.store(m_nextGeneration, std::memory_order_release);
     outReceipt = m_nextGeneration;
     if (admission != nullptr) {
-        *admission = fxe::SettingsStore::AsyncSaveAdmission::Accepted;
+        *admission = fxc::SettingsStore::AsyncSaveAdmission::Accepted;
     }
     xSemaphoreGive(m_mutex);
     xTaskNotifyGive(m_task);
@@ -415,17 +415,17 @@ bool SettingsPersistenceWorker::EnqueueLitchcraftArtworkDocumentTracked(
     const bool active,
     modules::LitchcraftPersistence::AdvancedEnvelope& envelope,
     SaveReceipt& outReceipt,
-    fxe::SettingsStore::AsyncSaveAdmission* const admission) {
+    fxc::SettingsStore::AsyncSaveAdmission* const admission) {
     outReceipt = 0U;
     if (admission != nullptr) {
-        *admission = fxe::SettingsStore::AsyncSaveAdmission::Rejected;
+        *admission = fxc::SettingsStore::AsyncSaveAdmission::Rejected;
     }
     if (!IsStarted() || m_mutex == nullptr || m_task == nullptr ||
         m_source == nullptr || m_source->IsDisabled() ||
         GetStorageReformatState() != StorageReformatState::Idle) return false;
     if (xSemaphoreTake(m_mutex, 0U) != pdTRUE) {
         if (admission != nullptr) {
-            *admission = fxe::SettingsStore::AsyncSaveAdmission::Deferred;
+            *admission = fxc::SettingsStore::AsyncSaveAdmission::Deferred;
         }
         return false;
     }
@@ -433,7 +433,7 @@ bool SettingsPersistenceWorker::EnqueueLitchcraftArtworkDocumentTracked(
         m_litchcraftFrameStorageActive || m_litchcraftFrameIngressPending ||
         m_litchcraftArtworkState != BufferState::Free) {
         if (admission != nullptr) {
-            *admission = fxe::SettingsStore::AsyncSaveAdmission::Deferred;
+            *admission = fxc::SettingsStore::AsyncSaveAdmission::Deferred;
         }
         xSemaphoreGive(m_mutex);
         return false;
@@ -441,7 +441,7 @@ bool SettingsPersistenceWorker::EnqueueLitchcraftArtworkDocumentTracked(
     for (const BufferState state : m_bufferState) {
         if (state != BufferState::Free) {
             if (admission != nullptr) {
-                *admission = fxe::SettingsStore::AsyncSaveAdmission::Deferred;
+                *admission = fxc::SettingsStore::AsyncSaveAdmission::Deferred;
             }
             xSemaphoreGive(m_mutex);
             return false;
@@ -466,7 +466,7 @@ bool SettingsPersistenceWorker::EnqueueLitchcraftArtworkDocumentTracked(
     m_receiptGeneration.store(m_nextGeneration, std::memory_order_release);
     outReceipt = m_nextGeneration;
     if (admission != nullptr) {
-        *admission = fxe::SettingsStore::AsyncSaveAdmission::Accepted;
+        *admission = fxc::SettingsStore::AsyncSaveAdmission::Accepted;
     }
     xSemaphoreGive(m_mutex);
     xTaskNotifyGive(m_task);
@@ -722,7 +722,7 @@ bool SettingsPersistenceWorker::ReplayLitchcraftFrameResponse(
         ? pendingSize : m_litchcraftFrameLastResponseSize;
     const bool matched = ownerEpoch == m_litchcraftFrameOwnerEpoch &&
         size >= 13U &&
-        fxe::ReadU16LE((pendingSize != 0U
+        fxc::ReadU16LE((pendingSize != 0U
                            ? m_litchcraftFrameResponse.data()
                            : m_litchcraftFrameLastResponse.data()) + 11U) ==
             request &&
@@ -789,7 +789,7 @@ void SettingsPersistenceWorker::SetLitchcraftFrameSummaryMaintenanceReady(const 
 
 void SettingsPersistenceWorker::NotifyLitchcraftFrameRuntimeReady() {
     if (!IsStarted() || m_task == nullptr) return;
-    const uint32_t readyMs = fxe::Millis();
+    const uint32_t readyMs = fxc::Millis();
     if (m_litchcraftFrameRuntimeReady.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
@@ -827,18 +827,18 @@ bool SettingsPersistenceWorker::ReleaseSaveReceipt(const SaveReceipt receipt) {
 bool SettingsPersistenceWorker::Enqueue(
     const JsonDocument& document,
     SaveReceipt* const outReceipt,
-    fxe::SettingsStore::AsyncSaveAdmission* const admission,
+    fxc::SettingsStore::AsyncSaveAdmission* const admission,
     std::atomic<SaveReceipt>* const publishedReceipt,
     const TrackedPrerequisite prerequisite, void* const prerequisiteContext,
     const char* const omittedSetting, const char* const replacement) {
-    if (admission != nullptr) { *admission = fxe::SettingsStore::AsyncSaveAdmission::Rejected; }
+    if (admission != nullptr) { *admission = fxc::SettingsStore::AsyncSaveAdmission::Rejected; }
     if (!IsStarted() || m_mutex == nullptr || m_task == nullptr ||
         m_source == nullptr || m_source->IsDisabled() ||
         GetStorageReformatState() != StorageReformatState::Idle) {
         return false;
     }
     if (xSemaphoreTake(m_mutex, 0U) != pdTRUE) {
-        if (admission != nullptr) *admission = fxe::SettingsStore::AsyncSaveAdmission::Deferred;
+        if (admission != nullptr) *admission = fxc::SettingsStore::AsyncSaveAdmission::Deferred;
         return false;
     }
     if (m_source->IsDisabled() ||
@@ -847,7 +847,7 @@ bool SettingsPersistenceWorker::Enqueue(
         return false;
     }
     if (m_receiptGeneration.load(std::memory_order_acquire) != 0U) {
-        if (admission != nullptr) { *admission = fxe::SettingsStore::AsyncSaveAdmission::Deferred; }
+        if (admission != nullptr) { *admission = fxc::SettingsStore::AsyncSaveAdmission::Deferred; }
         xSemaphoreGive(m_mutex);
         return false;
     }
@@ -910,7 +910,7 @@ bool SettingsPersistenceWorker::Enqueue(
                 }
             }
             accepted = true;
-            if (admission != nullptr) { *admission = fxe::SettingsStore::AsyncSaveAdmission::Accepted; }
+            if (admission != nullptr) { *admission = fxc::SettingsStore::AsyncSaveAdmission::Accepted; }
         }
     }
 
@@ -918,7 +918,7 @@ bool SettingsPersistenceWorker::Enqueue(
         // The resident slot may already be writing. Retain the caller's latest
         // dirty document for its ordinary retry instead of inventing an I/O
         // failure or overwriting an accepted snapshot.
-        *admission = fxe::SettingsStore::AsyncSaveAdmission::Deferred;
+        *admission = fxc::SettingsStore::AsyncSaveAdmission::Deferred;
     }
     xSemaphoreGive(m_mutex);
     if (accepted) {
@@ -935,7 +935,7 @@ bool SettingsPersistenceWorker::Flush(
     }
     const uint32_t target =
         m_lastRequestedGeneration.load(std::memory_order_acquire);
-    const fxe::ElapsedTime elapsed = fxe::ElapsedTime::StartNow();
+    const fxc::ElapsedTime elapsed = fxc::ElapsedTime::StartNow();
     while (!GenerationReached(
         m_lastSavedGeneration.load(std::memory_order_acquire), target)) {
         if (GenerationReached(
@@ -983,7 +983,7 @@ bool SettingsPersistenceWorker::IsIdle() const {
 
 bool SettingsPersistenceWorker::WaitUntilIdle(
     const uint32_t timeoutMs) const {
-    const fxe::ElapsedTime elapsed = fxe::ElapsedTime::StartNow();
+    const fxc::ElapsedTime elapsed = fxc::ElapsedTime::StartNow();
     while (!IsIdle()) {
         if (elapsed.HasElapsed(timeoutMs)) {
             return false;
@@ -1069,7 +1069,7 @@ bool SettingsPersistenceWorker::StartLitchcraftFrameStorage() {
     new (&m_pendingStorage.frames) FrameTransferStorage(*this);
     m_litchcraftFrameStorageActive = true;
     m_litchcraftFrameActiveOwnerEpoch = ownerEpoch;
-    m_litchcraftFrameLastActivityMs = fxe::Millis();
+    m_litchcraftFrameLastActivityMs = fxc::Millis();
     xSemaphoreGive(m_mutex);
 
     auto& storage = m_pendingStorage.frames;
@@ -1078,7 +1078,7 @@ bool SettingsPersistenceWorker::StartLitchcraftFrameStorage() {
     if (m_litchcraftFrameStream.InitialRecoveryPending()) {
         uint32_t unobserved = UINT32_MAX;
         (void)m_litchcraftStartupBeginMs.compare_exchange_strong(
-            unobserved, fxe::Millis(), std::memory_order_acq_rel);
+            unobserved, fxc::Millis(), std::memory_order_acq_rel);
     }
     // A transient filesystem read must not leave saved artwork absent until a
     // phone request. Recovery remains on this worker and retries only I/O
@@ -1454,7 +1454,7 @@ void SettingsPersistenceWorker::CompleteFrameStoreTransfer(
     modules::litchcraft_frame_store::FrameStore& store) {
     if (!m_litchcraftFrameTransferTimingActive) return;
     m_frameStoreTransferMs.store(
-        fxe::Millis() - m_litchcraftFrameTransferStartedMs,
+        fxc::Millis() - m_litchcraftFrameTransferStartedMs,
         std::memory_order_release);
     m_frameStoreBodyBytes.store(store.CurrentBodyBytes(),
                                  std::memory_order_release);
@@ -1511,7 +1511,7 @@ bool SettingsPersistenceWorker::FillLitchcraftFrameReadResponses(
         auto& result = m_litchcraftFramePrefetch[tail];
         const bool savedRead = receiver.SavedReadActive();
         if (savedRead) BeginFrameReadDiagnostic(false);
-        const auto readElapsed = fxe::ElapsedTime::StartNow();
+        const auto readElapsed = fxc::ElapsedTime::StartNow();
         receiver.ContinueRead(ownerEpoch, result);
         if (savedRead) CompleteFrameReadDiagnostic(result, readElapsed.ElapsedMs());
         if (xSemaphoreTake(m_mutex, portMAX_DELAY) != pdTRUE) break;
@@ -1587,7 +1587,7 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
     uint32_t activeOwnerEpoch = 0U;
     bool expired = false;
     if (xSemaphoreTake(m_mutex, portMAX_DELAY) != pdTRUE) return false;
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     active = m_litchcraftFrameStorageActive;
     queue = m_litchcraftFrameQueue;
     activeOwnerEpoch = m_litchcraftFrameActiveOwnerEpoch;
@@ -1637,7 +1637,7 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
         return true;
     }
     if (active && m_pendingStorage.frames.receiver.CommitPending() &&
-        static_cast<int32_t>(fxe::Millis() -
+        static_cast<int32_t>(fxc::Millis() -
                              m_litchcraftFrameNextCommitRetryMs) >= 0) {
         auto& receiver = m_pendingStorage.frames.receiver;
         const uint32_t pendingOwner = receiver.PendingOwnerEpoch();
@@ -1677,7 +1677,7 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
                 xSemaphoreGive(m_mutex);
             }
         } else {
-            m_litchcraftFrameNextCommitRetryMs = fxe::Millis() +
+            m_litchcraftFrameNextCommitRetryMs = fxc::Millis() +
                 m_litchcraftFrameCommitRetryDelayMs;
             m_litchcraftFrameCommitRetryDelayMs = std::min<uint32_t>(
                 m_litchcraftFrameCommitRetryDelayMs * 2U, 5000U);
@@ -1754,8 +1754,8 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
                 cancelDeferredSelection = ordinal == m_litchcraftFrameDeferredOrdinal &&
                     packetEpoch == queue->CurrentEpoch() && size == 18U &&
                     bytes[2U] == modules::litchcraft_frame_store::STORE_SELECT &&
-                    fxe::ReadU32LE(bytes + 3U) == fxe::ReadU32LE(priority.data() + 3U) &&
-                    fxe::ReadU16LE(bytes + 7U) == fxe::ReadU16LE(priority.data() + 7U);
+                    fxc::ReadU32LE(bytes + 3U) == fxc::ReadU32LE(priority.data() + 3U) &&
+                    fxc::ReadU16LE(bytes + 7U) == fxc::ReadU16LE(priority.data() + 7U);
                 if (!cancelDeferredSelection) queue->DeferReadSlot();
             }
         }
@@ -1778,7 +1778,7 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
                     std::memory_order_acquire) == projectionRevision;
             if (stillCurrent) {
                 m_litchcraftFramePrioritySize = 0U;
-                m_litchcraftFrameLastActivityMs = fxe::Millis();
+                m_litchcraftFrameLastActivityMs = fxc::Millis();
             }
             if (stillCurrent && result.responseReady) {
                 m_litchcraftFrameLastResponseSize = 0U;
@@ -1794,9 +1794,9 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
             if (stillCurrent && result.responseReady &&
                 result.response[13] == 0U) {
                 m_litchcraftFrameDiscardSession =
-                    fxe::ReadU32LE(priority.data() + 3U);
+                    fxc::ReadU32LE(priority.data() + 3U);
                 m_litchcraftFrameDiscardTransfer =
-                    fxe::ReadU16LE(priority.data() + 7U);
+                    fxc::ReadU16LE(priority.data() + 7U);
                 m_litchcraftFrameDiscardOwnerEpoch = ownerEpoch;
             }
             if (stillCurrent) {
@@ -1822,7 +1822,7 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
         if (!current) return;
         const uint32_t stagedBefore = receiver.StagedBodyCursor();
 #if defined(LITCH_PANIC_DIAGNOSTIC) || defined(LITCH_NATIVE)
-        m_liveIngressHandle.store(((fxe::Millis() & 0x00ffffffU) << 8U) |
+        m_liveIngressHandle.store(((fxc::Millis() & 0x00ffffffU) << 8U) |
             modules::litchcraft_frame_store::STORE_CHUNK | 0x20U, std::memory_order_release);
         const bool measuredBody = BeginIngressPerformanceSample(ownerEpoch);
 #endif
@@ -1835,7 +1835,7 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
             xSemaphoreTake(m_mutex, portMAX_DELAY) == pdTRUE) {
             if (m_litchcraftFrameOwnerEpoch == ownerEpoch &&
                 m_litchcraftFrameProjectionRevision.load(std::memory_order_acquire) == projectionRevision)
-                m_litchcraftFrameLastActivityMs = fxe::Millis();
+                m_litchcraftFrameLastActivityMs = fxc::Millis();
             xSemaphoreGive(m_mutex);
         }
     };
@@ -1881,8 +1881,8 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
         const bool currentQueueEpoch = packetEpoch == queue->CurrentEpoch();
         const bool discarded = currentQueueEpoch && size >= 9U &&
             m_litchcraftFrameDiscardOwnerEpoch == ownerEpoch &&
-            fxe::ReadU32LE(bytes + 3U) == m_litchcraftFrameDiscardSession &&
-            fxe::ReadU16LE(bytes + 7U) == m_litchcraftFrameDiscardTransfer &&
+            fxc::ReadU32LE(bytes + 3U) == m_litchcraftFrameDiscardSession &&
+            fxc::ReadU16LE(bytes + 7U) == m_litchcraftFrameDiscardTransfer &&
             ((bytes[2] >= modules::litchcraft_frame_store::STORE_CHUNK &&
               bytes[2] <= modules::litchcraft_frame_store::STORE_COMMIT) ||
              bytes[2] == modules::litchcraft_frame_store::STORE_SELECT);
@@ -1923,7 +1923,7 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
                 if (m_litchcraftFrameOwnerEpoch == ownerEpoch) {
                     // A fresh request begins its own existing inactivity lease;
                     // polling the retained head must not extend that lease.
-                    m_litchcraftFrameLastActivityMs = fxe::Millis();
+                    m_litchcraftFrameLastActivityMs = fxc::Millis();
                 }
                 xSemaphoreGive(m_mutex);
             }
@@ -1935,26 +1935,26 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
                 // even before BLE has supplied its next projection.
                 receiver.EndOwner(ownerEpoch);
                 receiver.RejectResidentPresentation(
-                    projection, fxe::ReadU16LE(bytes + 7U),
+                    projection, fxc::ReadU16LE(bytes + 7U),
                     modules::litchcraft_frame_store::WireStatus::StaleSession,
                     result);
             } else if (size >= 9U && ((m_source != nullptr && m_source->IsDisabled()) ||
                 (m_litchcraftFrameModeSaveFailed.load(std::memory_order_acquire) &&
                  !corruptWithoutArtwork))) {
-                receiver.Unavailable(fxe::ReadU16LE(bytes + 7U), result);
+                receiver.Unavailable(fxc::ReadU16LE(bytes + 7U), result);
             } else {
                 const bool savedRead = operation == modules::litchcraft_frame_store::STORE_SNAPSHOT &&
                     (size == 17U || size == 19U);
                 if (savedRead) {
                     logger::Info("storage_read_start: kind=%s request=%u generation=%lu cursor=%lu",
-                        size == 19U ? "saved_frame" : "saved_body", unsigned(fxe::ReadU16LE(bytes + 7U)),
-                        static_cast<unsigned long>(fxe::ReadU32LE(bytes + 9U)),
-                        static_cast<unsigned long>(fxe::ReadU32LE(bytes + 13U)));
+                        size == 19U ? "saved_frame" : "saved_body", unsigned(fxc::ReadU16LE(bytes + 7U)),
+                        static_cast<unsigned long>(fxc::ReadU32LE(bytes + 9U)),
+                        static_cast<unsigned long>(fxc::ReadU32LE(bytes + 13U)));
                     BeginFrameReadDiagnostic(true, size == 19U);
                 }
-                const auto readElapsed = fxe::ElapsedTime::StartNow();
+                const auto readElapsed = fxc::ElapsedTime::StartNow();
 #if defined(LITCH_PANIC_DIAGNOSTIC) || defined(LITCH_NATIVE)
-                m_liveIngressHandle.store(((fxe::Millis() & 0x00ffffffU) << 8U) |
+                m_liveIngressHandle.store(((fxc::Millis() & 0x00ffffffU) << 8U) |
                     (operation & 31U) | 0x20U, std::memory_order_release);
                 const bool measuredCall = (operation == modules::litchcraft_frame_store::STORE_CHUNK ||
                     operation == modules::litchcraft_frame_store::STORE_COMMIT) &&
@@ -1980,12 +1980,12 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
                 if (xSemaphoreTake(m_mutex, portMAX_DELAY) == pdTRUE) {
                     if (m_litchcraftFrameOwnerEpoch == ownerEpoch) {
                         m_ingressPerformance.ownerEpoch = ownerEpoch;
-                        m_ingressPerformance.request = fxe::ReadU16LE(bytes + 7U);
+                        m_ingressPerformance.request = fxc::ReadU16LE(bytes + 7U);
                     }
                     xSemaphoreGive(m_mutex);
                 }
 #endif
-                m_litchcraftFrameTransferStartedMs = fxe::Millis();
+                m_litchcraftFrameTransferStartedMs = fxc::Millis();
                 m_litchcraftFrameIngressPackets = 1U;
                 m_litchcraftFrameTransferTimingActive = true;
             } else if (m_litchcraftFrameTransferTimingActive && !redispatched) {
@@ -1994,7 +1994,7 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
             if (receiver.CommitPending() &&
                 m_litchcraftFrameNextCommitRetryMs == 0U) {
                 logger::Error("frame_store: accepted root publication pending retry");
-                m_litchcraftFrameNextCommitRetryMs = fxe::Millis() +
+                m_litchcraftFrameNextCommitRetryMs = fxc::Millis() +
                     m_litchcraftFrameCommitRetryDelayMs;
             }
             bool residentSelected = size >= 3U &&
@@ -2031,7 +2031,7 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
                             "frame_store: failed to restore prior resident after presentation rejection");
                     }
                     receiver.RejectResidentPresentation(
-                        projection, fxe::ReadU16LE(bytes + 7U),
+                        projection, fxc::ReadU16LE(bytes + 7U),
                         admission.dirty
                             ? modules::litchcraft_frame_store::WireStatus::Busy
                             : modules::litchcraft_frame_store::WireStatus::ResourceLimit,
@@ -2090,7 +2090,7 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFrameIngress() {
         if (currentQueueEpoch &&
             xSemaphoreTake(m_mutex, portMAX_DELAY) == pdTRUE) {
             if (m_litchcraftFrameOwnerEpoch == ownerEpoch) {
-                m_litchcraftFrameLastActivityMs = fxe::Millis();
+                m_litchcraftFrameLastActivityMs = fxc::Millis();
             }
             xSemaphoreGive(m_mutex);
         }
@@ -2269,7 +2269,7 @@ void SettingsPersistenceWorker::NoteStartupModeResolved() {
         m_litchcraftStartupBeginMs.load(std::memory_order_acquire) == UINT32_MAX) return;
     uint32_t unobserved = UINT32_MAX;
     (void)m_litchcraftStartupModeResolvedMs.compare_exchange_strong(
-        unobserved, fxe::Millis(), std::memory_order_acq_rel);
+        unobserved, fxc::Millis(), std::memory_order_acq_rel);
 }
 
 void SettingsPersistenceWorker::SynchronizeLitchcraftFramePlayback(
@@ -2322,12 +2322,12 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFramePlayback() {
         xSemaphoreGive(m_mutex);
     }
     if (m_litchcraftFrameNextSaveRetryMs != 0U &&
-        static_cast<int32_t>(fxe::Millis() -
+        static_cast<int32_t>(fxc::Millis() -
                              m_litchcraftFrameNextSaveRetryMs) < 0) {
         return false;
     }
     if (m_litchcraftFrameStream.HasUnpersistedEdit() &&
-        !m_litchcraftFrameStream.EditSaveReady(fxe::Millis()) &&
+        !m_litchcraftFrameStream.EditSaveReady(fxc::Millis()) &&
         !m_litchcraftFramePlaybackResident.load(std::memory_order_acquire)) {
         // A paused brush stays in RAM without holding a Store/flash lease.
         // Active playback can still prefetch into the other clean cache slots.
@@ -2490,7 +2490,7 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFramePlayback() {
                 true, std::memory_order_release);
             m_litchcraftFramePlaybackPending.store(
                 true, std::memory_order_release);
-            m_litchcraftFrameNextSaveRetryMs = fxe::Millis() +
+            m_litchcraftFrameNextSaveRetryMs = fxc::Millis() +
                 m_litchcraftFrameSaveRetryDelayMs;
             m_litchcraftFrameSaveRetryDelayMs = std::min<uint32_t>(
                 m_litchcraftFrameSaveRetryDelayMs * 2U, 1000U);
@@ -2500,10 +2500,10 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFramePlayback() {
     }
     const bool editPendingBeforeService =
         m_litchcraftFrameStream.HasUnpersistedEdit();
-    const auto frameServiceElapsed = fxe::ElapsedTime::StartNow();
+    const auto frameServiceElapsed = fxc::ElapsedTime::StartNow();
     // Ingress is serviced on both sides of this bounded playback slice. An
     // open upload or an undelivered response must not starve local animation.
-    const auto serviceMode = m_litchcraftFrameStream.EditSaveReady(fxe::Millis())
+    const auto serviceMode = m_litchcraftFrameStream.EditSaveReady(fxc::Millis())
         ? Stream::ServiceMode::PagingAndEdits : Stream::ServiceMode::PagingOnly;
     m_litchcraftFrameEditBeginMs = UINT32_MAX;
     m_litchcraftFrameEditPrepareMs = 0U;
@@ -2550,7 +2550,7 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFramePlayback() {
             1U, std::memory_order_acq_rel);
         m_litchcraftFramePlaybackPending.store(true,
                                               std::memory_order_release);
-        m_litchcraftFrameNextSaveRetryMs = fxe::Millis() +
+        m_litchcraftFrameNextSaveRetryMs = fxc::Millis() +
             m_litchcraftFrameSaveRetryDelayMs;
         m_litchcraftFrameSaveRetryDelayMs = std::min<uint32_t>(
             m_litchcraftFrameSaveRetryDelayMs * 2U, 1000U);
@@ -2579,7 +2579,7 @@ bool SettingsPersistenceWorker::ServiceLitchcraftFramePlayback() {
                         true, std::memory_order_release);
                     m_litchcraftFramePlaybackPending.store(
                         true, std::memory_order_release);
-                    m_litchcraftFrameNextSaveRetryMs = fxe::Millis() + 100U;
+                    m_litchcraftFrameNextSaveRetryMs = fxc::Millis() + 100U;
                     return false;
                 }
             }
@@ -2648,7 +2648,7 @@ void SettingsPersistenceWorker::ServiceLitchcraftFramePagingDuringSettings() {
     // without synchronizing authority or persisting New, edits or mode roots.
     // Its three cache slots and existing read cursor retain the same bounds.
     const bool timing = m_settingsPhysicalAccess.IsRecordingTransaction();
-    const auto elapsed = fxe::ElapsedTime::StartNow();
+    const auto elapsed = fxc::ElapsedTime::StartNow();
     if (timing) m_settingsPhysicalAccess.SetTransactionPaging(true);
     const auto result = m_litchcraftFrameStream.Service(
         storage.store, false, Stream::ServiceMode::PagingOnly,
@@ -2703,7 +2703,7 @@ void SettingsPersistenceWorker::RunSettingsReadDiagnostic() {
     }
     m_storageReadState.store(2U, std::memory_order_release);
     xSemaphoreGive(m_mutex);
-    const auto elapsed = fxe::ElapsedTime::StartNow();
+    const auto elapsed = fxc::ElapsedTime::StartNow();
     size_t bytes = 0U;
     uint32_t hash = 0U;
     m_activePersistenceTiming = {};
@@ -2769,12 +2769,12 @@ void SettingsPersistenceWorker::CompleteFrameReadDiagnostic(
     const bool snapshot = result.responseReady && result.responseSize >= 60U &&
         result.response[2U] == modules::litchcraft_frame_store::STORE_SNAPSHOT_CHUNK;
     const bool ok = snapshot && result.response[13U] == 0U;
-    const uint32_t total = snapshot ? fxe::ReadU32LE(result.response.data() + 20U) : 0U;
-    const uint32_t through = snapshot ? fxe::ReadU32LE(result.response.data() + 28U) +
+    const uint32_t total = snapshot ? fxc::ReadU32LE(result.response.data() + 20U) : 0U;
+    const uint32_t through = snapshot ? fxc::ReadU32LE(result.response.data() + 28U) +
         static_cast<uint32_t>(result.responseSize - 60U) : 0U;
     const bool complete = ok && total != 0U && through >= total;
     if (xSemaphoreTake(m_mutex, portMAX_DELAY) != pdTRUE) return;
-    if (snapshot) m_storageReadHash.store(fxe::ReadU32LE(result.response.data() + 24U));
+    if (snapshot) m_storageReadHash.store(fxc::ReadU32LE(result.response.data() + 24U));
     m_storageReadState.store(complete || !ok
         ? (state == 12U ? (ok ? 9U : 10U) : (ok ? 7U : 8U))
         : (state == 12U ? 11U : 5U), std::memory_order_release);
@@ -2782,8 +2782,8 @@ void SettingsPersistenceWorker::CompleteFrameReadDiagnostic(
     if (complete || !ok) {
         logger::Info("storage_read: kind=%s complete=%u request=%u generation=%lu body_bytes=%lu through_cursor=%lu file_bytes=%lu local_ms=%lu file_ms=%lu file_calls=%lu crc32=%08lx",
             state == 12U ? "saved_frame" : "saved_body", unsigned(complete),
-            result.responseReady && result.responseSize >= 13U ? unsigned(fxe::ReadU16LE(result.response.data() + 11U)) : 0U,
-            result.responseReady && result.responseSize >= 11U ? static_cast<unsigned long>(fxe::ReadU32LE(result.response.data() + 7U)) : 0UL,
+            result.responseReady && result.responseSize >= 13U ? unsigned(fxc::ReadU16LE(result.response.data() + 11U)) : 0U,
+            result.responseReady && result.responseSize >= 11U ? static_cast<unsigned long>(fxc::ReadU32LE(result.response.data() + 7U)) : 0UL,
             static_cast<unsigned long>(total), static_cast<unsigned long>(through),
             static_cast<unsigned long>(m_storageReadBytes.load()),
             static_cast<unsigned long>(m_storageReadWorkerMs.load()),
@@ -2791,8 +2791,8 @@ void SettingsPersistenceWorker::CompleteFrameReadDiagnostic(
             static_cast<unsigned long>(m_storageReadCalls.load()),
             static_cast<unsigned long>(m_storageReadHash.load()));
         logger::Info("storage_read_source: request=%u generation=%lu source=saved_slots cache=%s scope=requested_cursor_suffix excludes=radio_idle,paging",
-            result.responseReady && result.responseSize >= 13U ? unsigned(fxe::ReadU16LE(result.response.data() + 11U)) : 0U,
-            result.responseReady && result.responseSize >= 11U ? static_cast<unsigned long>(fxe::ReadU32LE(result.response.data() + 7U)) : 0UL,
+            result.responseReady && result.responseSize >= 13U ? unsigned(fxc::ReadU16LE(result.response.data() + 11U)) : 0U,
+            result.responseReady && result.responseSize >= 11U ? static_cast<unsigned long>(fxc::ReadU32LE(result.response.data() + 7U)) : 0UL,
             m_storageReadCalls.load() == 0U ? "wire_record" : "file_and_wire_record");
     }
 }
@@ -2802,7 +2802,7 @@ bool SettingsPersistenceWorker::PrepareBuffer(
     const uint8_t index,
     bool& outTransactionInvoked) {
     outTransactionInvoked = false;
-    m_snapshotStorageError = fxe::SettingsStoreError::None;
+    m_snapshotStorageError = fxc::SettingsStoreError::None;
     auto& doc = m_writer.Doc();
     doc.clear();
     // The log-before-settings callback reuses the serialized input buffer as
@@ -2811,7 +2811,7 @@ bool SettingsPersistenceWorker::PrepareBuffer(
     const auto error = deserializeJson(
         doc, static_cast<const char*>(SettingsBuffer(index)));
     if (error) {
-        m_snapshotStorageError = fxe::SettingsStoreError::ParseFailed;
+        m_snapshotStorageError = fxc::SettingsStoreError::ParseFailed;
         logger::Warn("settings_io: snapshot parse failed: %s", error.c_str());
         return false;
     }
@@ -2823,10 +2823,10 @@ bool SettingsPersistenceWorker::PrepareBuffer(
     }
 
     const uint32_t incomingTotal =
-        doc[fxe::SETTINGS_SAVE_TOTAL_KEY] | 0U;
+        doc[fxc::SETTINGS_SAVE_TOTAL_KEY] | 0U;
     const uint32_t persistedTotal =
         m_persistedSaveTotal.load(std::memory_order_acquire);
-    doc[fxe::SETTINGS_SAVE_TOTAL_KEY] =
+    doc[fxc::SETTINGS_SAVE_TOTAL_KEY] =
         incomingTotal > persistedTotal ? incomingTotal : persistedTotal;
     m_activeBufferIndex = index;
     if (m_prepareSnapshotCallback != nullptr) {
@@ -2843,10 +2843,10 @@ bool SettingsPersistenceWorker::PrepareBuffer(
 bool SettingsPersistenceWorker::SavePreparedBuffer(const uint8_t index) {
     m_activeBufferIndex = index;
     m_settingsOperationActiveGeneration = m_bufferGeneration[index];
-    m_snapshotStorageError = fxe::SettingsStoreError::None;
+    m_snapshotStorageError = fxc::SettingsStoreError::None;
     if (m_supportRuntimeStats != nullptr &&
         !m_supportRuntimeStats->PrepareSave(m_writer.Doc(), modules::SupportUptimeMs())) {
-        m_snapshotStorageError = fxe::SettingsStoreError::PreparationFailed;
+        m_snapshotStorageError = fxc::SettingsStoreError::PreparationFailed;
         m_settingsOperationActiveGeneration = 0U;
         return false;
     }
@@ -2878,10 +2878,10 @@ void SettingsPersistenceWorker::PublishSuccess() {
     const uint32_t persistedTotal =
         m_persistedSaveTotal.load(std::memory_order_acquire);
     m_persistedSaveTotal.store(
-        doc[fxe::SETTINGS_SAVE_TOTAL_KEY] | persistedTotal,
+        doc[fxc::SETTINGS_SAVE_TOTAL_KEY] | persistedTotal,
         std::memory_order_release);
     m_lastError.store(
-        static_cast<uint8_t>(fxe::SettingsStoreError::None),
+        static_cast<uint8_t>(fxc::SettingsStoreError::None),
         std::memory_order_release);
     m_completedSaveCount.fetch_add(1U, std::memory_order_acq_rel);
     if (m_source != nullptr) {
@@ -2971,12 +2971,12 @@ void SettingsPersistenceWorker::ReleaseBuffer(const uint8_t index) {
 }
 
 void SettingsPersistenceWorker::PublishFailure(
-    fxe::SettingsStoreError error) {
-    if (error == fxe::SettingsStoreError::None) {
+    fxc::SettingsStoreError error) {
+    if (error == fxc::SettingsStoreError::None) {
         error = m_writer.GetLastError();
     }
-    if (error == fxe::SettingsStoreError::None) {
-        error = fxe::SettingsStoreError::SerializeFailed;
+    if (error == fxc::SettingsStoreError::None) {
+        error = fxc::SettingsStoreError::SerializeFailed;
     }
     m_lastError.store(
         static_cast<uint8_t>(error),
@@ -3017,7 +3017,7 @@ void SettingsPersistenceWorker::Run() {
 #endif
         uint8_t index = 0U;
         while (TryTakePending(index)) {
-            const auto saveElapsed = fxe::ElapsedTime::StartNow();
+            const auto saveElapsed = fxc::ElapsedTime::StartNow();
             BeginPersistenceTiming();
             runtime::WatchCurrentTask(2U, runtime::ProgressStage::Storage);
             const uint32_t generation = m_bufferGeneration[index];
@@ -3025,16 +3025,16 @@ void SettingsPersistenceWorker::Run() {
             bool saved = false;
             bool abandonedForNewerSnapshot = false;
             bool transactionInvoked = false;
-            auto evidence = fxe::SettingsStore::StorageFailureEvidence::Unconfirmed;
+            auto evidence = fxc::SettingsStore::StorageFailureEvidence::Unconfirmed;
             const bool prepared =
                 PrepareBuffer(index, transactionInvoked);
             if (!prepared) {
-                PublishFailure(m_snapshotStorageError == fxe::SettingsStoreError::None
-                    ? fxe::SettingsStoreError::PreparationFailed : m_snapshotStorageError);
-                if (m_snapshotStorageError == fxe::SettingsStoreError::WriteFailed ||
-                    m_snapshotStorageError == fxe::SettingsStoreError::ReadFailed ||
-                    m_snapshotStorageError == fxe::SettingsStoreError::VerifyFailed) {
-                    evidence = fxe::SettingsStore::StorageFailureEvidence::Confirmed;
+                PublishFailure(m_snapshotStorageError == fxc::SettingsStoreError::None
+                    ? fxc::SettingsStoreError::PreparationFailed : m_snapshotStorageError);
+                if (m_snapshotStorageError == fxc::SettingsStoreError::WriteFailed ||
+                    m_snapshotStorageError == fxc::SettingsStoreError::ReadFailed ||
+                    m_snapshotStorageError == fxc::SettingsStoreError::VerifyFailed) {
+                    evidence = fxc::SettingsStore::StorageFailureEvidence::Confirmed;
                 }
             } else {
                 uint8_t attempts = 0U;
@@ -3043,7 +3043,7 @@ void SettingsPersistenceWorker::Run() {
                     ++attempts;
                     PublishFailure(m_snapshotStorageError);
                     if (m_writer.GetConfirmedStorageFailureCount() != priorStorageFailures) {
-                        evidence = fxe::SettingsStore::StorageFailureEvidence::Confirmed;
+                        evidence = fxc::SettingsStore::StorageFailureEvidence::Confirmed;
                     }
                     if (attempts >= MAX_SAVE_ATTEMPTS) {
                         break;
@@ -3103,7 +3103,7 @@ void SettingsPersistenceWorker::Run() {
         }
         (void)ServiceLitchcraftFrameIngress();
         if (TryTakeLitchcraftArtwork()) {
-            const auto saveElapsed = fxe::ElapsedTime::StartNow();
+            const auto saveElapsed = fxc::ElapsedTime::StartNow();
             runtime::WatchCurrentTask(2U, runtime::ProgressStage::Storage);
             const uint32_t generation = m_litchcraftArtworkGeneration;
 

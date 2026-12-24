@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/checksum.hpp"
 #include "modules/game_history_protocol.hpp"
 
 namespace {
@@ -98,7 +98,7 @@ void TestPositionRoundTrip() {
                          classic.bytes.size()),
           "Classic initial position matches the shared fixture");
 
-    fxe::FixedString<litch_max::FEN_BUFFER_CAPACITY> decoded;
+    fxc::FixedString<litch_max::FEN_BUFFER_CAPACITY> decoded;
     uint8_t duck = 0U;
     Check(DecodePosition(classic, Variant::Classic, decoded, duck),
           "Classic position decodes");
@@ -144,7 +144,7 @@ void TestPositionRoundTrip() {
 }
 
 void RefreshRecordCrc(uint8_t* bytes, const size_t length) {
-    const uint32_t crc = fxe::Crc32(bytes, length - RECORD_CRC_BYTES);
+    const uint32_t crc = fxc::Crc32(bytes, length - RECORD_CRC_BYTES);
     for (size_t index = 0; index < RECORD_CRC_BYTES; ++index) {
         bytes[length - RECORD_CRC_BYTES + index] =
             static_cast<uint8_t>(crc >> (8U * index));
@@ -155,7 +155,7 @@ void TestMalformedCanonicalInputs() {
     Position position = EncodeExamplePosition(
         "8/8/8/8/8/8/8/K6k w - - 0 1", Variant::Classic);
     position.bytes[33] = 36U;
-    fxe::FixedString<litch_max::FEN_BUFFER_CAPACITY> fen;
+    fxc::FixedString<litch_max::FEN_BUFFER_CAPACITY> fen;
     uint8_t duck = INVALID_SQUARE;
     Check(!DecodePosition(position, Variant::Classic, fen, duck),
           "packed en-passant must be on rank 3 or 6");

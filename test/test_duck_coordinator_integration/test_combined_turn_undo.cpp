@@ -3,7 +3,7 @@
 #include <cstring>
 
 #include "duck_coordinator_test_support.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_variant.hpp"
 #include "modules/beginner_mode_controller.hpp"
 #include "modules/home_state_snapshot.hpp"
@@ -39,7 +39,7 @@ uint64_t MaskFor(const uint8_t square) {
 void LatchDuck(Harness& harness, const uint8_t duckSquare) {
     harness.stateMachine.ApplyPhysicalOccupancySnapshot(
         INITIAL_OCCUPANCY | MaskFor(duckSquare));
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
 }
 
@@ -51,7 +51,7 @@ uint64_t StageE2E4(Harness& harness, const uint8_t duckSquare) {
     physical |= MaskFor(36U);
     duck_coordinator_test::Observe(
         harness.stateMachine, MaskFor(36U), physical);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
     return physical;
@@ -202,7 +202,7 @@ void CompletePhysicalWholeTurnUndo(Harness& harness, uint64_t physical) {
 }
 
 void TestWholeTurnUndoAndCancelRedo() {
-    fxe::ManualMillis::SetNowMs(4000U);
+    fxc::ManualMillis::SetNowMs(4000U);
     Harness harness("build/test_duck_coord_whole_turn_undo.json");
     Check(harness.LoadFresh(), "Duck undo harness initializes");
     uint64_t physical = CommitQuietDuckTurn(harness);
@@ -212,7 +212,7 @@ void TestWholeTurnUndoAndCancelRedo() {
 }
 
 void TestUntouchedDuckUndoCancelsBeforeRelocation() {
-    fxe::ManualMillis::SetNowMs(4300U);
+    fxc::ManualMillis::SetNowMs(4300U);
     Harness harness("build/test_duck_coord_untouched_undo_cancel.json");
     Check(harness.LoadFresh(),
           "untouched Duck cancel harness initializes");
@@ -233,7 +233,7 @@ void TestUntouchedDuckUndoCancelsBeforeRelocation() {
 }
 
 void TestTouchedDuckReturnRejectsCancelUntilRestored() {
-    fxe::ManualMillis::SetNowMs(4400U);
+    fxc::ManualMillis::SetNowMs(4400U);
     Harness harness("build/test_duck_coord_touched_undo_cancel.json");
     Check(harness.LoadFresh(),
           "touched Duck cancel harness initializes");
@@ -263,7 +263,7 @@ void TestTouchedDuckReturnRejectsCancelUntilRestored() {
 }
 
 void TestUndoWhileDuckRelocationIsPending() {
-    fxe::ManualMillis::SetNowMs(2750U);
+    fxc::ManualMillis::SetNowMs(2750U);
     Harness harness("build/test_duck_coord_staged_chess_undo.json");
     Check(harness.LoadFresh(), "staged-chess undo harness initializes");
 
@@ -314,7 +314,7 @@ void CheckRebootRestoresForwardTurn(const char* path,
 void TestFlushRejectsDuckUndoRelocation() {
     static constexpr char PATH[] =
         "build/test_duck_coord_undo_relocation_flush.json";
-    fxe::ManualMillis::SetNowMs(5000U);
+    fxc::ManualMillis::SetNowMs(5000U);
     Harness harness(PATH);
     Check(harness.LoadFresh(), "Duck undo-flush harness initializes");
     (void)CommitQuietDuckTurn(harness);
@@ -348,7 +348,7 @@ void TestFlushRejectsDuckUndoRelocation() {
 void TestFlushRejectsDuckCancelUndoRedo() {
     static constexpr char PATH[] =
         "build/test_duck_coord_redo_relocation_flush.json";
-    fxe::ManualMillis::SetNowMs(5500U);
+    fxc::ManualMillis::SetNowMs(5500U);
     Harness harness(PATH);
     Check(harness.LoadFresh(), "Duck redo-flush harness initializes");
     uint64_t physical = CommitQuietDuckTurn(harness);
@@ -365,7 +365,7 @@ void TestFlushRejectsDuckCancelUndoRedo() {
               harness.coordinator.GetUndoHistoryMoveCount() == 1U &&
               harness.coordinator.GetDuckSquare() == QUIET_DUCK_BEFORE,
           "redo-relocation flush does not persist the prior Duck square");
-    fxe::ManualMillis::AdvanceMs(1000U);
+    fxc::ManualMillis::AdvanceMs(1000U);
     harness.coordinator.Update();
     CheckFixedDuckPrompt(
         harness, QUIET_DUCK_BEFORE, QUIET_DUCK_AFTER,
@@ -399,7 +399,7 @@ void StageEnPassant(Harness& harness, uint64_t& physical) {
     Check(harness.stateMachine.GetChessInteractionModel().phase.plan.kind ==
               runtime::PhysicalTransitionKind::EnPassant,
           "physical choreography retains en-passant identity");
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
 }
@@ -412,7 +412,7 @@ void TestEnPassantStagesUntilDuckRelocation() {
     constexpr uint8_t DUCK_FROM = 40U;
     constexpr uint8_t DUCK_TO = 41U;
 
-    fxe::ManualMillis::SetNowMs(6000U);
+    fxc::ManualMillis::SetNowMs(6000U);
     Harness harness("build/test_duck_coord_en_passant.json");
     Check(duck_coordinator_test::SeedPersistedDuckPosition(
               harness, PRE_FEN, DUCK_FROM),
@@ -449,7 +449,7 @@ void TestCastlingStagesUntilDuckRelocation() {
     constexpr uint8_t ROOK_FROM = 63U;
     constexpr uint8_t ROOK_TO = 61U;
 
-    fxe::ManualMillis::SetNowMs(7000U);
+    fxc::ManualMillis::SetNowMs(7000U);
     Harness harness("build/test_duck_coord_castling.json");
     Check(duck_coordinator_test::SeedPersistedDuckPosition(
               harness, PRE_FEN, DUCK_FROM) &&
@@ -477,7 +477,7 @@ void TestCastlingStagesUntilDuckRelocation() {
     physical |= MaskFor(ROOK_TO);
     duck_coordinator_test::Observe(
         harness.stateMachine, MaskFor(ROOK_TO), physical);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
     Check(harness.coordinator.GetDuckTurnPhase() ==
@@ -504,7 +504,7 @@ void TestPromotionChoiceStagesUntilDuckRelocation() {
     constexpr uint8_t PAWN_FROM = 8U;
     constexpr uint8_t PAWN_TO = 0U;
 
-    fxe::ManualMillis::SetNowMs(8000U);
+    fxc::ManualMillis::SetNowMs(8000U);
     Harness harness("build/test_duck_coord_promotion.json");
     Check(duck_coordinator_test::SeedPersistedDuckPosition(harness, PRE_FEN, DUCK_FROM),
           "Duck promotion position seeds");
@@ -520,18 +520,18 @@ void TestPromotionChoiceStagesUntilDuckRelocation() {
     physical |= MaskFor(PAWN_TO);
     duck_coordinator_test::Observe(
         harness.stateMachine, MaskFor(PAWN_TO), physical);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
     Check(harness.stateMachine.IsPromotionActive(),
           "Duck promotion opens the ordinary choice modal");
     harness.stateMachine.HandleButtonEvent(
-        modules::UserButton::Right, fxe::Button::Event::Press);
+        modules::UserButton::Right, fxc::Button::Event::Press);
     const uint32_t token = harness.stateMachine.GetChessInteractionModel().phase.pendingActionToken;
     physical &= ~MaskFor(PAWN_TO);
     duck_coordinator_test::Observe(harness.stateMachine, MaskFor(PAWN_TO), physical);
     harness.stateMachine.HandleButtonEvent(
-        modules::UserButton::P1O, fxe::Button::Event::Press);
+        modules::UserButton::P1O, fxc::Button::Event::Press);
     harness.coordinator.Update();
     Check(harness.stateMachine.IsPromotionActive() &&
               harness.stateMachine.GetPromotionSelection() == modules::PromotionPiece::Rook &&
@@ -547,7 +547,7 @@ void TestPromotionChoiceStagesUntilDuckRelocation() {
               harness.coordinator.GetDuckTurnPhase() != modules::DuckTurnPhase::DuckRelocation,
           "Duck promotion replacement cannot replay the rejected O");
     harness.stateMachine.HandleButtonEvent(
-        modules::UserButton::P1O, fxe::Button::Event::Press);
+        modules::UserButton::P1O, fxc::Button::Event::Press);
     harness.coordinator.Update();
     Check(harness.coordinator.GetDuckTurnPhase() ==
                   modules::DuckTurnPhase::DuckRelocation &&

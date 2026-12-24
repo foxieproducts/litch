@@ -18,6 +18,14 @@ live beneath `DERIVED_FILE_DIR`; generated archives live in Xcode build
 directories. Device and simulator slices are never mixed in a fat archive.
 There is no checked-in binary or separately signed framework.
 
+For Debug builds, put Ninja on Xcode's `PATH` to use its high-resolution
+dependency tracking. The script keeps the Ninja cache separate from the
+Unix Makefiles fallback. With Apple Make, a changed input from the same
+second as the previous build or earlier triggers a clean build of the slice.
+Debug archives use deterministic member dates. When their contents match,
+the script preserves the existing product and its modification time.
+Release and Profile continue to use Unix Makefiles and the original merge.
+
 Because a CMake static library does not contain its static dependencies, the
 script combines `liblitch_hint.a` and `liblitch_max.a` before linking Runner.
 `Flutter/LitchHint.xcconfig` retains the eight C ABI functions during dead

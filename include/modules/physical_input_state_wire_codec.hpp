@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 #include "modules/button_state_wire_codec.hpp"
 
 namespace modules::physical_input_state_wire {
@@ -27,8 +27,8 @@ constexpr int8_t PackedSwitchIndex(const ButtonEvent& event) {
 inline std::array<uint8_t, BODY_BYTES> Encode(const uint64_t occupancy,
                                                const uint16_t switches) {
     std::array<uint8_t, BODY_BYTES> body{};
-    fxe::WriteU64LE(occupancy, body.data());
-    fxe::WriteU16LE(static_cast<uint16_t>(switches & SWITCH_MASK),
+    fxc::WriteU64LE(occupancy, body.data());
+    fxc::WriteU16LE(static_cast<uint16_t>(switches & SWITCH_MASK),
                     body.data() + 8U);
     return body;
 }

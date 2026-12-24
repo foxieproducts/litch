@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "modules/takeback_grace_setting.hpp"
 #include "runtime/game_state_machine.hpp"
 #include "trace/support_action_history.hpp"
@@ -87,7 +87,7 @@ class TraceRecorder {
 
     SupportActionHistory m_userActions;
     bool m_active = false;
-    fxe::ElapsedTime m_elapsedSinceStart;
+    fxc::ElapsedTime m_elapsedSinceStart;
     uint32_t m_recordCount = 0;
     uint32_t m_inputEventCount = 0;
     uint32_t m_frameCheckpointCount = 0;

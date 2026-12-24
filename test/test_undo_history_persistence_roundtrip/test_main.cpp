@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/test_assert.hpp"
 
 #include "modules/assistance_preferences.hpp"
 #include "modules/game_persistence.hpp"
@@ -31,23 +31,23 @@ bool IsGameStringKey(const char* key) {
 
 void FillAllPersistedSettings(JsonDocument& doc) {
     size_t descriptorCount = 0;
-    const fxe::SettingDescriptor* descriptors =
+    const fxc::SettingDescriptor* descriptors =
         modules::settings_registry::EnumerateAll(descriptorCount);
     for (size_t i = 0; i < descriptorCount; ++i) {
-        const fxe::SettingDescriptor& descriptor = descriptors[i];
+        const fxc::SettingDescriptor& descriptor = descriptors[i];
         if (!descriptor.IsPersisted() || IsGameStringKey(descriptor.key)) {
             continue;
         }
 
         switch (descriptor.type) {
-            case fxe::SettingType::UInt32:
+            case fxc::SettingType::UInt32:
                 doc[descriptor.key] = descriptor.max;
                 break;
-            case fxe::SettingType::Bool:
+            case fxc::SettingType::Bool:
                 // The longer JSON spelling bounds both boolean values.
                 doc[descriptor.key] = false;
                 break;
-            case fxe::SettingType::Enum: {
+            case fxc::SettingType::Enum: {
                 const char* longest = "";
                 for (size_t value = 0; value < descriptor.allowedCount; ++value) {
                     if (std::strlen(descriptor.allowedValues[value]) > std::strlen(longest)) {
@@ -57,7 +57,7 @@ void FillAllPersistedSettings(JsonDocument& doc) {
                 doc[descriptor.key].set(const_cast<char*>(longest));
                 break;
             }
-            case fxe::SettingType::String: {
+            case fxc::SettingType::String: {
                 // BleService consumes this through FixedString<32>.
                 char longestDeviceName[32];
                 std::memset(longestDeviceName, 'n', sizeof(longestDeviceName) - 1U);
@@ -118,7 +118,7 @@ void FillMaximumGameState(modules::GamePersistenceState& state) {
 
 enum class SnapshotSchema { Current, LegacyWakeKeys };
 
-void CheckMaximumRoundTrip(fxe::test_support::TestResults& results,
+void CheckMaximumRoundTrip(fxc::test_support::TestResults& results,
                            const SnapshotSchema schema) {
     const bool legacyWakeKeys = schema == SnapshotSchema::LegacyWakeKeys;
     const char* const schemaName = legacyWakeKeys ? "legacy_wake" : "current";
@@ -199,8 +199,8 @@ void CheckMaximumRoundTrip(fxe::test_support::TestResults& results,
                     settings.Doc().memoryUsage(),
                     measureJson(settings.Doc()),
                     settings.Doc().capacity(),
-                    fxe::SETTINGS_STORE_SNAPSHOT_BUFFER_CAPACITY);
-        std::array<char, fxe::SETTINGS_STORE_SNAPSHOT_BUFFER_CAPACITY> snapshot{};
+                    fxc::SETTINGS_STORE_SNAPSHOT_BUFFER_CAPACITY);
+        std::array<char, fxc::SETTINGS_STORE_SNAPSHOT_BUFFER_CAPACITY> snapshot{};
         const size_t snapshotBytes = measureJson(settings.Doc());
         results.Check(
             snapshotBytes < snapshot.size(),
@@ -282,7 +282,7 @@ void CheckMaximumRoundTrip(fxe::test_support::TestResults& results,
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("UNDO_HISTORY_PERSISTENCE_ROUNDTRIP");
+    fxc::test_support::TestResults results("UNDO_HISTORY_PERSISTENCE_ROUNDTRIP");
     results.Start();
     CheckMaximumRoundTrip(results, SnapshotSchema::Current);
     CheckMaximumRoundTrip(results, SnapshotSchema::LegacyWakeKeys);

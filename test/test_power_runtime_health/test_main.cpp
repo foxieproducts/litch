@@ -363,9 +363,9 @@ void TestProductionClearOwnerOrderingAndFailureRetention() {
 }
 
 void TestDeferredSaveVersusTerminalSessionPowerPolicy() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(100U);
-    using Admission = fxe::SettingsStore::AsyncSaveAdmission;
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(100U);
+    using Admission = fxc::SettingsStore::AsyncSaveAdmission;
     modules::SettingsStore settings;
     settings.Doc()["GAME_FEN"] = "retained live game";
     settings.Doc()["BRIGHTNESS"] = 8U;
@@ -376,7 +376,7 @@ void TestDeferredSaveVersusTerminalSessionPowerPolicy() {
     auto degradation = modules::PersistenceDegradation::None;
     Check(!settings.SaveNow() && !settings.HasTerminalSaveFailure(),
           "busy artwork/settings admission defers without inventing terminal storage failure");
-    fxe::ManualMillis::AdvanceMs(20000U);
+    fxc::ManualMillis::AdvanceMs(20000U);
     modules::UpdateRuntimePersistenceSession(settings, controls, degradation, true);
     Check(!settings.IsDisabled() && !settings.HasTerminalSaveFailure(),
           "a twenty-second deferred save alone cannot enter session-only policy");
@@ -393,7 +393,7 @@ void TestDeferredSaveVersusTerminalSessionPowerPolicy() {
     Check(settings.IsDisabled() && budget.maxTotalCurrentMa == modules::S3_NORMAL_TOTAL_CURRENT_MA &&
               health.Snapshot().state == runtime::RuntimeHealthState::Healthy &&
               !firmware::MakePowerEnvelopeRuntimeHealthFact(true,false,false,
-                  modules::SelectS3LedPowerEnvelope(true),fxe::Millis(),fact) &&
+                  modules::SelectS3LedPowerEnvelope(true),fxc::Millis(),fact) &&
               settings.Doc()["GAME_FEN"].as<std::string>() == "retained live game" &&
               settings.ReadValue("BRIGHTNESS",0U) == 8U &&
               degradation == modules::PersistenceDegradation::None,

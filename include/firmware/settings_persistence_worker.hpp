@@ -15,9 +15,9 @@
 #include <freertos/task.h>
 
 #include "firmware/settings_factory_task_storage.hpp"
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/settings_store.hpp"
 #if defined(LITCH_PANIC_DIAGNOSTIC) || defined(LITCH_NATIVE)
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #endif
 #if defined(LITCH_ESP32S3)
 #include "firmware/litchcraft_artwork_storage.hpp"
@@ -115,8 +115,8 @@ class SettingsPersistenceWorker final {
         // A busy mutex yields unavailable, never a torn record or loop wait.
         bool settingsOperationsAvailable = false;
         uint32_t settingsOperationWorkerGeneration = 0U;
-        fxe::SettingsSaveOperation settingsLastOperation{};
-        fxe::SettingsSaveOperation settingsWorstOperation{};
+        fxc::SettingsSaveOperation settingsLastOperation{};
+        fxc::SettingsSaveOperation settingsWorstOperation{};
         SettingsPhysicalAccessSample settingsLastPhysicalAccess{};
         SettingsPhysicalAccessSample settingsWorstPhysicalAccess{};
         // Last completed settings request, copied under the same mutex.
@@ -211,7 +211,7 @@ class SettingsPersistenceWorker final {
         result.handlePhase = static_cast<uint8_t>((handle >> 5U) & 3U);
         if (handle != 0U) {
             result.handleOperation = static_cast<uint8_t>(handle & 31U);
-            result.handleAgeMs = (fxe::Millis() - (handle >> 8U)) & 0x00ffffffU;
+            result.handleAgeMs = (fxc::Millis() - (handle >> 8U)) & 0x00ffffffU;
         }
         if (m_mutex != nullptr && xSemaphoreTake(m_mutex, 0U) == pdTRUE) {
             result.ownerEpoch = m_litchcraftFrameOwnerEpoch;
@@ -227,7 +227,7 @@ class SettingsPersistenceWorker final {
     }
 #endif
 
-    explicit SettingsPersistenceWorker(const fxe::SettingsStoreConfig& config)
+    explicit SettingsPersistenceWorker(const fxc::SettingsStoreConfig& config)
         : m_writer(config) {}
 
     bool BindFlashArbiter(hardware::RmtFlashArbiter& arbiter) {
@@ -236,7 +236,7 @@ class SettingsPersistenceWorker final {
         return true;
     }
     SettingsFactoryTaskStorage& FactoryTaskStorage() { return m_taskStorage; }
-    bool Begin(fxe::SettingsStore& source);
+    bool Begin(fxc::SettingsStore& source);
     bool Enqueue(const JsonDocument& document);
 #if defined(LITCH_NATIVE)
     void SetStorageAccessTestHook(void (*hook)(void*, bool), void* context) {
@@ -264,7 +264,7 @@ class SettingsPersistenceWorker final {
     // Acceptance is irrevocable here, even before the worker starts writing.
     bool EnqueueTracked(
         const JsonDocument& document, SaveReceipt& outReceipt,
-        fxe::SettingsStore::AsyncSaveAdmission* admission = nullptr,
+        fxc::SettingsStore::AsyncSaveAdmission* admission = nullptr,
         std::atomic<SaveReceipt>* publishedReceipt = nullptr,
         TrackedPrerequisite prerequisite = nullptr, void* prerequisiteContext = nullptr,
         const char* omittedSetting = nullptr, const char* replacement = nullptr);
@@ -286,12 +286,12 @@ class SettingsPersistenceWorker final {
     // both Pending and promoted Current passed byte-for-byte worker readback.
     bool EnqueueLitchcraftArtworkTracked(
         const uint8_t* bytes, size_t size, SaveReceipt& outReceipt,
-        fxe::SettingsStore::AsyncSaveAdmission* admission = nullptr);
+        fxc::SettingsStore::AsyncSaveAdmission* admission = nullptr);
     bool EnqueueLitchcraftArtworkDocumentTracked(
         const modules::litchcraft_animation::Document& document, bool active,
         modules::LitchcraftPersistence::AdvancedEnvelope& envelope,
         SaveReceipt& outReceipt,
-        fxe::SettingsStore::AsyncSaveAdmission* admission = nullptr);
+        fxc::SettingsStore::AsyncSaveAdmission* admission = nullptr);
     bool RequestSettingsReadDiagnostic();
     enum class FrameClearState : uint8_t {
         Idle, Pending, Running, Succeeded, Failed, PrelaunchLC5Pending
@@ -394,8 +394,8 @@ class SettingsPersistenceWorker final {
             std::memory_order_acquire);
     }
 #endif
-    fxe::SettingsStoreError GetLastError() const {
-        return static_cast<fxe::SettingsStoreError>(
+    fxc::SettingsStoreError GetLastError() const {
+        return static_cast<fxc::SettingsStoreError>(
             m_lastError.load(std::memory_order_acquire));
     }
 
@@ -406,7 +406,7 @@ class SettingsPersistenceWorker final {
 
     // Worker-owned evidence from the real log adapter/readback, never a
     // generic callback refusal. It belongs only to the current preparation.
-    void NoteSnapshotStorageFailure(fxe::SettingsStoreError error) {
+    void NoteSnapshotStorageFailure(fxc::SettingsStoreError error) {
         if (m_snapshotTransactionActive) m_snapshotStorageError = error;
     }
 
@@ -419,7 +419,7 @@ class SettingsPersistenceWorker final {
     static void TaskEntry(void* context);
     void Run();
     bool Enqueue(const JsonDocument& document, SaveReceipt* outReceipt,
-                 fxe::SettingsStore::AsyncSaveAdmission* admission = nullptr,
+                 fxc::SettingsStore::AsyncSaveAdmission* admission = nullptr,
                  std::atomic<SaveReceipt>* publishedReceipt = nullptr,
         TrackedPrerequisite prerequisite = nullptr, void* prerequisiteContext = nullptr,
         const char* omittedSetting = nullptr, const char* replacement = nullptr);
@@ -502,7 +502,7 @@ class SettingsPersistenceWorker final {
     bool HasNewerPending(uint32_t generation);
     void ReleaseBuffer(uint8_t index);
     void PublishFailure(
-        fxe::SettingsStoreError error = fxe::SettingsStoreError::None);
+        fxc::SettingsStoreError error = fxc::SettingsStoreError::None);
 
     static constexpr uint8_t SHARED_SETTINGS_BUFFER_COUNT = 2U;
 #if defined(LITCH_ESP32S3)
@@ -514,7 +514,7 @@ class SettingsPersistenceWorker final {
     // the shared bound includes its terminator. Keep the larger streamed file
     // limit for recovery without reserving it in both worker buffers.
     static constexpr size_t SNAPSHOT_BUFFER_CAPACITY =
-        fxe::SETTINGS_STORE_SNAPSHOT_BUFFER_CAPACITY;
+        fxc::SETTINGS_STORE_SNAPSHOT_BUFFER_CAPACITY;
     static constexpr uint8_t MAX_SAVE_ATTEMPTS = 3U;
     static constexpr uint32_t RETRY_DELAY_MS = 250U;
 
@@ -528,11 +528,11 @@ class SettingsPersistenceWorker final {
         nullptr;
     void* m_snapshotTransactionContext = nullptr;
     bool m_snapshotTransactionActive = false;
-    fxe::SettingsStoreError m_snapshotStorageError = fxe::SettingsStoreError::None;
+    fxc::SettingsStoreError m_snapshotStorageError = fxc::SettingsStoreError::None;
     CurrentGameSyncServiceCallback m_currentGameSyncServiceCallback = nullptr;
     void* m_currentGameSyncServiceContext = nullptr;
-    fxe::SettingsStore m_writer;
-    fxe::SettingsStore* m_source = nullptr;
+    fxc::SettingsStore m_writer;
+    fxc::SettingsStore* m_source = nullptr;
     using SettingsBuffers = std::array<
         std::array<char, SNAPSHOT_BUFFER_CAPACITY>, SHARED_SETTINGS_BUFFER_COUNT>;
 #if defined(LITCH_ESP32S3)
@@ -736,8 +736,8 @@ class SettingsPersistenceWorker final {
     // Active generation is worker-only, zero for explicit reformat/boot work.
     uint32_t m_settingsOperationActiveGeneration = 0U;
     uint32_t m_settingsOperationWorkerGeneration = 0U;
-    fxe::SettingsSaveOperation m_settingsLastOperation{};
-    fxe::SettingsSaveOperation m_settingsWorstOperation{};
+    fxc::SettingsSaveOperation m_settingsLastOperation{};
+    fxc::SettingsSaveOperation m_settingsWorstOperation{};
     SettingsPhysicalAccess m_settingsPhysicalAccess{};
     SettingsPhysicalAccessSample m_settingsLastPhysicalAccess{};
     SettingsPhysicalAccessSample m_settingsWorstPhysicalAccess{};
@@ -784,7 +784,7 @@ class SettingsPersistenceWorker final {
 #endif
     std::atomic<uint32_t> m_persistedSaveTotal{0U};
     std::atomic<uint8_t> m_lastError{
-        static_cast<uint8_t>(fxe::SettingsStoreError::None)};
+        static_cast<uint8_t>(fxc::SettingsStoreError::None)};
 };
 
 } // namespace firmware

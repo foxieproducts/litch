@@ -6,7 +6,7 @@
 #include "modules/quick_settings_items.hpp"
 #include "rmt_fixture.hpp"
 
-namespace fxe { uint32_t Millis() { return fixture::nowUs / 1000U; } }
+namespace fxc { uint32_t Millis() { return fixture::nowUs / 1000U; } }
 
 namespace {
 using Pairing = modules::BoardOwnerPairingRuntime;
@@ -59,7 +59,7 @@ struct Fixture {
         renderer.Bind(output, profile, {});
         renderer.CancelBoot();
         modules::UpwardOutputSlew source;
-        source.Reset(2000U, fxe::Millis());
+        source.Reset(2000U, fxc::Millis());
         const modules::AmbientLuxAverager ambient;
         renderer.InitializeBrightness(ambient, source);
         presentation.pairingAllowed = true;
@@ -78,7 +78,7 @@ struct Fixture {
     }
 
     void Capture() {
-        presentation.capturedAtMs = fxe::Millis();
+        presentation.capturedAtMs = fxc::Millis();
         presentation.pairing = pairing.CaptureCue();
     }
 
@@ -143,8 +143,8 @@ void CapturedHoldReachesOutput() {
     Fixture f;
     f.pairing.SyncLocalClearContext(true, 0U);
     f.pairing.Poll();
-    f.pairing.ObserveButton({0U, true, true, fxe::Millis()});
-    f.pairing.ObserveButton({0U, false, true, fxe::Millis()});
+    f.pairing.ObserveButton({0U, true, true, fxc::Millis()});
+    f.pairing.ObserveButton({0U, false, true, fxc::Millis()});
     f.Capture();
     const uint32_t start = f.presentation.capturedAtMs;
     uint32_t visited = 0U;
@@ -176,9 +176,9 @@ void CapturedHoldReachesOutput() {
               f.ControlEnergy(Role::X) == f.ControlEnergy(Role::O) &&
               f.ControlEnergy(Role::X, true) == 0U && f.ControlEnergy(Role::O, true) == 0U,
           "one captured hold advances physical blue X/O only at the opening end without live runtime polling");
-    f.pairing.ObserveButton({0U, true, false, fxe::Millis()});
+    f.pairing.ObserveButton({0U, true, false, fxc::Millis()});
     f.Capture();
-    const auto cancelledAt = fxe::Millis();
+    const auto cancelledAt = fxc::Millis();
     f.RenderAt(cancelledAt);
     const auto cancelled = f.Ring();
     f.presentation.pairingAllowed = false;
@@ -191,8 +191,8 @@ void CapturedHoldReachesOutput() {
 void CapturedPendingAndSuccessReachOutput() {
     Fixture f;
     f.pairing.SyncLocalClearContext(true, 0U);
-    f.pairing.ObserveButton({0U, true, true, fxe::Millis()});
-    f.pairing.ObserveButton({0U, false, true, fxe::Millis()});
+    f.pairing.ObserveButton({0U, true, true, fxc::Millis()});
+    f.pairing.ObserveButton({0U, false, true, fxc::Millis()});
     fixture::nowUs += 2000000U;
     f.pairing.Poll();
     f.Capture();

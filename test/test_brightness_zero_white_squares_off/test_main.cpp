@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "bounded_hint_engine.hpp"
 #include "modules/ambient_lux_averager.hpp"
 #include "modules/brightness_scale_policy.hpp"
@@ -111,8 +111,8 @@ int main() {
         for (int hue = -1; hue <= 255; ++hue) CheckLightSquareSteps(8U, automatic, hue);
     }
 
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0);
 
     modules::SettingsStoreConfig settingsCfg;
     settingsCfg.path = "build/test_brightness_zero_white_squares_off.json";

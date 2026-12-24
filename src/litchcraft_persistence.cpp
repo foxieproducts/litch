@@ -2,8 +2,8 @@
 
 #include <algorithm>
 
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/millis.hpp"
 
 namespace modules {
 void LitchcraftPersistence::Configure(const Ops ops) {
@@ -147,7 +147,7 @@ bool LitchcraftPersistence::SetAdvancedDocument(
     m_advanced->active = active;
     if (unchanged) return true;
     ++m_advancedGeneration;
-    m_advancedChangedAtMs = fxe::Millis();
+    m_advancedChangedAtMs = fxc::Millis();
     m_failed = m_restoreBlocked || m_advancedRestoreBlocked;
     m_session.InitializeAdvancedRuntime();
     m_session.SyncAdvancedCanvas();
@@ -185,15 +185,15 @@ void LitchcraftPersistence::RestoreDurableDocument() {
     (void)WriteLitchcraftRecord(m_settings.Doc(), m_durable, m_encoded,
                                 m_encodedPalette);
 }
-fxe::SettingsStore::AsyncSaveAdmission
+fxc::SettingsStore::AsyncSaveAdmission
 LitchcraftPersistence::QueueAdvanced() {
     if (!HasAdvancedDocument() || m_receipt != 0U) {
-        return fxe::SettingsStore::AsyncSaveAdmission::Rejected;
+        return fxc::SettingsStore::AsyncSaveAdmission::Rejected;
     }
     AdvancedEnvelope& envelope = m_advanced->envelope;
     uint32_t receipt = 0U;
-    fxe::SettingsStore::AsyncSaveAdmission admitted =
-        fxe::SettingsStore::AsyncSaveAdmission::Rejected;
+    fxc::SettingsStore::AsyncSaveAdmission admitted =
+        fxc::SettingsStore::AsyncSaveAdmission::Rejected;
     if (m_ops.enqueueAdvancedDocument != nullptr) {
         m_advanced->staging = m_advanced->document.Value();
         envelope.size = 0U;
@@ -203,24 +203,24 @@ LitchcraftPersistence::QueueAdvanced() {
     } else {
         if (!EncodeAdvancedEnvelope(m_advanced->document.Value(),
                                     m_advanced->active, envelope)) {
-            return fxe::SettingsStore::AsyncSaveAdmission::Rejected;
+            return fxc::SettingsStore::AsyncSaveAdmission::Rejected;
         }
         admitted = m_ops.enqueueAdvanced(
             m_ops.context, envelope.bytes.data(), envelope.size, receipt);
     }
-    if (admitted == fxe::SettingsStore::AsyncSaveAdmission::Accepted &&
+    if (admitted == fxc::SettingsStore::AsyncSaveAdmission::Accepted &&
         receipt != 0U) {
         m_receipt = receipt;
         m_submittedKind = SubmittedKind::Advanced;
         m_submittedAdvancedGeneration = m_advancedGeneration;
         m_lastAdvancedReceipt = receipt;
-        m_submittedEnvelopeCrc = envelope.size == 0U ? 0U : fxe::ReadU32LE(
+        m_submittedEnvelopeCrc = envelope.size == 0U ? 0U : fxc::ReadU32LE(
             envelope.bytes.data() + envelope.size - ADVANCED_ENVELOPE_TRAILER_BYTES);
         m_submittedEnvelopeFrames = m_advanced->document.Value().frameCount;
         return admitted;
     }
-    return admitted == fxe::SettingsStore::AsyncSaveAdmission::Deferred
-        ? admitted : fxe::SettingsStore::AsyncSaveAdmission::Rejected;
+    return admitted == fxc::SettingsStore::AsyncSaveAdmission::Deferred
+        ? admitted : fxc::SettingsStore::AsyncSaveAdmission::Rejected;
 }
 
 bool LitchcraftPersistence::EncodeAdvancedEnvelope(
@@ -278,10 +278,10 @@ void LitchcraftPersistence::Update() {
         }
         uint32_t receipt = 0U;
         const auto admission = m_ops.enqueue(m_ops.context, m_settings.Doc(), receipt);
-        if (admission == fxe::SettingsStore::AsyncSaveAdmission::Accepted &&
+        if (admission == fxc::SettingsStore::AsyncSaveAdmission::Accepted &&
             receipt != 0U) {
             m_receipt = receipt;
-        } else if (admission != fxe::SettingsStore::AsyncSaveAdmission::Deferred) {
+        } else if (admission != fxc::SettingsStore::AsyncSaveAdmission::Deferred) {
             m_failed = true;
             m_flushRequested = false;
             m_flushState = FlushStatus::Failed;
@@ -319,7 +319,7 @@ void LitchcraftPersistence::Update() {
                 if (m_submittedEnvelopeCrc == 0U &&
                     m_advanced->envelope.size >=
                         ADVANCED_BODY_OFFSET + ADVANCED_ENVELOPE_TRAILER_BYTES) {
-                    m_submittedEnvelopeCrc = fxe::ReadU32LE(
+                    m_submittedEnvelopeCrc = fxc::ReadU32LE(
                         m_advanced->envelope.bytes.data() +
                         m_advanced->envelope.size -
                         ADVANCED_ENVELOPE_TRAILER_BYTES);
@@ -367,7 +367,7 @@ void LitchcraftPersistence::Update() {
         m_failedModeGeneration == m_session.ModeGeneration() &&
         m_failedPaletteGeneration == m_session.PaletteGeneration() &&
         m_failedAdvancedGeneration == m_advancedGeneration) return;
-    const uint32_t now = fxe::Millis();
+    const uint32_t now = fxc::Millis();
     if (m_advancedTransportLeased) return;
     const bool advancedDirty =
         m_savedAdvancedGeneration != m_advancedGeneration;
@@ -375,10 +375,10 @@ void LitchcraftPersistence::Update() {
         now - m_advancedChangedAtMs >= CANVAS_IDLE_MS;
     if (advancedDirty && (m_flushRequested || advancedDue)) {
         const auto admitted = QueueAdvanced();
-        if (admitted == fxe::SettingsStore::AsyncSaveAdmission::Accepted) {
+        if (admitted == fxc::SettingsStore::AsyncSaveAdmission::Accepted) {
             m_submittedForFlush = m_flushRequested;
         } else if (admitted !=
-                   fxe::SettingsStore::AsyncSaveAdmission::Deferred) {
+                   fxc::SettingsStore::AsyncSaveAdmission::Deferred) {
             fail();
         }
         return;
@@ -421,13 +421,13 @@ void LitchcraftPersistence::Update() {
     }
     uint32_t receipt = 0U;
     const auto admitted = m_ops.enqueue(m_ops.context, m_settings.Doc(), receipt);
-    if (admitted == fxe::SettingsStore::AsyncSaveAdmission::Accepted && receipt != 0U) {
+    if (admitted == fxc::SettingsStore::AsyncSaveAdmission::Accepted && receipt != 0U) {
         m_receipt = receipt;
         m_submittedKind = SubmittedKind::Static;
         m_submittedForFlush = m_flushRequested;
     } else {
         RestoreDurableDocument();
-        if (admitted != fxe::SettingsStore::AsyncSaveAdmission::Deferred) fail();
+        if (admitted != fxc::SettingsStore::AsyncSaveAdmission::Deferred) fail();
     }
 }
 } // namespace modules

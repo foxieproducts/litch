@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/engine_derived_state.hpp"
@@ -126,7 +126,7 @@ modules::Rgb PieceLedAt(const std::array<modules::Rgb, hardware::TOTAL_LED_COUNT
 int main() {
     std::puts("[CHECKMATE_ANIMATION_PIPELINE] start");
 
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
 
     modules::SettingsStoreConfig settingsCfg;
     settingsCfg.path = "build/test_checkmate_animation_pipeline.json";
@@ -154,7 +154,7 @@ int main() {
     Check(engine.SetFen(fenMate), "SetFen(mate)");
 
     // Capture checkmate start time deterministically.
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     modules::EngineDerivedState derived;
     derived.RefreshFromEngine(engine);
     Check(derived.inCheckmate, "derived.inCheckmate");
@@ -179,7 +179,7 @@ int main() {
     in.menuActive = false;
 
     // Checkmate should keep the king and contributors readable while pulsing their squares.
-    fxe::ManualMillis::SetNowMs(200);
+    fxc::ManualMillis::SetNowMs(200);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledBefore, edgeBefore, gridBefore);
     const modules::Rgb kingBefore = PieceLedAt(ledBefore, 39);
@@ -200,7 +200,7 @@ int main() {
     Check(!RgbEqual(edgeBefore[16], edgeBefore[0]),
           "white-win checkmate animates the winning P1 home edge");
 
-    fxe::ManualMillis::SetNowMs(1300);
+    fxc::ManualMillis::SetNowMs(1300);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledImpact, edgeImpact, gridImpact);
     const modules::Rgb kingImpact = PieceLedAt(ledImpact, 39);
@@ -222,7 +222,7 @@ int main() {
         std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> sampleLed{};
         std::array<modules::Rgb, modules::EDGE_LED_COUNT> sampleEdge{};
         std::array<modules::Rgb, 64> sampleGrid{};
-        fxe::ManualMillis::SetNowMs(sampleMs);
+        fxc::ManualMillis::SetNowMs(sampleMs);
         test_support::ComposeWithSnapshot(
             in, sm, derived, &engine, sampleLed, sampleEdge, sampleGrid);
         const uint8_t peak = BrightestHomeIndex(sampleEdge, 16U);
@@ -243,10 +243,10 @@ int main() {
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> pulseLowLed{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> pulseLowEdge{};
     std::array<modules::Rgb, 64> pulseLowGrid{};
-    fxe::ManualMillis::SetNowMs(1100U);
+    fxc::ManualMillis::SetNowMs(1100U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, pulseHighLed, pulseHighEdge, pulseHighGrid);
-    fxe::ManualMillis::SetNowMs(2200U);
+    fxc::ManualMillis::SetNowMs(2200U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, pulseLowLed, pulseLowEdge, pulseLowGrid);
     Check(!FramesEqual(pulseHighGrid, pulseLowGrid),
@@ -283,7 +283,7 @@ int main() {
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> fireworksImpactEdge{};
     std::array<modules::Rgb, 64> fireworksImpactGrid{};
 
-    fxe::ManualMillis::SetNowMs(200U);
+    fxc::ManualMillis::SetNowMs(200U);
     test_support::ComposeWithSnapshot(
         fireLobIn,
         sm,
@@ -292,7 +292,7 @@ int main() {
         fireLobBeforeLed,
         fireLobBeforeEdge,
         fireLobBeforeGrid);
-    fxe::ManualMillis::SetNowMs(910U);
+    fxc::ManualMillis::SetNowMs(910U);
     test_support::ComposeWithSnapshot(
         fireLobIn,
         sm,
@@ -321,7 +321,7 @@ int main() {
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> fireworksStyleLed{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> fireworksStyleEdge{};
     std::array<modules::Rgb, 64> fireworksStyleGrid{};
-    fxe::ManualMillis::SetNowMs(1050U);
+    fxc::ManualMillis::SetNowMs(1050U);
     test_support::ComposeWithSnapshot(
         in,
         sm,
@@ -344,7 +344,7 @@ int main() {
         std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> styleLaterLed{};
         std::array<modules::Rgb, modules::EDGE_LED_COUNT> styleLaterEdge{};
         std::array<modules::Rgb, 64> styleLaterGrid{};
-        fxe::ManualMillis::SetNowMs(350U);
+        fxc::ManualMillis::SetNowMs(350U);
         test_support::ComposeWithSnapshot(
             in,
             sm,
@@ -353,7 +353,7 @@ int main() {
             styleEarlyLed,
             styleEarlyEdge,
             styleEarlyGrid);
-        fxe::ManualMillis::SetNowMs(1050U);
+        fxc::ManualMillis::SetNowMs(1050U);
         test_support::ComposeWithSnapshot(
             in,
             sm,
@@ -376,7 +376,7 @@ int main() {
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> minimalLaterLed{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> minimalLaterEdge{};
     std::array<modules::Rgb, 64> minimalLaterGrid{};
-    fxe::ManualMillis::SetNowMs(500U);
+    fxc::ManualMillis::SetNowMs(500U);
     test_support::ComposeWithSnapshot(
         in,
         sm,
@@ -385,7 +385,7 @@ int main() {
         minimalEarlyLed,
         minimalEarlyEdge,
         minimalEarlyGrid);
-    fxe::ManualMillis::SetNowMs(1500U);
+    fxc::ManualMillis::SetNowMs(1500U);
     test_support::ComposeWithSnapshot(
         in,
         sm,
@@ -435,14 +435,14 @@ int main() {
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> emptyTravelLed{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> emptyTravelEdge{};
     std::array<modules::Rgb, 64> emptyTravelGrid{};
-    fxe::ManualMillis::SetNowMs(200U);
+    fxc::ManualMillis::SetNowMs(200U);
     test_support::ComposeWithSnapshot(
         fireLobIn, sm, derived, &engine,
         emptyTravelLed, emptyTravelEdge, emptyTravelGrid);
     Check(Intensity(PieceLedAt(emptyTravelLed, 14U)) > 0U &&
               Intensity(PieceLedAt(emptyTravelLed, 39U)) == 0U,
           "Fire Lob travel may glow at its source without reviving the absent king");
-    fxe::ManualMillis::SetNowMs(1900U);
+    fxc::ManualMillis::SetNowMs(1900U);
     test_support::ComposeWithSnapshot(
         fireLobIn, sm, derived, &engine,
         emptyTravelLed, emptyTravelEdge, emptyTravelGrid);
@@ -466,10 +466,10 @@ int main() {
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> lateEdge{};
     std::array<modules::Rgb, 64> lateGrid{};
 
-    fxe::ManualMillis::SetNowMs(1300U);
+    fxc::ManualMillis::SetNowMs(1300U);
     test_support::ComposeWithSnapshot(
         in, sm, earlyEpisode, &engine, earlyLed, earlyEdge, earlyGrid);
-    fxe::ManualMillis::SetNowMs(5300U);
+    fxc::ManualMillis::SetNowMs(5300U);
     test_support::ComposeWithSnapshot(
         in, sm, lateEpisode, &engine, lateLed, lateEdge, lateGrid);
     Check(FramesEqual(earlyEdge, lateEdge),
@@ -479,7 +479,7 @@ int main() {
 
     // Fatal game-over owns the complete frame. Stale lower-priority flags must
     // not alter either board or status output.
-    fxe::ManualMillis::SetNowMs(1300U);
+    fxc::ManualMillis::SetNowMs(1300U);
     runtime::InteractionModelSnapshot baselineSnapshot =
         test_support::BuildInteractionSnapshot(sm, earlyEpisode, &engine);
     modules::led_frame_composer::ComposeInputs baselineIn = in;
@@ -565,7 +565,7 @@ int main() {
     blackWinEngine.Reset();
     Check(blackWinEngine.SetFen(WHITE_MATED_FEN), "SetFen(white mated)");
     modules::EngineDerivedState blackWinDerived;
-    fxe::ManualMillis::SetNowMs(9000U);
+    fxc::ManualMillis::SetNowMs(9000U);
     blackWinDerived.RefreshFromEngine(blackWinEngine);
     Check(blackWinDerived.inCheckmate, "white-mated fixture is checkmate");
     runtime::GameStateMachine blackWinSm(smCfg);
@@ -576,7 +576,7 @@ int main() {
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> blackWinLed{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> blackWinEdge{};
     std::array<modules::Rgb, 64> blackWinGrid{};
-    fxe::ManualMillis::SetNowMs(9200U);
+    fxc::ManualMillis::SetNowMs(9200U);
     test_support::ComposeWithSnapshot(in,
                                       blackWinSm,
                                       blackWinDerived,

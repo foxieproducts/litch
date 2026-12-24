@@ -263,8 +263,8 @@ void RuntimeWriteFixture(const std::string& path) {
     std::filesystem::create_directory(path+".tmp"); Write(path+".tmp/block","occupied");
     Check(!writer.SaveNowBlocking(),"real write failure injected");
     source.ReportAsyncSaveFailure(writer.GetLastError(), writer.HasConfirmedStorageFailure()
-        ? fxe::SettingsStore::StorageFailureEvidence::Confirmed
-        : fxe::SettingsStore::StorageFailureEvidence::Unconfirmed);
+        ? fxc::SettingsStore::StorageFailureEvidence::Confirmed
+        : fxc::SettingsStore::StorageFailureEvidence::Unconfirmed);
     Check(std::strstr(s.HomeStateLine().CStr(),"\"ps\"")==nullptr,"obstructed open path is not proof of flash failure");
     std::filesystem::remove_all(path+".tmp");
     writer.SetStorageAccessCallbacks(nullptr,[&]() {
@@ -272,8 +272,8 @@ void RuntimeWriteFixture(const std::string& path) {
     });
     Check(!writer.SaveNowBlocking(),"real readback verification failure injected");
     source.ReportAsyncSaveFailure(writer.GetLastError(), writer.HasConfirmedStorageFailure()
-        ? fxe::SettingsStore::StorageFailureEvidence::Confirmed
-        : fxe::SettingsStore::StorageFailureEvidence::Unconfirmed);
+        ? fxc::SettingsStore::StorageFailureEvidence::Confirmed
+        : fxc::SettingsStore::StorageFailureEvidence::Unconfirmed);
     Check(writer.GetLastError()==modules::SettingsStoreError::VerifyFailed &&
         writer.HasConfirmedStorageFailure() && source.HasConfirmedStorageFailure() && source.HasTerminalSaveFailure(),
         "real failed readback confirms storage failure for the persistence owner");
@@ -300,27 +300,27 @@ int main() {
     Check(normal.maxTotalCurrentMa==modules::S3_NORMAL_TOTAL_CURRENT_MA,
           "unreadable settings alone do not reduce power without a brownout latch");
     {
-        fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-        fxe::ManualMillis::SetNowMs(0U);
+        fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+        fxc::ManualMillis::SetNowMs(0U);
         modules::SettingsStore settings;
         settings.DisablePersistenceForSession();
         firmware::SleepController sleep;
         sleep.Update(settings, 0U, firmware::SleepSuppression::Allow);
-        fxe::ManualMillis::AdvanceMs(3600000U);
-        sleep.Update(settings, fxe::Millis(), firmware::SleepSuppression::Allow);
+        fxc::ManualMillis::AdvanceMs(3600000U);
+        sleep.Update(settings, fxc::Millis(), firmware::SleepSuppression::Allow);
         Check(sleep.GetState() == firmware::SleepState::Awake,
               "session-only state prevents automatic idle sleep without blocking explicit control");
-        Check(sleep.RequestSleep(firmware::SleepRequestOrigin::Idle, fxe::Millis(), true),
+        Check(sleep.RequestSleep(firmware::SleepRequestOrigin::Idle, fxc::Millis(), true),
               "prior idle countdown is a real accepted request");
-        sleep.Update(settings, fxe::Millis(), firmware::SleepSuppression::Allow);
+        sleep.Update(settings, fxc::Millis(), firmware::SleepSuppression::Allow);
         Check(sleep.GetState() == firmware::SleepState::Awake,
               "save failure cancels a pending automatic countdown");
         for (const auto origin : {firmware::SleepRequestOrigin::Menu, firmware::SleepRequestOrigin::Console}) {
-            Check(sleep.RequestSleep(origin, fxe::Millis(), false) &&
+            Check(sleep.RequestSleep(origin, fxc::Millis(), false) &&
                       sleep.GetState() == firmware::SleepState::Countdown,
                   "explicit RAM-only power-off retains the visible cue");
-            fxe::ManualMillis::AdvanceMs(3500U);
-            sleep.Update(settings, fxe::Millis(), firmware::SleepSuppression::Allow);
+            fxc::ManualMillis::AdvanceMs(3500U);
+            sleep.Update(settings, fxc::Millis(), firmware::SleepSuppression::Allow);
             Check(sleep.GetState() == firmware::SleepState::Preparing,
                   "storage failure allows explicit preparation after the common cue and fade");
             sleep.NoteHigherPriorityState();

@@ -2,7 +2,7 @@
 #include "firmware/compliance_test.hpp"
 #include "firmware/firmware_internal.hpp"
 #include "console.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include <Arduino.h>
 
 namespace firmware::compliance {
@@ -21,7 +21,7 @@ constexpr const char* USAGE =
     "comptest: start|core|rail|led|ble|combined|status|stop; rail on|off; level 0..5; pattern static|animated; color white|red|green|blue|rgb; budget detected|500|1500|3000; ble off|advertise|traffic";
 }
 
-bool Session::Begin(fxe::Console& console, const Load& load) {
+bool Session::Begin(fxc::Console& console, const Load& load) {
     auto& sys = firmware_internal::GetSystem();
     if (sys.hardwareTest.IsActive() || sys.amptest.IsActive() || sys.amptestVerify.IsActive() ||
         sys.ble.IsOtaInProgress() || sys.rebootPersistencePending ||
@@ -43,7 +43,7 @@ bool Session::Begin(fxe::Console& console, const Load& load) {
     }
     m_savedRail = savedRail;
     m_savedAmbient = savedAmbient;
-    m_startedAtMs = fxe::Millis(); m_lastTrafficMs = m_startedAtMs;
+    m_startedAtMs = fxc::Millis(); m_lastTrafficMs = m_startedAtMs;
     m_trafficPublished = 0U; m_trafficSkipped = 0U;
     m_rxBaseline = sys.ble.SessionIngressCount(); m_txBaseline = sys.ble.SessionNotifyCount();
     if (!sys.factoryBootOnly) sys.gamePersistence.RequestCancelAllThinking();
@@ -59,7 +59,7 @@ bool Session::Begin(fxe::Console& console, const Load& load) {
     return true;
 }
 
-bool Session::Command(fxe::Console& console, const std::string_view action,
+bool Session::Command(fxc::Console& console, const std::string_view action,
                       const std::string_view value) {
     if ((action == "status" || action == "stop") && value.empty()) {
         if (action == "stop" && !Stop()) {
@@ -94,7 +94,7 @@ bool Session::Apply(const Load& load) {
     // Existing factory owner quiesces election/peer work before taking the
     // temporary BLE load.
     sys.factoryRadio.Update(false, false, modules::ManufacturingTestStage::Inactive,
-                            sys.ble, fxe::Millis());
+                            sys.ble, fxc::Millis());
     return true;
 }
 
@@ -102,7 +102,7 @@ void Session::Update() {
     if (!m_active) return;
     auto& sys = firmware_internal::GetSystem();
     if (sys.ble.IsOtaInProgress()) { Stop(); return; }
-    const uint32_t now = fxe::Millis();
+    const uint32_t now = fxc::Millis();
     if (m_load.ble == BleLoad::Traffic && now - m_lastTrafficMs >= 50U) {
         m_lastTrafficMs = now;
         if (sys.ble.RefreshDiagnosticPhysicalInputState()) ++m_trafficPublished;
@@ -116,7 +116,7 @@ void Session::Render() {
     // A disabled rail is silent: never clock an unpowered LED chain.
     if (!m_load.rail) return;
     const auto frame = ComposeLoad(m_load, sys.runtimeHardware.resolved.revision,
-                                  fxe::Millis() - m_startedAtMs);
+                                  fxc::Millis() - m_startedAtMs);
     firmware_internal::RenderPhysicalFrameWithPowerBudget(sys, frame, 256U);
 }
 
@@ -140,7 +140,7 @@ bool Session::Stop() {
     return true;
 }
 
-void Session::PrintStatus(fxe::Console& console) const {
+void Session::PrintStatus(fxc::Console& console) const {
     const auto& sys = firmware_internal::GetSystem();
     const auto detected = sys.usbCcSampleValid ? sys.lastUsbCcAdvertisedLevel : hardware::UsbCcLevel::Unknown;
     console.PrintLn("comptest: active=%u 5v_en=%u level=%u/5 pattern=%s color=%s detected_usb=%s source_ceiling_ma=%u requested_ceiling_ma=%u runtime_total_limit_ma=%u led_limit_ma=%u requested_led_ma=%u applied_led_ma=%u",

@@ -1,7 +1,7 @@
 #include "bounded_hint_engine.hpp"
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/settings_store.hpp"
 #include "runtime/game_state_machine.hpp"
@@ -24,7 +24,7 @@ void DispatchQueuedCpuObservation(runtime::InteractionDispatcher& dispatcher,
                                   const uint64_t before,
                                   const uint64_t after) {
     dispatcher.DispatchBoardObservation(runtime::BoardObservationEvent{
-        fxe::Millis(), sequence++, before ^ after, after});
+        fxc::Millis(), sequence++, before ^ after, after});
 }
 
 void TestQueuedCpuCaptureKeepsTakebackCandidate() {
@@ -34,7 +34,7 @@ void TestQueuedCpuCaptureKeepsTakebackCandidate() {
                         const uint32_t liftAtMs,
                         const uint8_t captureOrder) {
         (void)std::remove(path);
-        fxe::ManualMillis::SetNowMs(100000U + liftAtMs);
+        fxc::ManualMillis::SetNowMs(100000U + liftAtMs);
         modules::SettingsStoreConfig settingsConfig;
         settingsConfig.path = path;
         settingsConfig.deferredSaveDelayMs = 999999U;
@@ -69,16 +69,16 @@ void TestQueuedCpuCaptureKeepsTakebackCandidate() {
         const uint64_t rookPlaced = rookLifted | (1ULL << 39U);
         DispatchQueuedCpuObservation(
             dispatcher, sequence, rookLifted, rookPlaced);
-        fxe::ManualMillis::AdvanceMs(11U);
-        dispatcher.DispatchTick(fxe::Millis());
+        fxc::ManualMillis::AdvanceMs(11U);
+        dispatcher.DispatchTick(fxc::Millis());
         coordinator.Update();
-        const uint32_t moveCommittedAt = fxe::Millis();
+        const uint32_t moveCommittedAt = fxc::Millis();
         CheckQueuedCpu(coordinator.GetUndoHistoryMoveCount() == 1U,
                        "queued CPU takeback: human rook move committed");
 
         for (uint8_t tick = 0U;
              tick < 30U && !stateMachine.HasQueuedCpuMove(); ++tick) {
-            fxe::ManualMillis::AdvanceMs(tick == 0U ? 21U : 10U);
+            fxc::ManualMillis::AdvanceMs(tick == 0U ? 21U : 10U);
             stateMachine.Tick();
             coordinator.Update();
         }
@@ -95,11 +95,11 @@ void TestQueuedCpuCaptureKeepsTakebackCandidate() {
             return;
         }
 
-        const uint32_t elapsed = fxe::Millis() - moveCommittedAt;
+        const uint32_t elapsed = fxc::Millis() - moveCommittedAt;
         CheckQueuedCpu(elapsed <= liftAtMs,
                        "queued CPU takeback: CPU choice queues before grace sample");
         if (elapsed < liftAtMs) {
-            fxe::ManualMillis::AdvanceMs(liftAtMs - elapsed);
+            fxc::ManualMillis::AdvanceMs(liftAtMs - elapsed);
         }
 
         if (captureOrder != 0U && captureOrder != 3U) {
@@ -136,8 +136,8 @@ void TestQueuedCpuCaptureKeepsTakebackCandidate() {
             const uint64_t captured = occupied | (1ULL << 39U);
             DispatchQueuedCpuObservation(
                 dispatcher, sequence, occupied, captured);
-            fxe::ManualMillis::AdvanceMs(11U);
-            dispatcher.DispatchTick(fxe::Millis());
+            fxc::ManualMillis::AdvanceMs(11U);
+            dispatcher.DispatchTick(fxc::Millis());
             coordinator.Update();
             char capturedFen[160] = {};
             const bool fenRead = engine.GetFen(capturedFen, sizeof(capturedFen));
@@ -190,7 +190,7 @@ void TestQueuedCpuCaptureKeepsTakebackCandidate() {
                            ? "queued CPU takeback: +2s victim lift preserves reply and grace"
                            : "queued CPU takeback: +4.9s victim lift preserves reply and grace");
         if (liftAtMs >= 4900U) {
-            fxe::ManualMillis::AdvanceMs(200U);
+            fxc::ManualMillis::AdvanceMs(200U);
             coordinator.Update();
             CheckQueuedCpu(stateMachine.HasQueuedCpuMove() &&
                                coordinator.GetUndoHistoryMoveCount() == 1U &&

@@ -38,7 +38,7 @@ def generate(kind, suites_dir, output):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("native", "foxie"))
+    parser.add_argument("kind", choices=("native", "cortex"))
     parser.add_argument("suites", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()

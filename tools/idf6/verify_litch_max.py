@@ -20,7 +20,6 @@ FORBIDDEN_NAMES = {
     "build", "cache", "cmakefiles", "cmakecache.txt",
     ".sconsign.dblite", ".ninja_log", ".ninja_deps",
 }
-HEADER_NAMES = ("fixed_string.hpp", "format.hpp")
 
 
 def _require(condition: bool, message: str) -> None:
@@ -163,17 +162,6 @@ def verify_snapshot(project_root: str | Path, source_sha: str = "HEAD") -> dict:
         blob = hashlib.sha1(b"blob " + str(len(content)).encode("ascii") + b"\0" + content).hexdigest()
         _require(blob == oid, f"bytes differ from pinned Git blob: {relative}")
         records[relative] = {"mode": mode, "sha256": hashlib.sha256(content).hexdigest()}
-    shared_headers = [f"lib/foxie_embedded/include/foxie_embedded/{name}" for name in HEADER_NAMES]
-    selected_headers = _tree_entries(root, revision, "--", *shared_headers)
-    for name, shared_path in zip(HEADER_NAMES, shared_headers):
-        relative = f"third_party/foxie_embedded/include/foxie_embedded/{name}"
-        _require(relative in records, f"missing bundled utility header: {name}")
-        selected = selected_headers.get(shared_path, ())
-        _require(selected[:2] in (("100644", "blob"), ("100755", "blob")) and
-                 selected[2] == entries[relative][2], f"bundled utility header differs from selected firmware: {name}")
-        original = _ordinary_path(root, shared_path)
-        _require(hashlib.sha256(original.read_bytes()).hexdigest() == records[relative]["sha256"],
-                 f"bundled utility header differs from firmware copy: {name}")
     return {"schema": 1, "repository": REPOSITORY, "commit": commit, "tree": tree, "files": records}
 
 

@@ -133,59 +133,38 @@ void BleSettings::Reset() {
 }
 
 uint32_t BleSettings::AdvanceConnectionEpoch() {
-    return m_ingressConnectionEpoch.fetch_add(
-               1U, std::memory_order_acq_rel) +
-           1U;
+    return m_connection.AdvanceConnectionEpoch();
 }
 
 uint32_t BleSettings::CurrentConnectionEpoch() const {
-    return m_ingressConnectionEpoch.load(std::memory_order_acquire);
+    return m_connection.CurrentConnectionEpoch();
 }
 
 bool BleSettings::OwnsConnectionEpoch(const uint32_t connectionEpoch) const {
-    return connectionEpoch != 0U &&
-           connectionEpoch == CurrentConnectionEpoch() &&
-           connectionEpoch == m_activeConnectionEpoch.load(std::memory_order_acquire);
+    return m_connection.OwnsConnectionEpoch(connectionEpoch);
 }
 
 void BleSettings::ResetConnectionState() {
-    m_activeConnectionEpoch.store(AdvanceConnectionEpoch(), std::memory_order_release);
-    ReleaseTrackedControlRequests();
-    m_subscriptionValue.store(0U, std::memory_order_release);
-    m_ingressSubscriptionValue.store(0U, std::memory_order_release);
-    m_ingressSubscriptionEpoch.store(0U, std::memory_order_release);
-    m_ingressSubscriptionRevision.fetch_add(1U, std::memory_order_acq_rel);
+    m_connection.ResetConnectionState(ReleasePreviousRequests, this);
     m_enumerateCursor = 0U;
 }
 
 bool BleSettings::ActivateConnectionEpoch(const uint32_t connectionEpoch) {
-    if (connectionEpoch == 0U ||
-        connectionEpoch != CurrentConnectionEpoch()) {
-        return false;
-    }
-    m_activeConnectionEpoch.store(connectionEpoch, std::memory_order_release);
-    ReleaseTrackedControlRequests();
-    for (;;) {
-        const uint32_t revision =
-            m_ingressSubscriptionRevision.load(std::memory_order_acquire);
-        const uint16_t projectedSubscription =
-            m_ingressSubscriptionEpoch.load(std::memory_order_acquire) == connectionEpoch
-                ? m_ingressSubscriptionValue.load(std::memory_order_acquire)
-                : 0U;
 #if defined(LITCH_NATIVE)
-        if (m_subscriptionActivationTestHook != nullptr) {
-            const auto hook = m_subscriptionActivationTestHook;
-            void* const context = m_subscriptionActivationTestContext;
-            m_subscriptionActivationTestHook = nullptr;
-            m_subscriptionActivationTestContext = nullptr;
-            hook(context);
-        }
+    const auto duringProjection = [](void* context) {
+        auto& settings = *static_cast<BleSettings*>(context);
+        const auto hook = settings.m_subscriptionActivationTestHook;
+        void* const target = settings.m_subscriptionActivationTestContext;
+        settings.m_subscriptionActivationTestHook = nullptr;
+        settings.m_subscriptionActivationTestContext = nullptr;
+        if (hook != nullptr) hook(target);
+    };
+    if (!m_connection.ActivateConnectionEpoch(connectionEpoch, ReleasePreviousRequests,
+                                              this, duringProjection, this)) return false;
+#else
+    if (!m_connection.ActivateConnectionEpoch(connectionEpoch, ReleasePreviousRequests,
+                                              this)) return false;
 #endif
-        m_subscriptionValue.store(projectedSubscription, std::memory_order_release);
-        if (m_ingressSubscriptionRevision.load(std::memory_order_acquire) == revision) {
-            break;
-        }
-    }
     m_enumerateCursor = 0U;
     return true;
 }

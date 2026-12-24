@@ -37,7 +37,7 @@ class FirmwareDigestWorkerTest(unittest.TestCase):
             result = subprocess.run([
                 "c++", "-std=c++17", "-DLITCH_ESP32", "-DLITCH_ESP32S3", "-DLITCH_NATIVE",
                 "-I", str(FIXTURE), "-I", str(ROOT / "include"),
-                "-I", str(ROOT / "lib/foxie_embedded/include"),
+                "-I", str(ROOT / "lib/cortex/include"),
                 str(ROOT / "src/firmware_digest_provider_esp32.cpp"),
                 str(ROOT / "src/firmware_digest_provider.cpp"),
                 str(ROOT / "src/ota_image_identity_esp32.cpp"),

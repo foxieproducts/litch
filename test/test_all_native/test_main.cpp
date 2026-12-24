@@ -5,7 +5,7 @@
 
 #include <litch_suite_registry.hpp>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 // tools/native/generate.py supplies the suite registry and independent translation units.
 
@@ -29,8 +29,8 @@ static int RunOne(const char* name, int (*fn)()) {
         return 0;
     }
     ++g_runCount;
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0);
 
     std::printf("[ALL_NATIVE] begin %s\n", name);
     std::fflush(stdout);
@@ -62,8 +62,8 @@ int main(int argc, char** argv) {
     if (filter == nullptr || filter[0] == '\0') PrintSuites();
 
     // Default the global millis source to a deterministic clock for native tests.
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0);
 
     int failures = 0;
 

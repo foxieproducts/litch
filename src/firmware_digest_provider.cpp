@@ -2,7 +2,7 @@
 
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace modules {
 
@@ -38,7 +38,7 @@ void FirmwareDigestProvider::Complete(const uint8_t* const digest) {
 
 void FirmwareDigestProvider::CompleteStandalone(const uint8_t* const digest, const uint32_t timeoutMs) {
     if (!CopyPendingDigest(digest)) return;
-    const bool expired = static_cast<uint32_t>(fxe::Millis() - m_standaloneStartedMs) >= timeoutMs;
+    const bool expired = static_cast<uint32_t>(fxc::Millis() - m_standaloneStartedMs) >= timeoutMs;
     m_state.store(expired ? FirmwareDigestState::Error : FirmwareDigestState::Ready, std::memory_order_release);
 }
 

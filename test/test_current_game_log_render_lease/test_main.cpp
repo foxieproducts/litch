@@ -11,9 +11,9 @@
 #include <unistd.h>
 static uint64_t modelNow = 0;
 #include "firmware/led_runtime_admission.hpp"
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/performance_telemetry.hpp"
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/performance_telemetry.hpp"
+#include "fxc/settings_store.hpp"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "hardware/board_led_output_mapping.hpp"
@@ -85,12 +85,12 @@ static int BatchTruncate(const char *p, off_t n) {
     batch_sdk::Touch("truncate");
     return ::truncate(batch_sdk::Path(p).c_str(), n);
 }
-namespace fxe {
+namespace fxc {
 bool TryMountLittleFsErasedPartitionSafe(bool) {
     batch_sdk::Touch("mount");
     return true;
 }
-} // namespace fxe
+} // namespace fxc
 // Native SettingsStore SaveImpl remains the aggregate owner. The actual worker
 // still acquires its hooks around that save; native filesystem calls are not
 // individually observed by the log adapter SDK below.
@@ -166,12 +166,12 @@ static int RunCapturedDuckSaveCase(const char* capture, const std::filesystem::p
     std::filesystem::create_directories(root);
     batch_sdk::root = root;
     batch_sdk::access = nullptr;
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     modelNow = 0U;
     advance = [](const unsigned ms) {
         modelNow += ms;
-        fxe::ManualMillis::SetNowMs(modelNow);
+        fxc::ManualMillis::SetNowMs(modelNow);
     };
     std::ifstream input(capture);
     const std::string json((std::istreambuf_iterator<char>(input)), {});
@@ -187,10 +187,10 @@ static int RunCapturedDuckSaveCase(const char* capture, const std::filesystem::p
         static_cast<unsigned long long>(state.gameHistory.lineRevision));
     Need(built, "captured Duck snapshot reader succeeds");
 
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     const auto path = (root / "settings.json").string();
     config.path = path.c_str();
-    fxe::SettingsStore source(config);
+    fxc::SettingsStore source(config);
     source.Doc().set(completed);
     modules::current_game_log::CommitPointer capturedPointer;
     Need(modules::current_game_log::ReadCommitPointer(source.Doc(), capturedPointer), "captured pointer reads");
@@ -206,7 +206,7 @@ static int RunCapturedDuckSaveCase(const char* capture, const std::filesystem::p
     source.Doc()["GAME_HISTORY_V1"][3U] = 0U;
     hardware::RmtFlashArbiter arbiter;
     advance = [&](const unsigned ms) {
-        modelNow += ms; fxe::ManualMillis::SetNowMs(modelNow);
+        modelNow += ms; fxc::ManualMillis::SetNowMs(modelNow);
         if (arbiter.TryBeginRender()) arbiter.EndRender();
     };
     firmware::BatchSettingsPersistenceWorker worker(config);
@@ -276,8 +276,8 @@ int RunFullSaveCase(int argc, char **argv) {
     ioCost = std::atoi(argv[3]);
     std::filesystem::create_directories(root);
     batch_sdk::root = root;
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0);
     modelNow = 0;
     hardware::RmtFlashArbiter a;
     hardware::LedDeliveryTelemetry led;
@@ -287,7 +287,7 @@ int RunFullSaveCase(int argc, char **argv) {
     unsigned attemptsDuringIo = 0;
     unsigned transfer = 11;
     auto tick = [&] {
-        fxe::ManualMillis::SetNowMs(modelNow);
+        fxc::ManualMillis::SetNowMs(modelNow);
         if (renderActive && modelNow >= completeAt) {
             led.OnOutcome(hardware::LedDeliveryOutcome::Confirmed, modelNow);
             a.EndRender();
@@ -318,10 +318,10 @@ int RunFullSaveCase(int argc, char **argv) {
         }
     };
     tick();
-    fxe::SettingsStoreConfig cfg;
+    fxc::SettingsStoreConfig cfg;
     std::string path = (root / "s").string();
     cfg.path = path.c_str();
-    fxe::SettingsStore source(cfg);
+    fxc::SettingsStore source(cfg);
     std::ifstream fixture(FixturePath());
     std::string json((std::istreambuf_iterator<char>(fixture)), {});
     Need(!deserializeJson(source.Doc(), json), "actual107 fixture decode");
@@ -363,7 +363,7 @@ int RunFullSaveCase(int argc, char **argv) {
     remateDoc.set(journey.SettingsForPersistenceTest().Doc());
     // Restore deterministic measurement origin after actual production journey.
     modelNow = 0;
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     firmware::BatchSettingsPersistenceWorker worker(cfg);
     firmware::CurrentGameLogStorage storage(worker);
     firmware::BatchCurrentGameLogService service(storage.Ops());
@@ -464,7 +464,7 @@ int RunFullSaveCase(int argc, char **argv) {
         Need(worker.GetFailureCount() > failures &&
                  service.CommittedPointer().generation == authority.generation,
              "failed candidate does not promote");
-        fxe::SettingsStore durable(cfg);
+        fxc::SettingsStore durable(cfg);
         Need(durable.Load(), "prior settings survives failure");
         modules::current_game_log::CommitPointer prior;
         Need(modules::current_game_log::ReadCommitPointer(durable.Doc(), prior) &&
@@ -555,7 +555,7 @@ int RunFullSaveCase(int argc, char **argv) {
     std::printf("GUARD cache_EOF_crosswindow_large_mutation_slot_batch=PASS adapter_size=%zu\n",
                 sizeof(storage));
     batch_sdk::access = nullptr;
-    fxe::SettingsStore verify(cfg);
+    fxc::SettingsStore verify(cfg);
     Need(verify.Load(), "native settings reopen");
     modules::current_game_log::CommitPointer pointer;
     Need(modules::current_game_log::ReadCommitPointer(verify.Doc(), pointer) &&
@@ -621,8 +621,8 @@ int RunJourney(const char *settingsPath, unsigned cost, bool restoreOnly) {
     batch_sdk::access = nullptr;
     batch_wdt_sdk::resets = 0;
     advance = nullptr;
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0);
     // Use the same bounded Hint policy as the other frozen-clock storage replays.
     test_support::BoundedHintEngine engine;
     virtual_litch_config cfg{};
@@ -680,12 +680,12 @@ int RunJourney(const char *settingsPath, unsigned cost, bool restoreOnly) {
     hardware::RmtFlashArbiter arbiter;
     firmware::LedRuntimeAdmission admission;
     hardware::LedDeliveryTelemetry delivery;
-    fxe::PerformanceTelemetry loop;
+    fxc::PerformanceTelemetry loop;
     uint32_t now = session.State().now_ms;
     uint64_t latched = 0, previousDesired = 0;
     unsigned desiredChanges = 0, deliveredChanges = 0;
     auto tick = [&] {
-        fxe::ManualMillis::SetNowMs(now);
+        fxc::ManualMillis::SetNowMs(now);
         loop.OnLoop();
         auto desired = session.PhysicalFrame().frame_hash;
         if (desired != previousDesired) {
@@ -818,8 +818,8 @@ static int RunOpeningUndoAndDuckJourney(const std::filesystem::path& root, const
     std::filesystem::create_directories(root);
     batch_sdk::root = root;
     batch_sdk::counts.clear(); batch_sdk::calls = batch_sdk::unleased = 0U;
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
-    modelNow = 0U; fxe::ManualMillis::SetNowMs(0U);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
+    modelNow = 0U; fxc::ManualMillis::SetNowMs(0U);
     virtual_litch_config cfg{}; virtual_litch_default_config(&cfg);
     cfg.hardware = VIRTUAL_LITCH_HARDWARE_S3; cfg.strong_power_source = 1U;
     test_support::BoundedHintEngine engine;
@@ -834,25 +834,25 @@ static int RunOpeningUndoAndDuckJourney(const std::filesystem::path& root, const
     auto& source = session.SettingsForPersistenceTest();
     hardware::RmtFlashArbiter arbiter;
     const std::string path = (root / "s").string();
-    fxe::SettingsStoreConfig storageConfig; storageConfig.path = path.c_str();
+    fxc::SettingsStoreConfig storageConfig; storageConfig.path = path.c_str();
     firmware::BatchSettingsPersistenceWorker worker(storageConfig);
     firmware::CurrentGameLogStorage storage(worker);
     firmware::BatchCurrentGameLogService service(storage.Ops());
     Need(service.Configure(worker, source.Doc()) && (worker.SetStorageAccessTestHook(&ObserveStorage, nullptr), worker.Begin(source)), "opening journey real persistence owners begin");
     firmware::BatchSettingsPersistenceWorker::SaveReceipt receipt = 0U;
     source.SetAsyncSaveAdmissionCallback([&](const JsonDocument& document) {
-        auto admission = fxe::SettingsStore::AsyncSaveAdmission::Rejected;
+        auto admission = fxc::SettingsStore::AsyncSaveAdmission::Rejected;
         (void)worker.EnqueueTracked(document, receipt, &admission);
         return admission;
     });
     batch_sdk::access = +[](const char*) {};
     advance = [&](unsigned n) {
         for (unsigned i = 0U; i < n; ++i) {
-            ++modelNow; fxe::ManualMillis::SetNowMs(modelNow);
+            ++modelNow; fxc::ManualMillis::SetNowMs(modelNow);
             if (arbiter.TryBeginRender()) arbiter.EndRender();
         }
     };
-    const auto syncClock = [&] { modelNow = session.State().now_ms; fxe::ManualMillis::SetNowMs(modelNow); };
+    const auto syncClock = [&] { modelNow = session.State().now_ms; fxc::ManualMillis::SetNowMs(modelNow); };
     const auto trace = [&](const char* stage, const double wallMs) {
         modules::GamePersistenceState state;
         Need(modules::ReadGamePersistenceState(source.Doc(), state), "journey reads actual snapshot");
@@ -974,7 +974,7 @@ static int RunOpeningUndoAndDuckJourney(const std::filesystem::path& root, const
         if (refuseConsumer) {
             std::unique_lock<std::mutex> held(*queueMutex);
             firmware::BatchSettingsPersistenceWorker::SaveReceipt busyReceipt = 0U;
-            auto admission = fxe::SettingsStore::AsyncSaveAdmission::Rejected;
+            auto admission = fxc::SettingsStore::AsyncSaveAdmission::Rejected;
             auto request = std::async(std::launch::async, [&] {
                 return worker.EnqueueTracked(source.Doc(), busyReceipt, &admission);
             });
@@ -982,7 +982,7 @@ static int RunOpeningUndoAndDuckJourney(const std::filesystem::path& root, const
             held.unlock();
             const bool accepted = request.get();
             Need(returned && !accepted && busyReceipt == 0U &&
-                     admission == fxe::SettingsStore::AsyncSaveAdmission::Deferred,
+                     admission == fxc::SettingsStore::AsyncSaveAdmission::Deferred,
                  "held consumer queue lock returns Deferred without waiting or owning a receipt");
         }
         if (relocateOpening) {
@@ -1019,7 +1019,7 @@ static int RunOpeningUndoAndDuckJourney(const std::filesystem::path& root, const
             source.Update();
             session.Advance(2000U);
             drain("after-undo-Duck-consumer-retry");
-            fxe::SettingsStore durable(storageConfig);
+            fxc::SettingsStore durable(storageConfig);
             Need(durable.Load() && durable.ReadValue("BRIGHTNESS", 0U) == 8U &&
                      service.CommittedPointer().currentPly == 1U && !source.IsDisabled(),
                  "consumer retry durably saves the latest preference and complete Duck turn");
@@ -1041,7 +1041,7 @@ static int RunOpeningUndoAndDuckJourney(const std::filesystem::path& root, const
                      !service.TakeArchiveCompletion(succeeded, completion),
                  "stale archive acknowledgement fails exactly once without vetoing the newer turn");
         }
-        fxe::SettingsStore finalDisk(storageConfig);
+        fxc::SettingsStore finalDisk(storageConfig);
         Need(finalDisk.Load() && finalDisk.ReadValue("BRIGHTNESS", 0U) == 8U,
              "second Duck turn persists the latest unrelated preference");
         const bool followupOk = !source.IsDisabled() &&
@@ -1077,13 +1077,13 @@ static void RunWorkerOperationWitness(const std::filesystem::path& root) {
     release.set_value();
     holder.join();
     const std::string path = (root / "s").string();
-    fxe::SettingsStoreConfig config; config.path = path.c_str();
-    fxe::SettingsStore source(config);
+    fxc::SettingsStoreConfig config; config.path = path.c_str();
+    fxc::SettingsStore source(config);
     source.Doc()["BRIGHTNESS"] = 3U;
     hardware::RmtFlashArbiter arbiter;
     firmware::BatchSettingsPersistenceWorker worker(config);
     Need((worker.SetStorageAccessTestHook(&ObserveStorage, nullptr), worker.Begin(source)), "operation witness worker begins");
-    fxe::ScopedMillisProviderOverride clock(OperationWitnessClock);
+    fxc::ScopedMillisProviderOverride clock(OperationWitnessClock);
     modelNow = 0U;
     advance = [&](const unsigned ms) {
         modelNow += ms;
@@ -1139,9 +1139,9 @@ static void RunWorkerOperationWitness(const std::filesystem::path& root) {
          second.settingsLastOperation.saveGeneration == second.settingsWorstOperation.saveGeneration &&
          second.settingsLastOperation.saveGeneration != first.settingsLastOperation.saveGeneration,
          "new worker generation resets worst instead of retaining older 2 second operation");
-    Need(second.settingsLastOperation.kind == fxe::SettingsSaveOperationKind::Rename &&
-         second.settingsLastOperation.path == fxe::SettingsSavePathRole::Pending &&
-         second.settingsLastOperation.destination == fxe::SettingsSavePathRole::Primary &&
+    Need(second.settingsLastOperation.kind == fxc::SettingsSaveOperationKind::Rename &&
+         second.settingsLastOperation.path == fxc::SettingsSavePathRole::Pending &&
+         second.settingsLastOperation.destination == fxc::SettingsSavePathRole::Primary &&
          second.settingsLastOperation.succeeded && source.GetSaveCount() == 2U,
          "cached last operation reflects successful actual save promotion");
     Need(publication.calls != 0U && second.settingsTiming.succeeded &&
@@ -1153,7 +1153,7 @@ static void RunWorkerOperationWitness(const std::filesystem::path& root) {
     std::printf("WORKER_OPERATION_WITNESS prior_worker=%u prior_ms=%u worker=%u save=%u last=%s worst_ms=%u\n",
         first.completed, first.settingsWorstOperation.durationMs, second.completed,
         second.settingsLastOperation.saveGeneration,
-        fxe::SettingsSaveOperationKindToString(second.settingsLastOperation.kind),
+        fxc::SettingsSaveOperationKindToString(second.settingsLastOperation.kind),
         second.settingsWorstOperation.durationMs);
     // A real failed fopen is followed by the existing worker retry. Its
     // earlier slow operation must survive faster accesses in the same request.
@@ -1233,25 +1233,25 @@ static void RunWorkerOperationWitness(const std::filesystem::path& root) {
 static void RunOwnerSettingsResetBootRetirement(const std::filesystem::path& root) {
     std::filesystem::create_directories(root);
     batch_sdk::root = root; batch_sdk::access = nullptr; notified = 0U;
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
-    modelNow = 0U; fxe::ManualMillis::SetNowMs(0U);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
+    modelNow = 0U; fxc::ManualMillis::SetNowMs(0U);
     hardware::RmtFlashArbiter arbiter;
     advance = [&](unsigned n) {
-        modelNow += n; fxe::ManualMillis::SetNowMs(modelNow);
+        modelNow += n; fxc::ManualMillis::SetNowMs(modelNow);
         if (arbiter.TryBeginRender()) arbiter.EndRender();
     };
     const std::string path = (root / "settings.json").string();
-    fxe::SettingsStoreConfig config; config.path = path.c_str();
+    fxc::SettingsStoreConfig config; config.path = path.c_str();
     config.allowSynchronousDeferredSaves = false;
     config.migrateFunc = [](JsonDocument& document) {
         const bool first = modules::first_player_migration::CanonicalizeAndCleanup(document);
         return modules::settings_registry::CanonicalizeLoadedSettings(document) || first;
     };
-    config.scrubFunc = [](JsonDocument& document,fxe::SettingsRemovedKeys* removed) {
+    config.scrubFunc = [](JsonDocument& document,fxc::SettingsRemovedKeys* removed) {
         const bool artwork = modules::ScrubLitchcraftRecord(document,removed);
         return modules::ScrubGamePersistenceSettings(document,removed) || artwork;
     };
-    fxe::SettingsStore source(config);
+    fxc::SettingsStore source(config);
     std::ifstream input(FixturePath());
     std::string seed((std::istreambuf_iterator<char>(input)), {});
     Need(!deserializeJson(source.Doc(),seed), "reset hook uses real saved107-ply game");
@@ -1278,19 +1278,19 @@ static void RunOwnerSettingsResetBootRetirement(const std::filesystem::path& roo
     StaticJsonDocument<1024U> safe;
     Need(modules::BuildBoardStorageRecoverySnapshot(source.Doc(),safe), "same reset snapshot builder retains safety and identity");
     save(worker,safe); save(worker,safe);
-    fxe::SettingsStore reset(config);
+    fxc::SettingsStore reset(config);
     Need(reset.Load() && !reset.Doc().containsKey(modules::KEY_GAME_FEN) &&
              !reset.Doc().containsKey("BRIGHTNESS"), "real hook cannot restore reset game/preferences");
     modules::current_game_log::CommitPointer resetPointer;
     Need(modules::current_game_log::ReadCommitPointer(reset.Doc(),resetPointer), "reset pointer is readable");
     const uint32_t resetTotal = reset.GetPersistedSaveTotal();
     auto backupConfig = config; const auto backupPath = path+".bak"; backupConfig.path = backupPath.c_str();
-    fxe::SettingsStore backup(backupConfig);
+    fxc::SettingsStore backup(backupConfig);
     Need(backup.Load() && !backup.Doc().containsKey(modules::KEY_GAME_FEN) &&
              !backup.Doc().containsKey("BRIGHTNESS") &&
              backup.GetPersistedSaveTotal()+1U == resetTotal,
          "second actual transaction rotated verified reset into backup rather than returning a no-op receipt");
-    fxe::SettingsStore bootSource(config);
+    fxc::SettingsStore bootSource(config);
     Need(bootSource.Load(), "boot loads actual reset document");
     modules::BoardIdentityPersistence bootIdentity;
     uint8_t nextIdentityByte = 0x43U;
@@ -1326,7 +1326,7 @@ static void RunOwnerSettingsResetBootRetirement(const std::filesystem::path& roo
          "real boot ordering configures persistence only after game initialization");
     save(bootWorker,bootSource.Doc());
     Need(observer.retired && bootIdentity.IsDurable(), "owner identity becomes durable only after existing retirement completes");
-    fxe::SettingsStore reopened(config);
+    fxc::SettingsStore reopened(config);
     modules::current_game_log::CommitPointer finalPointer;
     Need(reopened.Load() && modules::current_game_log::ReadCommitPointer(reopened.Doc(),finalPointer) && !finalPointer.present,
          "fresh disk load proves retired current-line authority after first boot save");

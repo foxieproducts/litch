@@ -10,7 +10,7 @@
 #include "virtual_litch_session.hpp"
 #include "../../src/virtual_litch_session_internal.hpp"
 #include "firmware/ota_platform_adapter.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/rmt_flash_arbiter.hpp"
 #include "modules/ble_service.hpp"
 #include "modules/settings_store.hpp"
@@ -148,59 +148,59 @@ int TestRuntimeBootHealthRecovery(modules::SettingsStore& settings,
         try { return PollRuntimeBootHealth(sys); }
         catch (const RestartRequested&) { return false; }
     };
-    const uint32_t priorTime = fxe::Millis();
+    const uint32_t priorTime = fxc::Millis();
 
     // The production poll must not begin a full image job while essential mode
     // authority or completed nonzero output is missing. Only worker completion
     // and the renderer receipt are controlled; both owners remain unchanged.
     {
         Reset();
-        fxe::ManualMillis::SetNowMs(0U);
+        fxc::ManualMillis::SetNowMs(0U);
         advertising.SetActive(true);
         modules::litchcraft_frame_stream::FrameStream mode;
         mode.BeginInitialRecovery();
         BootHealthRuntimeFixture lighting{settings, {service}, arbiter};
         lighting.gamePersistence.session.AttachFrameStream(&mode);
         check(!poll(lighting), "startup begins without a full image job");
-        fxe::ManualMillis::SetNowMs(250U);
+        fxc::ManualMillis::SetNowMs(250U);
         lighting.ledAnimation.startupCompletedAtMs = 200U;
         check(!poll(lighting) && preparations == 0U && commits == 0U &&
                   lighting.runtimeBootHealth.startupCompletedAtMs == UINT32_MAX,
               "an early Off/empty completion cannot bypass pending mode or start the health budget");
         lighting.bootFirstNonzeroRenderLogged = true;
-        fxe::ManualMillis::SetNowMs(500U);
+        fxc::ManualMillis::SetNowMs(500U);
         check(!poll(lighting) && preparations == 0U,
               "nonzero controls alone cannot bypass essential mode recovery");
         mode.CompleteInitialRecovery();
         lighting.ledAnimation.startupCompletedAtMs = UINT32_MAX;
         lighting.bootFirstNonzeroRenderLogged = false;
-        fxe::ManualMillis::SetNowMs(750U);
+        fxc::ManualMillis::SetNowMs(750U);
         check(!poll(lighting) && preparations == 0U,
               "resolved mode alone cannot start hashing before completed lighting");
         lighting.bootFirstNonzeroRenderLogged = true;
-        fxe::ManualMillis::SetNowMs(1000U);
+        fxc::ManualMillis::SetNowMs(1000U);
         check(!poll(lighting) && preparations == 1U && commits == 0U && lighting.ble.accepted == 0U,
               "resolved mode plus completed nonzero output starts preparation without premature acceptance");
         std::printf("[BOOT_HASH_LIGHTING] pending_mode=deferred black=deferred nonzero_and_mode=prepare preparations=%u commits=%u\n",
                     preparations, commits);
 
         Reset();
-        fxe::ManualMillis::SetNowMs(2000U);
+        fxc::ManualMillis::SetNowMs(2000U);
         BootHealthRuntimeFixture dark{settings, {service}, arbiter};
         check(!poll(dark), "valid dark startup initially defers verification");
         dark.ledAnimation.startupCompletedAtMs = 2200U;
-        fxe::ManualMillis::SetNowMs(2250U);
+        fxc::ManualMillis::SetNowMs(2250U);
         check(poll(dark) && preparations == 1U && commits == 1U && dark.ble.accepted == 1U,
               "confirmed complete dark/Off presentation permits full verification and existing commit authority");
         std::printf("[BOOT_HASH_LIGHTING] complete_dark=fallback preparations=%u commits=%u accepted=%u\n",
                     preparations, commits, dark.ble.accepted);
 
         Reset();
-        fxe::ManualMillis::SetNowMs(3000U);
+        fxc::ManualMillis::SetNowMs(3000U);
         BootHealthRuntimeFixture factory{settings, {service}, arbiter};
         factory.factoryBootOnly = true;
         check(!poll(factory), "factory remains outside ordinary lighting admission");
-        fxe::ManualMillis::SetNowMs(3250U);
+        fxc::ManualMillis::SetNowMs(3250U);
         check(!poll(factory) && preparations == 1U && commits == 0U,
               "existing factory preparation is retained without ordinary startup acceptance");
     }
@@ -210,7 +210,7 @@ int TestRuntimeBootHealthRecovery(modules::SettingsStore& settings,
     // Transfer, worker completion and the sleep SDK are controlled boundaries.
     {
         Reset();
-        fxe::ManualMillis::SetNowMs(0U);
+        fxc::ManualMillis::SetNowMs(0U);
         advertising.SetActive(true);
         BootHealthRuntimeFixture early{settings, {service}, arbiter};
         early.otaBootAwaitingHealth = false;
@@ -224,7 +224,7 @@ int TestRuntimeBootHealthRecovery(modules::SettingsStore& settings,
         firmware::StartupLedSequence startup;
         startup.Begin(false);
         startup.Update([&](const uint16_t scale) {
-            board.CaptureStartupFrame(fxe::Millis(), scale);
+            board.CaptureStartupFrame(fxc::Millis(), scale);
             return true;
         }, [] {});
         early.ledAnimation.startupCompletedAtMs = startup.FadeCompletedMs();
@@ -235,12 +235,12 @@ int TestRuntimeBootHealthRecovery(modules::SettingsStore& settings,
         callbacks.context = &sleep;
         callbacks.requestSleep = [](void* context) {
             return static_cast<firmware::SleepController*>(context)->RequestSleep(
-                firmware::SleepRequestOrigin::Menu, fxe::Millis(), false)
+                firmware::SleepRequestOrigin::Menu, fxc::Millis(), false)
                 ? modules::ControlCoordinatorResult::Applied : modules::ControlCoordinatorResult::Busy;
         };
         modules::ControlMutationService control;
         control.Configure(settings, callbacks);
-        fxe::ManualMillis::SetNowMs(100U);
+        fxc::ManualMillis::SetNowMs(100U);
         board.StepUntil(100U);
         check(control.MutateAction(modules::ControlAction::Sleep, 55U).status ==
                   modules::ControlMutationStatus::Applied &&
@@ -248,7 +248,7 @@ int TestRuntimeBootHealthRecovery(modules::SettingsStore& settings,
               "typed Setup Sleep enters the existing shared owner once just after boot");
         uint32_t fadeEnergy = 0U;
         for (const uint32_t now : {100U, 3100U, 3350U, 3600U}) {
-            fxe::ManualMillis::SetNowMs(now);
+            fxc::ManualMillis::SetNowMs(now);
             const bool healthy = poll(early);
             const bool suppressed = firmware::IsSleepSuppressedByHigherPriority(
                 {.otaHealthConfirmationPending = !healthy}, sleep.GetRequestOrigin());
@@ -286,10 +286,10 @@ int TestRuntimeBootHealthRecovery(modules::SettingsStore& settings,
             }, [](void*) { return true; }, [](void*) { return true; }};
         check(sleep.RunSleepPreparation(hooks) == firmware::SleepPreparationResult::Pending,
               "startup wait begins one cooperative preparation transaction");
-        fxe::ManualMillis::SetNowMs(4999U);
+        fxc::ManualMillis::SetNowMs(4999U);
         check(!poll(early) && sleep.RunSleepPreparation(hooks) == firmware::SleepPreparationResult::Pending,
               "pending full verification prevents early teardown despite completed startup output");
-        fxe::ManualMillis::SetNowMs(5000U);
+        fxc::ManualMillis::SetNowMs(5000U);
         commitResult = firmware::OtaBootHealthCommitResult::Confirmed;
         check(poll(early) && sleep.RunSleepPreparation(hooks) == firmware::SleepPreparationResult::Pending,
               "health completion alone cannot bypass the pending save owner");
@@ -306,27 +306,27 @@ int TestRuntimeBootHealthRecovery(modules::SettingsStore& settings,
     // later cheap Valid observation cannot substitute for durable confirmation.
     Reset();
     stateReadable = false;
-    fxe::ManualMillis::SetNowMs(100000U);
+    fxc::ManualMillis::SetNowMs(100000U);
     BootHealthRuntimeFixture uncertain{settings, {service}, arbiter};
     check(!poll(uncertain), "uncertain boot starts unaccepted");
     commitResult = firmware::OtaBootHealthCommitResult::EvidenceChanged;
-    fxe::ManualMillis::SetNowMs(105000U);
+    fxc::ManualMillis::SetNowMs(105000U);
     uncertain.ledAnimation.startupCompletedAtMs = 105000U;
     check(!poll(uncertain) && failures == 0U && restarts == 0U &&
               commits == 1U && uncertain.ble.accepted == 0U,
           "unreadable authority retries without declaring a failed boot");
-    fxe::ManualMillis::SetNowMs(105249U);
+    fxc::ManualMillis::SetNowMs(105249U);
     check(!poll(uncertain) && commits == 1U,
           "uncertain authority does not busy-loop on the boot worker");
     stateReadable = true;
     runningState = modules::OtaPostBootRunningState::Valid;
-    fxe::ManualMillis::SetNowMs(105250U);
+    fxc::ManualMillis::SetNowMs(105250U);
     check(!poll(uncertain) && !uncertain.otaBootAwaitingHealth &&
               failures == 0U && restarts == 0U &&
               commits == 2U && uncertain.ble.accepted == 0U,
           "fresh Valid clears stale suspicion but cannot publish acceptance");
     commitResult = firmware::OtaBootHealthCommitResult::Confirmed;
-    fxe::ManualMillis::SetNowMs(105500U);
+    fxc::ManualMillis::SetNowMs(105500U);
     check(poll(uncertain) && commits == 3U &&
               uncertain.ble.accepted == 1U && restarts == 0U,
           "only verified confirmation publishes acceptance after recovery");
@@ -334,18 +334,18 @@ int TestRuntimeBootHealthRecovery(modules::SettingsStore& settings,
                 failures, restarts, commits, uncertain.ble.accepted);
 
     Reset();
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     BootHealthRuntimeFixture sys{settings, {service}, arbiter};
     check(!poll(sys), "new boot cannot publish acceptance before health");
     BootHealthRuntimeFixture validBoot{settings, {service}, arbiter};
     validBoot.otaBootAwaitingHealth = false;
     check(!poll(validBoot), "VALID history still awaits current runtime health");
     advertising.SetActive(false);
-    fxe::ManualMillis::SetNowMs(4999U);
+    fxc::ManualMillis::SetNowMs(4999U);
     service.OnConnected(7U, "health-boundary", 247U, 1U);
     check(!service.IsAdvertising() && !service.IsConnected(),
           "real SDK callback precedes main-loop connection activation");
-    fxe::ManualMillis::SetNowMs(5000U);
+    fxc::ManualMillis::SetNowMs(5000U);
     validBoot.ledAnimation.startupCompletedAtMs = 5000U;
     sys.ledAnimation.startupCompletedAtMs = 5000U;
     check(!poll(validBoot) && commits == 0U && validBoot.ble.accepted == 0U,
@@ -353,49 +353,49 @@ int TestRuntimeBootHealthRecovery(modules::SettingsStore& settings,
     check(!poll(sys) && failures == 0U && restarts == 0U && commits == 0U,
           "healthy connection transition must defer, not reject or reset");
     service.DrainEventQueue();
-    fxe::ManualMillis::SetNowMs(5250U);
+    fxc::ManualMillis::SetNowMs(5250U);
     check(poll(sys) && failures == 0U && restarts == 0U &&
               commits == 1U && sys.ble.accepted == 1U,
           "drained connection permits one verified acceptance without reset");
     std::printf("[BOOT_HEALTH] callback_recovery failed_reports=%u resets=%u commits=%u accepted=%u\n",
                 failures, restarts, commits, sys.ble.accepted);
-    fxe::ManualMillis::SetNowMs(90000U);
+    fxc::ManualMillis::SetNowMs(90000U);
     check(poll(sys) && sys.bootGuard.healthy == 1U,
           "healthy normal runtime clears crash evidence at its boundary");
-    fxe::ManualMillis::SetNowMs(90001U);
+    fxc::ManualMillis::SetNowMs(90001U);
     check(poll(sys) && sys.bootGuard.healthy == 1U && sys.ble.accepted == 1U,
           "normal runtime clears crash evidence and publishes acceptance once");
     // A real initialization failure still reaches the existing verifier. If
     // that verifier cannot act, recovery keeps running with bounded retries.
     Reset();
-    fxe::ManualMillis::SetNowMs(200000U);
+    fxc::ManualMillis::SetNowMs(200000U);
     BootHealthRuntimeFixture failedBoot{settings, {service}, arbiter};
     failedBoot.safeModeActive = true;
     check(!poll(failedBoot), "safe-mode boot never reports normal acceptance");
     failureResult = firmware::OtaBootHealthCommitResult::SnapshotUnavailable;
-    fxe::ManualMillis::SetNowMs(200250U);
+    fxc::ManualMillis::SetNowMs(200250U);
     check(!poll(failedBoot) && failures == 1U && commits == 0U &&
               failedBoot.ble.accepted == 0U && restarts == 0U,
           "failed-boot evidence read failure must not cause a bare reset");
-    fxe::ManualMillis::SetNowMs(200251U);
+    fxc::ManualMillis::SetNowMs(200251U);
     check(!poll(failedBoot) && failures == 1U,
           "safe-mode rollback attempts respect the retry interval");
     failureResult = firmware::OtaBootHealthCommitResult::NoPendingImage;
-    fxe::ManualMillis::SetNowMs(200500U);
+    fxc::ManualMillis::SetNowMs(200500U);
     check(!poll(failedBoot) && failures == 2U && commits == 0U &&
               failedBoot.ble.accepted == 0U && restarts == 0U,
           "NoAction with a pending running image proves neither success nor rollback");
     failureResult = firmware::OtaBootHealthCommitResult::RollbackRequested;
-    fxe::ManualMillis::SetNowMs(200750U);
+    fxc::ManualMillis::SetNowMs(200750U);
     check(!poll(failedBoot) && failures == 3U && restarts == 0U,
           "failed boot retains the verifier-owned rollback request without claiming completed rollback");
-    fxe::ManualMillis::SetNowMs(290000U);
+    fxc::ManualMillis::SetNowMs(290000U);
     check(!poll(failedBoot) && failures == 3U && commits == 0U &&
               failedBoot.ble.accepted == 0U && failedBoot.bootGuard.healthy == 0U,
           "safe mode never confirms firmware or clears retained crash evidence");
     std::printf("[BOOT_HEALTH] failed_boot failed_reports=%u resets=%u commits=%u accepted=%u crash_clears=%u\n",
                 failures, restarts, commits, failedBoot.ble.accepted,
                 failedBoot.bootGuard.healthy);
-    fxe::ManualMillis::SetNowMs(priorTime);
+    fxc::ManualMillis::SetNowMs(priorTime);
     return failed;
 }

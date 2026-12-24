@@ -5,7 +5,7 @@
 #include <string_view>
 
 #include "bounded_hint_engine.hpp"
-#include "foxie_embedded/logger.hpp"
+#include "fxc/logger.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "litch_max/chess_notation.hpp"
 #include "litch_max/chess_strings.hpp"
@@ -292,7 +292,7 @@ bool Check(unsigned game, unsigned ply, Position position, bool verifySource, bo
 
 int main(int argc, char** argv) {
     // The driver reads the H records; detailed failure context goes to stderr.
-    fxe::SetMinLevel(fxe::Level::ERROR);
+    fxc::SetMinLevel(fxc::Level::ERROR);
     if (argc == 2 && std::strcmp(argv[1], "--identity") == 0) {
         std::printf("%s %s\n", modules::CLASSIC_EVALUATOR_NAME, modules::CLASSIC_SEARCH_POLICY_ID);
         return 0;

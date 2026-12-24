@@ -62,6 +62,11 @@ GPIO5/6. Old zero-valued placeholders for missing peripherals and the unused
 | V2 | All eight directions use active-low EXT1. P1 X also wakes on release through the ULP. |
 | V1 (C3) | The four P1 directions form the wake set. Firmware uses light sleep if those pins cannot all support deep-sleep wake. |
 
+With piece wake enabled, V3 and V3.3/V3.31 also arm active-low digital GPIOs
+34, 38, 48 and 39 in light sleep. These are the four PCA9555 interrupt
+outputs in [expander address order](sensor_topology.md). They stay outside
+the RTC wake mask.
+
 On S3 the ULP watches GPIO0 for a press and five consecutive released samples
 (200 ms). Holding P1 X across cold power-on selects the ROM downloader.
 After wake, normal input waits for the configured wake buttons to stay released

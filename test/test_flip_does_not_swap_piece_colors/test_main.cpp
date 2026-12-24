@@ -3,7 +3,7 @@
 #include <cstdio>
 
 #include "../support/led_frame_composer_snapshot_adapter.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "hardware/led_mapping.hpp"
 #include "modules/engine_derived_state.hpp"
@@ -136,8 +136,8 @@ int main() {
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> edgeFrame{};
     std::array<modules::Rgb, 64> gridFrame{};
 
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0);
 
     modules::led_frame_composer::ComposeInputs in;
     in.settings = &settings;

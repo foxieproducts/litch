@@ -1,6 +1,6 @@
 #include <algorithm>
 
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "trace/trace_recorder.hpp"
 namespace modules {
@@ -43,7 +43,7 @@ bool GamePersistenceCoordinator::ApplyGuidedPosition() {
     m_gameHistoryPersistence.currentPly = 0;
     m_gameHasAcceptedMove = true;
     m_halfmoveClockPlies = static_cast<uint16_t>(
-        std::min<uint32_t>(65535, fxe::ReadU32LE(m_guidedRequest.position.bytes.data() + 34)));
+        std::min<uint32_t>(65535, fxc::ReadU32LE(m_guidedRequest.position.bytes.data() + 34)));
     (void)m_undoBaseFen.Assign(fen);
     (void)m_cachedFen.Assign(fen);
     m_undoBaseMovedSquaresMask = 0ULL;

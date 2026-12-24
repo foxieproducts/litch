@@ -1,7 +1,7 @@
 #include <array>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/edge_led_cue.hpp"
 #include "modules/edge_led_intent.hpp"
 #include "modules/edge_led_layer.hpp"
@@ -144,7 +144,7 @@ bool AnyLitInRange(const std::array<modules::Rgb, modules::EDGE_LED_COUNT>& leds
 int main() {
     std::puts("[EDGE_LED] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
 
     modules::EdgeLedRenderer r;
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> leds;
@@ -154,7 +154,7 @@ int main() {
     st.mode = modules::EdgeUiMode::IdleTurn;
     st.activeSide = modules::UiOwner::P1;
     st.turnAnimStyle = modules::TurnAnimStyle::ActiveEndOnly;
-    fxe::ManualMillis::SetNowMs(800);
+    fxc::ManualMillis::SetNowMs(800);
     r.Render(st, leds);
     Check(AnyLit(leds), "turn indicator emits light");
     Check(AnyLitInRange(leds, 16, 8), "turn indicator lights active home edge");
@@ -165,7 +165,7 @@ int main() {
     // Thinking now belongs to the control bank; no retired perimeter scanner.
     st.mode = modules::EdgeUiMode::Thinking;
     for (const uint32_t time : {0U, 200U, 800U, 1600U}) {
-        fxe::ManualMillis::SetNowMs(time);
+        fxc::ManualMillis::SetNowMs(time);
         r.Render(st, leds);
         Check(!AnyLit(leds), "reserved Thinking mode never emits the retired perimeter scanner");
     }
@@ -175,7 +175,7 @@ int main() {
     st.owner = modules::UiOwner::P2;
     st.menuSelectionIndex = 7;
     st.menuValue01_255 = 255;
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     r.Render(st, leds);
     Check(AnyLit(leds), "menu owner banner emits light");
     Check(IsLit(leds[0]), "menu selection indicator lights bottom-right for option index 7");
@@ -184,26 +184,26 @@ int main() {
     // Error flashes on/off.
     st.mode = modules::EdgeUiMode::Error;
     st.activeSide = modules::UiOwner::P1;
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     r.Render(st, leds);
     Check(AnyLit(leds), "error on phase emits light");
     const uint32_t redAtStart = TotalRed(leds);
-    fxe::ManualMillis::SetNowMs(150);
+    fxc::ManualMillis::SetNowMs(150);
     r.Render(st, leds);
     Check(TotalRed(leds) < redAtStart, "error pulse fades down before the dark phase");
-    fxe::ManualMillis::SetNowMs(300);
+    fxc::ManualMillis::SetNowMs(300);
     r.Render(st, leds);
     Check(!AnyLit(leds), "error off phase emits no light");
 
     // Paused health is a persistent dashed warning with a calm cadence. Its
     // least-salient phase remains spatially visible instead of going dark.
     st.mode = modules::EdgeUiMode::HealthPaused;
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     r.Render(st, leds);
     const auto healthStart = leds;
     Check(CountLit(leds) == 16U,
           "paused health renders eight persistent perimeter dashes");
-    fxe::ManualMillis::SetNowMs(800U);
+    fxc::ManualMillis::SetNowMs(800U);
     r.Render(st, leds);
     Check(CountLit(leds) == 16U,
           "paused health least-salient cadence phase stays visible");
@@ -215,7 +215,7 @@ int main() {
     // Usable health alternates beside the physical USB port for one second,
     // then stays quiet for the rest of its five-second period.
     st.mode = modules::EdgeUiMode::HealthDegradedUsable;
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     r.Render(st, leds);
     const auto usableStart = leds;
     modules::BoardLedFrame emptyBoard{};
@@ -235,22 +235,22 @@ int main() {
     Check(CountLit(usableStart) == 1U && IsLit(usableStart[27]) &&
               usableStart[27].r == 255U && usableStart[27].g == 255U,
           "usable health starts yellow beside USB");
-    fxe::ManualMillis::SetNowMs(250U);
+    fxc::ManualMillis::SetNowMs(250U);
     r.Render(st, leds);
     Check(CountLit(leds) == 1U && IsLit(leds[28]) &&
               leds[28].r == 255U && leds[28].g == 128U,
           "usable health alternates orange to the neighboring USB-side LED");
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     r.Render(st, leds);
     Check(!AnyLit(leds), "usable health rests after its one-second warning");
-    fxe::ManualMillis::SetNowMs(5000U);
+    fxc::ManualMillis::SetNowMs(5000U);
     r.Render(st, leds);
     Check(CountLit(leds) == 1U &&
               leds[27].r == usableStart[27].r &&
               leds[27].g == usableStart[27].g &&
               leds[27].b == usableStart[27].b,
           "usable health repeats every five seconds");
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     r.Render(st, leds);
     Check(CountLit(leds) == 1U &&
               rotatedHealth[hardware::BOARD_LED_COUNT + 27U].r != 0U &&
@@ -264,7 +264,7 @@ int main() {
     st.mode = modules::EdgeUiMode::FatalCheckmate;
     st.activeSide = modules::UiOwner::P1;
     st.gameOverElapsedMs = 0U;
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     r.Render(st, leds);
     Check(AnyLit(leds), "fatal checkmate emits light");
     Check(CountLit(leds) == 8U && AllOffOutsideRange(leds, 16U, 8U),
@@ -277,7 +277,7 @@ int main() {
           "fatal victory has a bright winner-colored edge");
 
     st.gameOverElapsedMs = 1100U;
-    fxe::ManualMillis::SetNowMs(9100U);
+    fxc::ManualMillis::SetNowMs(9100U);
     r.Render(st, leds);
     const modules::Rgb c1 = leds[winnerBase + 0];
     Check(!(c0.r == c1.r && c0.g == c1.g && c0.b == c1.b), "fatal checkmate animates winner edge");
@@ -309,7 +309,7 @@ int main() {
     // Fatal draw: calm neutral ring with both home edges still present.
     st.mode = modules::EdgeUiMode::FatalDraw;
     st.gameOverElapsedMs = 0U;
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     r.Render(st, leds);
     Check(AnyLit(leds), "fatal draw emits light");
     Check(CountLit(leds) == modules::EDGE_LED_COUNT, "fatal draw lights full ring");
@@ -321,7 +321,7 @@ int main() {
     // Setup completion: both physical-end colors sweep across the full perimeter.
     st.mode = modules::EdgeUiMode::SetupCompleteSweep;
     st.effectStartMs = 1000;
-    fxe::ManualMillis::SetNowMs(1000);
+    fxc::ManualMillis::SetNowMs(1000);
     r.Render(st, leds);
     Check(CountLit(leds) == 4,
           "setup-complete sweep starts at both player-edge centers");
@@ -329,40 +329,40 @@ int main() {
               leds[19].b > leds[19].r && leds[19].b > leds[19].g,
           "setup-complete sweep uses the two player palettes, not generic green");
 
-    fxe::ManualMillis::SetNowMs(1075);
+    fxc::ManualMillis::SetNowMs(1075);
     r.Render(st, leds);
     Check(CountLit(leds) > 4 &&
               leds[2].r < leds[3].r &&
               leds[18].b < leds[19].b,
           "setup-complete sweep eases away from both player-edge centers");
 
-    fxe::ManualMillis::SetNowMs(1300);
+    fxc::ManualMillis::SetNowMs(1300);
     r.Render(st, leds);
     Check(CountLit(leds) > 4 &&
               CountLit(leds) < modules::EDGE_LED_COUNT,
           "setup-complete sweep remains followable midway toward the side edges");
-    fxe::ManualMillis::SetNowMs(1850);
+    fxc::ManualMillis::SetNowMs(1850);
     r.Render(st, leds);
     const uint32_t beforeTurnaroundIntensity = TotalIntensityInRange(
         leds, 0U, modules::EDGE_LED_COUNT);
-    fxe::ManualMillis::SetNowMs(1900);
+    fxc::ManualMillis::SetNowMs(1900);
     r.Render(st, leds);
     Check(CountLit(leds) == modules::EDGE_LED_COUNT,
           "setup-complete sweep meets at the side-edge centers");
     const uint32_t turnaroundIntensity = TotalIntensityInRange(
         leds, 0U, modules::EDGE_LED_COUNT);
-    fxe::ManualMillis::SetNowMs(1950);
+    fxc::ManualMillis::SetNowMs(1950);
     r.Render(st, leds);
     Check(beforeTurnaroundIntensity < turnaroundIntensity &&
               TotalIntensityInRange(leds, 0U, modules::EDGE_LED_COUNT) <
                   turnaroundIntensity,
           "setup-complete sweep reverses through an eased apex without a hold");
-    fxe::ManualMillis::SetNowMs(2350);
+    fxc::ManualMillis::SetNowMs(2350);
     r.Render(st, leds);
     Check(CountLit(leds) > 4 &&
               CountLit(leds) < modules::EDGE_LED_COUNT,
           "setup-complete sweep reverses toward the player ends");
-    fxe::ManualMillis::SetNowMs(2799);
+    fxc::ManualMillis::SetNowMs(2799);
     r.Render(st, leds);
     Check(CountLit(leds) == 4,
           "setup-complete sweep returns to both player-edge centers before expiry");
@@ -374,7 +374,7 @@ int main() {
     st.mode = modules::EdgeUiMode::UnavailableNudge;
     st.activeSide = modules::UiOwner::P1;
     st.effectStartMs = 2000U;
-    fxe::ManualMillis::SetNowMs(2000U);
+    fxc::ManualMillis::SetNowMs(2000U);
     r.Render(st, leds);
     Check(CountLit(leds) == 4U &&
               AllOffOutsideRange(leds, 16U, 8U),
@@ -394,13 +394,13 @@ int main() {
     st = modules::EdgeLedState{};
     st.mode = modules::EdgeUiMode::OccupiedBoardWarning;
     st.effectStartMs = 1000U;
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     r.Render(st, leds);
     Check(CountLit(leds) == modules::EDGE_LED_COUNT &&
               leds[0].r > leds[0].g && leds[0].g > leds[0].b,
           "occupied-board warning fills the status perimeter in amber");
     const auto occupiedWarningBright = leds[0];
-    fxe::ManualMillis::SetNowMs(1200U);
+    fxc::ManualMillis::SetNowMs(1200U);
     r.Render(st, leds);
     Check(leds[0].r < occupiedWarningBright.r &&
               leds[0].g < occupiedWarningBright.g,
@@ -455,7 +455,7 @@ int main() {
     st.mode = modules::EdgeUiMode::BrightnessPreview;
     st.owner = modules::UiOwner::P1;
     st.value01_8 = 3;
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     r.Render(st, leds);
     Check(AnyLit(leds), "brightness preview emits light");
     Check(AllOffOutsideRange(leds, 8, 8), "brightness preview is confined to east edge (8..15)");
@@ -464,7 +464,7 @@ int main() {
     // Placement mode is intentionally quiet; board squares own move guidance.
     st.mode = modules::EdgeUiMode::Placement;
     st.activeSide = modules::UiOwner::P2;
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     r.Render(st, leds);
     Check(!AnyLit(leds), "placement emits no light by default (home-edge prompt disabled)");
 
@@ -476,14 +476,14 @@ int main() {
     st.beginnerModeStingerOwner = modules::UiOwner::None;
     st.beginnerModeStingerEnabling = false;
     st.beginnerModeStingerStartMs = 0;
-    fxe::ManualMillis::SetNowMs(500);
+    fxc::ManualMillis::SetNowMs(500);
     r.Render(st, leds);
     Check(CountLit(leds) == 4, "beginner badge lights exactly four corner LEDs for one player");
     Check(IsLit(leds[16]) && IsLit(leds[23]), "beginner badge lights P1 home-edge corners");
     Check(IsLit(leds[15]) && IsLit(leds[24]), "beginner badge lights P1 adjacent side-edge corners");
 
     st.beginnerModeP2Enabled = true;
-    fxe::ManualMillis::SetNowMs(950);
+    fxc::ManualMillis::SetNowMs(950);
     r.Render(st, leds);
     Check(CountLit(leds) == 8, "beginner badges light both players' corner L-shapes");
     Check(IsLit(leds[0]) && IsLit(leds[7]), "beginner badge lights P2 home-edge corners");
@@ -495,27 +495,27 @@ int main() {
     st.beginnerModeStingerOwner = modules::UiOwner::P1;
     st.beginnerModeStingerEnabling = true;
     st.beginnerModeStingerStartMs = 1000;
-    fxe::ManualMillis::SetNowMs(1000);
+    fxc::ManualMillis::SetNowMs(1000);
     r.Render(st, leds);
     const uint8_t enableStartIndex = BrightestIndexInRange(leds, 16, 8);
     Check(enableStartIndex >= 19U && enableStartIndex <= 20U,
           "beginner enable stinger starts near the home-edge center");
 
-    fxe::ManualMillis::SetNowMs(1660);
+    fxc::ManualMillis::SetNowMs(1660);
     r.Render(st, leds);
     const uint8_t enableLateIndex = BrightestIndexInRange(leds, 16, 8);
     Check(enableLateIndex <= 18U || enableLateIndex >= 21U,
           "beginner enable stinger moves out of the home-edge center band");
     const uint32_t enableLateIntensity = TotalIntensityInRange(leds, 16, 8);
 
-    fxe::ManualMillis::SetNowMs(1710);
+    fxc::ManualMillis::SetNowMs(1710);
     r.Render(st, leds);
     Check(TotalIntensityInRange(leds, 16, 8) < enableLateIntensity,
           "beginner enable stinger fades out as it reaches the corners");
 
     // Disable stinger converges from both home-edge corners toward the center.
     st.beginnerModeStingerEnabling = false;
-    fxe::ManualMillis::SetNowMs(1000);
+    fxc::ManualMillis::SetNowMs(1000);
     r.Render(st, leds);
     const uint8_t disableStartIndex = BrightestIndexInRange(leds, 16, 8);
     Check((disableStartIndex == 16U || disableStartIndex == 23U),
@@ -523,14 +523,14 @@ int main() {
     Check(IsLit(leds[16]) && IsLit(leds[23]),
           "beginner disable stinger lights both home-edge corners together at the start");
 
-    fxe::ManualMillis::SetNowMs(1600);
+    fxc::ManualMillis::SetNowMs(1600);
     r.Render(st, leds);
     const uint8_t disableLateIndex = BrightestIndexInRange(leds, 16, 8);
     Check(disableLateIndex >= 19U && disableLateIndex <= 20U,
           "beginner disable stinger lands on the home-edge center as it completes");
     const uint32_t disableLateIntensity = TotalIntensityInRange(leds, 16, 8);
 
-    fxe::ManualMillis::SetNowMs(1710);
+    fxc::ManualMillis::SetNowMs(1710);
     r.Render(st, leds);
     Check(TotalIntensityInRange(leds, 16, 8) < disableLateIntensity,
           "beginner disable stinger fades out as it reaches the center");

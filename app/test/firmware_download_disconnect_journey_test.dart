@@ -12,6 +12,7 @@ import 'package:litch_mobile/src/constants/firmware_release.dart';
 import 'package:litch_mobile/src/screens/firmware_screen.dart';
 import 'package:litch_mobile/src/services/firmware_download_service.dart';
 import 'package:litch_mobile/src/services/litch_ble_service.dart';
+import 'package:litch_mobile/src/services/ota/ota_post_reboot_verifier.dart';
 import 'package:litch_mobile/src/services/ota/pending_ota_target_store.dart';
 import 'package:litch_mobile/src/theme/litch_theme.dart';
 import 'package:litch_mobile/src/widgets/firmware_update_card.dart';
@@ -193,11 +194,16 @@ void main() {
               );
               await pumpUntil(
                 tester,
-                () => !service.isConnected && card().verifying,
+                () =>
+                    !service.isConnected &&
+                    !card().channelChangeDisabled &&
+                    card().updateDisabled,
               );
               expect(board.connections, hasLength(1));
               expect(service.pendingOtaRebootExpected, isTrue);
-              expect(card().channelChangeDisabled, isTrue);
+              expect(card().verifying, isFalse);
+              expect(card().updateDisabled, isTrue);
+              expect(await pendingFile.exists(), isTrue);
               expect(card().uploadProgress, lessThan(1));
               board.activateAcceptedTarget(
                 digest: target.imageSha256,
@@ -214,26 +220,28 @@ void main() {
                   ble: board,
                   pendingOtaStore: FilePendingOtaTargetStore(pendingFile),
                 );
-                // The recreated screen owns this reconnect. Complete its SDK
-                // callback instead of asking connectBoard for a second attempt.
                 await mountFirmware();
-                await pumpUntil(tester, () => board.connections.length == 2);
-                board.connections.last.add(
-                  const ConnectionStateUpdate(
-                    deviceId: 'board-1',
-                    connectionState: DeviceConnectionState.connected,
-                    failure: null,
-                  ),
+                await pumpUntil(
+                  tester,
+                  () =>
+                      service.pendingOtaVerification != null &&
+                      !card().channelChangeDisabled,
                 );
-              } else {
-                // This standalone screen has no ConnectionGate to reconnect
-                // after the reboot; the verifier joins the ordinary new link.
-                await connectBoard(service, board);
+                expect(service.pendingOtaRebootExpected, isFalse);
+                expect(
+                  service.pendingOtaVerification!.uploadConnectionToken,
+                  -1,
+                );
+                expect(board.connections, hasLength(1));
               }
-              await pumpUntil(
-                tester,
-                () => service.ownerPairingStatus != null && card().verifying,
-              );
+              // The ordinary connection owner reconnects. The screen has no
+              // authority to open another link or declare an image verified.
+              final results = <OtaPostRebootVerification>[];
+              final subscription = service.pendingOtaVerificationResultStream
+                  .listen(results.add);
+              addTearDown(subscription.cancel);
+              await connectBoard(service, board);
+              await pumpUntil(tester, () => service.ownerPairingStatus != null);
               expect(board.connections, hasLength(2));
               final generation = service.connectionSessionToken;
               expect(service.connectedId, target.deviceId);
@@ -242,12 +250,9 @@ void main() {
               // timeout is widened; the existing owner is deliberately held.
               await Future<void>.delayed(const Duration(milliseconds: 900));
               await tester.pump();
-              expect(
-                card().verifying,
-                isTrue,
-                reason:
-                    'raw BLE connected must wait for the existing owner proof',
-              );
+              expect(card().verifying, isFalse);
+              expect(card().uploadProgress, lessThan(1));
+              expect(results.whereType<OtaPostRebootVerified>(), isEmpty);
               expect(
                 service.pendingOtaVerification?.imageSha256,
                 target.imageSha256,
@@ -275,14 +280,13 @@ void main() {
                   final oldPreparation = service.ensureProductReady('board-1');
                   await service.disconnect();
                   expect(await oldPreparation, isFalse);
-                  await pumpUntil(tester, () => !card().verifying);
+                  await pumpUntil(tester, () => !service.isConnected);
                   await connectBoard(service, board);
                   expect(board.connections, hasLength(3));
                   expect(service.connectionSessionToken, isNot(generation));
                   await pumpUntil(
                     tester,
-                    () =>
-                        service.ownerPairingStatus != null && card().verifying,
+                    () => service.ownerPairingStatus != null,
                   );
                   expect(service.productReady, isFalse);
                   expect(await oldPreparation, isFalse);
@@ -292,7 +296,13 @@ void main() {
                   );
                 }
                 board.setState(6, nextFlags: 5, nextReason: 8);
-                await pumpUntil(tester, () => !card().verifying);
+                await pumpUntil(
+                  tester,
+                  () => service.ownerPairingRefusedDeviceId == 'board-1',
+                );
+                expect(service.productReady, isFalse);
+                expect(results.whereType<OtaPostRebootVerified>(), isEmpty);
+                expect(card().uploadProgress, lessThan(1));
                 expect(
                   service.pendingOtaVerification?.imageSha256,
                   target.imageSha256,
@@ -311,7 +321,10 @@ void main() {
               await pumpUntil(
                 tester,
                 () =>
-                    service.pendingOtaVerification == null && !card().verifying,
+                    service.pendingOtaVerification == null &&
+                    results.whereType<OtaPostRebootVerified>().isNotEmpty &&
+                    card().uploadProgress == 1 &&
+                    card().boardVersion == target.version,
               );
               expect(service.connectionSessionToken, generation);
               expect(service.productReady, isTrue);
@@ -323,8 +336,10 @@ void main() {
               expect(board.uploadCommands, ['ota_begin', 'ota_end']);
               expect(board.pairingCommands, isEmpty);
               expect(await pendingFile.exists(), isFalse);
+              expect(results.whereType<OtaPostRebootVerified>(), hasLength(1));
+              expect(card().verifying, isFalse);
               expect(
-                find.text('Selected firmware verified on this board.'),
+                find.widgetWithText(FilledButton, 'Reinstall'),
                 findsOneWidget,
               );
             } finally {
@@ -375,7 +390,7 @@ void main() {
           pendingOtaStore: MemoryOtaTargetStore(),
         );
         final activity = <bool>[];
-        int verificationEntries = 0;
+        int firmwareTabRequests = 0;
         FirmwareUpdateCard card() =>
             tester.widget<FirmwareUpdateCard>(find.byType(FirmwareUpdateCard));
         FilledButton updateButton() => tester.widget<FilledButton>(
@@ -392,7 +407,11 @@ void main() {
           expect(ble.proofRequests, 0);
           expect(ble.admissionPhase, 0);
           expect(ble.bootNonce, originalBootNonce);
-          expect(verificationEntries, 0);
+          expect(
+            firmwareTabRequests,
+            1,
+            reason: 'Only the initial explicit tap requested the updater.',
+          );
           expect(
             find.text('Selected firmware verified on this board.'),
             findsNothing,
@@ -409,7 +428,7 @@ void main() {
                 body: FirmwareScreen(
                   bleService: service,
                   boardId: 'board-1',
-                  onRequestShowFirmwareTab: () => ++verificationEntries,
+                  onRequestShowFirmwareTab: () => ++firmwareTabRequests,
                   onUpdateActivityChanged: activity.add,
                   downloadService: download,
                 ),
@@ -452,13 +471,18 @@ void main() {
           expect(card().uploading, isFalse);
           expect(card().verifying, isFalse);
           expect(card().channelChangeDisabled, isFalse);
-          expect(find.widgetWithText(FilledButton, 'Update Board'), findsNothing);
+          expect(
+            find.widgetWithText(FilledButton, 'Update Board'),
+            findsNothing,
+          );
           expect(
             find.text('Connect to a board before starting update.'),
             findsOneWidget,
           );
           expect(
-            find.text('Board is not connected for BLE upload.'),
+            find.text(
+              'The update could not finish. Check the connection and try again.',
+            ),
             findsOneWidget,
           );
           expectNoUpload();
@@ -522,7 +546,11 @@ void main() {
           expect(ble.uploadCommands, ['ota_begin', 'ota_abort']);
           expect(ble.imageWrites, 0);
           expect(service.pendingOtaVerification, isNull);
-          expect(verificationEntries, 0);
+          expect(
+            firmwareTabRequests,
+            2,
+            reason: 'Only the two explicit taps requested the updater.',
+          );
           expect(
             find.text('Selected firmware verified on this board.'),
             findsNothing,
@@ -532,7 +560,7 @@ void main() {
           expect(card().channelChangeDisabled, isFalse);
           expect(
             find.text(
-              'The board could not start the update. Contact support for help.',
+              'The update could not finish. Check the connection and try again.',
             ),
             findsOneWidget,
           );

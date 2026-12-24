@@ -1,7 +1,7 @@
 #include "modules/game_persistence_scrub.hpp"
 
 #include "modules/game_persistence.hpp"
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/settings_store.hpp"
 
 namespace modules {
 namespace {
@@ -58,7 +58,7 @@ bool IsValidFenJsonString(const JsonVariantConst v) {
     return true;
 }
 
-bool ScrubFenSettingKey(JsonDocument& doc, const char* key, bool* outRemoved, fxe::SettingsRemovedKeys* removed) {
+bool ScrubFenSettingKey(JsonDocument& doc, const char* key, bool* outRemoved, fxc::SettingsRemovedKeys* removed) {
     if (outRemoved) {
         *outRemoved = false;
     }
@@ -90,7 +90,7 @@ void ResetGamePersistenceScrubReport() {
     g_report = GamePersistenceScrubReport{};
 }
 
-bool ScrubGamePersistenceSettings(JsonDocument& doc, fxe::SettingsRemovedKeys* removed) {
+bool ScrubGamePersistenceSettings(JsonDocument& doc, fxc::SettingsRemovedKeys* removed) {
     ++g_report.runCount;
 
     bool scrubbed = false;

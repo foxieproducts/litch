@@ -8,7 +8,7 @@
 #include <limits>
 
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include <litch_max/fen_constants.hpp>
 #include "modules/vs_cpu_difficulty.hpp"
@@ -43,7 +43,7 @@ void LitchMaxEngine::ClearContinuousAnalysis() {
     m_continuousAnalysisFen.Clear();
     m_continuousCandidate = ThinkCandidate{};
     m_continuousAnalysisDuckSquare = 255U;
-    m_hintCalculationElapsed = fxe::ElapsedTime{};
+    m_hintCalculationElapsed = fxc::ElapsedTime{};
     m_continuousCalculatedMs = 0U;
     m_lastCalculationMs = 0U;
     m_continuousCandidatePending = false;
@@ -93,7 +93,7 @@ void LitchMaxEngine::Reset() {
     m_thinking = false;
     m_thinkMode = ThinkMode::Classic;
     m_cancelRequested.store(false, std::memory_order_relaxed);
-    m_thinkElapsed = fxe::ElapsedTime();
+    m_thinkElapsed = fxc::ElapsedTime();
     m_lastThinkNodeCount = 0;
     m_lastStackLimitedNodes = 0U;
     ClearContinuousAnalysis();
@@ -204,10 +204,10 @@ bool LitchMaxEngine::StartThink(const ThinkConfig& cfg) {
     m_lastClassicThinkResult = ClassicThinkResult{};
     m_lastClassicThinkResultValid = false;
 
-    m_thinkElapsed = cfg.cpuRequestAtValid ? fxe::ElapsedTime(cfg.cpuRequestAtMs) : fxe::ElapsedTime::StartNow();
+    m_thinkElapsed = cfg.cpuRequestAtValid ? fxc::ElapsedTime(cfg.cpuRequestAtMs) : fxc::ElapsedTime::StartNow();
     m_lastThinkCfg = retainedConfig;
     m_lastDuckThinkResultValid = false;
-    m_hintCalculationElapsed = fxe::ElapsedTime{};
+    m_hintCalculationElapsed = fxc::ElapsedTime{};
     m_lastCalculationMs = 0U;
     ThinkCandidate immediate = cfg.continuousAnalysis && m_continuousCandidate.IsAvailable()
         ? m_continuousCandidate : m_initialCandidate;
@@ -252,7 +252,7 @@ ThinkState LitchMaxEngine::PollThinkProgress(uint8_t& outProgressPercent,
         m_lastCalculationMs = elapsed;
         m_continuousCalculatedMs = elapsed > UINT32_MAX - m_continuousCalculatedMs
             ? UINT32_MAX : m_continuousCalculatedMs + elapsed;
-        m_hintCalculationElapsed = fxe::ElapsedTime{};
+        m_hintCalculationElapsed = fxc::ElapsedTime{};
         if (state == ThinkState::Done && m_lastStopReason == ThinkStopReason::Exhausted &&
             m_continuousCandidatePending && m_continuousCandidate.scoreValid &&
             m_continuousCandidate.source != ThinkCandidateSource::Seed &&

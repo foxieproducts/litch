@@ -2,8 +2,8 @@
 
 #include <algorithm>
 
-#include "foxie_embedded/checksum.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/checksum.hpp"
+#include "fxc/millis.hpp"
 #include "modules/litchcraft_animation_codec.hpp"
 #include "modules/litchcraft_persistence.hpp"
 
@@ -107,7 +107,7 @@ LitchcraftSession::Packet LitchcraftSession::OptimisticWatermark(
         canonical[offset + 3U] = static_cast<uint8_t>(emitter.effect);
         Put16(canonical.data() + offset + 4U, emitter.durationMs);
     }
-    Put32(packet.bytes.data() + 16U, fxe::Crc32(canonical.data(), canonical.size()));
+    Put32(packet.bytes.data() + 16U, fxc::Crc32(canonical.data(), canonical.size()));
     packet.size = 20U;
     return packet;
 }
@@ -211,7 +211,7 @@ void LitchcraftSession::RetireV2Transfer() {
 }
 
 void LitchcraftSession::UpdateV2Transport() {
-    const uint32_t now = fxe::Millis();
+    const uint32_t now = fxc::Millis();
     const bool sessionEnded = m_v2Session != 0U && m_v2Session != m_session;
     const bool activeTransferEnded =
         m_v2Transfer != 0U && m_v2Session != 0U && !m_active;
@@ -261,7 +261,7 @@ bool LitchcraftSession::HandleV2Packet(const uint8_t* const bytes,
             offset + count > m_v2Length) return true;
         std::copy_n(bytes + 13U, count, storage->envelope.bytes.begin() + offset);
         m_v2Cursor = static_cast<uint16_t>(offset + count);
-        m_v2ProgressAtMs = fxe::Millis();
+        m_v2ProgressAtMs = fxc::Millis();
         return true;
     }
     if (bytes[1] != VERSION) { refuse(Status::Unsupported); return true; }
@@ -390,7 +390,7 @@ bool LitchcraftSession::HandleV2Packet(const uint8_t* const bytes,
     if (!metadata && op != CANCEL && m_mutationsPaused) {
         finish(Status::Busy); return true;
     }
-    const uint32_t now = fxe::Millis();
+    const uint32_t now = fxc::Millis();
     if (op == CANVAS_EDIT) {
         const auto status = ApplyV2CanvasEdit(bytes + 9U, size - 9U);
         finish(status);
@@ -541,7 +541,7 @@ bool LitchcraftSession::HandleV2Packet(const uint8_t* const bytes,
         auto* const storage = m_advancedPersistence->AdvancedTransportStorage();
         if (m_v2Cursor != m_v2Length || storage == nullptr) status = Status::Incomplete;
         else if (m_v2BaseRevision != m_advancedPersistence->AdvancedGeneration()) status = Status::RevisionConflict;
-        else if (fxe::Crc32(storage->envelope.bytes.data(), m_v2Length) != m_v2Crc) status = Status::IntegrityFailure;
+        else if (fxc::Crc32(storage->envelope.bytes.data(), m_v2Length) != m_v2Crc) status = Status::IntegrityFailure;
         else if (storage->envelope.bytes[0] != litchcraft_animation::SCHEMA) status = Status::Unsupported;
         else if (HasUnsupportedEffect(storage->envelope.bytes.data(), m_v2Length)) status = Status::Unsupported;
         else if (!m_advancedPersistence->AdoptAdvancedTransportDocument(
@@ -607,7 +607,7 @@ void LitchcraftSession::AcceptV2Packet() {
     if (m_v2Cursor == 0U) m_v2Cursor = 1U;
     else if (m_v2Cursor <= m_v2Length) {
         m_v2Cursor = static_cast<uint16_t>(m_v2Cursor + m_v2ChunkBytes);
-        m_v2ProgressAtMs = fxe::Millis();
+        m_v2ProgressAtMs = fxc::Millis();
     } else RetireV2Transfer();
 }
 } // namespace modules

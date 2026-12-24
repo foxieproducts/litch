@@ -50,7 +50,7 @@ struct AppEvent {
     uint8_t count = 0;
     bool succeeded = false;
     modules::UserButton button = modules::UserButton::None;
-    fxe::Button::Event event = fxe::Button::Event::Press;
+    fxc::Button::Event event = fxc::Button::Event::Press;
 
     static AppEvent MakeTick(const uint32_t tMs) {
         AppEvent e;
@@ -81,7 +81,7 @@ struct AppEvent {
         return e;
     }
 
-    static AppEvent MakeButton(const uint32_t tMs, const modules::UserButton button, const fxe::Button::Event event) {
+    static AppEvent MakeButton(const uint32_t tMs, const modules::UserButton button, const fxc::Button::Event event) {
         AppEvent evt{};
         evt.type = AppEventType::Button;
         evt.tMs = tMs;

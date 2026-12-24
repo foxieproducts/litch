@@ -4,8 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
-#include "foxie_embedded/fixed_string.hpp"
+#include "fxc/elapsed_time.hpp"
+#include "fxc/fixed_string.hpp"
 #include "modules/engine.hpp"
 #include "modules/engine_benchmark.hpp"
 #include <litch_max/classic_chess_search.hpp>
@@ -98,7 +98,7 @@ class LitchMaxEngine final : public IEngine {
     std::atomic<bool> m_timeUp{false};
     uint32_t m_hashSeed = 1;
 
-    fxe::ElapsedTime m_thinkElapsed;
+    fxc::ElapsedTime m_thinkElapsed;
     uint32_t m_lastThinkNodeCount = 0;
     uint32_t m_lastStackLimitedNodes = 0U;
     ThinkStopReason m_lastStopReason = ThinkStopReason::Unavailable;
@@ -106,11 +106,11 @@ class LitchMaxEngine final : public IEngine {
 
     // A retry on the same position must not replace already published analysis
     // with the root's capture-ordering pass or a shallower completed search.
-    fxe::FixedString<litch_max::FEN_BUFFER_CAPACITY> m_continuousAnalysisFen;
+    fxc::FixedString<litch_max::FEN_BUFFER_CAPACITY> m_continuousAnalysisFen;
     ThinkCandidate m_continuousCandidate;
     ThinkCandidate m_initialCandidate;
     uint8_t m_continuousAnalysisDuckSquare = 255U;
-    fxe::ElapsedTime m_hintCalculationElapsed;
+    fxc::ElapsedTime m_hintCalculationElapsed;
     uint32_t m_continuousCalculatedMs = 0U;
     uint32_t m_lastCalculationMs = 0U;
     bool m_continuousCandidatePending = false;
@@ -125,7 +125,7 @@ class LitchMaxEngine final : public IEngine {
     ThinkConfig m_lastThinkCfg{};
     litch_max::classic_chess::SearchWorkspace m_searchWorkspace;
     uint32_t m_duckLastYieldMs = 0U;
-    fxe::FixedString<litch_max::FEN_BUFFER_CAPACITY> m_duckThinkFen;
+    fxc::FixedString<litch_max::FEN_BUFFER_CAPACITY> m_duckThinkFen;
     uint8_t m_duckThinkSquare = 255U;
     DuckThinkResult m_lastDuckThinkResult;
     bool m_lastDuckThinkResultValid = false;

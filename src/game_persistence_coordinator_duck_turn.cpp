@@ -114,7 +114,10 @@ bool GamePersistenceCoordinator::StageDuckChessMove(
     PendingDuckChessTurn pending;
     pending.valid = true;
     pending.uci = uci;
-    pending.afterFen = applied.resultingFen;
+    if (!pending.afterFen.Assign(applied.resultingFen.View())) {
+        DispatchPendingInteractionActionResult(false);
+        return false;
+    }
     pending.capturedKing = applied.capturedKing;
     pending.winner = WinnerForSide(m_engine.GetSideToMove());
     pending.source = move.source;
@@ -450,7 +453,7 @@ bool GamePersistenceCoordinator::CommitStagedDuckTurn(
             WinnerForSide(m_engine.GetSideToMove())};
     }
 
-    if (m_variantOutcome.IsTerminal()) m_variantTerminalStartMs = fxe::Millis();
+    if (m_variantOutcome.IsTerminal()) m_variantTerminalStartMs = fxc::Millis();
 
     (void)PushFenHistory(
         m_cachedFen.CStr(), m_halfmoveClockPlies);

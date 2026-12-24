@@ -104,7 +104,7 @@ size_t VerifySession::RecordedStepCount() const {
     return count;
 }
 
-void VerifySession::PrintCurrentStep(fxe::Console& console) const {
+void VerifySession::PrintCurrentStep(fxc::Console& console) const {
     const StepMeasurement& measurement = CurrentMeasurement();
     const unsigned long scalePct = static_cast<unsigned long>(measurement.prediction.appliedBrightnessScale01 * 100.0f + 0.5f);
     if (!CurrentRailShouldBeOn()) {
@@ -135,7 +135,7 @@ void VerifySession::PrintCurrentStep(fxe::Console& console) const {
     console.PrintLn("amptest verify: %s", CurrentStepDescription());
 }
 
-void VerifySession::PrintSummary(fxe::Console& console) const {
+void VerifySession::PrintSummary(fxc::Console& console) const {
     console.BeginBulkOutput();
     console.PrintLn("amptest verify: recorded_entries=%lu",
                     static_cast<unsigned long>(RecordedStepCount()));
@@ -200,7 +200,7 @@ void VerifySession::PrintSummary(fxe::Console& console) const {
     console.EndBulkOutput();
 }
 
-bool VerifySession::Advance(fxe::Console& console) {
+bool VerifySession::Advance(fxc::Console& console) {
     if (!m_active) {
         return false;
     }
@@ -221,7 +221,7 @@ bool VerifySession::Advance(fxe::Console& console) {
     return true;
 }
 
-void VerifySession::RecordActualMeasurement(fxe::Console& console, const uint32_t milliAmps) {
+void VerifySession::RecordActualMeasurement(fxc::Console& console, const uint32_t milliAmps) {
     StepMeasurement& measurement = CurrentMeasurement();
     measurement.recorded = true;
     measurement.actualTotalMilliAmps = milliAmps;
@@ -235,7 +235,7 @@ void VerifySession::RecordActualMeasurement(fxe::Console& console, const uint32_
                     static_cast<long>(delta));
 }
 
-bool VerifySession::HandleEnteredLine(fxe::Console& console, const std::string_view line) {
+bool VerifySession::HandleEnteredLine(fxc::Console& console, const std::string_view line) {
     if (!m_active) {
         return false;
     }
@@ -271,7 +271,7 @@ bool VerifySession::HandleEnteredLine(fxe::Console& console, const std::string_v
     return true;
 }
 
-void VerifySession::PrintStatus(fxe::Console& console) const {
+void VerifySession::PrintStatus(fxc::Console& console) const {
     if (!m_active && !m_hasResults) {
         console.PrintLn("amptest verify: idle");
         return;
@@ -283,7 +283,7 @@ void VerifySession::PrintStatus(fxe::Console& console) const {
     PrintSummary(console);
 }
 
-void VerifySession::Start(fxe::Console& console) {
+void VerifySession::Start(fxc::Console& console) {
     auto& sys = firmware_internal::GetSystem();
     if (!firmware_internal::QuiesceLedRail(sys)) {
         console.PrintLn("amptest verify: LED clear incomplete; runtime retained; retry start");
@@ -309,7 +309,7 @@ void VerifySession::Start(fxe::Console& console) {
     PrintCurrentStep(console);
 }
 
-void VerifySession::Stop(fxe::Console& console) {
+void VerifySession::Stop(fxc::Console& console) {
     if (!m_active) {
         console.PrintLn("amptest verify: idle");
         return;

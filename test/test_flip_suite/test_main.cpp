@@ -91,11 +91,11 @@ int main() {
 
             modules::ButtonEvent physicalP1O{
                 modules::UserButton::P1O,
-                fxe::Button::Event::Press,
+                fxc::Button::Event::Press,
                 modules::UiOwner::P1};
             modules::ButtonEvent physicalP2O{
                 modules::UserButton::P2O,
-                fxe::Button::Event::Press,
+                fxc::Button::Event::Press,
                 modules::UiOwner::P2};
             const bool banksSwapped = modules::ComputeControlBankSwap(
                 boardRotate, firstPlayerIsP2, false);

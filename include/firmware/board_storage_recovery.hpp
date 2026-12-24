@@ -19,8 +19,8 @@ struct BoardStorageRecoveryPublication {
 #include "modules/control_mutation_service.hpp"
 namespace firmware_internal {
 struct FirmwareSystem;
-fxe::Console::StorageReformatStatus BoardStorageRecoveryStatus(FirmwareSystem& sys);
-fxe::Console::StorageReformatStatus ConfirmBoardStorageRecovery(FirmwareSystem& sys);
+fxc::Console::StorageReformatStatus BoardStorageRecoveryStatus(FirmwareSystem& sys);
+fxc::Console::StorageReformatStatus ConfirmBoardStorageRecovery(FirmwareSystem& sys);
 modules::ControlCoordinatorResult RequestBoardStorageRecovery(void* context, uint16_t request);
 modules::ControlCoordinatorResult PollBoardStorageRecovery(void* context, uint16_t request);
 void PublishBoardStorageRecovery(FirmwareSystem& sys);

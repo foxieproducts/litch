@@ -96,7 +96,7 @@ runtime::InteractionModelSnapshot MakePromptSnapshot(
 }
 
 void Compose(
-    const fxe::SettingsStore& settings,
+    const fxc::SettingsStore& settings,
     const runtime::InteractionModelSnapshot& snapshot,
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT>& board,
     std::array<modules::Rgb, modules::EDGE_LED_COUNT>& status,

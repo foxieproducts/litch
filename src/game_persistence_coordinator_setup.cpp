@@ -2,8 +2,53 @@
 
 #include "logger.hpp"
 #include "modules/initial_fen.hpp"
+#include "runtime/interaction_model_snapshot_builder.hpp"
 
 namespace modules {
+
+void GamePersistenceCoordinator::ObserveNewGameRerack(
+    const uint64_t logicalMask, const bool bootDisplayComplete) {
+    const uint32_t now = fxc::Millis();
+    if (!m_runtimeHealthClocksAllowed || m_boardSettingsActive ||
+        m_litchcraft.IsActive() || m_resetHoldOccupancy != 0U ||
+        !m_stateMachine.GetChessInteractionModel().board.valid) {
+        m_rerack.Cancel();
+        return;
+    }
+    if (!m_rerack.Observe(logicalMask, now, bootDisplayComplete)) return;
+
+    // A legal return, an Undo and restoration of a saved game can all produce
+    // this mask. Only an actual guided mismatch authorizes automatic New Game.
+    if (!m_gameHasAcceptedMove || IsUndoActionPending() || IsBenchmarkActive() ||
+        m_stateMachine.IsPromotionActive() || m_stateMachine.IsTextOverlayActive() ||
+        m_stateMachine.IsMoveSettlingActive() || m_stateMachine.HasQueuedCpuMove() ||
+        m_stateMachine.IsMoveActionAwaitingResult() || m_pendingDuckTurn.valid ||
+        !EvaluateNewGameGuidance(runtime::BuildInteractionModelSnapshot({
+            .stateMachine = &m_stateMachine,
+            .derived = &m_engineDerived,
+            .variant = m_gameVariant,
+            .initialVariantValidationActive = m_initialVariantValidationPending,
+            .duckTurnPhase = m_duckTurnPhase,
+            .duckUndoRelocationPending = m_duckUndoRelocationPending,
+        })).active) {
+        m_rerack.Cancel();
+        return;
+    }
+
+    if (!m_rerack.Complete(now)) return;
+    // A pending worker can drain only while fresh scans still agree. Terminal
+    // results consume this transition, including a storage or admission refusal.
+    const auto result = RequestControlNewGame(0U);
+    if (result == ControlCoordinatorResult::Pending) return;
+    m_rerack.Cancel();
+    if (result == ControlCoordinatorResult::Applied) {
+        // Reset clears the old sequence. Keep only the completed green ring
+        // until its fade ends or the first pickup claims the new position.
+        m_rerack.Confirm(fxc::Millis());
+        m_standardSetupWasComplete = true;
+        CancelSetupPresentationEvents();
+    }
+}
 
 bool GamePersistenceCoordinator::RetireInitialDuckForSetup(
     const uint8_t replacementCandidate) {

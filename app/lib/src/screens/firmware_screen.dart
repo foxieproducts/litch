@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../constants/firmware_release.dart';
+import '../cortex/ota_upload.dart' show OtaRetryBudget;
 import '../localization/litch_strings.dart';
 import '../models/app_release_identity.dart';
 import '../models/firmware_provenance.dart';
@@ -933,8 +934,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
       late OtaUploadResult upload;
       OtaResumeCheckpoint? checkpoint;
       var uploadNumber = 0;
-      var consecutiveFailuresWithoutProgress = 0;
-      var lastVerifiedResumeOffset = 0;
+      final retryBudget = OtaRetryBudget(maximumFailures: 3);
       while (true) {
         late int attemptConnectionToken;
         final readinessWait = Stopwatch()..start();
@@ -1052,16 +1052,11 @@ class _FirmwareScreenState extends State<FirmwareScreen>
         }
         if (upload is! OtaUploadFailed || !upload.retryableTransfer) break;
         final resume = upload.checkpoint;
-        final acceptedResumeBytes = resume?.acceptedResumeBytes ?? 0;
-        if (acceptedResumeBytes > lastVerifiedResumeOffset &&
-            acceptedResumeBytes > 0 &&
-            resume!.confirmedRxBytes >= acceptedResumeBytes) {
-          lastVerifiedResumeOffset = acceptedResumeBytes;
-          consecutiveFailuresWithoutProgress = 0;
-        } else {
-          consecutiveFailuresWithoutProgress++;
-        }
-        if (consecutiveFailuresWithoutProgress >= 3) break;
+        retryBudget.interrupted(
+          acceptedResumeBytes: resume?.acceptedResumeBytes ?? 0,
+          confirmedRxBytes: resume?.confirmedRxBytes ?? 0,
+        );
+        if (retryBudget.exhausted) break;
         if (!retryContextCurrent() ||
             ownerIdentity == null ||
             ownerIdentity.isEmpty) {
@@ -1124,7 +1119,7 @@ class _FirmwareScreenState extends State<FirmwareScreen>
           _showSupportAfterExhaustion =
               upload is OtaUploadFailed &&
               upload.retryableTransfer &&
-              consecutiveFailuresWithoutProgress >= 3;
+              retryBudget.exhausted;
           _status = (strings) {
             if (_showSupportAfterExhaustion) {
               return strings.firmwareUpdateAttemptsExhausted;

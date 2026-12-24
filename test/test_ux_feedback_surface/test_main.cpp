@@ -1,7 +1,7 @@
 #include <array>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/edge_led_renderer.hpp"
 #include "modules/font_3x5.hpp"
 #include "modules/font_6x4.hpp"
@@ -87,13 +87,13 @@ int main() {
     Check((readableMask & (0xFFULL << 56U)) == 0ULL,
           "readable two-character menu token stays inside its 8x8 layout");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(100U);
     modules::QuickSettingsOverlayController controller(
         modules::QuickSettingsOverlayControllerConfig{1000U});
     modules::QuickSettingsAction action;
     const modules::ButtonEvent press{
-        modules::UserButton::P1X, fxe::Button::Event::Press,
+        modules::UserButton::P1X, fxc::Button::Event::Press,
         modules::UiOwner::P1};
     Check(controller.HandleButtonEvent(press, false, action, 100U),
           "X press is tracked for quick settings");
@@ -104,7 +104,7 @@ int main() {
               holdOwner == modules::UiOwner::P1 && holdProgress == 0U,
           "hold feedback acknowledges the press immediately");
 
-    fxe::ManualMillis::SetNowMs(600U);
+    fxc::ManualMillis::SetNowMs(600U);
     Check(controller.TryGetOpenHoldProgress(holdOwner, holdProgress) &&
               holdProgress >= 127U && holdProgress <= 128U,
           "hold feedback reports deterministic proportional progress");
@@ -127,7 +127,7 @@ int main() {
     Check(Intensity(edgeFrame[0]) == 0U && Intensity(edgeFrame[8]) == 0U,
           "hold discoverability does not add unrelated edge noise");
 
-    fxe::ManualMillis::SetNowMs(1100U);
+    fxc::ManualMillis::SetNowMs(1100U);
     Check(controller.Tick(action) &&
               action.type == modules::QuickSettingsActionType::OpenOverlay,
           "hold still opens quick settings at the configured threshold");
@@ -136,13 +136,13 @@ int main() {
 
     modules::QuickSettingsOverlayController tapController(
         modules::QuickSettingsOverlayControllerConfig{1000U});
-    fxe::ManualMillis::SetNowMs(2000U);
+    fxc::ManualMillis::SetNowMs(2000U);
     Check(tapController.HandleButtonEvent(press, false, action, 2000U),
           "short X tap begins with the same acknowledgement");
     const modules::ButtonEvent release{
-        modules::UserButton::P1X, fxe::Button::Event::Release,
+        modules::UserButton::P1X, fxc::Button::Event::Release,
         modules::UiOwner::P1};
-    fxe::ManualMillis::SetNowMs(2050U);
+    fxc::ManualMillis::SetNowMs(2050U);
     Check(tapController.HandleButtonEvent(release, false, action, 2050U) &&
               action.type == modules::QuickSettingsActionType::UndoTap,
           "releasing early preserves the normal X-tap Undo action");
@@ -151,11 +151,11 @@ int main() {
 
     modules::QuickSettingsOverlayController modalController(
         modules::QuickSettingsOverlayControllerConfig{1000U});
-    fxe::ManualMillis::SetNowMs(3000U);
+    fxc::ManualMillis::SetNowMs(3000U);
     Check(modalController.HandleButtonEvent(
               press, false, false, false, action, 3000U),
           "modal-owned X press remains tracked for its short cancel path");
-    fxe::ManualMillis::SetNowMs(3500U);
+    fxc::ManualMillis::SetNowMs(3500U);
     Check(!modalController.TryGetOpenHoldProgress(holdOwner, holdProgress),
           "blocked X hold never advertises Quick Setup progress");
     Check(!modalController.Tick(action, false),

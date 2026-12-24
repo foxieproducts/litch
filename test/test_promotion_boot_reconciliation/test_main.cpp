@@ -1,7 +1,7 @@
 #include "bounded_hint_engine.hpp"
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -118,7 +118,7 @@ void RunCase(const char* path,
           "coordinator cannot restart promotion before exact occupancy");
 
     stateMachine.HandleSensorChange(to, true);
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     stateMachine.Tick();
     coordinator.Update();
     Check(stateMachine.IsPromotionActive(),
@@ -127,12 +127,12 @@ void RunCase(const char* path,
         Check(coordinator.LoadExternalFen(fen) && !stateMachine.IsPromotionActive(),
               "accepted external replacement cancels the old restored selector");
         stateMachine.ApplyPhysicalOccupancySnapshot(before);
-        fxe::ManualMillis::AdvanceMs(2100U); stateMachine.Tick(); coordinator.Update();
+        fxc::ManualMillis::AdvanceMs(2100U); stateMachine.Tick(); coordinator.Update();
         stateMachine.HandleSensorChange(from, false);
         coordinator.Update();
         if ((opponent & (UINT64_C(1) << to)) != 0U) stateMachine.HandleSensorChange(to, false);
         stateMachine.HandleSensorChange(to, true);
-        fxe::ManualMillis::AdvanceMs(2100U);
+        fxc::ManualMillis::AdvanceMs(2100U);
         stateMachine.Tick();
         coordinator.Update();
         Check(!stateMachine.IsPromotionActive() && coordinator.GetUndoHistoryMoveCount() == 1U,
@@ -143,7 +143,7 @@ void RunCase(const char* path,
                   coordinator.GetUndoHistoryMoveCount() == 0U,
               "accepted new game cancels the restored selector and its history");
         stateMachine.ApplyPhysicalOccupancySnapshot(UINT64_C(0xFFFF00000000FFFF));
-        fxe::ManualMillis::AdvanceMs(2100U); stateMachine.Tick(); coordinator.Update();
+        fxc::ManualMillis::AdvanceMs(2100U); stateMachine.Tick(); coordinator.Update();
         const uint8_t moves[][3] = {{48,32,0},{1,18,0},{32,24,0},{15,23,0},
             {24,16,0},{23,31,0},{16,9,1},{31,39,0},{9,1,0}};
         for (const auto& move : moves) {
@@ -151,7 +151,7 @@ void RunCase(const char* path,
             coordinator.Update();
             if (move[2]) { stateMachine.HandleSensorChange(move[1], false); coordinator.Update(); }
             stateMachine.HandleSensorChange(move[1], true);
-            fxe::ManualMillis::AdvanceMs(2100U); stateMachine.Tick(); coordinator.Update();
+            fxc::ManualMillis::AdvanceMs(2100U); stateMachine.Tick(); coordinator.Update();
         }
         char result[160] = {};
         Check(engine.GetFen(result, sizeof(result)) && result[1] == 'Q' &&
@@ -165,8 +165,8 @@ void RunCase(const char* path,
 
 int main() {
     std::puts("[PROMOTION_BOOT_RECONCILIATION] start");
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
 
     constexpr uint64_t WHITE_KING = 1ULL << 63U;
     constexpr uint64_t BLACK_KING = 1ULL << 7U;

@@ -95,7 +95,7 @@ prototype against the wiring notes in the [pin map](pin_map.md).
 - [src/firmware_led_power_budget.cpp](../../src/firmware_led_power_budget.cpp)
 - [src/async_think_worker.cpp](../../src/async_think_worker.cpp)
 - [src/boot_guard.cpp](../../src/boot_guard.cpp)
-- [lib/foxie_embedded/src/settings_store_io.cpp](../../lib/foxie_embedded/src/settings_store_io.cpp)
+- [lib/cortex/src/settings_store_io.cpp](../../lib/cortex/src/settings_store_io.cpp)
 - [src/ble_service_stack.cpp](../../src/ble_service_stack.cpp)
 - [src/ble_service_ota.cpp](../../src/ble_service_ota.cpp)
 - [test/test_pca9555_occupancy_decode/test_main.cpp](../../test/test_pca9555_occupancy_decode/test_main.cpp)

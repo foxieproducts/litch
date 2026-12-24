@@ -1,7 +1,7 @@
 #include "bounded_hint_engine.hpp"
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/guided_resume.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -122,8 +122,8 @@ void GuidedBranchIsRetiredByExternalReplacement() {
 int main() {
     std::puts("[EXTERNAL_FEN_CHANGE_DETECTION] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000);
 
     modules::SettingsStoreConfig cfg;
     cfg.path = "build/test_external_fen_change_detection.json";

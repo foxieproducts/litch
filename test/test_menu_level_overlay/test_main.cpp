@@ -3,7 +3,7 @@
 
 #include <string_view>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/menu_level_overlay.hpp"
 #include "modules/quick_settings_items.hpp"
 #include "modules/quick_settings_orchestration.hpp"
@@ -68,7 +68,7 @@ int main() {
 
     modules::MenuLevelOverlay overlay(cfg);
 
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
 
     std::array<modules::Rgb, modules::led_text_renderer::GRID_PIXELS> frame{};
     for (auto& px : frame) {
@@ -90,7 +90,7 @@ int main() {
         modules::QuickSettingsOrchestrationContext context{
             settings, controls, selection, black, modules::UiOwner::P1,
             modules::quick_settings_items::OWNER_PAIRING};
-        fxe::ManualMillis::SetNowMs(0U);
+        fxc::ManualMillis::SetNowMs(0U);
         modules::ShowQuickSettingsSelection(context);
         selection.Compose(black, selected, true);
         Check(selection.IsActive() && !FramesEqual(black, selected),
@@ -103,7 +103,7 @@ int main() {
                   "Bluetooth rune exposes both crossed strokes and right lobes");
         Check(selection.Text().empty(), "pairing selection has no fake numeric value");
         for (const auto elapsed : {101U, 12000U, 60000U}) {
-            fxe::ManualMillis::SetNowMs(elapsed);
+            fxc::ManualMillis::SetNowMs(elapsed);
             std::array<modules::Rgb, modules::led_text_renderer::GRID_PIXELS> held{};
             selection.Compose(black, held, true);
             Check(selection.IsActive() && FramesEqual(selected, held),
@@ -111,7 +111,7 @@ int main() {
         }
         context.selectedIndex = modules::quick_settings_items::TIMER;
         modules::ShowQuickSettingsSelection(context);
-        fxe::ManualMillis::SetNowMs(60101U);
+        fxc::ManualMillis::SetNowMs(60101U);
         selection.Compose(black, selected, true);
         CheckEqStr(selection.Text(), "0", "navigation replaces pinned glyph with ordinary icon then value");
         context.selectedIndex = modules::quick_settings_items::OWNER_PAIRING;
@@ -126,12 +126,12 @@ int main() {
         modules::MenuLevelOverlay::IconPixels transient{};
         transient[0U] = modules::RGB_BLUE;
         selection.ShowTransientIcon(transient, black, 20U, 10U);
-        fxe::ManualMillis::AdvanceMs(31U);
+        fxc::ManualMillis::AdvanceMs(31U);
         selection.Compose(black, selected, true);
         Check(!selection.IsActive() && FramesEqual(black, selected),
               "ordinary transient icon still expires while menu feedback reports active");
         selection.ShowTransientIcon(transient, black, 20U, 10U);
-        fxe::ManualMillis::AdvanceMs(31U);
+        fxc::ManualMillis::AdvanceMs(31U);
         // No Compose has retired the expired transient's captured snapshot.
         black.fill(modules::Rgb{50U, 0U, 0U});
         modules::ShowQuickSettingsSelection(context);
@@ -141,35 +141,35 @@ int main() {
     }
 
     // Board-grid values avoid letters: <=0 => "0", otherwise digits.
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     overlay.OnVsCpuLevelChanged(3, frame);
     Check(overlay.IsActive(), "VS CPU overlay active after change");
     Check(overlay.Test_GetLastVsCpuLevel() == 3, "VS CPU last level=3");
     CheckEqStr(overlay.Test_GetLastText(), "3", "VS CPU text '3'");
 
-    fxe::ManualMillis::SetNowMs(1);
+    fxc::ManualMillis::SetNowMs(1);
     overlay.OnVsCpuLevelChanged(10, frame);
     Check(overlay.IsActive(), "VS CPU overlay active after rapid change");
     Check(overlay.Test_GetLastVsCpuLevel() == 10, "VS CPU last level=10");
     CheckEqStr(overlay.Test_GetLastText(), "10", "VS CPU text '10'");
 
-    fxe::ManualMillis::SetNowMs(2);
+    fxc::ManualMillis::SetNowMs(2);
     overlay.OnVsCpuLevelChanged(11, frame);
     Check(overlay.IsActive(), "VS CPU overlay active after rapid change to 11");
     Check(overlay.Test_GetLastVsCpuLevel() == 11, "VS CPU last level=11");
     CheckEqStr(overlay.Test_GetLastText(), "11", "VS CPU text '11'");
 
-    fxe::ManualMillis::SetNowMs(3);
+    fxc::ManualMillis::SetNowMs(3);
     overlay.OnVsCpuLevelChanged(-5, frame);
     Check(overlay.Test_GetLastVsCpuLevel() == 0, "VS CPU clamps below 0 to 0");
     CheckEqStr(overlay.Test_GetLastText(), "0", "VS CPU 0 => '0'");
 
-    fxe::ManualMillis::SetNowMs(4);
+    fxc::ManualMillis::SetNowMs(4);
     overlay.OnVsCpuLevelChanged(999, frame);
     Check(overlay.Test_GetLastVsCpuLevel() == 11, "VS CPU clamps above 11 to 11");
     CheckEqStr(overlay.Test_GetLastText(), "11", "VS CPU clamp => '11'");
 
-    fxe::ManualMillis::SetNowMs(50);
+    fxc::ManualMillis::SetNowMs(50);
     Check(!overlay.IsActive(), "overlay expires after total duration");
 
     // An adjustment while the selection icon is showing must cancel its
@@ -185,22 +185,22 @@ int main() {
         rapidCfg.text.fadeOutMs = 0U;
         modules::MenuLevelOverlay rapid(rapidCfg);
         std::array<modules::Rgb, modules::led_text_renderer::GRID_PIXELS> rendered{};
-        fxe::ManualMillis::SetNowMs(60U);
+        fxc::ManualMillis::SetNowMs(60U);
         rapid.OnMenuSelectionChanged(modules::menu_option_indices::VS_CPU,
                                      0, frame, 60U, true, {});
-        fxe::ManualMillis::SetNowMs(80U);
+        fxc::ManualMillis::SetNowMs(80U);
         rapid.OnVsCpuLevelChanged(1, frame);
         rapid.Compose(frame, rendered, true);
         CheckEqStr(rapid.Test_GetLastText(), "1",
                    "CPU adjustment supersedes queued selection value on compose");
-        fxe::ManualMillis::SetNowMs(180U);
+        fxc::ManualMillis::SetNowMs(180U);
         rapid.Compose(frame, rendered, true);
         CheckEqStr(rapid.Test_GetLastText(), "1",
                    "CPU adjustment persists beyond the old icon deadline");
     }
 
     // BRIGHTNESS overlay: clamp 1..8, yellow.
-    fxe::ManualMillis::SetNowMs(100);
+    fxc::ManualMillis::SetNowMs(100);
     overlay.OnMenuValueChanged(modules::menu_option_indices::BRIGHTNESS,
                                6,
                                frame,
@@ -210,7 +210,7 @@ int main() {
     CheckEqStr(overlay.Test_GetLastText(), "6", "BRIGHTNESS => '6'");
     Check(IsRgbEqual(overlay.Test_GetLastColor(), modules::RGB_YELLOW), "BRIGHTNESS => yellow");
 
-    fxe::ManualMillis::SetNowMs(101);
+    fxc::ManualMillis::SetNowMs(101);
     overlay.OnMenuValueChanged(modules::menu_option_indices::BRIGHTNESS,
                                999,
                                frame,
@@ -220,7 +220,7 @@ int main() {
     CheckEqStr(overlay.Test_GetLastText(), "8", "BRIGHTNESS clamps to 8");
 
     // FLIP_SIDES overlay: 1/0, green when enabled.
-    fxe::ManualMillis::SetNowMs(120);
+    fxc::ManualMillis::SetNowMs(120);
     overlay.OnMenuValueChanged(modules::menu_option_indices::FLIP_SIDES,
                                1,
                                frame,
@@ -230,7 +230,7 @@ int main() {
     CheckEqStr(overlay.Test_GetLastText(), "1", "FLIP_SIDES enabled => '1'");
     Check(IsRgbEqual(overlay.Test_GetLastColor(), modules::RGB_GREEN), "FLIP_SIDES enabled => green");
 
-    fxe::ManualMillis::SetNowMs(121);
+    fxc::ManualMillis::SetNowMs(121);
     overlay.OnMenuValueChanged(modules::menu_option_indices::FLIP_SIDES,
                                0,
                                frame,
@@ -286,7 +286,7 @@ int main() {
 
         for (size_t option = 0U; option < OPTIONS.size(); ++option) {
             modules::MenuLevelOverlay candidate(identityCfg);
-            fxe::ManualMillis::SetNowMs(200U);
+            fxc::ManualMillis::SetNowMs(200U);
             candidate.OnMenuSelectionChanged(
                 OPTIONS[option],
                 VALUES[option],
@@ -304,7 +304,7 @@ int main() {
             Check(anyIconPixel,
                   "numeric Quick Setup item exposes a non-letter icon");
 
-            fxe::ManualMillis::SetNowMs(301U);
+            fxc::ManualMillis::SetNowMs(301U);
             std::array<modules::Rgb,
                        modules::led_text_renderer::GRID_PIXELS>
                 valueFrame{};
@@ -324,21 +324,21 @@ int main() {
     // Production render feedback reports the overlay itself as visually
     // active. A transient board-control rejection must not mistake that
     // visibility for an interactive menu owner and pin itself forever.
-    fxe::ManualMillis::SetNowMs(200);
+    fxc::ManualMillis::SetNowMs(200);
     overlay.ShowTransientMessage("NO", modules::RGB_WHITE, frame);
     std::array<modules::Rgb, modules::led_text_renderer::GRID_PIXELS>
         messageFrame{};
     overlay.Compose(frame, messageFrame, overlay.IsActive());
     Check(overlay.IsActive(),
           "transient board-control message is active during its timeline");
-    fxe::ManualMillis::SetNowMs(241);
+    fxc::ManualMillis::SetNowMs(241);
     overlay.Compose(frame, messageFrame, overlay.IsActive());
     Check(!overlay.IsActive(),
           "transient board-control message expires despite active-state feedback");
     Check(IsRgbEqual(messageFrame[0], frame[0]),
           "expired transient message returns composition to its background");
 
-    fxe::ManualMillis::SetNowMs(250);
+    fxc::ManualMillis::SetNowMs(250);
     overlay.ShowTransientMessage("BUS", modules::RGB_WHITE, frame);
     overlay.Stop();
     Check(!overlay.IsActive(),
@@ -355,12 +355,12 @@ int main() {
                 newFrame{};
             oldFrame.fill(modules::Rgb{50, 0, 0});
             newFrame.fill(modules::Rgb{0, 50, 0});
-            fxe::ManualMillis::SetNowMs(startMs);
+            fxc::ManualMillis::SetNowMs(startMs);
             candidate.ShowTransientMessage("NO", modules::RGB_WHITE,
                                            oldFrame);
             // Match production gating: no Compose call cleans up the naturally
             // expired transient before the next surface starts.
-            fxe::ManualMillis::SetNowMs(startMs + 41U);
+            fxc::ManualMillis::SetNowMs(startMs + 41U);
             if (startMenuSelection) {
                 candidate.OnMenuSelectionChanged(
                     modules::menu_option_indices::BRIGHTNESS,
@@ -381,10 +381,10 @@ int main() {
 
     constexpr uint32_t PINNED_MESSAGE_START_MS = 500U;
     overlay.SetOwner(modules::UiOwner::P1);
-    fxe::ManualMillis::SetNowMs(PINNED_MESSAGE_START_MS);
+    fxc::ManualMillis::SetNowMs(PINNED_MESSAGE_START_MS);
     overlay.ShowMessage("P1", modules::RGB_WHITE, frame);
     overlay.Compose(frame, messageFrame, true);
-    fxe::ManualMillis::SetNowMs(PINNED_MESSAGE_START_MS + 2241U);
+    fxc::ManualMillis::SetNowMs(PINNED_MESSAGE_START_MS + 2241U);
     overlay.Compose(frame, messageFrame, true);
     Check(overlay.IsActive(),
           "ordinary owned message stays pinned beyond 2240 ms");
@@ -410,7 +410,7 @@ int main() {
             px = modules::RGB_BLACK;
         }
 
-        fxe::ManualMillis::SetNowMs(1000);
+        fxc::ManualMillis::SetNowMs(1000);
         overlay2.OnMenuSelectionChanged(modules::menu_option_indices::BRIGHTNESS,
                                         5,
                                         base,
@@ -444,7 +444,7 @@ int main() {
 
         // Simulate menu controller behavior: value change gets passed the *current displayed frame*
         // (which already has the icon overlay drawn).
-        fxe::ManualMillis::SetNowMs(1001);
+        fxc::ManualMillis::SetNowMs(1001);
         overlay2.OnMenuValueChanged(modules::menu_option_indices::BRIGHTNESS,
                                     6,
                                     iconFrame,

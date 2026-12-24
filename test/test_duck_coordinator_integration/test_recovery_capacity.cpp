@@ -3,7 +3,7 @@
 #include <cstring>
 
 #include "duck_coordinator_test_support.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/duck_game_persistence.hpp"
 #include "modules/game_persistence.hpp"
 #include "modules/game_variant.hpp"
@@ -49,7 +49,7 @@ bool CommitKnightTurn(Harness& harness,
     physical |= MaskFor(to);
     duck_coordinator_test::Observe(
         harness.stateMachine, MaskFor(to), physical);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
     if (harness.coordinator.GetDuckTurnPhase() !=
@@ -69,7 +69,7 @@ bool CommitKnightTurn(Harness& harness,
 }
 
 void TestUndoHistoryCapacityRolloverKeepsDuckPairAligned() {
-    fxe::ManualMillis::SetNowMs(20000U);
+    fxc::ManualMillis::SetNowMs(20000U);
     Harness harness("build/test_duck_coord_capacity.json");
     const bool seeded = duck_coordinator_test::SeedPersistedDuckPosition(
         harness, KNIGHT_START_FEN, DUCK_FROM);
@@ -108,7 +108,7 @@ void TestUndoHistoryCapacityRolloverKeepsDuckPairAligned() {
     physical &= ~MaskFor(DUCK_TO);
     const runtime::AppEvent graceLift =
         runtime::AppEvent::MakeBoardObservation(
-            fxe::Millis(), MaskFor(DUCK_TO), physical);
+            fxc::Millis(), MaskFor(DUCK_TO), physical);
     Check(harness.coordinator.TryHandleTakebackGraceBoardEvent(
               graceLift, MaskFor(DUCK_TO), physical),
           "grace after capacity rollover begins latest duck inverse");
@@ -163,7 +163,7 @@ bool StoreOneMoveWithoutDuckUndo(Harness& harness,
 }
 
 void TestMissingDuckUndoRecordFailsClosedButClassicStillLoads() {
-    fxe::ManualMillis::SetNowMs(30000U);
+    fxc::ManualMillis::SetNowMs(30000U);
     Harness duck("build/test_duck_coord_missing_duck_undo.json");
     Check(StoreOneMoveWithoutDuckUndo(
               duck, modules::GameVariant::Duck),

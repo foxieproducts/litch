@@ -38,7 +38,7 @@ uint32_t PeriodicTaskCadence::RemainingMs() const {
 
 namespace firmware_internal {
 
-bool GetFlipSidesSetting(const fxe::SettingsStore& settings) {
+bool GetFlipSidesSetting(const fxc::SettingsStore& settings) {
     const auto& doc = settings.Doc();
     if (doc.containsKey("BOARD_ROTATE")) {
         return settings.ReadValue("BOARD_ROTATE", static_cast<uint32_t>(0U)) != 0U;
@@ -46,11 +46,11 @@ bool GetFlipSidesSetting(const fxe::SettingsStore& settings) {
     return false;
 }
 
-bool GetFirstPlayerIsP2Setting(const fxe::SettingsStore& settings) {
+bool GetFirstPlayerIsP2Setting(const fxc::SettingsStore& settings) {
     return settings.ReadValue("GAME_FIRST_PLAYER", static_cast<uint32_t>(1U)) == 2U;
 }
 
-bool GetVsCpuPlayerIsP2Setting(const fxe::SettingsStore& settings) {
+bool GetVsCpuPlayerIsP2Setting(const fxc::SettingsStore& settings) {
     return settings.ReadValue("VS_CPU_PLAYER", static_cast<uint32_t>(2U)) == 2U;
 }
 
@@ -75,7 +75,7 @@ trace::TraceRecorder& GetTraceRecorder() {
     return GetSystem().recorder;
 }
 
-trace::TraceSettingsSnapshot GetTraceSettingsSnapshot(const fxe::SettingsStore& settings) {
+trace::TraceSettingsSnapshot GetTraceSettingsSnapshot(const fxc::SettingsStore& settings) {
     trace::TraceSettingsSnapshot s;
 
     const auto& doc = settings.Doc();

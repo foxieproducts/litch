@@ -9,8 +9,8 @@
 
 #include <Arduino.h>
 
-#include "foxie_embedded/elapsed_time.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/elapsed_time.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "hardware/led_mapping.hpp"
 #include "hardware/pca9555_occupancy_decode.hpp"
@@ -163,15 +163,15 @@ const char* UserButtonToString(const modules::UserButton b) {
     }
 }
 
-const char* ButtonEventToString(const fxe::Button::Event e) {
+const char* ButtonEventToString(const fxc::Button::Event e) {
     switch (e) {
-        case fxe::Button::Event::Press:
+        case fxc::Button::Event::Press:
             return "Pressed";
-        case fxe::Button::Event::Release:
+        case fxc::Button::Event::Release:
             return "Released";
-        case fxe::Button::Event::Repeat:
+        case fxc::Button::Event::Repeat:
             return "Repeat";
-        case fxe::Button::Event::LongHold:
+        case fxc::Button::Event::LongHold:
             return "LongHold";
         default:
             return "?";
@@ -298,7 +298,7 @@ void PollSensorsAndDispatch() {
         const uint16_t healthRevisionBefore =
             sys.runtimeHealth.Snapshot().revision;
         const modules::BoardInputHealthDecision decision =
-            sys.boardInputHealth.ObserveScanAttempt(fxe::Millis(), attempt);
+            sys.boardInputHealth.ObserveScanAttempt(fxc::Millis(), attempt);
         if (decision.snapshot.revision != healthRevisionBefore) {
             LogRuntimeHealthRevision(decision.snapshot);
         }
@@ -341,7 +341,19 @@ void PollSensorsAndDispatch() {
                         !sys.gamePersistence.Litchcraft().IsActive());
                     if (sys.bootDisplay.WasCancelled()) CancelBootPresentation(sys);
                 }
-                sys.gamePersistence.ObserveFreshAcceptedBoardScan(logicalMask);
+                const auto identify = sys.identifyPresentation.Capture();
+                const bool identifying = identify.active &&
+                    static_cast<int32_t>(fxc::Millis() - identify.deadlineMs) < 0;
+                const bool allowNewGame = !decision.authoritativeResync && !sys.factoryBootOnly &&
+                    !sys.controlMutation.HasPendingAction() && !identifying &&
+                    !sys.boardOwnerPairing.Presentation().active &&
+                    !sys.safeModeActive && !craftOwnsInput && !sys.gameResetHoldActive &&
+                    !sys.menuOverlay.IsActive() && !sys.quickSettingsOverlayActive &&
+                    !sys.hardwareTest.IsActive() && !sys.amptest.IsActive() &&
+                    !sys.amptestVerify.IsActive() && !sys.comptest.IsActive() &&
+                    !sys.ble.IsOtaInProgress() && sys.sleep.GetState() == firmware::SleepState::Awake;
+                sys.gamePersistence.ObserveFreshAcceptedBoardScan(
+                    logicalMask, allowNewGame, sys.bootDisplay.IsComplete());
             }
         }
     } else {
@@ -371,13 +383,13 @@ void PollSensorsAndDispatch() {
             sys.ambientLights.UpdateAttempt();
         if (ambientAttempt.attemptCompleted) {
             runtime::RuntimeHealthFact fact;
-            fact.tMs = fxe::Millis();
+            fact.tMs = fxc::Millis();
             fact.kind = runtime::RuntimeHealthFactKind::AmbientSensorCount;
             fact.ambientSensorCount = ambientAttempt.validSensorCount;
             (void)ApplyRuntimeHealthFactAndForward(sys, fact);
         }
         if (ambientAttempt.sampleCaptured) {
-            sys.ambientLux.OnLuxSample(fxe::Millis(), sys.ambientLights.GetLastLux(), true);
+            sys.ambientLux.OnLuxSample(fxc::Millis(), sys.ambientLights.GetLastLux(), true);
         }
     }
 
@@ -462,7 +474,7 @@ void SleepUntilNextWork(const uint32_t remainingMs) {
     const bool cpuThinking = sys.stateMachine.IsCpuThinkingActive();
     const uint32_t maxSleepMs = cpuThinking ? 20 : 10;
     const uint32_t sleepMs = sys.ledRuntimeAdmission.ConstrainNextWakeMs(
-        ClampSleepMs(remainingMs, maxSleepMs), fxe::Millis());
+        ClampSleepMs(remainingMs, maxSleepMs), fxc::Millis());
     delay((sleepMs == 0) ? 1 : sleepMs);
 }
 

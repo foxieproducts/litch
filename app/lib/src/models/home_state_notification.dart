@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../cortex/settings_sync.dart' show isNewerRevision32;
 import 'home_assistance_state.dart';
 import 'home_board_snapshot.dart';
 import 'litch_clock_preset.dart';
@@ -552,14 +553,8 @@ _ClockParse _tryParseClock(Map<String, dynamic> decoded) {
   );
 }
 
-bool isNewerHomeStateSequence(int candidate, int? previous) {
-  if (previous == null) {
-    return true;
-  }
-  final int difference =
-      (candidate - previous) & HomeStateNotification.maxSequence;
-  return difference != 0 && difference < 0x80000000;
-}
+bool isNewerHomeStateSequence(int candidate, int? previous) =>
+    previous == null || isNewerRevision32(candidate, previous);
 
 class _LastMovesParse {
   const _LastMovesParse(this.valid, this.moves);

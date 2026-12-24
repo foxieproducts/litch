@@ -1,6 +1,6 @@
 #include "hardware/chessboard_hardware.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "runtime/interaction_domain_types.hpp"
 #include "runtime/square_mapping.hpp"
 
@@ -12,7 +12,7 @@ void ChessboardHardware::QueuePendingSensorChanges() {
     while (m_boardInput.TryReadDelta(delta)) {
         const uint8_t logicalSquare = runtime::MapSquareIndex(delta.square, m_flipSides);
         (void)m_sensorChangeQueue.Enqueue(runtime::SensorChangeEvent{
-            .tMs = fxe::Millis(),
+            .tMs = fxc::Millis(),
             .rawSquare = delta.square,
             .logicalSquare = logicalSquare,
             .nowOccupied = delta.nowOccupied,
@@ -96,7 +96,7 @@ bool ChessboardHardware::AcceptAndDispatchScan(
 
     const uint32_t observationSequence = m_observationSequence + 1U;
     const runtime::BoardObservationEvent observation{
-        .tMs = fxe::Millis(),
+        .tMs = fxc::Millis(),
         .sequence = observationSequence,
         .changedMask = changedMask,
         .occupiedMask = occupiedMask,

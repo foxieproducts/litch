@@ -1,7 +1,7 @@
 #include <array>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "hardware/led_layout.hpp"
 #include "modules/engine_derived_state.hpp"
@@ -50,7 +50,7 @@ bool FramesEqual(const std::array<modules::Rgb, modules::EDGE_LED_COUNT>& a,
 int main() {
     std::puts("[SIDE_MIDDLE_BAND_STATIC_TURN] start");
 
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
 
     modules::SettingsStoreConfig settingsCfg;
     settingsCfg.path = "build/test_side_middle_band_static_turn.json";
@@ -86,11 +86,11 @@ int main() {
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> edgeFrame1{};
     std::array<modules::Rgb, 64> gridFrame1{};
 
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledFrame0, edgeFrame0, gridFrame0);
 
-    fxe::ManualMillis::SetNowMs(700U);
+    fxc::ManualMillis::SetNowMs(700U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledFrame1, edgeFrame1, gridFrame1);
 
@@ -124,7 +124,7 @@ int main() {
         std::array<modules::Rgb, 64> warningGrid{};
         modules::status_led_frame_adapter::FixedPhysicalStatusOverlay overlay{};
         const auto composePhysical = [&](const uint32_t nowMs) {
-            fxe::ManualMillis::SetNowMs(nowMs);
+            fxc::ManualMillis::SetNowMs(nowMs);
             auto snapshot = test_support::BuildInteractionSnapshot(
                 sm, derived, &engine);
             in.interactionSnapshot = &snapshot;

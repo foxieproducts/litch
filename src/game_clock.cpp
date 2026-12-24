@@ -46,7 +46,7 @@ uint32_t GameClock::GetRemainingMs(const ClockSide side) const {
 
 void GameClock::ResetTickBaseline() {
     m_hasTickBaseline = false;
-    m_tickElapsed = fxe::ElapsedTime();
+    m_tickElapsed = fxc::ElapsedTime();
 }
 
 void GameClock::ResetToDisabled() {
@@ -100,7 +100,7 @@ void GameClock::ResetFromTimerSetting(const uint32_t timerSetting,
 }
 
 void GameClock::Start() {
-    StartAt(fxe::Millis());
+    StartAt(fxc::Millis());
 }
 
 void GameClock::StartAt(const uint32_t startedAtMs) {
@@ -110,7 +110,7 @@ void GameClock::StartAt(const uint32_t startedAtMs) {
 
     m_running = true;
     m_paused = false;
-    m_tickElapsed = fxe::ElapsedTime(startedAtMs);
+    m_tickElapsed = fxc::ElapsedTime(startedAtMs);
     m_hasTickBaseline = true;
 }
 

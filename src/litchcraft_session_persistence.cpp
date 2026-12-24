@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <new>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace modules {
 void LitchcraftSession::SetMutationsPaused(const bool paused) {
@@ -32,7 +32,7 @@ void LitchcraftSession::SetMutationsPaused(const bool paused) {
 }
 void LitchcraftSession::MarkCanvasChanged() {
     ++m_canvasGeneration;
-    m_canvasChangedAtMs = fxe::Millis();
+    m_canvasChangedAtMs = fxc::Millis();
 }
 void LitchcraftSession::MarkModeChanged() {
     m_modeChordReleasePending = false;
@@ -48,12 +48,12 @@ void LitchcraftSession::MarkModeChanged() {
     m_storeGuardConnectionEpoch = 0U;
     m_storeGuardRevision = 0U;
     ++m_modeGeneration;
-    m_modeChangedAtMs = fxe::Millis();
+    m_modeChangedAtMs = fxc::Millis();
 }
 void LitchcraftSession::MarkPaletteChanged() {
     if (HasAdvancedDocument()) { UpdateAdvancedFavorites(); return; }
     ++m_paletteGeneration;
-    m_paletteChangedAtMs = fxe::Millis();
+    m_paletteChangedAtMs = fxc::Millis();
 }
 bool LitchcraftSession::ReplaceCanvas(const Canvas& canvas) {
     if (m_mutationsPaused) return false;

@@ -17,7 +17,7 @@ class HintButtonGestureController final {
     void Reset() { m_gesture.Reset(); }
     void Cancel(const UiOwner owner) { m_gesture.Cancel(owner); }
     bool HandleButtonEvent(const ButtonEvent& event, HintButtonAction& action) {
-        return HandleButtonEvent(event, action, fxe::Millis());
+        return HandleButtonEvent(event, action, fxc::Millis());
     }
     bool HandleButtonEvent(const ButtonEvent& event, HintButtonAction& action,
                            uint32_t eventTimeMs) {
@@ -29,7 +29,7 @@ class HintButtonGestureController final {
         return consumed;
     }
     bool Tick(HintButtonAction& action) {
-        return Tick(action, fxe::Millis());
+        return Tick(action, fxc::Millis());
     }
     bool Tick(HintButtonAction& action, const uint32_t throughMs) {
         TapHoldAction result;

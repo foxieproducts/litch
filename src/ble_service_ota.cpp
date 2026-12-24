@@ -6,8 +6,8 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/elapsed_time.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/elapsed_time.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include "modules/ble_ota_transaction.hpp"
 #include "modules/ble_service_internal.hpp"
@@ -154,7 +154,7 @@ void BleService::AbortOtaTransfer(const bool stopIdentify,
     }
     ResetOtaTransferState(stopIdentify);
     if (holdLedProgress) {
-        m_otaLedReconnect.NoteDisconnect(ledPercent, fxe::Millis());
+        m_otaLedReconnect.NoteDisconnect(ledPercent, fxc::Millis());
     }
 }
 
@@ -194,7 +194,7 @@ bool BleService::FlushOtaWriteStageBuffer() {
     }
 
     const size_t pendingLen = m_otaWriteStageLen;
-    const fxe::ElapsedTime elapsed = fxe::ElapsedTime::StartNow();
+    const fxc::ElapsedTime elapsed = fxc::ElapsedTime::StartNow();
     const bool accepted = m_otaPlatformAdapter != nullptr &&
                           m_otaPlatformAdapter->Write(
                               m_otaWriteStageBuffer, pendingLen);
@@ -289,7 +289,7 @@ void BleService::HandleOtaChunkPacket(const uint8_t* const data,
     }
 
     const BleOtaTransactionResult result = m_otaTransaction.WriteChunk(
-        sessionEpoch, data, len, fxe::Millis(), GetOtaTransactionOps());
+        sessionEpoch, data, len, fxc::Millis(), GetOtaTransactionOps());
     if (result == BleOtaTransactionResult::StaleSession) {
         logger::Warn("BLE OTA stale queued chunk rejected: epoch=%lu active=%lu len=%lu",
                      static_cast<unsigned long>(sessionEpoch),
@@ -328,7 +328,7 @@ void BleService::HandleOtaChunkPacket(const uint8_t* const data,
     }
     m_otaLastDisplayedPercent = progressPercent;
 
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     const bool statusDue = m_lastOtaStatusMs == 0U ||
                            (nowMs - m_lastOtaStatusMs) >=
                                ble_internal::MIN_OTA_STATUS_INTERVAL_MS;
@@ -530,7 +530,7 @@ bool BleService::NotifyOtaStatus(const char* const status, const char* const det
 #endif
     }
     if (m_otaControlCharacteristic == nullptr) return false;
-    const fxe::ElapsedTime notifyElapsed = fxe::ElapsedTime::StartNow();
+    const fxc::ElapsedTime notifyElapsed = fxc::ElapsedTime::StartNow();
     m_otaControlCharacteristic->setValue(
         reinterpret_cast<const uint8_t*>(payload), payloadLen);
     const bool submitted = m_otaControlCharacteristic->notify();
@@ -569,7 +569,7 @@ bool BleService::DrainOneOtaChunk() {
             m_bleSettings.OwnsConnectionEpoch(
                 m_bleSettings.CurrentConnectionEpoch()) &&
             m_litchcraftFrameIngressCallback != nullptr) {
-            m_lastClientActivityMs = fxe::Millis();
+            m_lastClientActivityMs = fxc::Millis();
             WakeLitchcraftFrameIngress();
             return false;
         }
@@ -605,7 +605,7 @@ bool BleService::DrainOneOtaChunk() {
         if (sessionEpoch == m_otaChunkQueue.CurrentEpoch() &&
             m_bleSettings.OwnsConnectionEpoch(m_bleSettings.CurrentConnectionEpoch()) &&
             IsConnected() && m_litchcraftGame != nullptr) {
-            m_lastClientActivityMs = fxe::Millis();
+            m_lastClientActivityMs = fxc::Millis();
             m_litchcraftGame->HandleLitchcraftBulkPacket(
                 data, len, m_litchcraftEligible);
         }

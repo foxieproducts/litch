@@ -14,6 +14,7 @@
 #include <driver/rtc_io.h>
 #endif
 
+#include "firmware/p1x_deep_wake.hpp"
 #include "logger.hpp"
 
 namespace firmware {
@@ -183,8 +184,22 @@ void SleepController::RestoreWakeButtonsForRuntimeOrRestart() {
 }
 
 void SleepController::RestoreWakeButtonsAfterFailedPreparation() {
-    bool restored = true;
+    bool restored = p1x_deep_wake::ConfigureWakeStub(false);
     (void)esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+
+    for (uint8_t index = 0U; index < m_pieceWakePins.count; ++index) {
+        const auto gpio = static_cast<gpio_num_t>(m_pieceWakePins.pins[index]);
+        restored = (gpio_wakeup_disable(gpio) == ESP_OK) && restored;
+        // gpio_wakeup_disable alone leaves the LOW_LEVEL interrupt type.
+        restored = (gpio_set_intr_type(gpio, GPIO_INTR_NEGEDGE) == ESP_OK) && restored;
+        restored = (gpio_intr_enable(gpio) == ESP_OK) && restored;
+    }
+#if SOC_PM_SUPPORT_VDDSDIO_PD
+    if (m_pieceWakePins.count != 0U) {
+        restored = (esp_sleep_pd_config(ESP_PD_DOMAIN_VDDSDIO, ESP_PD_OPTION_AUTO) == ESP_OK) && restored;
+    }
+#endif
+    m_pieceWakePins = {};
 
     for (uint8_t index = 0U; index < m_activeWakePins.count; ++index) {
         const uint8_t pin = m_activeWakePins.pins[index];

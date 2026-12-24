@@ -1,5 +1,5 @@
 #include <cstdio>
-#include "foxie_embedded/console.hpp"
+#include "fxc/console.hpp"
 
 #define ARDUINO 1
 #define LITCH_HW_VARIANT_S3 1

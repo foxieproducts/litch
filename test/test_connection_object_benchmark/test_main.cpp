@@ -33,11 +33,11 @@ void FullForwardAndReverse(const size_t body) {
             Check(forward.ConsumeForward(LIVE, scratch.data() + 3U, count), "sink accepts exact pattern");
             received += count;
         } else {
-            Check(size == 10U && fxe::ReadU16LE(scratch.data() + 1U) == 2U,
+            Check(size == 10U && fxc::ReadU16LE(scratch.data() + 1U) == 2U,
                   "final proof fits the minimum ATT20 body and names this run");
             Check((uint32_t(scratch[3U]) | uint32_t(scratch[4U]) << 8U |
                    uint32_t(scratch[5U]) << 16U) == 300000U, "end counts unique payload bytes");
-            Check(fxe::ReadU32LE(scratch.data() + 6U) == forward.Crc(), "full CRC agrees");
+            Check(fxc::ReadU32LE(scratch.data() + 6U) == forward.Crc(), "full CRC agrees");
         }
         Check(reverse.AcceptReverse(LIVE, scratch.data(), size), "only copied ownership advances source");
     }
@@ -84,7 +84,7 @@ void PatternErrorIsSticky() {
           "one corrupt byte rejects whole chunk without advancing count");
     bytes[1U] ^= 1U;
     Check(!sink.ConsumeForward(LIVE, bytes, sizeof(bytes)) &&
-          !sink.FinishForward(LIVE, fxe::Crc32(bytes, sizeof(bytes))),
+          !sink.FinishForward(LIVE, fxc::Crc32(bytes, sizeof(bytes))),
           "pattern error is sticky and CRC cannot invent success");
 }
 } // namespace

@@ -8,7 +8,7 @@
 #include <esp_timer.h>
 #endif
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "hardware/rmt_flash_arbiter.hpp"
 #include "logger.hpp"
 
@@ -24,7 +24,7 @@ constexpr uint32_t YIELD_AFTER_BYTES = 4096U;
 uint64_t DiagnosticClockUs() {
 #if defined(LITCH_NATIVE)
     // Existing actual-source fixtures retain their manual timing authority.
-    return static_cast<uint64_t>(fxe::Millis()) * 1000ULL;
+    return static_cast<uint64_t>(fxc::Millis()) * 1000ULL;
 #else
     // Platform-only duration profiling, never an application/event clock.
     return static_cast<uint64_t>(esp_timer_get_time());
@@ -35,7 +35,7 @@ struct PartitionReadContext {
     const esp_partition_t& partition;
     hardware::RmtFlashArbiter& arbiter;
     Esp32ImageReadWindow window;
-    fxe::ElapsedTime elapsed = fxe::ElapsedTime::StartNow();
+    fxc::ElapsedTime elapsed = fxc::ElapsedTime::StartNow();
     uint32_t bytesSinceYield = 0U;
     uint32_t readAttempts = 0U;
     uint32_t lastOffset = 0U;
@@ -60,7 +60,7 @@ struct PartitionReadContext {
         return accepted;
     }
 
-    void RecordGrantWait(const fxe::ElapsedTime& wait) {
+    void RecordGrantWait(const fxc::ElapsedTime& wait) {
         const uint32_t waitMs = wait.ElapsedMs();
         grantWaitMs += waitMs;
         if (waitMs > maxGrantWaitMs) maxGrantWaitMs = waitMs;
@@ -92,7 +92,7 @@ struct PartitionReadContext {
         self.lastOffset = offset;
         self.lastBytes = static_cast<uint32_t>(size);
         const TickType_t acquireStarted = xTaskGetTickCount();
-        const auto grantElapsed = fxe::ElapsedTime::StartNow();
+        const auto grantElapsed = fxc::ElapsedTime::StartNow();
         const uint64_t grantStartedUs = DiagnosticClockUs();
         self.arbiter.RequestFlash();
         while (true) {

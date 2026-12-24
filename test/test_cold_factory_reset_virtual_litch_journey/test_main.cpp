@@ -12,7 +12,7 @@
 #include "firmware/factory_reset_settings.hpp"
 #include "modules/board_owner_persistence.hpp"
 #include "firmware/recovery_status.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/board_hardware_profile.hpp"
 #include "runtime/chess_interaction_model.hpp"
 
@@ -99,7 +99,7 @@ class BoardAtBoot final : public firmware::ColdFactoryResetTarget {
           m_step(steps.begin()), m_end(steps.end()), m_trial(trial), m_lostFrame(lostFrame) {}
 
     RecoveryControlLevels ReadResetControls() override {
-        while (m_step != m_end && m_step->atMs <= fxe::Millis()) {
+        while (m_step != m_end && m_step->atMs <= fxc::Millis()) {
             m_controls = m_step->held;
             m_controls.hasP2Controls = m_profile.hasP2Controls;
             m_input = m_step->description;
@@ -118,7 +118,7 @@ class BoardAtBoot final : public firmware::ColdFactoryResetTarget {
             if (state == RecoveryState::DestructiveHold) Checkpoint("keep X+O held for two seconds");
             if (state == RecoveryState::Cancelled) Checkpoint("rejected: released early");
         }
-        fxe::ManualMillis::AdvanceMs(ms);
+        fxc::ManualMillis::AdvanceMs(ms);
     }
 
     bool DeliverResetFrame(const hardware::PhysicalLedFrame& frame) override {
@@ -145,7 +145,7 @@ class BoardAtBoot final : public firmware::ColdFactoryResetTarget {
             Check(!color.r && color.g && !color.b, "successful cue is green");
             Check(deletes == 1U && clears == 1U && m_deleteVerified,
                   "green requires verified deletion and boot guard clear");
-            if (greenCount < greenAt.size()) greenAt[greenCount] = fxe::Millis();
+            if (greenCount < greenAt.size()) greenAt[greenCount] = fxc::Millis();
             ++greenCount;
             m_cue = "all X/O green";
             Checkpoint("accepted: wait for restart");
@@ -159,7 +159,7 @@ class BoardAtBoot final : public firmware::ColdFactoryResetTarget {
     void PrepareForRetryReboot() override { ++retries; }
     bool DeletePersistedState() override {
         ++deletes;
-        deleteAt = fxe::Millis();
+        deleteAt = fxc::Millis();
         m_deleteVerified = firmware::ResetFactorySettings(m_settings,
             m_profile.revision == BoardRevision::V3S3 || m_profile.revision == BoardRevision::V3_3S3);
         Checkpoint(m_deleteVerified ? "settings and game deleted" : "rejected: delete failed");
@@ -176,13 +176,13 @@ class BoardAtBoot final : public firmware::ColdFactoryResetTarget {
         const auto snapshot = Policy().GetSnapshot();
         std::printf("[ColdFactoryResetVirtualLitch] %s rev=%u ms=%u hall=%016llx "
                     "input=\"%s\" mode=%s result=\"%s\" display=\"\" LEDs=\"%s\"\n",
-                    m_trial, unsigned(m_profile.revision), fxe::Millis(),
+                    m_trial, unsigned(m_profile.revision), fxc::Millis(),
                     static_cast<unsigned long long>(AFTER_E4), m_input,
                     firmware::RecoveryStateToken(snapshot.state), result, m_cue);
     }
 
     void CheckFailureCue() {
-        const auto frame = firmware::ComposeRecoveryLedFrame(Policy().GetSnapshot(), fxe::Millis());
+        const auto frame = firmware::ComposeRecoveryLedFrame(Policy().GetSnapshot(), fxc::Millis());
         unsigned red = 0U;
         for (const auto& pixel : frame) {
             if (pixel.r && !pixel.g && !pixel.b) ++red;
@@ -193,7 +193,7 @@ class BoardAtBoot final : public firmware::ColdFactoryResetTarget {
     }
 
     void CheckpointOrdinaryRetry(const char* result) {
-        const auto frame = firmware::ComposeRecoveryLedFrame(Policy().GetSnapshot(), fxe::Millis());
+        const auto frame = firmware::ComposeRecoveryLedFrame(Policy().GetSnapshot(), fxc::Millis());
         unsigned amber = 0U, blue = 0U, cyan = 0U, green = 0U;
         for (const auto& pixel : frame) {
             if (pixel.r && pixel.g && !pixel.b) ++amber;
@@ -261,8 +261,8 @@ void Trial(const char* name, const BoardRevision revision,
     BoardAtBoot board(policy, profile, settings, steps, name, expected.lostFrame);
     bool restarted = false;
     {
-        fxe::ManualMillis::SetNowMs(0U);
-        fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+        fxc::ManualMillis::SetNowMs(0U);
+        fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
         try {
             const auto failure = firmware::RunColdFactoryReset(expected.boot, board);
             Check(failure == (expected.result == Result::DeleteFailed
@@ -272,7 +272,7 @@ void Trial(const char* name, const BoardRevision revision,
             restarted = true;
         }
         const bool erased = expected.result == Result::Restart;
-        Check(fxe::Millis() == expected.finishMs, "boot exits at the expected deadline");
+        Check(fxc::Millis() == expected.finishMs, "boot exits at the expected deadline");
         Check(restarted == erased && board.restarts == unsigned(erased), "restart only follows verified delete");
         Check(board.deletes == unsigned(expected.result != Result::Continue) && board.clears == unsigned(erased),
               "commit boundary admits at most one delete and clears guard only on success");
@@ -286,7 +286,7 @@ void Trial(const char* name, const BoardRevision revision,
         if (erased) {
             Check(board.deleteAt == 2320U && board.greenAt[0] == board.deleteAt &&
                       board.greenAt[1] - board.greenAt[0] == 500U &&
-                      fxe::Millis() - board.greenAt[0] == 1000U,
+                      fxc::Millis() - board.greenAt[0] == 1000U,
                   "green begins after two seconds of debounced consent and finishes before restart");
             modules::SettingsStore reset(storeConfig);
             Check(reset.Load() && !reset.Doc().containsKey("GAME_FEN") &&
@@ -299,16 +299,16 @@ void Trial(const char* name, const BoardRevision revision,
             Check(policy.GetSnapshot().state == RecoveryState::ActionFailed, "failure enters recovery");
             board.CheckFailureCue();
             board.WaitForResetInput(100U);
-            policy.Update(firmware::NormalizeSafeRecoveryInput(board.ReadResetControls()), fxe::Millis());
+            policy.Update(firmware::NormalizeSafeRecoveryInput(board.ReadResetControls()), fxc::Millis());
             board.CheckpointOrdinaryRetry("ready: hold Circle for ordinary retry");
             board.WaitForResetInput(100U);
             const auto circle = firmware::NormalizeSafeRecoveryInput(board.ReadResetControls());
-            policy.Update(circle, fxe::Millis());
-            fxe::ManualMillis::AdvanceMs(750U);
-            policy.Update(circle, fxe::Millis());
+            policy.Update(circle, fxc::Millis());
+            fxc::ManualMillis::AdvanceMs(750U);
+            policy.Update(circle, fxc::Millis());
             board.CheckpointOrdinaryRetry("keep holding Circle");
-            fxe::ManualMillis::AdvanceMs(750U);
-            const auto retry = policy.Update(circle, fxe::Millis());
+            fxc::ManualMillis::AdvanceMs(750U);
+            const auto retry = policy.Update(circle, fxc::Millis());
             Check(retry.action == RecoveryAction::RetryBoot, "a fresh ordinary Circle hold can retry");
             board.CheckpointOrdinaryRetry("accepted: non-destructive retry");
             bool retried = false;

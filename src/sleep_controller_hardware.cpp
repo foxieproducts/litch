@@ -140,7 +140,9 @@ void ApplyGpioLeakagePolicyForSleep(
     }
     if (profile.hasExpanderInterrupts) {
         for (const uint8_t pin : profile.expanderInterrupts) {
-            DisablePullsAndFloatPin(pin);
+            if (!preservedInputPins.Contains(pin)) {
+                DisablePullsAndFloatPin(pin);
+            }
         }
     }
     if (profile.hasFiveVoltEnable) {

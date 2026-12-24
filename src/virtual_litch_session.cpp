@@ -7,7 +7,7 @@
 #include <cstring>
 #include <limits>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/quick_settings_orchestration.hpp"
 #include "modules/beginner_mode_policy.hpp"
 #include "modules/led_frame_composer_internal.hpp"
@@ -37,16 +37,7 @@ constexpr uint64_t INITIAL_ROOK_MASK = (1ULL << 0U) | (1ULL << 7U) |
                                        (1ULL << 56U) | (1ULL << 63U);
 constexpr uint64_t INITIAL_PAWN_MASK = (0xFFULL << 8U) | (0xFFULL << 48U);
 
-class SessionTimeScope final {
-  public:
-    explicit SessionTimeScope(const uint32_t nowMs)
-        : m_override(&fxe::ManualMillisProvider) {
-        fxe::ManualMillis::SetNowMs(nowMs);
-    }
-
-  private:
-    fxe::ScopedMillisProviderOverride m_override;
-};
+using SessionTimeScope = fxc::simulation::ScopedTime;
 
 modules::SettingsStoreConfig MakeSettingsConfig(const char* settingsPath) {
     modules::SettingsStoreConfig config;
@@ -54,7 +45,7 @@ modules::SettingsStoreConfig MakeSettingsConfig(const char* settingsPath) {
     config.migrateFunc = [](JsonDocument& document) {
         return modules::settings_registry::CanonicalizeLoadedSettings(document);
     };
-    config.scrubFunc = [](JsonDocument& document, fxe::SettingsRemovedKeys* removed) {
+    config.scrubFunc = [](JsonDocument& document, fxc::SettingsRemovedKeys* removed) {
         const bool gameChanged = modules::ScrubGamePersistenceSettings(document, removed);
         const bool artChanged = modules::ScrubLitchcraftRecord(document, removed);
         return gameChanged || artChanged;
@@ -247,7 +238,7 @@ Session::Session(
                          hardware::BoardRevision::V3_3S3),
       m_powerPolicy(MakePowerPolicyConfig(config)),
       m_pipeline(m_renderer, m_powerPolicy, MakePipelineConfig(config)),
-      m_history(config.history_capacity) {
+      m_hardware(config.history_capacity) {
     if (m_mode == SessionMode::EngineBackedJourney) {
         m_asyncThinkWorkerOverride = asyncThinkWorkerOverride;
         if (engineOverride != nullptr) {
@@ -346,13 +337,12 @@ virtual_litch_result Session::Reset() {
     m_observedHallValid = false;
     m_manufacturingOccupancy = 0ULL;
     m_manufacturingHallValid = true;
-    m_nowMs = m_config.initial_time_ms;
-    SessionTimeScope timeScope(m_nowMs);
+    m_hardware.Reset(m_config.initial_time_ms);
+    SessionTimeScope timeScope(NowMs());
     if (m_mode == SessionMode::FactoryJourney) {
         if (m_loadPersistedSettings) (void)m_settings.Load();
-        m_hardwareTest.Enter(HardwareProfile(m_config).revision, m_nowMs);
+        m_hardwareTest.Enter(HardwareProfile(m_config).revision, NowMs());
         m_powerPolicy.Reset();
-        m_frameSequence = m_historyCount = m_historyWriteIndex = 0U;
         CaptureFrame();
         return VIRTUAL_LITCH_OK;
     }
@@ -440,20 +430,17 @@ virtual_litch_result Session::Reset() {
     m_boardObservationSequence = 0U;
     m_setupPresentationObservationSequence = 0U;
     m_setupPresentationObservationValid = false;
-    m_frameSequence = 0U;
     m_litchcraftCrossfade.Reset();
     m_bootDisplay = modules::BootDisplay{};
     // Ordinary sessions explicitly select no boot episode. The boot journey
     // re-arms the selected display at the actual service-ready boundary.
     m_bootDisplay.Begin(modules::BootDisplayChoice::Off, false, {});
-    m_historyCount = 0U;
-    m_historyWriteIndex = 0U;
     CaptureFrame();
     return VIRTUAL_LITCH_OK;
 }
 
 void Session::ObserveBootHallMask(const uint64_t logicalOccupiedMask) {
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     m_observedHallMask = logicalOccupiedMask;
     m_observedHallValid = true;
     m_bootDisplay.ObserveBoard(
@@ -465,6 +452,7 @@ void Session::ObserveBootHallMask(const uint64_t logicalOccupiedMask) {
         return;
     }
     m_stateMachine.ApplyPhysicalOccupancySnapshot(logicalOccupiedMask);
+    if (m_gamePersistence) m_gamePersistence->SeedNewGameOccupancy(logicalOccupiedMask);
     if (!m_stateMachine.IsPhysicalOccupancyConsistentWithInteraction() &&
         m_gamePersistence != nullptr &&
         !m_gamePersistence->ShouldDeferInitialPlacementForVariantDetection(
@@ -475,7 +463,7 @@ void Session::ObserveBootHallMask(const uint64_t logicalOccupiedMask) {
 }
 
 modules::HomeStateNotification Session::HomeStateSnapshot() const {
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     if (m_gamePersistence != nullptr) {
         return modules::BuildHomeStateSnapshot(
             m_stateMachine, *m_gamePersistence, m_settings, m_beginnerMode,
@@ -503,7 +491,7 @@ void Session::RunControlIngress(
     void (*callback)(void*, modules::SettingsStore&,
                      modules::ControlMutationService&, modules::GamePersistenceCoordinator&),
     void* context) {
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     callback(context, m_settings, m_controlMutation, *m_gamePersistence);
     UpdateProductionCoordinator();
     CaptureFrame();
@@ -559,7 +547,7 @@ bool Session::SimulateBootPersistenceFailure(
         degradation == modules::PersistenceDegradation::None) {
         return false;
     }
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     if (degradation ==
         modules::PersistenceDegradation::QuarantinedRecord) {
         m_settings.Doc()["GAME_FEN"] = "not-a-fen";
@@ -579,7 +567,7 @@ bool Session::SimulateBootPersistenceFailure(
 
 virtual_litch_result Session::DispatchPosition(
     const virtual_litch_position& position) {
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     m_stateMachine.HandleInteractionPositionAcknowledged(
         position.occupied_mask,
         position.king_mask,
@@ -609,7 +597,7 @@ bool Session::LoadExternalFen(const char* fen) {
         m_gamePersistence == nullptr) {
         return false;
     }
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     const bool loaded = m_gamePersistence->LoadExternalFen(fen);
     CaptureFrame();
     return loaded;
@@ -629,7 +617,7 @@ virtual_litch_result Session::DispatchBoardObservation(
     if (!AllowsBoardIngress(m_runtimeHealth.Snapshot())) {
         return VIRTUAL_LITCH_POLICY_REJECTED;
     }
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     m_bootDisplay.ObserveBoard(
         !m_gamePersistence || !m_gamePersistence->Litchcraft().IsInitialStoreModePending(), occupiedMask,
         !m_gamePersistence || !m_gamePersistence->Litchcraft().IsActive());
@@ -639,7 +627,7 @@ virtual_litch_result Session::DispatchBoardObservation(
     }
     m_boardObservationSequence =
         m_dispatcher->DispatchBoardObservation(BoardObservationEvent{
-            m_nowMs,
+            NowMs(),
             requestedSequence,
             changedMask,
             occupiedMask,
@@ -647,7 +635,7 @@ virtual_litch_result Session::DispatchBoardObservation(
     if (m_mode == SessionMode::EngineBackedJourney) {
         (void)m_gamePersistence->AuthorizeRestoredClockResumeAfterBoot(
             true, m_runtimeHealth.Snapshot());
-        m_gamePersistence->ObserveFreshAcceptedBoardScan(occupiedMask);
+        ObserveGameScan(occupiedMask);
     }
     // Match firmware PollSensorsAndDispatch: Hall truth reaches the ordinary
     // interaction owner, then its accepted change cancels pending sleep.
@@ -671,16 +659,21 @@ virtual_litch_result Session::DispatchSensorDelta(
 
     const bool wasOccupied =
         (PhysicalOccupancyMask() & (UINT64_C(1) << square)) != 0U;
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     if (m_mode == SessionMode::EngineBackedJourney) {
         modules::move_confirm_setting::Apply(m_stateMachine, m_settings);
     }
     m_dispatcher->DispatchSensorChange(SensorChangeEvent{
-        m_nowMs,
+        NowMs(),
         square,
         square,
         nowOccupied,
     });
+    if (m_mode == SessionMode::EngineBackedJourney) {
+        m_observedHallMask = PhysicalOccupancyMask();
+        m_observedHallValid = true;
+        ObserveGameScan(m_observedHallMask);
+    }
     if (wasOccupied != nowOccupied) {
         (void)m_sleep.Cancel(firmware::SleepTransitionCause::BoardObservationChanged);
     }
@@ -716,11 +709,11 @@ virtual_litch_result Session::DispatchNormalizedButton(
     const uint8_t button,
     const uint8_t event) {
     return DispatchNormalizedButtonAt(
-        owner, button, event, m_nowMs, false);
+        owner, button, event, NowMs(), false);
 }
 
 virtual_litch_result Session::DispatchPhysicalButton(const modules::ButtonEvent& event) {
-    const uint32_t atMs = GuidedPlacementOwnsButtons() && event.timestampValid ? event.tMs : m_nowMs;
+    const uint32_t atMs = GuidedPlacementOwnsButtons() && event.timestampValid ? event.tMs : NowMs();
     return DispatchNormalizedButtonAt(static_cast<uint8_t>(event.owner), static_cast<uint8_t>(event.button),
         static_cast<uint8_t>(event.event), atMs, false);
 }
@@ -742,7 +735,7 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
     if (m_mode == SessionMode::FactoryJourney && !m_hardwareTest.IsActive()) return VIRTUAL_LITCH_OK;
     if (m_hardwareTest.IsActive()) {
         m_hardwareTest.OnButtonEvent({static_cast<modules::UserButton>(button),
-            static_cast<fxe::Button::Event>(event), static_cast<modules::UiOwner>(owner)}, eventTimeMs);
+            static_cast<fxc::Button::Event>(event), static_cast<modules::UiOwner>(owner)}, eventTimeMs);
         CaptureFrame();
         return VIRTUAL_LITCH_OK;
     }
@@ -756,11 +749,11 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
         CaptureFrame();
         return VIRTUAL_LITCH_OK;
     }
-    SessionTimeScope pairingTimeScope(m_nowMs);
+    SessionTimeScope pairingTimeScope(NowMs());
     m_boardStylePreview.Cancel();
     SyncOwnerPairingContext();
     const auto userButton = static_cast<modules::UserButton>(button);
-    if (m_bootDisplay.ConsumeButton({userButton, static_cast<fxe::Button::Event>(event),
+    if (m_bootDisplay.ConsumeButton({userButton, static_cast<fxc::Button::Event>(event),
             static_cast<modules::UiOwner>(owner)})) {
         CaptureFrame();
         return VIRTUAL_LITCH_OK;
@@ -788,14 +781,14 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
         return VIRTUAL_LITCH_OK;
     }
 
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     if (m_mode == SessionMode::EngineBackedJourney) {
         modules::move_confirm_setting::Apply(m_stateMachine, m_settings);
     }
     const ButtonInputEvent buttonEvent{
         eventTimeMs,
         static_cast<modules::UserButton>(button),
-        static_cast<fxe::Button::Event>(event),
+        static_cast<fxc::Button::Event>(event),
         static_cast<modules::UiOwner>(owner),
         litchcraftEntryArbitrated,
     };
@@ -820,7 +813,7 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
         m_controlMutation.GetActionState() !=
             modules::ControlActionState::UndoPending;
     if (!buttonEvent.litchcraftEntryArbitrated && playFaceChordAvailable &&
-        buttonEvent.event == fxe::Button::Event::Press &&
+        buttonEvent.event == fxc::Button::Event::Press &&
         modules::IsOButton(buttonEvent.button) &&
         modules::EvaluateNewGameGuidance(m_snapshot).active) {
         m_controlFeedback.Trigger(
@@ -831,7 +824,7 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
         playFaceChordAvailable &&
         (modules::IsXButton(buttonEvent.button) || modules::IsOButton(buttonEvent.button)) &&
         (m_gamePersistence->Litchcraft().IsEntryHoldActive() ||
-         buttonEvent.event == fxe::Button::Event::Press)) {
+         buttonEvent.event == fxc::Button::Event::Press)) {
         const auto result = m_gamePersistence->ObserveLitchcraftEntryButton(
             {buttonEvent.button, buttonEvent.event, buttonEvent.owner},
             eventTimeMs);
@@ -900,7 +893,7 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
             m_gameResetHoldTriggered = false;
             m_gameResetHoldDurationMs = modules::ResetHoldGestureControllerConfig::DEFAULT_HOLD_MS;
         } else {
-            const bool facePress = buttonEvent.event == fxe::Button::Event::Press &&
+            const bool facePress = buttonEvent.event == fxc::Button::Event::Press &&
                 (modules::IsXButton(buttonEvent.button) ||
                  modules::IsOButton(buttonEvent.button));
             const bool guidanceActive = facePress &&
@@ -1054,8 +1047,8 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
             m_hintButtonController.Cancel(hintEvent.owner);
         }
         const bool pressLike =
-            buttonEvent.event == fxe::Button::Event::Press ||
-            buttonEvent.event == fxe::Button::Event::Repeat;
+            buttonEvent.event == fxc::Button::Event::Press ||
+            buttonEvent.event == fxc::Button::Event::Repeat;
         if (modules::physical_palette_shortcut::TryApply(
                 hintEvent,
                 pressLike,
@@ -1070,22 +1063,31 @@ virtual_litch_result Session::DispatchNormalizedButtonAt(
     return VIRTUAL_LITCH_OK;
 }
 
+void Session::ObserveGameScan(const uint64_t logicalMask) {
+    const bool allowNewGame = !m_gameResetHoldActive && !m_quickSettingsOverlayActive &&
+        !m_menuOverlay.IsActive() && !m_identifyOverlayActive &&
+        !m_controlMutation.HasPendingAction() &&
+        (!m_ownerPairing || !m_ownerPairing->Presentation().active) &&
+        m_sleep.GetState() == firmware::SleepState::Awake;
+    m_gamePersistence->ObserveFreshAcceptedBoardScan(
+        logicalMask, allowNewGame, m_bootDisplay.IsComplete());
+}
+
 void Session::ServicePhysicalChordScan() {
     if (m_gamePersistence && m_gamePersistence->PhysicalChordNeedsScan() &&
         m_observedHallValid && AllowsBoardIngress(m_runtimeHealth.Snapshot())) {
-        SessionTimeScope timeScope(m_nowMs);
-        m_gamePersistence->ObserveFreshAcceptedBoardScan(m_observedHallMask);
+        SessionTimeScope timeScope(NowMs());
+        ObserveGameScan(m_observedHallMask);
         CaptureFrame();
     }
 }
 
 virtual_litch_result Session::StepUntil(const uint32_t targetTimeMs, PollPhysicalButtons poll, void* context) {
-    if (targetTimeMs < m_nowMs) {
-        return VIRTUAL_LITCH_TIME_REVERSED;
-    }
+    return m_hardware.StepUntil(targetTimeMs, VIRTUAL_LITCH_TIME_REVERSED,
+                                [&] { return Tick(poll, context); });
+}
 
-    m_nowMs = targetTimeMs;
-    SessionTimeScope timeScope(m_nowMs);
+virtual_litch_result Session::Tick(PollPhysicalButtons poll, void* context) {
     // Service queued physical edges at their timestamps before a destructive
     // held-placement deadline, as PollButtonsAndDispatch does on the board.
     if (poll && GuidedPlacementOwnsButtons()) {
@@ -1095,23 +1097,23 @@ virtual_litch_result Session::StepUntil(const uint32_t targetTimeMs, PollPhysica
     SyncOwnerPairingContext();
     if (m_ownerPairing) m_ownerPairing->Poll();
     if (m_mode == SessionMode::FactoryJourney) {
-        m_hardwareTest.Tick(m_nowMs);
+        m_hardwareTest.Tick(NowMs());
         CaptureFrame();
         return VIRTUAL_LITCH_OK;
     }
     modules::UpdateRuntimePersistenceSession(
         m_settings, m_controlMutation, m_persistenceDegradation);
     if (m_hardwareTest.IsActive()) {
-        m_hardwareTest.Tick(m_nowMs);
+        m_hardwareTest.Tick(NowMs());
         CaptureFrame();
         return VIRTUAL_LITCH_OK;
     }
-    m_sleep.Update(m_nowMs);
+    m_sleep.Update(NowMs());
     if (m_gamePersistence) {
         modules::ButtonEvent fallbackEvent;
         uint32_t fallbackTimeMs = 0U;
         if (!m_stateMachine.IsGuidedSetupHold() && m_gamePersistence->Litchcraft().TryExpireEntryButton(
-                m_nowMs, fallbackEvent, fallbackTimeMs)) {
+                NowMs(), fallbackEvent, fallbackTimeMs)) {
             const auto result = DispatchNormalizedButtonAt(
                 static_cast<uint8_t>(fallbackEvent.owner),
                 static_cast<uint8_t>(fallbackEvent.button),
@@ -1124,7 +1126,7 @@ virtual_litch_result Session::StepUntil(const uint32_t targetTimeMs, PollPhysica
     if (m_gamePersistence && m_gamePersistence->Litchcraft().IsActive()) {
         if (m_gamePersistence->Litchcraft().NeedsGuidedEntryScan() && m_observedHallValid &&
             AllowsBoardIngress(m_runtimeHealth.Snapshot()))
-            m_gamePersistence->ObserveFreshAcceptedBoardScan(m_observedHallMask);
+            ObserveGameScan(m_observedHallMask);
         m_controlMutation.Update();
         m_gamePersistence->UpdateLitchcraft();
         CaptureFrame(); return VIRTUAL_LITCH_OK;
@@ -1134,12 +1136,12 @@ virtual_litch_result Session::StepUntil(const uint32_t targetTimeMs, PollPhysica
         // Model the requested full Hall read even when no square has changed.
         if (m_observedHallValid && AllowsBoardIngress(m_runtimeHealth.Snapshot()) &&
             (m_gamePersistence->GuidedPlacementNeedsScan() || m_gamePersistence->HeldDiscardNeedsScan())) {
-            m_gamePersistence->ObserveFreshAcceptedBoardScan(m_observedHallMask);
+            ObserveGameScan(m_observedHallMask);
         }
     }
-    m_dispatcher->DispatchTick(m_nowMs);
+    m_dispatcher->DispatchTick(NowMs());
     if (m_stateMachine.IsGuidedSetupHold()) {
-        m_gamePersistence->AdvanceGuidedPlacementButtons(m_nowMs);
+        m_gamePersistence->AdvanceGuidedPlacementButtons(NowMs());
         m_gameResetHoldActive = false;
         m_resetHoldController.Reset();
         m_hintButtonController.Reset();
@@ -1165,7 +1167,7 @@ virtual_litch_result Session::StepUntil(const uint32_t targetTimeMs, PollPhysica
                 const bool matches = m_gamePersistence->PhysicalResetHoldMatches();
                 m_gamePersistence->EndPhysicalResetHold();
                 if (!matches) {
-                    m_edgeCue.Show(modules::EdgeLedCueKind::Unavailable, resetAction.owner, m_nowMs);
+                    m_edgeCue.Show(modules::EdgeLedCueKind::Unavailable, resetAction.owner, NowMs());
                     continue;
                 }
                 bool trackingFailed = false;
@@ -1245,10 +1247,8 @@ virtual_litch_result Session::StepUntil(const uint32_t targetTimeMs, PollPhysica
 }
 
 virtual_litch_result Session::Advance(const uint32_t deltaMs, PollPhysicalButtons poll, void* context) {
-    if (deltaMs > std::numeric_limits<uint32_t>::max() - m_nowMs) {
-        return VIRTUAL_LITCH_TIME_OVERFLOW;
-    }
-    return StepUntil(m_nowMs + deltaMs, poll, context);
+    return m_hardware.Advance(deltaMs, VIRTUAL_LITCH_TIME_OVERFLOW,
+                              [&] { return Tick(poll, context); });
 }
 
 uint64_t Session::PhysicalOccupancyMask() const {
@@ -1259,7 +1259,7 @@ uint64_t Session::PhysicalOccupancyMask() const {
 }
 
 bool Session::BoardOverlayActive() const {
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     return m_quickSettingsOverlayActive || m_menuOverlay.IsActive();
 }
 
@@ -1273,7 +1273,7 @@ void Session::UpdateProductionCoordinator() {
     const uint32_t boardObservationSequence =
         m_stateMachine.GetLastBoardObservationSequence();
     const bool setupCompletionActive =
-        m_edgeCue.Current(m_nowMs).kind ==
+        m_edgeCue.Current(NowMs()).kind ==
         modules::EdgeLedCueKind::SetupComplete;
     if (((m_menuOverlay.IsActive() &&
           m_menuOverlay.PreservesTurnIndicator()) ||
@@ -1311,7 +1311,7 @@ void Session::UpdateProductionCoordinator() {
             if (event == modules::SetupPresentationEvent::Ready) {
                 m_edgeCue.Show(modules::EdgeLedCueKind::SetupComplete,
                                modules::UiOwner::None,
-                               m_nowMs);
+                               NowMs());
                 m_setupPresentationObservationSequence =
                     boardObservationSequence;
                 m_setupPresentationObservationValid = true;
@@ -1330,7 +1330,7 @@ void Session::SyncBeginnerModePolicy() {
     modules::BeginnerModePolicyInputs inputs;
     inputs.variant = m_gamePersistence->GetGameVariant();
     inputs.setupCompleteActive = !m_bootDisplay.IsComplete() ||
-        m_startupPieceAccent.IsArmed() || m_edgeCue.Current(m_nowMs).kind ==
+        m_startupPieceAccent.IsArmed() || m_edgeCue.Current(NowMs()).kind ==
         modules::EdgeLedCueKind::SetupComplete;
     inputs.quickSettingsOverlayActive = m_quickSettingsOverlayActive;
     inputs.textOverlayActive = m_stateMachine.IsTextOverlayActive();
@@ -1387,7 +1387,7 @@ void Session::RecordBoardControlOutcome(
             m_stateMachine.TriggerAllPiecesFlash(1000U);
         }
         m_edgeCue.Show(
-            feedback.edgeCue, modules::UiOwner::None, m_nowMs);
+            feedback.edgeCue, modules::UiOwner::None, NowMs());
     }
 }
 
@@ -1410,16 +1410,7 @@ SetupLifecycle Session::CurrentSetupLifecycle() const {
 bool Session::TryGetHistory(
     const size_t chronologicalIndex,
     virtual_litch_history_frame& out) const {
-    if (chronologicalIndex >= m_historyCount || m_history.empty()) {
-        return false;
-    }
-    const size_t oldest = m_historyCount < m_history.size()
-                              ? 0U
-                              : m_historyWriteIndex;
-    const size_t slot =
-        (oldest + chronologicalIndex) % m_history.size();
-    out = m_history[slot];
-    return true;
+    return m_hardware.ReadHistory(chronologicalIndex, out);
 }
 
 virtual_litch_result Session::RequestSleep(const uint8_t origin) {
@@ -1428,9 +1419,9 @@ virtual_litch_result Session::RequestSleep(const uint8_t origin) {
         origin != VIRTUAL_LITCH_SLEEP_ORIGIN_NONE) {
         return VIRTUAL_LITCH_INVALID_ENUM;
     }
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     const bool accepted = m_sleep.Request(
-        static_cast<firmware::SleepRequestOrigin>(origin), m_nowMs,
+        static_cast<firmware::SleepRequestOrigin>(origin), NowMs(),
         origin == VIRTUAL_LITCH_SLEEP_ORIGIN_IDLE);
     if (accepted && m_sleep.ShouldIgnoreActivity(firmware::SleepTransitionCause::ButtonPress)) {
         if (m_gamePersistence) m_gamePersistence->EndPhysicalResetHold();
@@ -1445,7 +1436,7 @@ virtual_litch_result Session::RequestSleep(const uint8_t origin) {
 }
 
 virtual_litch_result Session::DispatchValidatedMotionOrTap() {
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     const bool cancelled = m_sleep.Cancel(
         firmware::SleepTransitionCause::ValidatedMotionOrTap);
     CaptureFrame();
@@ -1455,7 +1446,7 @@ virtual_litch_result Session::DispatchValidatedMotionOrTap() {
 virtual_litch_result Session::ResolveSleepPreflights(
     const bool persistenceSucceeded,
     const bool wakeSourceSucceeded) {
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     bool accepted = m_sleep.ReportPersistencePreflight(persistenceSucceeded);
     if (accepted && persistenceSucceeded) {
         accepted = m_sleep.ReportWakeSourcePreflight(wakeSourceSucceeded);
@@ -1468,14 +1459,14 @@ virtual_litch_result Session::ResolveSleepPreflights(
 }
 
 virtual_litch_result Session::SimulateSleepWake() {
-    SessionTimeScope timeScope(m_nowMs);
-    const bool accepted = m_sleep.BeginWakeGuard(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
+    const bool accepted = m_sleep.BeginWakeGuard(NowMs());
     CaptureFrame();
     return accepted ? VIRTUAL_LITCH_OK : VIRTUAL_LITCH_POLICY_REJECTED;
 }
 
 virtual_litch_result Session::ReportWakeButtonsReleased() {
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     const bool accepted = m_sleep.ReportWakeButtonsReleased();
     CaptureFrame();
     return accepted ? VIRTUAL_LITCH_OK : VIRTUAL_LITCH_POLICY_REJECTED;
@@ -1483,7 +1474,7 @@ virtual_litch_result Session::ReportWakeButtonsReleased() {
 
 bool Session::ConsumeSleepForLocalActivity(
     const firmware::SleepTransitionCause cause) {
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     if (!m_sleep.ShouldIgnoreActivity(cause) && !m_sleep.Cancel(cause)) {
         return false;
     }
@@ -1494,7 +1485,7 @@ bool Session::ConsumeSleepForLocalActivity(
 virtual_litch_result Session::MutateSetting(
     const virtual_litch_setting_request& request,
     modules::ControlMutationOutcome& out) {
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     StaticJsonDocument<128> value;
     if (deserializeJson(value, request.value_json)) {
         return VIRTUAL_LITCH_INVALID_CONFIG;
@@ -1509,7 +1500,7 @@ virtual_litch_result Session::MutateSetting(
 virtual_litch_result Session::DispatchControlAction(
     const virtual_litch_action_request& request,
     modules::ControlMutationOutcome& out) {
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     m_bootDisplay.Cancel();
     out = m_controlMutation.MutateAction(
         static_cast<modules::ControlAction>(request.action),
@@ -1523,9 +1514,9 @@ virtual_litch_result Session::DispatchControlAction(
 
 virtual_litch_result Session::DispatchRuntimeHealthFact(
     const virtual_litch_runtime_health_fact& fact) {
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     runtime::RuntimeHealthFact runtimeFact;
-    runtimeFact.tMs = m_nowMs;
+    runtimeFact.tMs = NowMs();
     runtimeFact.kind =
         static_cast<runtime::RuntimeHealthFactKind>(fact.kind);
     runtimeFact.boardScan =
@@ -1654,11 +1645,11 @@ void Session::OnCoachingChanged(void* context,
                                bool) {
     auto& session = *static_cast<Session*>(context);
     session.m_bootDisplay.Cancel();
-    session.m_waterSlosh.NoteControl(session.m_nowMs);
+    session.m_waterSlosh.NoteControl(session.NowMs());
 }
 
 void Session::SendLitchcraftPacket(const uint8_t* bytes,const size_t size) {
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     if (!m_gamePersistence) return;
     auto& art=m_gamePersistence->Litchcraft();
     if (art.SessionId()==0U) art.Configure(
@@ -1670,21 +1661,21 @@ void Session::SendLitchcraftPacket(const uint8_t* bytes,const size_t size) {
 }
 
 void Session::ShowIdentifyOverlay(const uint8_t number, const modules::Rgb color) {
-    SessionTimeScope timeScope(m_nowMs);
-    m_bleIdentify.Start(number > 99U ? 99U : number, color, false, 3000U, m_nowMs);
+    SessionTimeScope timeScope(NowMs());
+    m_bleIdentify.Start(number > 99U ? 99U : number, color, false, 3000U, NowMs());
     CaptureFrame();
 }
 
 void Session::StopIdentifyOverlay() {
-    SessionTimeScope timeScope(m_nowMs);
+    SessionTimeScope timeScope(NowMs());
     m_bleIdentify.Stop();
     CaptureFrame();
 }
 
 void Session::RunIdentifyIngress(
     void (*callback)(void*, modules::BleIdentifyPresentation&, uint32_t), void* context) {
-    SessionTimeScope timeScope(m_nowMs);
-    callback(context, m_bleIdentify, m_nowMs);
+    SessionTimeScope timeScope(NowMs());
+    callback(context, m_bleIdentify, NowMs());
     CaptureFrame();
 }
 

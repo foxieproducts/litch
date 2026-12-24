@@ -70,16 +70,16 @@ bool SettingsPersistenceWorker::ServiceStorageReformat() {
     const bool saved = !parsed && document.is<JsonObject>() &&
         m_writer.ReformatFilesystemAndSaveNowBlocking();
     if (!saved) {
-        PublishFailure(parsed ? fxe::SettingsStoreError::SerializeFailed
+        PublishFailure(parsed ? fxc::SettingsStoreError::SerializeFailed
                               : m_writer.GetLastError());
         m_source->ReportAsyncSaveFailure(GetLastError(),
             !parsed && m_writer.HasConfirmedStorageFailure()
-                ? fxe::SettingsStore::StorageFailureEvidence::Confirmed
-                : fxe::SettingsStore::StorageFailureEvidence::Unconfirmed);
+                ? fxc::SettingsStore::StorageFailureEvidence::Confirmed
+                : fxc::SettingsStore::StorageFailureEvidence::Unconfirmed);
     } else {
         // A safe reset snapshot is durable, not the currently playing RAM game.
         // Do not publish normal-save success or re-enable the live source.
-        m_lastError.store(static_cast<uint8_t>(fxe::SettingsStoreError::None),
+        m_lastError.store(static_cast<uint8_t>(fxc::SettingsStoreError::None),
                           std::memory_order_release);
     }
     ReleaseBuffer(m_storageReformatBufferIndex);

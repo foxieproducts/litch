@@ -4,8 +4,8 @@
 #include <chrono>
 #include <thread>
 #include <initializer_list>
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/checksum.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/settings_store.hpp"
 #include "modules/beginner_mode_policy.hpp"
@@ -182,7 +182,7 @@ struct Fixture {
         Check(game.LoadOrInitialize(), "game initialize");
         engine.SetPollGate(true);
         const auto mask = state.GetExpectedOccupancyMask();
-        (void)ingress.DispatchBoardObservation({fxe::Millis(), 1U, mask, mask});
+        (void)ingress.DispatchBoardObservation({fxc::Millis(), 1U, mask, mask});
         if (authority != nullptr) game.SetConnectedHintAuthority([](void* context) {
             return *static_cast<bool*>(context);
         }, authority);
@@ -209,7 +209,7 @@ uint32_t RootCrc(const uint8_t* request) {
     const uint8_t fenLength = request[30];
     std::memcpy(root, request + 31U, fenLength);
     root[fenLength] = request[11];
-    return fxe::Crc32(root, fenLength + 1U);
+    return fxc::Crc32(root, fenLength + 1U);
 }
 
 void CheckProgressiveHuman(bool duck, bool subscribe = false) {
@@ -222,7 +222,7 @@ void CheckProgressiveHuman(bool duck, bool subscribe = false) {
     f.game.Update();
     const bool offered = f.game.PeekConnectedHintObject(object, sizeof(object), size);
     Check(offered && object[0] == 2U && object[1] == (subscribe ? 3U : 1U) && object[6] == 1U &&
-          fxe::ReadU16LE(object + 12U) == 5000U && fxe::ReadU16LE(object + 14U) == 250U,
+          fxc::ReadU16LE(object + 12U) == 5000U && fxc::ReadU16LE(object + 14U) == 250U,
           "stable human turn starts five-second phone Hint before O with 250 ms first root");
     if (!offered) return;
     const uint32_t id = Read32(object + 2U);
@@ -237,7 +237,7 @@ void CheckProgressiveHuman(bool duck, bool subscribe = false) {
               "a kind1 acknowledgement cannot open a standing position mailbox");
     }
     f.game.AcceptConnectedHintObject(id, object[1]);
-    fxe::ManualMillis::AdvanceMs(250U);
+    fxc::ManualMillis::AdvanceMs(250U);
     Check(!f.game.SubmitConnectedHint(id, 52U, 36U, 0U, firstDuck, Action::Result),
           "v1 single-result action cannot terminate a v2 progressive request");
     Check(f.game.SubmitConnectedHint(id, 52U, 36U, 0U, firstDuck, Action::HintUpdate),
@@ -252,19 +252,19 @@ void CheckProgressiveHuman(bool duck, bool subscribe = false) {
     f.game.RequestHintToggle();
     f.game.Update();
     Check(f.state.IsHintDisplayRequested() && f.game.LastPhoneAcceptance(receipt) == (id << 4U) &&
-          receipt[0] == (duck ? 0x15U : 0x11U) && fxe::ReadU16LE(receipt.data() + 1U) == 250U &&
+          receipt[0] == (duck ? 0x15U : 0x11U) && fxc::ReadU16LE(receipt.data() + 1U) == 250U &&
           Read32(receipt.data() + 3U) == crc, "O reveals remembered first root and its board-accepted latency and CRC");
     const uint32_t firstTuple = 52U | (36U << 6U) | ((duck ? 28U : 64U) << 15U);
     Check((uint32_t(receipt[7]) | uint32_t(receipt[8]) << 8U | uint32_t(receipt[9]) << 16U) == firstTuple,
           "visible provenance retains the full chess and duck tuple");
-    fxe::ManualMillis::AdvanceMs(800U);
+    fxc::ManualMillis::AdvanceMs(800U);
     Check(f.game.SubmitConnectedHint(id, 51U, 35U, 0U, secondDuck, Action::HintUpdate),
           "changed completed root accepted while board is still idle");
     f.game.Update();
-    fxe::ManualMillis::AdvanceMs(350U);
+    fxc::ManualMillis::AdvanceMs(350U);
     f.game.Update();
     Check(f.game.LastPhoneAcceptance(receipt) == ((id << 4U) | 1U) &&
-          fxe::ReadU16LE(receipt.data() + 1U) == 1050U && f.engine.LocalSearchStarts() == starts,
+          fxc::ReadU16LE(receipt.data() + 1U) == 1050U && f.engine.LocalSearchStarts() == starts,
           "visible refinement gets distinct sequence with actual acceptance time and no restarted fallback");
     Check(f.game.SubmitConnectedHint(id, 51U, 35U, 0U, secondDuck, Action::HintFinal),
           "matching terminal result closes progressive request");
@@ -289,7 +289,7 @@ void CheckCpuProfilesAndFallback() {
             Check(offered && size > 31U && body[1] == 1U && body[6] == 2U &&
                   body[7] == (duck ? 1U : 0U) && body[8] == level &&
                   body[9] >= 1U && body[9] <= level &&
-                  fxe::ReadU16LE(body + 12U) > 0U && fxe::ReadU16LE(body + 12U) <= 250U &&
+                  fxc::ReadU16LE(body + 12U) > 0U && fxc::ReadU16LE(body + 12U) <= 250U &&
                   f.engine.LocalSearchStarts() == 0U, "phone-first CPU uses every selected level before local work");
             if (!offered) continue;
             const auto id = Read32(body + 2U);
@@ -309,9 +309,9 @@ void CheckCpuProfilesAndFallback() {
         const auto id = Read32(body + 2U);
         f.game.AcceptConnectedHintObject(id, 1U);
         if (reason == 0) {
-            fxe::ManualMillis::AdvanceMs(849U); f.game.Update();
+            fxc::ManualMillis::AdvanceMs(849U); f.game.Update();
             Check(f.engine.LocalSearchStarts() == 0U, "no duplicate search during first phone window");
-            fxe::ManualMillis::AdvanceMs(1U);
+            fxc::ManualMillis::AdvanceMs(1U);
         } else if (reason == 1) {
             Check(f.game.DeclineConnectedHint(id), "decline accepted");
         } else if (reason == 2) {
@@ -364,9 +364,9 @@ void CheckHumanRelocation(bool restore) {
     uint64_t occupancy = f.state.GetExpectedOccupancyMask();
     auto observe = [&](uint8_t square) {
         occupancy ^= 1ULL << square;
-        f.state.HandleBoardObservation(1ULL << square, occupancy, fxe::Millis(),
+        f.state.HandleBoardObservation(1ULL << square, occupancy, fxc::Millis(),
                                       f.state.GetLastBoardObservationSequence() + 1U);
-        fxe::ManualMillis::AdvanceMs(10U);
+        fxc::ManualMillis::AdvanceMs(10U);
         f.state.Tick(); f.game.Update();
     };
     observe(52U); observe(36U); // The human plays e2e4 instead.
@@ -393,12 +393,12 @@ void CheckHumanRelocation(bool restore) {
         constexpr uint32_t tuple = (1U << 22U) | (44U << 15U) | (36U << 6U) | 52U;
         uint32_t revision = game.LastPhoneAcceptance(receipt);
         Check(revision == (id << 4U) && receipt[0] == 0x15U &&
-              Read32(receipt.data() + 3U) == fxe::Crc32(crcInput, len + 1U) &&
+              Read32(receipt.data() + 3U) == fxc::Crc32(crcInput, len + 1U) &&
               (uint32_t(receipt[7]) | uint32_t(receipt[8]) << 8U | uint32_t(receipt[9]) << 16U) == tuple,
               "visible human placement binds the Home root, staged e2e4, Duck origin and chosen e3");
         const auto& phase = state.GetChessInteractionModel().phase;
         Check(phase.selectedSquare == 255U, "advisory phone placement never fixes the physical destination");
-        state.HandleBoardObservation(1ULL << 32U, occupancy & ~(1ULL << 32U), fxe::Millis(),
+        state.HandleBoardObservation(1ULL << 32U, occupancy & ~(1ULL << 32U), fxc::Millis(),
                                      state.GetLastBoardObservationSequence() + 1U);
         Check(!game.SubmitConnectedHint(id, 255U, 255U, 0U, 45U, Action::HintFinal),
               "physical Duck pickup fences late redirection");
@@ -431,7 +431,7 @@ void CheckPonderArbitration(uint8_t floorDepth, bool floorFull, uint8_t phoneDep
     const uint32_t id = Read32(request + 2U);
     f.game.AcceptConnectedHintObject(id, 1U);
     const uint8_t from = agrees ? 51U : 52U, to = agrees ? 35U : 36U;
-    fxe::ManualMillis::AdvanceMs(250U);
+    fxc::ManualMillis::AdvanceMs(250U);
     Check(f.game.SubmitConnectedHint(id, from, to, 0U, 255U,
               phoneDepth ? Action::CpuRoot : Action::Result, phoneDepth, phoneFull),
           "typed or untyped legal CPU reply reaches floor arbitration");
@@ -465,7 +465,7 @@ void CheckCoachingAndStepPresentation(bool duck) {
           "actual Coaching visibility owner starts a v2 Coaching request without a tap");
     uint32_t id = Read32(object + 2U);
     f.game.AcceptConnectedHintObject(id, 1U);
-    fxe::ManualMillis::AdvanceMs(250U);
+    fxc::ManualMillis::AdvanceMs(250U);
     Check(f.game.SubmitConnectedHint(id, 52U, 36U, 0U, duck ? 28U : 255U, Action::HintUpdate),
           "first scored Coaching recommendation accepted");
     f.game.Update();
@@ -473,7 +473,7 @@ void CheckCoachingAndStepPresentation(bool duck) {
     Check(f.game.LastPhoneAcceptance(receipt) == 0U, "no State 49 before composer confirms a visible step");
     Check(f.state.IsHintThinkingActive() == !duck, "only the Classic Coaching score lane continues");
     shown = {52U, 36U, 255U, 255U};
-    fxe::ManualMillis::AdvanceMs(350U);
+    fxc::ManualMillis::AdvanceMs(350U);
     f.game.Update();
     Check(f.game.LastPhoneAcceptance(receipt) == (id << 4U) && receipt[0] == (duck ? 0x17U : 0x13U),
           "visible Coaching chess step attests the chosen root even in a primary-only Duck projection");
@@ -484,7 +484,7 @@ void CheckCoachingAndStepPresentation(bool duck) {
 
 void CheckRunningHumanWorker() {
     using modules::connected_hint_wire::Action;
-    fxe::ManualMillis::SetNowMs(3000U);
+    fxc::ManualMillis::SetNowMs(3000U);
     runtime::GameStateMachine state(Fixture::StateConfig());
     modules::SettingsStore settings(Fixture::SettingsConfig());
     modules::LitchMaxEngine engine;
@@ -507,13 +507,13 @@ void CheckRunningHumanWorker() {
     size_t length = 0U;
     const bool offered = pump([&] { return game.PeekConnectedHintObject(request, sizeof(request), length); });
     Check(offered && !worker.IsActive(), "cold offer owns the first-result window alone");
-    fxe::ManualMillis::AdvanceMs(850U);
+    fxc::ManualMillis::AdvanceMs(850U);
     const bool ready = pump([&] { return worker.IsActive() && state.IsHintThinkingActive(); });
     Check(ready, "missing initial progress starts the bounded local fallback");
     if (ready) {
         const uint32_t id = Read32(request + 2U);
         game.AcceptConnectedHintObject(id, 1U);
-        fxe::ManualMillis::AdvanceMs(250U);
+        fxc::ManualMillis::AdvanceMs(250U);
         Check(game.SubmitConnectedHint(id, 52U, 36U, 0U, 255U, Action::HintUpdate),
               "first completed phone root beats active board Hint");
         game.Update();
@@ -523,7 +523,7 @@ void CheckRunningHumanWorker() {
         Check(worker.TryGetDiagnostics(retired), "retired worker exposes original request identity");
         const auto requestId = retired.requestId;
         game.RequestHintToggle();
-        fxe::ManualMillis::AdvanceMs(6000U);
+        fxc::ManualMillis::AdvanceMs(6000U);
         for (int index = 0; index < 5; ++index) { state.Tick(); game.Update(); }
         uint8_t from = 255U, to = 255U;
         Check(worker.TryGetDiagnostics(retired) && retired.requestId == requestId && !worker.IsActive() &&
@@ -539,7 +539,7 @@ void CheckDuckCpuHandoff(uint32_t answerDelay, bool lateProvider) {
     constexpr uint8_t h6 = 23U, f5 = 29U, e2 = 52U, e4 = 36U;
     constexpr char root[] = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1";
     constexpr uint64_t initial = 0xffff00000000ffffULL;
-    fxe::ManualMillis::SetNowMs(2000U);
+    fxc::ManualMillis::SetNowMs(2000U);
     runtime::GameStateMachine state(Fixture::StateConfig());
     modules::SettingsStore settings(Fixture::SettingsConfig());
     modules::LitchMaxEngine engine;
@@ -564,9 +564,9 @@ void CheckDuckCpuHandoff(uint32_t answerDelay, bool lateProvider) {
     if (!lateProvider) game.SetConnectedHintProvider(true);
     auto observe = [&](uint8_t square) {
         occupancy ^= 1ULL << square;
-        state.HandleBoardObservation(1ULL << square, occupancy, fxe::Millis(),
+        state.HandleBoardObservation(1ULL << square, occupancy, fxc::Millis(),
                                      state.GetLastBoardObservationSequence() + 1U);
-        fxe::ManualMillis::AdvanceMs(10U);
+        fxc::ManualMillis::AdvanceMs(10U);
         state.Tick(); game.Update();
     };
     observe(e2); observe(e4); observe(h6); observe(f5);
@@ -595,7 +595,7 @@ void CheckDuckCpuHandoff(uint32_t answerDelay, bool lateProvider) {
     if (offered && n >= 31U) {
         uint32_t id = Read32(body+2U);
         game.AcceptConnectedHintObject(id, 1U);
-        fxe::ManualMillis::AdvanceMs(answerDelay);
+        fxc::ManualMillis::AdvanceMs(answerDelay);
         state.Tick(); game.Update();
         const bool admitted = game.SubmitConnectedHint(id,1U,18U,0U,e2); // Nc6, duck e2.
         Check(admitted, "current legal Black phone move enters the still-searching fallback");
@@ -605,7 +605,7 @@ void CheckDuckCpuHandoff(uint32_t answerDelay, bool lateProvider) {
         std::array<uint8_t, 10> receipt{};
         const uint32_t packed = 1U | (18U << 6U) | (uint32_t(e2) << 15U);
         Check(game.LastPhoneAcceptance(receipt) == (id << 4U) && receipt[0] == 0x1eU &&
-              fxe::ReadU16LE(receipt.data() + 1U) == answerDelay &&
+              fxc::ReadU16LE(receipt.data() + 1U) == answerDelay &&
               Read32(receipt.data() + 3U) == 0x2b3a67a2U && RootCrc(body) == 0x2b3a67a2U &&
               (uint32_t(receipt[7]) | uint32_t(receipt[8]) << 8U | uint32_t(receipt[9]) << 16U) == packed,
               "State 49 identifies the queued black CPU game root, full duck tuple and actual latency");
@@ -624,7 +624,7 @@ void CheckDuckCpuHandoff(uint32_t answerDelay, bool lateProvider) {
             if (p1 && n >= 31U) {
                 const uint32_t whiteId = Read32(body + 2U);
                 game.AcceptConnectedHintObject(whiteId, 1U);
-                fxe::ManualMillis::AdvanceMs(250U);
+                fxc::ManualMillis::AdvanceMs(250U);
                 Check(game.SubmitConnectedHint(whiteId, 51U, 35U, 0U, 34U,
                           modules::connected_hint_wire::Action::HintUpdate),
                       "new White d2d4 and duck c4 provisional is independently legal");
@@ -647,7 +647,7 @@ void CheckDuckCpuHandoff(uint32_t answerDelay, bool lateProvider) {
 
 }
 int main() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     uint8_t bytes[190]{}; size_t length = 0U;
     {
         Fixture f(false, false, nullptr, 1U, 6U, true);
@@ -668,7 +668,7 @@ int main() {
         Check(f.game.LoadExternalFen("r7/6p1/7k/5K2/8/8/8/8 b - - 99 60"),
               "connected guided-root fixture loads");
         const auto mask = f.state.GetExpectedOccupancyMask();
-        (void)f.ingress.DispatchBoardObservation({fxe::Millis(), 2U, mask, mask});
+        (void)f.ingress.DispatchBoardObservation({fxc::Millis(), 2U, mask, mask});
         f.state.Tick(); f.game.Update();
         modules::ConnectedSearchTestAccess::RestoreGuidedBranch(f.game, true);
         Check(modules::ConnectedSearchTestAccess::OfferWithCurrentHintContext(f.game),
@@ -682,7 +682,7 @@ int main() {
         Check(f.game.LoadExternalFen("4k3/8/8/8/8/8/8/R4K2 b - - 1 1"),
               "Classic history root loads");
         const auto mask = f.state.GetExpectedOccupancyMask();
-        (void)f.ingress.DispatchBoardObservation({fxe::Millis(), 2U, mask, mask});
+        (void)f.ingress.DispatchBoardObservation({fxc::Millis(), 2U, mask, mask});
         f.state.Tick(); f.game.Update();
         modules::ConnectedSearchTestAccess::EnableProvider(f.game);
         Check(modules::ConnectedSearchTestAccess::HasNoRepetitionKeys(f.game),
@@ -697,7 +697,7 @@ int main() {
         Check(f.game.LoadExternalFen("4k3/8/8/8/8/8/8/R4K2 b - - 1 1"),
               "playable Classic history root loads");
         const auto mask = f.state.GetExpectedOccupancyMask();
-        (void)f.ingress.DispatchBoardObservation({fxe::Millis(), 2U, mask, mask});
+        (void)f.ingress.DispatchBoardObservation({fxc::Millis(), 2U, mask, mask});
         f.state.Tick(); f.game.Update();
         modules::ConnectedSearchTestAccess::EnableProvider(f.game);
         modules::ConnectedSearchTestAccess::SetOneReversibleClassicHistory(f.game);
@@ -806,7 +806,7 @@ int main() {
               "initial compound guidance available before physical handling");
         f.game.Update();
         const uint64_t held = f.state.GetExpectedOccupancyMask() & ~(1ULL << 52U);
-        (void)f.ingress.DispatchBoardObservation({fxe::Millis(), 2U, held, held});
+        (void)f.ingress.DispatchBoardObservation({fxc::Millis(), 2U, held, held});
         Check(!f.game.SubmitConnectedHint(id, 52U, 36U, 0U, 21U, Action::HintFinal),
               "physical pickup fences even a final-only change of duck destination");
         f.game.Update();
@@ -824,7 +824,7 @@ int main() {
     }
     {
         Fixture f; const uint32_t id = f.Request(bytes, length);
-        fxe::ManualMillis::AdvanceMs(850U);
+        fxc::ManualMillis::AdvanceMs(850U);
         Check(!f.game.SubmitConnectedHint(id, 52U, 36U, 0U, 255U), "timeout rejects late result");
         f.game.Update();
         Check(f.game.PeekConnectedHintObject(bytes, sizeof(bytes), length) &&
@@ -833,7 +833,7 @@ int main() {
     {
         Fixture f; const uint32_t id = f.Request(bytes, length);
         const uint64_t held = f.state.GetExpectedOccupancyMask() & ~(1ULL << 52U);
-        (void)f.ingress.DispatchBoardObservation({fxe::Millis(), 2U, held, held});
+        (void)f.ingress.DispatchBoardObservation({fxc::Millis(), 2U, held, held});
         Check(!f.game.SubmitConnectedHint(id, 51U, 35U, 0U, 255U), "physical pickup fences retargeting");
         f.game.Update();
         Check(f.game.ConnectedHintAcceptedCount() == 0U, "held move not replaced");
@@ -906,7 +906,7 @@ int main() {
         const auto starts = f.engine.LocalSearchStarts();
         f.engine.SetCancelHook([](void* context) {
             *static_cast<bool*>(context) = false;
-            fxe::ManualMillis::AdvanceMs(1000U);
+            fxc::ManualMillis::AdvanceMs(1000U);
         }, &authority);
         f.game.Update();
         f.engine.SetCancelHook(nullptr, nullptr);
@@ -938,7 +938,7 @@ int main() {
         Fixture f;
         Check(f.game.LoadExternalFen("4k3/P7/8/8/8/8/8/4K3 w - - 0 1"), "promotion position loads");
         const auto mask = f.state.GetExpectedOccupancyMask();
-        (void)f.ingress.DispatchBoardObservation({fxe::Millis(), 2U, mask, mask});
+        (void)f.ingress.DispatchBoardObservation({fxc::Millis(), 2U, mask, mask});
         f.state.Tick(); f.game.Update();
         const uint32_t id = f.Request(bytes, length);
         Check(f.game.SubmitConnectedHint(id, 8U, 0U, 'n', 255U), "legal explicit underpromotion accepted");
@@ -950,7 +950,7 @@ int main() {
         if (invalid == 3) {
             Check(f.game.LoadExternalFen("4k3/P7/8/8/8/8/8/4K3 w - - 0 1"), "invalid promotion fixture");
             const auto mask = f.state.GetExpectedOccupancyMask();
-            (void)f.ingress.DispatchBoardObservation({fxe::Millis(), 2U, mask, mask});
+            (void)f.ingress.DispatchBoardObservation({fxc::Millis(), 2U, mask, mask});
             f.state.Tick(); f.game.Update();
         }
         const uint32_t id = f.Request(bytes, length);

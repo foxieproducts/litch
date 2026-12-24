@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/settings_store.hpp"
@@ -51,7 +51,7 @@ struct Fixture {
             1ULL << FROM, lifted, 1U, sequence++);
         machine.HandleBoardObservation(
             1ULL << TO, lifted | (1ULL << TO), 2U, sequence++);
-        fxe::ManualMillis::SetNowMs(settleDurationMs + 2U);
+        fxc::ManualMillis::SetNowMs(settleDurationMs + 2U);
         machine.Tick();
         Check(machine.GetChessInteractionModel().phase.tag ==
                   runtime::ChessInteractionPhase::AwaitingAction,
@@ -106,10 +106,10 @@ void TestClaimedHumanActionCannotBeCanceled() {
 
 int main() {
     std::puts("[PREACK_HUMAN_UNDO] start");
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     TestUnclaimedHumanActionIsCanceled();
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     TestClaimedHumanActionCannotBeCanceled();
     if (gFailures == 0) {
         std::puts("[PREACK_HUMAN_UNDO] ok");

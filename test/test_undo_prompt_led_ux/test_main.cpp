@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "hardware/led_mapping.hpp"
@@ -161,7 +161,7 @@ bool AllEdgesShowRedFault(const std::array<modules::Rgb, modules::EDGE_LED_COUNT
 int main() {
     std::puts("[UNDO_PROMPT_LED_UX] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
 
     modules::SettingsStoreConfig settingsCfg;
     settingsCfg.path = "build/test_undo_prompt_led_ux.json";
@@ -245,7 +245,7 @@ int main() {
     in.settings = &settings;
     in.firstPlayerIsP2 = false;
 
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
 
     modules::led_frame_composer::internal::ComposeContext composeCtx;
     runtime::InteractionModelSnapshot contextSnapshot0;
@@ -373,7 +373,7 @@ int main() {
         Sensor(clockMissing, smMissing, 28, false);
         occupiedMissing = Occ64ToOccupiedPhysical(smMissing.GetPhysicalOccupancyMask());
 
-        fxe::ManualMillis::SetNowMs(0);
+        fxc::ManualMillis::SetNowMs(0);
         modules::led_frame_composer::internal::ComposeContext missingComposeCtx;
         runtime::InteractionModelSnapshot contextSnapshot1;
         Check(test_support::BuildComposeContextWithSnapshot(
@@ -427,7 +427,7 @@ int main() {
         Check(missingP2HomeEdgeIntensity > missingP1HomeEdgeIntensity,
               "undo piece in hand keeps the normal undo active-side edge animation");
 
-        fxe::ManualMillis::SetNowMs(240);
+        fxc::ManualMillis::SetNowMs(240);
         test_support::ComposeWithSnapshot(
             inMissing,
             smMissing,
@@ -441,7 +441,7 @@ int main() {
         Check(Intensity(PieceLedAtSquare(ledMissingLater, 28)) == 0U,
               "undo piece in hand keeps the pulled-from piece slot dark over time");
 
-        fxe::ManualMillis::SetNowMs(10);
+        fxc::ManualMillis::SetNowMs(10);
         test_support::ComposeWithSnapshot(
             inMissing,
             smMissing,
@@ -457,7 +457,7 @@ int main() {
         uint16_t candidateMax = 0U;
         bool startReferenceVisible = false;
         for (uint32_t sampleMs = 0U; sampleMs <= 1600U; sampleMs += 100U) {
-            fxe::ManualMillis::SetNowMs(sampleMs);
+            fxc::ManualMillis::SetNowMs(sampleMs);
             test_support::ComposeWithSnapshot(
                 inMissing,
                 smMissing,
@@ -487,7 +487,7 @@ int main() {
         Check(startReferenceVisible,
               "ordinary mover-in-hand starting-square reference is visually distinct");
 
-        fxe::ManualMillis::SetNowMs(0);
+        fxc::ManualMillis::SetNowMs(0);
     }
 
     // Validate the focused composer's direct logical-to-physical mapping.
@@ -581,7 +581,7 @@ int main() {
     Sensor(clock, sm, 7, false);
     Check(sm.HasHumanIllegal(), "undo prompt unrelated lift latches human-illegal");
 
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     runtime::InteractionModelSnapshot contextSnapshot4;
     Check(test_support::BuildComposeContextWithSnapshot(
               in, sm, derived, &engine, composeCtx, contextSnapshot4),
@@ -621,13 +621,13 @@ int main() {
     Check(!AllEdgesShowRedFault(edgeFrame),
           "undo prompt invalid lift does not escalate to a whole-board edge fault");
 
-    fxe::ManualMillis::SetNowMs(10);
+    fxc::ManualMillis::SetNowMs(10);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledFrame, edgeFrame, gridFrame);
     Check(!AllEdgesShowRedFault(edgeFrame),
           "undo prompt invalid lift keeps the whole-board edge fault suppressed over time");
 
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
 
     Sensor(clock, sm, 7, true);
     Check(!sm.HasHumanIllegal(), "restoring unrelated piece clears undo prompt illegal cue");

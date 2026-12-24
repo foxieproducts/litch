@@ -4,7 +4,7 @@
 #include <string>
 
 #include "firmware/firmware_console_logger_adapter.hpp"
-#include "foxie_embedded/console_transport_memory.hpp"
+#include "fxc/console_transport_memory.hpp"
 #include "logger.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -38,12 +38,12 @@ void CheckCaptureAuthorityReplay(const runtime::GameStateMachineConfig& config) 
     captures.landingsBySource[allowedSource] = opponent;
 
     firmware_internal::FirmwareConsoleLoggerAdapter loggerAdapter;
-    fxe::MemoryConsoleTransport transport;
+    fxc::MemoryConsoleTransport transport;
     std::string serial;
     transport.SetOutputCallback([&serial](const char* bytes, size_t size) {
         serial.append(bytes, size);
     });
-    fxe::Console console(transport);
+    fxc::Console console(transport);
     bool accepted = false;
     const auto previousLogLevel = logger::GetMinLevel();
     logger::SetMinLevel(logger::Level::TRACE);

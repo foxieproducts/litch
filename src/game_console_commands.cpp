@@ -3,7 +3,7 @@
 
 #include "modules/game_console_commands.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include <litch_max/chess_notation.hpp>
 #include "modules/control_mutation_service.hpp"
 #include "modules/game_persistence_coordinator.hpp"
@@ -15,7 +15,7 @@ namespace modules {
 
 namespace {
 
-uint32_t ReadVsCpuLevelSetting(const fxe::SettingsStore& settings) {
+uint32_t ReadVsCpuLevelSetting(const fxc::SettingsStore& settings) {
     uint32_t v = settings.ReadValue("VS_CPU_LEVEL", static_cast<uint32_t>(0U));
     return v;
 }
@@ -243,8 +243,8 @@ bool PrintGameScrubReport(GameConsoleCommandContext& ctx) {
     return true;
 }
 
-fxe::FixedString<24> DiagnosticInterval(const bool valid, const uint32_t end, const uint32_t start) {
-    fxe::FixedString<24> text;
+fxc::FixedString<24> DiagnosticInterval(const bool valid, const uint32_t end, const uint32_t start) {
+    fxc::FixedString<24> text;
     if (valid) (void)text.Format("%lu", static_cast<unsigned long>(end - start));
     else (void)text.Assign("unavailable");
     return text;

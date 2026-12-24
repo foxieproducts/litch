@@ -83,7 +83,7 @@ uint64_t FenToOcc64(const char* fen) {
 
 void PressP1(runtime::ManualClock& clock, runtime::GameStateMachine& sm) {
     runtime::DispatchAppEventToStateMachine(
-        sm, runtime::AppEvent::MakeButton(clock.NowMs(), modules::UserButton::P1X, fxe::Button::Event::Press));
+        sm, runtime::AppEvent::MakeButton(clock.NowMs(), modules::UserButton::P1X, fxc::Button::Event::Press));
 }
 
 } // namespace
@@ -93,7 +93,7 @@ int main() {
 
 #ifndef ARDUINO
     static constexpr const char* PROMO_FEN = "7k/P7/8/8/8/8/8/7K w - - 0 1";
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
 
     modules::SettingsStoreConfig cfg;
     cfg.path = "build/test_undo_promotion_regression.json";
@@ -103,7 +103,7 @@ int main() {
     (void)std::remove("build/test_undo_promotion_regression.json.tmp");
 
     runtime::ManualClock clock(1000);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
 
     runtime::GameStateMachineConfig smCfg;
     smCfg.settleDurationMs = 10;
@@ -151,11 +151,11 @@ int main() {
     Check(sm.IsPromotionActive(), "promotion modal active");
 
     // Underpromote to knight: queen->rook->bishop->knight.
-    sm.HandleButtonEvent(modules::UserButton::Right, fxe::Button::Event::Press);
-    sm.HandleButtonEvent(modules::UserButton::Right, fxe::Button::Event::Press);
-    sm.HandleButtonEvent(modules::UserButton::Right, fxe::Button::Event::Press);
+    sm.HandleButtonEvent(modules::UserButton::Right, fxc::Button::Event::Press);
+    sm.HandleButtonEvent(modules::UserButton::Right, fxc::Button::Event::Press);
+    sm.HandleButtonEvent(modules::UserButton::Right, fxc::Button::Event::Press);
 
-    sm.HandleButtonEvent(modules::UserButton::P1O, fxe::Button::Event::Press);
+    sm.HandleButtonEvent(modules::UserButton::P1O, fxc::Button::Event::Press);
     Check(!sm.IsPromotionActive(), "promotion modal exits after confirm");
 
     coord.Update();

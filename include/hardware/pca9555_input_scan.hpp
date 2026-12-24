@@ -13,7 +13,7 @@
 
 #include <PCA95x5.h>
 #else
-#include "foxie_embedded/fixed_function.hpp"
+#include "fxc/fixed_function.hpp"
 #endif
 
 namespace hardware {
@@ -25,7 +25,7 @@ class Pca9555InputScan final {
 #else
     Pca9555InputScan();
 
-    using ScanCallback = fxe::FixedFunction<bool(uint64_t& outOccupiedMask), 64>;
+    using ScanCallback = fxc::FixedFunction<bool(uint64_t& outOccupiedMask), 64>;
     explicit Pca9555InputScan(ScanCallback cb);
 #endif
 

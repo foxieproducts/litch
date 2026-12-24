@@ -4,7 +4,7 @@
 #include <cstring>
 #include <fstream>
 #include <thread>
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/player_end_palette.hpp"
@@ -53,7 +53,7 @@ class CleanupGateEngine final : public modules::IEngine {
     modules::LitchMaxEngine m_engine;
 };
 } // namespace
-void CheckBenchmarkCleanup(fxe::test_support::TestResults& results) {
+void CheckBenchmarkCleanup(fxc::test_support::TestResults& results) {
     constexpr const char* PATH = "build/test_engine_benchmark_cleanup.json";
     (void)std::remove(PATH);
     (void)std::remove("build/test_engine_benchmark_cleanup.json.bak");
@@ -75,7 +75,7 @@ void CheckBenchmarkCleanup(fxe::test_support::TestResults& results) {
     results.Check(coordinator.LoadOrInitialize(), "cleanup gate traverses production coordinator");
     runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
     const uint64_t expected = stateMachine.GetExpectedOccupancyMask();
-    (void)dispatcher.DispatchBoardObservation({fxe::Millis(), 1U, expected, expected});
+    (void)dispatcher.DispatchBoardObservation({fxc::Millis(), 1U, expected, expected});
     coordinator.Update();
     engine.failAdmission = true;
     modules::EngineBenchmarkStatus failed;
@@ -125,7 +125,7 @@ void RawCheckpoint(runtime::VirtualLitchSession& session, const char* name, bool
         int(session.DisplayText().size()), session.DisplayText().data());
 }
 }
-void CheckBenchmarkRawControls(fxe::test_support::TestResults& results) {
+void CheckBenchmarkRawControls(fxc::test_support::TestResults& results) {
     for (const uint8_t owner : {VIRTUAL_LITCH_OWNER_P1, VIRTUAL_LITCH_OWNER_P2}) {
         for (const auto button : {runtime::VirtualLitchPhysicalButton::Up, runtime::VirtualLitchPhysicalButton::Down,
                                  runtime::VirtualLitchPhysicalButton::X, runtime::VirtualLitchPhysicalButton::O}) {

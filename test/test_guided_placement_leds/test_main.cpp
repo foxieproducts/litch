@@ -6,7 +6,7 @@
 #include <unistd.h>
 
 #include "bounded_hint_engine.hpp"
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 #include "hardware/status_led_chain_profile.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/orientation.hpp"
@@ -55,10 +55,10 @@ void Stage(Session& board, Target target) {
         std::array<uint8_t, REQUEST_BYTES> request{};
         request[0] = 1U;
         request[1] = static_cast<uint8_t>(variant);
-        fxe::WriteU32LE(41U, request.data() + 3U);
+        fxc::WriteU32LE(41U, request.data() + 3U);
         std::copy(history.gameId.bytes.begin(), history.gameId.bytes.end(), request.begin() + 7);
-        fxe::WriteU64LE(history.lineRevision, request.data() + 23U);
-        fxe::WriteU16LE(duck ? 0U : 12U, request.data() + 31U);
+        fxc::WriteU64LE(history.lineRevision, request.data() + 23U);
+        fxc::WriteU16LE(duck ? 0U : 12U, request.data() + 31U);
         std::copy(position.bytes.begin(), position.bytes.end(), request.begin() + 33);
         Check(game.PrepareGuidedResume(request.data(), request.size()) &&
               game.CommandGuidedResume(41U, Operation::Begin, target.automatic) == Reason::None,

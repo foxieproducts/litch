@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/settings_store.hpp"
@@ -52,7 +52,7 @@ int main() {
 
     runtime::ManualClock clock(1000);
     g_clockForMillis = &clock;
-    fxe::ScopedMillisProviderOverride millisOverride(&TestMillisProvider);
+    fxc::ScopedMillisProviderOverride millisOverride(&TestMillisProvider);
 
     runtime::GameStateMachineConfig smCfg;
     smCfg.settleDurationMs = 10;

@@ -282,8 +282,8 @@ bool BleService::ReadEnabledSetting(const SettingsStore& settings) const {
     return settings.ReadValue(ble_internal::BLE_ENABLED_KEY, static_cast<uint32_t>(1U)) != 0U;
 }
 
-fxe::FixedString<32> BleService::ReadDeviceNameSetting(const SettingsStore& settings) const {
-    fxe::FixedString<32> outName(DEFAULT_DEVICE_NAME);
+fxc::FixedString<32> BleService::ReadDeviceNameSetting(const SettingsStore& settings) const {
+    fxc::FixedString<32> outName(DEFAULT_DEVICE_NAME);
     const auto& doc = settings.Doc();
 
     if (!doc.containsKey(ble_internal::BLE_DEVICE_NAME_KEY)) {
@@ -299,7 +299,7 @@ fxe::FixedString<32> BleService::ReadDeviceNameSetting(const SettingsStore& sett
     if (!user_text::IsSafeDisplayName(rawName, byteCount, 20U, 31U)) {
         return outName;
     }
-    fxe::FixedString<32> validated;
+    fxc::FixedString<32> validated;
     return validated.Assign(rawName) ? validated : outName;
 }
 
@@ -327,7 +327,7 @@ void BleService::OnConnected(const uint16_t connHandle,
     event.mtu = mtu;
     event.reason = 0;
     event.connectionCount = connectionCount;
-    event.callbackAtMs = fxe::Millis();
+    event.callbackAtMs = fxc::Millis();
     event.connectionEpoch =
         m_bleSettings.AdvanceConnectionEpoch();
     m_ownerNativeEpoch.store(event.connectionEpoch, std::memory_order_release);
@@ -387,7 +387,7 @@ void BleService::OnDisconnected(const int reason) {
     event.mtu = 0;
     event.reason = reason;
     event.connectionCount = 0;
-    event.callbackAtMs = fxe::Millis();
+    event.callbackAtMs = fxc::Millis();
     event.connectionEpoch =
         m_bleSettings.AdvanceConnectionEpoch();
     event.peerAddress[0] = '\0';

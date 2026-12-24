@@ -2,7 +2,7 @@
 
 #include <string_view>
 
-#include "foxie_embedded/console.hpp"
+#include "fxc/console.hpp"
 
 namespace firmware {
 
@@ -24,7 +24,7 @@ inline bool IsStartupConsoleLineAllowed(std::string_view line) {
 // Called only before service/worker initialization. The caller combines the
 // brownout latch with SettingsStore's armed guard; after queue acceptance that
 // guard is not a general statement of durability.
-inline bool HandleStartupConsoleLine(fxe::Console& console,
+inline bool HandleStartupConsoleLine(fxc::Console& console,
                                      std::string_view line,
                                      const bool unsavedBrownoutProtection) {
     line = TrimStartupConsoleLine(line);

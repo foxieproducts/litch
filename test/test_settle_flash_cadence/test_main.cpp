@@ -21,9 +21,9 @@ void Check(const bool cond, const char* msg) {
 int main() {
     std::puts("[SETTLE_FLASH_CADENCE] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(
-        &fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(
+        &fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     runtime::ManualClock clock(0);
     runtime::GameStateMachineConfig cfg;
     cfg.settleDurationMs = 1000;

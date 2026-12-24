@@ -2,13 +2,13 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/console.hpp"
+#include "fxc/console.hpp"
 
 namespace modules {
 
 class ConsoleJokes final {
   public:
-    bool Handle(fxe::Console& console, const fxe::Console::Args& args);
+    bool Handle(fxc::Console& console, const fxc::Console::Args& args);
 
   private:
     uint8_t m_listReply = 0U;

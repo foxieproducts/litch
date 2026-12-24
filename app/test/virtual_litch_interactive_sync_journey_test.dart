@@ -1423,16 +1423,52 @@ int _coldPositionQueries(VirtualLitchBle ble, int start) {
   return count;
 }
 
-void main() {
-  _registerSurpriseArtworkJourneys();
-  _registerPhysicalUndoInterruptedStrokeJourneys();
-  _registerQueuedNewJourneys();
-  _registerFrameEditPointerJourneys();
-  _registerGuidedCraftBrightnessJourney();
-  setUp(() {
-    SharedPreferences.setMockInitialValues({});
-  });
+// The ordinary entry point registers every journey in its original order.
+// The local parallel runner starts the same groups in independent isolates.
+const _initialJourneys = <void Function()>[
+  _registerSurpriseArtworkJourneys,
+  _registerPhysicalUndoInterruptedStrokeJourneys,
+  _registerQueuedNewJourneys,
+  _registerFrameEditPointerJourneys,
+  _registerGuidedCraftBrightnessJourney,
+];
 
+const _journeyGroups = <void Function()>[
+  ..._initialJourneys,
+  _registerResidentPlaybackJourneys,
+  _registerClockAndPressureJourneys,
+  _registerDrawingAndHistoryJourneys,
+  _registerSharedSessionJourneys,
+  _registerSelectionAndEditJourneys,
+  _registerStoreHistoryJourneys,
+  _registerCanvasJourneys,
+  _registerNavigationJourneys,
+  _registerRecoveryJourneys,
+  _registerTransferJourneys,
+  _registerPhysicalEditJourneys,
+];
+
+void main() => _registerJourneys(null);
+
+void registerInteractiveSyncGroup(int index, int count) {
+  if (count != _journeyGroups.length || index < 0 || index >= count) {
+    throw StateError('Interactive sync group inventory changed');
+  }
+  _registerJourneys(index);
+}
+
+void _registerJourneys(int? selected) {
+  for (var index = 0; index < _journeyGroups.length; index++) {
+    if (index == _initialJourneys.length) {
+      setUp(() {
+        SharedPreferences.setMockInitialValues({});
+      });
+    }
+    if (selected == null || selected == index) _journeyGroups[index]();
+  }
+}
+
+void _registerResidentPlaybackJourneys() {
   testWidgets(
     'Litchcraft: retained phone source survives raw mode change and physical empty',
     (tester) async {
@@ -2675,7 +2711,9 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
     skip: Platform.environment['LITCH_VIRTUAL_BRIDGE'] == null,
   );
+}
 
+void _registerClockAndPressureJourneys() {
   for (final frameCount in [2, 32]) {
     testWidgets(
       'Litchcraft: ordinary app Play Craft Play keeps truthful Store feedback frames=$frameCount',
@@ -3587,7 +3625,9 @@ void main() {
       await journey.finish(service.disconnect());
     });
   }
+}
 
+void _registerDrawingAndHistoryJourneys() {
   for (final scenario in [
     (source: 0, mixed: false, departed: false),
     (source: 15, mixed: false, departed: false),
@@ -5267,7 +5307,9 @@ void main() {
     }),
     skip: Platform.environment['LITCH_VIRTUAL_BRIDGE'] == null,
   );
+}
 
+void _registerSharedSessionJourneys() {
   testWidgets(
     'Play: repeated piece lift, adjacent placement and return stay synchronized',
     (tester) async {
@@ -5556,7 +5598,15 @@ void main() {
         reason: 'The retired generation cannot fall back to direct OTA.',
       );
       await journey.finish(staleRefresh);
-      await journey.finish(service.openConnectionSession(_boardId));
+      ConnectionSession? replacement;
+      await journey.finish(
+        service.openConnectionSession(_boardId).then((value) {
+          replacement = value;
+        }),
+      );
+      expect(replacement?.isActivated, isTrue);
+      expect(replacement, isNot(same(firstSession)));
+      expect(ble.connections, hasLength(2));
       String? version;
       await journey.finish(
         service.fetchBoardFirmwareVersion(deviceId: _boardId).then((value) {
@@ -6566,7 +6616,9 @@ void main() {
     }),
     skip: Platform.environment['LITCH_VIRTUAL_BRIDGE'] == null,
   );
+}
 
+void _registerSelectionAndEditJourneys() {
   for (final scenario
       in <({bool dirty, bool neighboringFrame, bool coldTarget})>[
         (dirty: false, neighboringFrame: false, coldTarget: false),
@@ -7698,7 +7750,9 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.android),
     skip: Platform.environment['LITCH_VIRTUAL_BRIDGE'] == null,
   );
+}
 
+void _registerStoreHistoryJourneys() {
   for (final historyPath in <String>[
     'currentFrame256',
     'known',
@@ -9327,7 +9381,9 @@ void main() {
       skip: Platform.environment['LITCH_VIRTUAL_BRIDGE'] == null,
     );
   }
+}
 
+void _registerCanvasJourneys() {
   testWidgets(
     'Litchcraft: resident read gates drawing until board baseline is ready',
     (tester) async {
@@ -10964,7 +11020,9 @@ void main() {
       skip: Platform.environment['LITCH_VIRTUAL_BRIDGE'] == null,
     );
   }
+}
 
+void _registerNavigationJourneys() {
   for (final scenario in <String>[
     'inactive Inspect selects Play without Enter',
     'Inspect selects Craft before State37',
@@ -12212,7 +12270,9 @@ void main() {
       skip: Platform.environment['LITCH_VIRTUAL_BRIDGE'] == null,
     );
   }
+}
 
+void _registerRecoveryJourneys() {
   for (final scenario in [
     'healthy Open',
     'failed-entry Open',
@@ -13164,7 +13224,9 @@ void main() {
       skip: Platform.environment['LITCH_VIRTUAL_BRIDGE'] == null,
     );
   }
+}
 
+void _registerTransferJourneys() {
   testWidgets(
     'Litchcraft: five distinct 256-frame uploads survive clear and Exit/re-entry',
     (tester) async {
@@ -14666,7 +14728,9 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.android),
     skip: Platform.environment['LITCH_VIRTUAL_BRIDGE'] == null,
   );
+}
 
+void _registerPhysicalEditJourneys() {
   testWidgets(
     'Litchcraft: magnet path and edge erase converge during delayed notifications',
     (tester) async {

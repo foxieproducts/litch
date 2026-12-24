@@ -104,15 +104,15 @@ void ManufacturingTestSession::ObserveButton(const ButtonEvent& event,
         m_stage != ManufacturingTestStage::Radio &&
         !(m_stage == ManufacturingTestStage::Failed && m_sensorDeadlineFailure)) return;
     const uint16_t physicalBit = PhysicalButtonBit(event);
-    if (physicalBit != 0U && (event.event == fxe::Button::Event::Press ||
-                             event.event == fxe::Button::Event::Release)) {
+    if (physicalBit != 0U && (event.event == fxc::Button::Event::Press ||
+                             event.event == fxc::Button::Event::Release)) {
         m_finalHallObserved = false;
     }
-    if (event.event == fxe::Button::Event::Press) {
+    if (event.event == fxc::Button::Event::Press) {
         m_observedButtonMask |= physicalBit;
         m_pressedButtonMask |= physicalBit;
     }
-    if (event.event == fxe::Button::Event::Release) {
+    if (event.event == fxc::Button::Event::Release) {
         m_pressedButtonMask &= static_cast<uint16_t>(~physicalBit);
     }
     AdvanceAfterLocalObservation(nowMs);

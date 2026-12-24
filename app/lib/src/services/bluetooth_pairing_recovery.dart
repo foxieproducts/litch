@@ -2,84 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
-/// Native evidence of missing keys, rather than a generic connection failure.
-final class BluetoothPairingKeyMissing {
-  const BluetoothPairingKeyMissing(
-    this.deviceId,
-    this.generation, {
-    this.encryptionKeyMissing = false,
-  });
-  final String deviceId;
-  final int generation;
-  final bool encryptionKeyMissing;
-}
+import '../cortex/bluetooth_recovery.dart';
 
-/// A native bond attempt ended without a bond. This does not identify its cause.
-final class BluetoothPairingBondFailed {
-  const BluetoothPairingBondFailed(this.deviceId, this.generation);
-  final String deviceId;
-  final int generation;
-}
-
-enum BluetoothPairingRecoveryReason {
-  keyMissing,
-  ownerVerificationFailed,
-  freshBondFailed,
-  savedEncryptionKeyMissing,
-}
-
-enum BluetoothPairingRepairResult { removed, unsupported, cancelled, failed }
-
-enum BluetoothPairingBondStartResult { started, alreadyBonded, failed }
-
-enum BluetoothPairingRecoveryStage { checking, ready, repairing, reconnecting }
-
-final class BluetoothPairingRecoveryState {
-  const BluetoothPairingRecoveryState({
-    required this.deviceId,
-    this.reason = BluetoothPairingRecoveryReason.keyMissing,
-    this.canRepair = false,
-    this.stage = BluetoothPairingRecoveryStage.checking,
-    this.failed = false,
-  });
-
-  final String deviceId;
-  final BluetoothPairingRecoveryReason reason;
-  final bool canRepair;
-  final BluetoothPairingRecoveryStage stage;
-  final bool failed;
-  bool get busy => stage != BluetoothPairingRecoveryStage.ready;
-
-  BluetoothPairingRecoveryState copyWith({
-    bool? canRepair,
-    BluetoothPairingRecoveryStage? stage,
-    bool? failed,
-  }) => BluetoothPairingRecoveryState(
-    deviceId: deviceId,
-    reason: reason,
-    canRepair: canRepair ?? this.canRepair,
-    stage: stage ?? this.stage,
-    failed: failed ?? this.failed,
-  );
-}
-
-abstract interface class BluetoothPairingRecoveryGateway {
-  Stream<BluetoothPairingKeyMissing> get keyMissing;
-  Stream<BluetoothPairingBondFailed> get bondFailures;
-  Future<void> watchDevice(String? deviceId, int generation);
-  Future<bool> canRepairPairing();
-  Future<BluetoothPairingBondStartResult> startBond(
-    String deviceId,
-    int generation,
-    int attempt,
-  );
-  Future<BluetoothPairingRepairResult> repairPairing(
-    String deviceId,
-    int generation,
-  );
-  Future<bool> openBluetoothSettings();
-  Future<void> dispose();
-}
+export '../cortex/bluetooth_recovery.dart';
 
 const iosPairingKeyMissingMarker = 'LITCH_PAIRING_KEY_MISSING:CBErrorDomain:14';
 
@@ -215,33 +140,4 @@ final class MethodChannelBluetoothPairingRecovery
     await _events.close();
     await _bondFailures.close();
   }
-}
-
-/// Virtual peers do not have an OS bond database.
-final class UnavailableBluetoothPairingRecovery
-    implements BluetoothPairingRecoveryGateway {
-  const UnavailableBluetoothPairingRecovery();
-  @override
-  Stream<BluetoothPairingKeyMissing> get keyMissing => const Stream.empty();
-  @override
-  Stream<BluetoothPairingBondFailed> get bondFailures => const Stream.empty();
-  @override
-  Future<void> watchDevice(String? deviceId, int generation) async {}
-  @override
-  Future<bool> canRepairPairing() async => false;
-  @override
-  Future<BluetoothPairingBondStartResult> startBond(
-    String deviceId,
-    int generation,
-    int attempt,
-  ) async => BluetoothPairingBondStartResult.failed;
-  @override
-  Future<BluetoothPairingRepairResult> repairPairing(
-    String deviceId,
-    int generation,
-  ) async => BluetoothPairingRepairResult.unsupported;
-  @override
-  Future<bool> openBluetoothSettings() async => false;
-  @override
-  Future<void> dispose() async {}
 }

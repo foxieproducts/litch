@@ -4,7 +4,7 @@
 #include <string_view>
 
 #include "trace/trace_replay.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/engine.hpp"
 #include "modules/engine_derived_state.hpp"
 #include "modules/game_persistence_coordinator.hpp"
@@ -73,7 +73,7 @@ bool ReplayJsonLines(const char* const* lines,
         gamePersistence,
         TraceContainsExternalizedInteractionEvents(lines, lineCount));
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
 
     bool boardRotate = false;
     bool firstPlayerIsP2 = false;
@@ -243,7 +243,7 @@ bool ReplayJsonLines(const char* const* lines,
             }
 
             const modules::UserButton b = record.button;
-            const fxe::Button::Event e = record.buttonEvent;
+            const fxc::Button::Event e = record.buttonEvent;
 
             (void)bus.Push(runtime::AppEvent::MakeButton(tMs, b, e));
             (void)bus.Push(runtime::AppEvent::MakeTick(tMs));

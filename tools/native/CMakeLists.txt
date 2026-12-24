@@ -7,6 +7,29 @@ find_package(Threads REQUIRED)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# Direct CMake users retain the complete target graph. The runner supplies
+# its expanded target list to avoid creating unrelated suite targets.
+set(LITCH_NATIVE_TARGETS "ALL" CACHE STRING "Native targets to configure, or ALL")
+set(LITCH_NATIVE_COMPILER_ENV "" CACHE STRING "Runner compiler environment fingerprint")
+option(LITCH_NATIVE_PCH "Use standard C++ headers as a native-test-only PCH" OFF)
+function(native_target_requested name result)
+    if(LITCH_NATIVE_TARGETS STREQUAL "ALL" OR name IN_LIST LITCH_NATIVE_TARGETS)
+        set(${result} TRUE PARENT_SCOPE)
+    else()
+        set(${result} FALSE PARENT_SCOPE)
+    endif()
+endfunction()
+
+# Keep this opt-in and private to the host test graph. No project headers,
+# forced macros, C sources, engine targets or standalone fixtures use it.
+function(native_test_pch target)
+    if(LITCH_NATIVE_PCH)
+        foreach(header IN ITEMS algorithm array cstdint memory string utility vector)
+            target_precompile_headers(${target} PRIVATE
+                "$<$<COMPILE_LANGUAGE:CXX>:<${header}$<ANGLE-R>>")
+        endforeach()
+    endif()
+endfunction()
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 add_subdirectory("${ROOT}/lib/litch-max" engine EXCLUDE_FROM_ALL)
 
@@ -56,31 +79,60 @@ unity_file(unity_internals.h fcd8b3f6b412ac0ab599547eb8a30b6d7f3f0af77aab31f7a18
 file(GLOB_RECURSE production_sources CONFIGURE_DEPENDS "${ROOT}/src/*.cpp" "${ROOT}/src/*.c")
 # Each host suite provides its own entry point.
 list(REMOVE_ITEM production_sources "${ROOT}/src/main.cpp")
-file(GLOB foxie_sources CONFIGURE_DEPENDS "${ROOT}/lib/foxie_embedded/src/*.cpp")
-add_library(litch_host STATIC ${production_sources} ${foxie_sources} "${unity_source}/unity.c" unity_hooks.c)
+file(GLOB cortex_sources CONFIGURE_DEPENDS "${ROOT}/lib/cortex/src/*.cpp")
+add_library(litch_host STATIC
+    ${production_sources} ${cortex_sources} "${unity_source}/unity.c" unity_hooks.c)
 target_compile_definitions(litch_host PUBLIC LITCH_NATIVE=1)
 target_include_directories(litch_host PUBLIC
     "${ROOT}/include" "${ROOT}/src" "${ROOT}/test/include"
     "${ROOT}/test/test_current_game_log_render_lease/sdk"
-    "${ROOT}/lib/foxie_embedded/include" "${ROOT}/lib/PCA95x5"
+    "${ROOT}/lib/cortex/include" "${ROOT}/lib/PCA95x5"
     "${json_source}/src" "${unity_source}")
 target_link_libraries(litch_host PUBLIC litch_max::litch_max Threads::Threads)
+foreach(source IN LISTS production_sources)
+    if(source MATCHES "\\.c$")
+        set_source_files_properties("${source}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    endif()
+endforeach()
+set_source_files_properties("${unity_source}/unity.c" unity_hooks.c
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+native_test_pch(litch_host)
 
-# Rediscover suites when sources or opt-in markers are added or removed.
-file(GLOB suite_inputs CONFIGURE_DEPENDS
-    "${ROOT}/test/test_*/*.cpp" "${ROOT}/test/test_*/ALL_NATIVE_OPT_IN"
-    "${ROOT}/lib/foxie_embedded/tests/test_*/*.cpp"
-    "${ROOT}/lib/foxie_embedded/tests/test_*/ALL_NATIVE_OPT_IN")
 set(generator "${CMAKE_CURRENT_SOURCE_DIR}/generate.py")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${generator}" ${suite_inputs})
-foreach(kind IN ITEMS native foxie)
+file(GLOB suite_mains CONFIGURE_DEPENDS "${ROOT}/test/test_*/test_main.cpp")
+set(known_targets storage_reformat_fault_matrix)
+foreach(source IN LISTS suite_mains)
+    get_filename_component(directory "${source}" DIRECTORY)
+    get_filename_component(name "${directory}" NAME)
+    list(APPEND known_targets "${name}")
+endforeach()
+if(NOT LITCH_NATIVE_TARGETS STREQUAL "ALL")
+    if(NOT LITCH_NATIVE_TARGETS)
+        message(FATAL_ERROR "LITCH_NATIVE_TARGETS must contain at least one target")
+    endif()
+    foreach(name IN LISTS LITCH_NATIVE_TARGETS)
+        if(NOT name IN_LIST known_targets)
+            message(FATAL_ERROR "Unknown native target: ${name}")
+        endif()
+    endforeach()
+endif()
+
+foreach(kind IN ITEMS native cortex)
     if(kind STREQUAL native)
         set(target test_all_native)
         set(suite_root "${ROOT}/test")
     else()
-        set(target test_all_native_foxie)
-        set(suite_root "${ROOT}/lib/foxie_embedded/tests")
+        set(target test_all_native_cortex)
+        set(suite_root "${ROOT}/lib/cortex/tests")
     endif()
+    native_target_requested("${target}" requested)
+    if(NOT requested)
+        continue()
+    endif()
+    # Rediscover aggregate suites when sources or opt-in markers change.
+    file(GLOB suite_inputs CONFIGURE_DEPENDS
+        "${suite_root}/test_*/*.cpp" "${suite_root}/test_*/ALL_NATIVE_OPT_IN")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${generator}" ${suite_inputs})
     set(generated "${CMAKE_BINARY_DIR}/generated/${kind}")
     execute_process(COMMAND "${Python3_EXECUTABLE}" "${generator}" "${kind}" "${suite_root}" "${generated}"
                     COMMAND_ERROR_IS_FATAL ANY)
@@ -88,12 +140,13 @@ foreach(kind IN ITEMS native foxie)
     add_executable(${target} "${ROOT}/test/${target}/test_main.cpp" ${wrappers})
     target_include_directories(${target} PRIVATE "${generated}")
     target_link_libraries(${target} PRIVATE litch_host)
+    native_test_pch(${target})
 endforeach()
-file(GLOB suite_mains CONFIGURE_DEPENDS "${ROOT}/test/test_*/test_main.cpp")
 foreach(source IN LISTS suite_mains)
     get_filename_component(directory "${source}" DIRECTORY)
     get_filename_component(name "${directory}" NAME)
-    if(NOT TARGET ${name})
+    native_target_requested("${name}" requested)
+    if(requested AND NOT TARGET ${name})
         file(GLOB sources CONFIGURE_DEPENDS "${directory}/*.cpp")
         add_executable(${name} EXCLUDE_FROM_ALL ${sources})
         target_link_libraries(${name} PRIVATE litch_host)
@@ -101,13 +154,22 @@ foreach(source IN LISTS suite_mains)
 endforeach()
 
 set(sensor_dir "${ROOT}/lib/SparkFun_Ambient_Light_Sensor_Arduino_Library/src")
-target_sources(test_ambient_light_read_validity_manual PRIVATE
-    "${sensor_dir}/SparkFun_VEML6030_Ambient_Light_Sensor.cpp")
-target_include_directories(test_ambient_light_read_validity_manual PRIVATE "${sensor_dir}")
+if(TARGET test_ambient_light_read_validity_manual)
+    target_sources(test_ambient_light_read_validity_manual PRIVATE
+        "${sensor_dir}/SparkFun_VEML6030_Ambient_Light_Sensor.cpp"
+        "${ROOT}/src/ambient_light_sensors.cpp")
+    target_compile_definitions(test_ambient_light_read_validity_manual PRIVATE ARDUINO=1)
+    target_include_directories(test_ambient_light_read_validity_manual BEFORE PRIVATE
+        "${ROOT}/test/test_ambient_light_read_validity_manual/sdk")
+    target_include_directories(test_ambient_light_read_validity_manual PRIVATE "${sensor_dir}")
+endif()
 
 # Separate filesystem implementation for the fault matrix's SDK seam.
-add_executable(storage_reformat_fault_matrix EXCLUDE_FROM_ALL
-    "${ROOT}/test/test_storage_reformat_recovery/test_main.cpp")
-target_compile_definitions(storage_reformat_fault_matrix PRIVATE LITCH_STORAGE_REFORMAT_FILESYSTEM_TEST=1)
-target_include_directories(storage_reformat_fault_matrix PRIVATE "${ROOT}/test/test_storage_reformat_recovery/sdk")
-target_link_libraries(storage_reformat_fault_matrix PRIVATE litch_host)
+native_target_requested(storage_reformat_fault_matrix requested)
+if(requested)
+    add_executable(storage_reformat_fault_matrix EXCLUDE_FROM_ALL
+        "${ROOT}/test/test_storage_reformat_recovery/test_main.cpp")
+    target_compile_definitions(storage_reformat_fault_matrix PRIVATE LITCH_STORAGE_REFORMAT_FILESYSTEM_TEST=1)
+    target_include_directories(storage_reformat_fault_matrix PRIVATE "${ROOT}/test/test_storage_reformat_recovery/sdk")
+    target_link_libraries(storage_reformat_fault_matrix PRIVATE litch_host)
+endif()

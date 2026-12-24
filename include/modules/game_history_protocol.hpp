@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "foxie_embedded/fixed_string.hpp"
+#include "fxc/fixed_string.hpp"
 #include <litch_max/fen_constants.hpp>
 
 namespace modules::game_history {
@@ -280,7 +280,7 @@ bool EncodePosition(const char* fen,
                     Position& out);
 bool DecodePosition(const Position& position,
                     Variant variant,
-                    fxe::FixedString<litch_max::FEN_BUFFER_CAPACITY>& outFen,
+                    fxc::FixedString<litch_max::FEN_BUFFER_CAPACITY>& outFen,
                     uint8_t& outDuckSquare);
 
 // Compare placement, turn, rights, en-passant and Duck square. Engine-normalized

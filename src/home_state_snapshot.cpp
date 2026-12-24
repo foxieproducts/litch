@@ -250,7 +250,7 @@ HomeStateNotification BuildHomeStateSnapshot(
             variant.pendingMoveFrom == from && variant.pendingMoveTo == to &&
             snapshot.duckRelocationOwner == 'h';
         const bool current = confirmation.square == to && confirmation.side == mostRecentMoveSide &&
-            fxe::Millis() - confirmation.startedAtMs < runtime::PromotionConfirmation::NOTICE_MS;
+            fxc::Millis() - confirmation.startedAtMs < runtime::PromotionConfirmation::NOTICE_MS;
         const char suffix = PromotionPieceToUciChar(confirmation.piece);
         const char promoted = PromotionFenPieceChar(
             white ? SideToMove::White : SideToMove::Black, suffix);

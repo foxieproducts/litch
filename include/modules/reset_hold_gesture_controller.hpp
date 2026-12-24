@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "modules/ui_types.hpp"
 #include "modules/user_input.hpp"
 
@@ -38,7 +38,7 @@ class ResetHoldGestureController final {
     }
 
     bool HandleButtonEvent(const ButtonEvent& event, ResetHoldAction& outAction) {
-        return HandleButtonEvent(event, outAction, fxe::Millis());
+        return HandleButtonEvent(event, outAction, fxc::Millis());
     }
 
     bool HandleButtonEvent(const ButtonEvent& event,
@@ -70,7 +70,7 @@ class ResetHoldGestureController final {
         UpdateChordState(event, state);
         const bool chordHeld = state.xDown && state.oDown;
 
-        if (event.event == fxe::Button::Event::Press && !anyFaceDown) {
+        if (event.event == fxc::Button::Event::Press && !anyFaceDown) {
             state.firstPressedAtMs = eventTimeMs;
             state.chordEligible = true;
         }
@@ -88,7 +88,7 @@ class ResetHoldGestureController final {
                 state.chordEligible = false;
                 return false;
             }
-            state.holdElapsed = fxe::ElapsedTime(eventTimeMs);
+            state.holdElapsed = fxc::ElapsedTime(eventTimeMs);
             state.holdMs = holdMsOverride == 0U
                 ? m_config.holdMs : holdMsOverride;
             outAction.type = ResetHoldActionType::StartHold;
@@ -98,7 +98,7 @@ class ResetHoldGestureController final {
         }
 
         if (!chordHeld && wasChordHeld && state.holdElapsed.Started()) {
-            state.holdElapsed = fxe::ElapsedTime();
+            state.holdElapsed = fxc::ElapsedTime();
             outAction.type = ResetHoldActionType::CancelHold;
             outAction.owner = owner;
             outAction.holdMs = state.holdMs;
@@ -109,7 +109,7 @@ class ResetHoldGestureController final {
     }
 
     bool Tick(ResetHoldAction& outAction) {
-        return Tick(outAction, fxe::Millis());
+        return Tick(outAction, fxc::Millis());
     }
 
     bool Tick(ResetHoldAction& outAction, const uint32_t throughMs) {
@@ -133,7 +133,7 @@ class ResetHoldGestureController final {
         bool holdFired = false;
         bool chordEligible = false;
         uint32_t firstPressedAtMs = 0U;
-        fxe::ElapsedTime holdElapsed;
+        fxc::ElapsedTime holdElapsed;
         uint32_t holdMs = ResetHoldGestureControllerConfig::DEFAULT_HOLD_MS;
     };
 
@@ -145,17 +145,17 @@ class ResetHoldGestureController final {
 
     static void UpdateChordState(const ButtonEvent& event, ChordState& state) {
         if (event.button == UserButton::P1X || event.button == UserButton::P2X) {
-            if (event.event == fxe::Button::Event::Press) {
+            if (event.event == fxc::Button::Event::Press) {
                 state.xDown = true;
-            } else if (event.event == fxe::Button::Event::Release) {
+            } else if (event.event == fxc::Button::Event::Release) {
                 state.xDown = false;
             }
         }
 
         if (event.button == UserButton::P1O || event.button == UserButton::P2O) {
-            if (event.event == fxe::Button::Event::Press) {
+            if (event.event == fxc::Button::Event::Press) {
                 state.oDown = true;
-            } else if (event.event == fxe::Button::Event::Release) {
+            } else if (event.event == fxc::Button::Event::Release) {
                 state.oDown = false;
             }
         }
@@ -164,7 +164,7 @@ class ResetHoldGestureController final {
             state.holdFired = false;
             state.chordEligible = false;
             state.firstPressedAtMs = 0U;
-            state.holdElapsed = fxe::ElapsedTime();
+            state.holdElapsed = fxc::ElapsedTime();
         }
     }
 

@@ -139,7 +139,7 @@ bool PollRuntimeBootHealth(FirmwareSystem& sys) {
                 sys.ble.PublishOtaRuntimeAccepted();
                 logger::Info("ota_boot: running image accepted after health boundary startup_complete_ms=%lu post_startup_ms=%lu target_ms=%lu",
                     static_cast<unsigned long>(state.startupCompletedAtMs),
-                    static_cast<unsigned long>(fxe::Millis() - state.startupCompletedAtMs),
+                    static_cast<unsigned long>(fxc::Millis() - state.startupCompletedAtMs),
                     static_cast<unsigned long>(OTA_HEALTH_COMPLETION_TARGET_MS));
                 state.commitFinished = true;
                 break;

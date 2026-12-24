@@ -154,7 +154,7 @@ bool PrepareFactoryPersistence(FirmwareSystem& sys) {
     if (!sys.factoryRadioReleasedForSave) {
         sys.ble.SetFactoryVerifierConfiguredEnabled(false);
         sys.factoryRadio.Update(false, false, modules::ManufacturingTestStage::Inactive,
-            sys.ble, fxe::Millis());
+            sys.ble, fxc::Millis());
         sys.factoryRadioReleasedForSave = true;
     }
     if (sys.settingsPersistence.IsStarted()) return true;
@@ -176,7 +176,7 @@ bool FactoryOtaBeginBusy(void* context) {
     ReleaseHardwareTestInput(sys);
     sys.ble.SetFactoryVerifierConfiguredEnabled(false);
     sys.factoryRadio.Update(false, false, modules::ManufacturingTestStage::Inactive,
-        sys.ble, fxe::Millis());
+        sys.ble, fxc::Millis());
     sys.factoryRadioReleasedForSave = true;
     return false;
 }
@@ -236,13 +236,13 @@ void NoteHardwareTestVerifierIntent(const bool enabled) {
 }
 
 void UpdateHardwareTestPersistence(FirmwareSystem& sys) {
-    ReconcileHardwareTestSave(sys, fxe::Millis());
+    ReconcileHardwareTestSave(sys, fxc::Millis());
     if (pendingSave.receipt != 0U || (!sys.hardwareTest.IsActive() && !sys.hardwareTest.IsOverridePending()) ||
         sys.hardwareTest.GetStage() != modules::ManufacturingTestStage::Persisting) {
         return;
     }
     if (sys.factoryBootOnly) {
-        sys.factoryRadio.PollTerminalReply(sys.ble, fxe::Millis());
+        sys.factoryRadio.PollTerminalReply(sys.ble, fxc::Millis());
         if (!PrepareFactoryPersistence(sys)) {
             if (sys.factoryPersistenceStartFailed) sys.hardwareTest.ReportPersistenceResult(false);
             return;

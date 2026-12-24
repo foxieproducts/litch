@@ -75,7 +75,7 @@ void Restart(Console& console, FirmwareSystem& sys, const bool armedRetry) {
 
 bool RequestSettingsClear(Console& console) {
     auto& sys = GetSystem();
-    if (console.CommandInputSource() != fxe::ConsoleInputSource::Remote ||
+    if (console.CommandInputSource() != fxc::ConsoleInputSource::Remote ||
         console.CommandRemoteInputGeneration() == 0U ||
         console.CommandRemoteInputGeneration() != sys.ble.ConsoleInputGeneration()) {
         console.PrintLn("settings clear: use the authenticated owner BLE Console or physical boot recovery");
@@ -287,7 +287,7 @@ bool PollPendingReboot(FirmwareSystem& sys) {
         static firmware::SettingsPersistenceWorker::SaveReceipt receipt = 0U;
         if (!sys.rebootPersistenceStarted) {
             if (sys.factoryRadio.HasPendingTerminalReply()) {
-                sys.factoryRadio.PollTerminalReply(sys.ble, fxe::Millis());
+                sys.factoryRadio.PollTerminalReply(sys.ble, fxc::Millis());
                 return true;
             }
             if (!PrepareFactoryPersistence(sys)) {

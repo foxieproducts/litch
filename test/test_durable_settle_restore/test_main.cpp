@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "runtime/chess_interaction_persistence.hpp"
 #include "runtime/game_state_machine.hpp"
 
@@ -78,8 +78,8 @@ runtime::GameStateMachine RestoreSettling(
 
 int main() {
     std::puts("[DURABLE_SETTLE_RESTORE] start");
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     const runtime::ChessInteractionDurableState durable = MakeSettlingState();
 
     runtime::GameStateMachine timed = RestoreSettling(durable, false);
@@ -87,29 +87,29 @@ int main() {
           "timed restore reconstructs settle ownership");
     Check(timed.GetSettleSquare() == 12U,
           "timed restore reconstructs settle render target");
-    fxe::ManualMillis::AdvanceMs(49U);
+    fxc::ManualMillis::AdvanceMs(49U);
     timed.Tick();
     Check(timed.IsMoveSettlingActive(),
           "timed restored settle remains active before deadline");
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     timed.Tick();
     Check(timed.GetChessInteractionModel().phase.tag ==
               runtime::ChessInteractionPhase::AwaitingAction,
           "timed restored settle exposes action at bounded deadline");
 
     runtime::GameStateMachine confirm = RestoreSettling(durable, true);
-    fxe::ManualMillis::AdvanceMs(10000U);
+    fxc::ManualMillis::AdvanceMs(10000U);
     confirm.Tick();
     Check(confirm.IsMoveSettlingActive(),
           "O-confirm restored settle does not auto-finalize");
     confirm.HandleButtonEvent(modules::UserButton::P1O,
-                              fxe::Button::Event::Press);
+                              fxc::Button::Event::Press);
     uint32_t elapsedMs = 0U;
     uint32_t durationMs = 0U;
     Check(confirm.TryGetSettleElapsedAndDurationMs(elapsedMs, durationMs) &&
               durationMs == 1000U,
           "O-confirm restored settle starts bounded confirmation window");
-    fxe::ManualMillis::AdvanceMs(1000U);
+    fxc::ManualMillis::AdvanceMs(1000U);
     confirm.Tick();
     Check(confirm.GetChessInteractionModel().phase.tag ==
               runtime::ChessInteractionPhase::AwaitingAction,

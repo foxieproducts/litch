@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../cortex/object_framing.dart';
 import 'app_trace_recorder.dart';
 import 'connection_litchcraft_codec.dart';
 import 'connection_session.dart';
@@ -66,12 +67,6 @@ LitchcraftFrameStoreClient createConnectionLitchcraftFrameStoreClient({
     void Function(int admittedPackets)? onProgress,
   }) async {
     if (packets.isEmpty) return;
-    var completedMessages = 0;
-    // Group complete Store messages by their actual Object fragment count.
-    // The session submits each group against the receiver's current credits.
-    // A control producer can preempt between groups.
-    var objects = <ConnectionSessionObject>[];
-    var messageEnds = <int>[];
     // Every Store batch retains its existing request header; no payload enters
     // the trace. The session contributes the activation lifetime and sequence.
     final first = packets.first;
@@ -81,32 +76,32 @@ LitchcraftFrameStoreClient createConnectionLitchcraftFrameStoreClient({
       completedSubmissions = 0;
       completedObjects = 0;
     }
-    Future<void> flush() async {
-      if (objects.isEmpty) return;
-      final batch = objects;
-      final ends = messageEnds;
-      var admittedMessages = 0;
-      objects = <ConnectionSessionObject>[];
-      messageEnds = <int>[];
+    final messages = packets.map(
+      (packet) =>
+          ConnectionLitchcraftCodec.encodePacket(
+                Uint8List.fromList(packet),
+                maximumBodyBytes: session.objectMaximumBody,
+              )
+              .map(
+                (body) => (
+                  opcode: ConnectionLitchcraftCodec.objectOpcode,
+                  body: body,
+                ),
+              )
+              .toList(growable: false),
+    );
+    for (final batch in objectBatches(
+      messages,
+      maximumFragments: ConnectionSessionCodec.maximumWindow,
+    )) {
       await session
           .sendObjectBatch(
-            batch,
+            batch.fragments,
             priority: ConnectionSessionObjectPriority.bulk,
             atomicMessage: true,
             cancellationFuture: cancellationFuture,
-            messageEnds: ends,
-            onAdmissionProgress: onProgress == null
-                ? null
-                : (admitted, _) {
-                    final previous = admittedMessages;
-                    while (admittedMessages < ends.length &&
-                        ends[admittedMessages] <= admitted) {
-                      admittedMessages += 1;
-                    }
-                    if (admittedMessages != previous) {
-                      onProgress(completedMessages + admittedMessages);
-                    }
-                  },
+            messageEnds: batch.messageEnds,
+            onAdmissionProgress: batch.observe(onProgress),
             onObservation: appTrace == null
                 ? null
                 : (fields) => appTrace.record(
@@ -117,34 +112,13 @@ LitchcraftFrameStoreClient createConnectionLitchcraftFrameStoreClient({
           .onError<ConnectionSessionObjectCancelled>(
             (error, stack) => throw const LitchcraftTransferCancelled(),
           );
-      completedMessages += ends.length;
       // Count completed producer operations independently of retained trace
       // rows, so a missing observation cannot become complete timing evidence.
       if (request == observedRequest) {
         ++completedSubmissions;
-        completedObjects += batch.length;
+        completedObjects += batch.fragments.length;
       }
     }
-
-    for (final packet in packets) {
-      final fragments = ConnectionLitchcraftCodec.encodePacket(
-        Uint8List.fromList(packet),
-        maximumBodyBytes: session.objectMaximumBody,
-      );
-      if (objects.isNotEmpty &&
-          objects.length + fragments.length >
-              ConnectionSessionCodec.maximumWindow) {
-        await flush();
-      }
-      objects.addAll(
-        fragments.map(
-          (body) =>
-              (opcode: ConnectionLitchcraftCodec.objectOpcode, body: body),
-        ),
-      );
-      messageEnds.add(objects.length);
-    }
-    await flush();
   }
 
   return LitchcraftFrameStoreClient(

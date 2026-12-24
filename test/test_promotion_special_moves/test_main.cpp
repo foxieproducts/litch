@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/settings_store.hpp"
@@ -64,7 +64,7 @@ void Observe(runtime::GameStateMachine& stateMachine,
 void FinishSettle(runtime::GameStateMachine& stateMachine,
                   modules::GamePersistenceCoordinator& coordinator,
                   const uint32_t nowMs) {
-    fxe::ManualMillis::SetNowMs(nowMs);
+    fxc::ManualMillis::SetNowMs(nowMs);
     stateMachine.Tick();
     coordinator.Update();
 }
@@ -121,7 +121,7 @@ void TestCapturePromotionRetainsUndoMetadata() {
     Check(stateMachine.IsPromotionActive(),
           "capture promotion opens promotion choice");
     stateMachine.HandleButtonEvent(
-        modules::UserButton::P1O, fxe::Button::Event::Press);
+        modules::UserButton::P1O, fxc::Button::Event::Press);
     coordinator.Update();
 
     char promotedFen[128] = {};
@@ -238,9 +238,9 @@ void TestCancelPromotionDoesNotUndoPriorMove() {
 
 int main() {
     std::puts("[PROMOTION_SPECIAL_MOVES] start");
-    fxe::ScopedMillisProviderOverride millisGuard(
-        &fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride millisGuard(
+        &fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     TestCapturePromotionRetainsUndoMetadata();
     TestCancelPromotionDoesNotUndoPriorMove();
 

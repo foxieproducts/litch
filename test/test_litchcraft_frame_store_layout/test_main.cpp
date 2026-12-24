@@ -9,8 +9,8 @@
 #include <vector>
 
 #include "firmware/litchcraft_frame_file.hpp"
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/checksum.hpp"
 #include "modules/litchcraft_frame_store_layout.hpp"
 #include "modules/litchcraft_fixed_slot_wire_view.hpp"
 #include "modules/litchcraft_wire_codec.hpp"
@@ -472,9 +472,9 @@ void FixedSlotsReconstructOneCompressedWireBody() {
               "reference schema-4 body encodes each frame");
         const size_t start = expected.size();
         expected.resize(start + store::WIRE_RECORD_HEADER_BYTES + length);
-        fxe::WriteU16LE(static_cast<uint16_t>(length),
+        fxc::WriteU16LE(static_cast<uint16_t>(length),
                         expected.data() + start);
-        fxe::WriteU32LE(fxe::Crc32(encoded.data(), length),
+        fxc::WriteU32LE(fxc::Crc32(encoded.data(), length),
                         expected.data() + start + 2U);
         std::memcpy(expected.data() + start + store::WIRE_RECORD_HEADER_BYTES,
                     encoded.data(), length);
@@ -490,7 +490,7 @@ void FixedSlotsReconstructOneCompressedWireBody() {
     uint32_t bodyCrc = 0U;
     Check(view.Measure(bodyBytes, bodyCrc) == layout::Status::Ok &&
               bodyBytes == expected.size() &&
-              bodyCrc == fxe::Crc32(expected.data(), expected.size()),
+              bodyCrc == fxc::Crc32(expected.data(), expected.size()),
           "fixed slots derive exact schema-4 body length and CRC");
     layout::Root measured{};
     Check(view.MeasureBlocks(measured) == layout::Status::Ok &&
@@ -548,7 +548,7 @@ void FixedSlotsReconstructOneCompressedWireBody() {
     Check(changedStatus == layout::Status::Ok &&
               file.reads - readBefore == store::KEYFRAME_INTERVAL - 1U &&
               file.writes == before && changed.bodyCrc32 !=
-                  fxe::Crc32(expected.data(), expected.size()),
+                  fxc::Crc32(expected.data(), expected.size()),
           "one edit re-encodes exactly its 32-frame block without a bank write");
     layout::Root fullScan{};
     Check(edited.MeasureBlocks(fullScan) == layout::Status::Ok &&
@@ -610,9 +610,9 @@ void FixedSlotsReconstructOneCompressedWireBody() {
               "non-predecessor reference keeps frame zero as base");
         const size_t start = expected.size();
         expected.resize(start + store::WIRE_RECORD_HEADER_BYTES + length);
-        fxe::WriteU16LE(static_cast<uint16_t>(length),
+        fxc::WriteU16LE(static_cast<uint16_t>(length),
                         expected.data() + start);
-        fxe::WriteU32LE(fxe::Crc32(encoded.data(), length),
+        fxc::WriteU32LE(fxc::Crc32(encoded.data(), length),
                         expected.data() + start + 2U);
         std::memcpy(expected.data() + start + store::WIRE_RECORD_HEADER_BYTES,
                     encoded.data(), length);
@@ -621,7 +621,7 @@ void FixedSlotsReconstructOneCompressedWireBody() {
         storage, root, record.data(), record.size(), oldFrame, currentFrame);
     Check(baseView.Measure(bodyBytes, bodyCrc) == layout::Status::Ok &&
               bodyBytes == expected.size() &&
-              bodyCrc == fxe::Crc32(expected.data(), expected.size()),
+              bodyCrc == fxc::Crc32(expected.data(), expected.size()),
           "non-predecessor fixed slots retain exact base-frame wire identity");
     layout::Root nonPredecessorIdentity{};
     Check(baseView.MeasureBlocks(nonPredecessorIdentity) ==
@@ -800,7 +800,7 @@ void RecognizedPrelaunchLC5IsDistinctFromCorruption() {
     Check(file.bytes[at + 2U] == '6' && file.bytes[at + 4U] == 6U,
           "segmented development format is explicitly versioned");
     file.bytes[at + 2U] = '5'; file.bytes[at + 4U] = 5U;
-    fxe::WriteU32LE(fxe::Crc32(file.bytes.data() + at, layout::ROOT_BYTES - 4U),
+    fxc::WriteU32LE(fxc::Crc32(file.bytes.data() + at, layout::ROOT_BYTES - 4U),
                     file.bytes.data() + at + layout::ROOT_BYTES - 4U);
     const auto before = file.bytes;
     const auto writes = file.writes;
@@ -817,7 +817,7 @@ void RecognizedPrelaunchLC5IsDistinctFromCorruption() {
         return reopened.Recover(store::FrameStore::RecoveryPurpose::RootOnly);
     };
     const auto crc = [&] {
-        fxe::WriteU32LE(fxe::Crc32(file.bytes.data() + at, layout::ROOT_BYTES - 4U),
+        fxc::WriteU32LE(fxc::Crc32(file.bytes.data() + at, layout::ROOT_BYTES - 4U),
                         file.bytes.data() + at + layout::ROOT_BYTES - 4U);
     };
     file.bytes[at + 12U] ^= 1U;

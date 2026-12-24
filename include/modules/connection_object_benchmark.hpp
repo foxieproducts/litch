@@ -4,8 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/checksum.hpp"
 
 namespace modules {
 
@@ -81,7 +81,7 @@ class ConnectionObjectBenchmark final {
                 return false;
             }
         }
-        m_crc = fxe::Crc32(bytes, size, ~m_crc);
+        m_crc = fxc::Crc32(bytes, size, ~m_crc);
         m_cursor += size;
         return true;
     }
@@ -102,13 +102,13 @@ class ConnectionObjectBenchmark final {
         m_pending = 0U;
         if (!Owns(current) || m_direction != Direction::Reverse || m_failed ||
             out == nullptr || maximumBody < END_BYTES || maximumBody > 502U) return false;
-        fxe::WriteU16LE(m_run, out + 1U);
+        fxc::WriteU16LE(m_run, out + 1U);
         if (m_cursor == m_total) {
             out[0U] = END_TAG;
             out[3U] = static_cast<uint8_t>(m_total);
             out[4U] = static_cast<uint8_t>(m_total >> 8U);
             out[5U] = static_cast<uint8_t>(m_total >> 16U);
-            fxe::WriteU32LE(m_crc, out + 6U);
+            fxc::WriteU32LE(m_crc, out + 6U);
             size = END_BYTES;
             m_pending = END_BYTES;
             return true;
@@ -137,7 +137,7 @@ class ConnectionObjectBenchmark final {
         }
         if (bytes[0U] != DATA_TAG || size <= DATA_HEADER_BYTES) return false;
         const size_t count = size - DATA_HEADER_BYTES;
-        m_crc = fxe::Crc32(bytes + DATA_HEADER_BYTES, count, ~m_crc);
+        m_crc = fxc::Crc32(bytes + DATA_HEADER_BYTES, count, ~m_crc);
         m_cursor += count;
         return true;
     }

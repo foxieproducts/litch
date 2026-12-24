@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 
 namespace modules::connected_hint_wire {
 
@@ -54,7 +54,7 @@ inline bool DecodeCommand(const uint8_t* bytes, const size_t size, Command& out)
         result.action == Action::Decline ? 6U : 2U;
     if (size != expected) return false;
     if (size >= 6U) {
-        result.requestId = fxe::ReadU32LE(bytes + 2U);
+        result.requestId = fxc::ReadU32LE(bytes + 2U);
         if (result.requestId == 0U) return false;
     }
     if (IsDecision(result.action)) {
@@ -78,7 +78,7 @@ inline bool DecodeCommand(const uint8_t* bytes, const size_t size, Command& out)
 inline bool ObjectIdentity(const uint8_t* bytes, const size_t size,
                            uint32_t& requestId, uint8_t& kind) {
     if (bytes == nullptr || size < 6U || size > MAX_OBJECT_BYTES ||
-        (bytes[0U] != VERSION && bytes[0U] != PROGRESSIVE_VERSION) || fxe::ReadU32LE(bytes + 2U) == 0U) return false;
+        (bytes[0U] != VERSION && bytes[0U] != PROGRESSIVE_VERSION) || fxc::ReadU32LE(bytes + 2U) == 0U) return false;
     if (bytes[1U] == CANCEL_KIND) {
         if (size != 6U) return false;
     } else if (bytes[1U] == REQUEST_KIND || bytes[1U] == POSITION_KIND) {
@@ -92,7 +92,7 @@ inline bool ObjectIdentity(const uint8_t* bytes, const size_t size,
             if (bytes[REQUEST_HEADER_BYTES + index] < 0x20U ||
                 bytes[REQUEST_HEADER_BYTES + index] > 0x7eU) return false;
     } else return false;
-    requestId = fxe::ReadU32LE(bytes + 2U);
+    requestId = fxc::ReadU32LE(bytes + 2U);
     kind = bytes[1U];
     return true;
 }

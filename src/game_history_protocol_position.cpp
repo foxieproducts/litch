@@ -259,7 +259,7 @@ bool EncodePosition(const char* const fen,
 
 bool DecodePosition(const Position& position,
                     const Variant variant,
-                    fxe::FixedString<litch_max::FEN_BUFFER_CAPACITY>& outFen,
+                    fxc::FixedString<litch_max::FEN_BUFFER_CAPACITY>& outFen,
                     uint8_t& outDuckSquare) {
     outFen.Clear();
     outDuckSquare = INVALID_SQUARE;

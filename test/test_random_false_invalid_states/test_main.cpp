@@ -4,7 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -376,7 +376,7 @@ bool TryPickRandomLegalMove(modules::IEngine& engine,
 
 void AdvanceTime(runtime::ManualClock& clock, const uint32_t deltaMs) {
     clock.AdvanceMs(deltaMs);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
 }
 
 void PostSensor(runtime::GameStateMachine& sm,
@@ -462,7 +462,7 @@ void PrintFailureContext(const uint32_t game,
 int main() {
     std::puts("[RANDOM_FALSE_INVALID_STATES] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
     logger::SetMinLevel(logger::Level::WARN);
     logger::SetOutputLineCallback([](const char*) {});
 
@@ -481,7 +481,7 @@ int main() {
     smCfg.placementStableRequiredMs = 0;
 
     runtime::ManualClock clock(1000);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
 
     modules::SettingsStore settings(settingsCfg);
     Check(settings.Load(), "settings load");

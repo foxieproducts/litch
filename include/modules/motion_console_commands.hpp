@@ -9,7 +9,7 @@ namespace firmware {
 class MotionWakeController;
 }
 
-namespace fxe {
+namespace fxc {
 class SettingsStore;
 }
 
@@ -19,7 +19,7 @@ struct MotionConsoleCommandContext {
     using DelayFn = void (*)(void* context, uint32_t milliseconds);
 
     Console* console = nullptr;
-    fxe::SettingsStore* settings = nullptr;
+    fxc::SettingsStore* settings = nullptr;
     firmware::MotionWakeController* controller = nullptr;
     void* delayContext = nullptr;
     DelayFn delay = nullptr;
@@ -30,7 +30,7 @@ bool MotionCommand(MotionConsoleCommandContext& context,
 
 void RegisterMotionConsoleCommands(
     Console& console,
-    fxe::SettingsStore& settings,
+    fxc::SettingsStore& settings,
     firmware::MotionWakeController& controller,
     MotionConsoleCommandContext& context);
 

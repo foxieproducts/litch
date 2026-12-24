@@ -3,7 +3,7 @@
 #include <cstring>
 
 #include "duck_coordinator_test_support.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include "modules/game_variant_state.hpp"
 #include "modules/led_frame_composer_internal.hpp"
@@ -31,7 +31,7 @@ uint64_t MaskFor(const uint8_t square) {
 }
 
 void SetTime(const uint32_t nowMs = 1000U) {
-    fxe::ManualMillis::SetNowMs(nowMs);
+    fxc::ManualMillis::SetNowMs(nowMs);
 }
 
 } // namespace
@@ -77,7 +77,7 @@ int RunDuckKingCaptureOutcomeTest() {
     duck_coordinator_test::Observe(harness.stateMachine, MaskFor(52U), physical);
     physical |= MaskFor(4U);
     duck_coordinator_test::Observe(harness.stateMachine, MaskFor(4U), physical);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
     recorder.Stop();
@@ -166,7 +166,7 @@ int RunDuckKingCaptureOutcomeTest() {
         harness.stateMachine.GetLastBoardObservationSequence() + 1U;
     physical &= ~MaskFor(4U);
     dispatcher.DispatchBoardObservation(runtime::BoardObservationEvent{
-        fxe::Millis(), sequence++, MaskFor(4U), physical});
+        fxc::Millis(), sequence++, MaskFor(4U), physical});
     Check(harness.stateMachine.IsUndoPromptActive() &&
               harness.coordinator.HasPendingUndoCommand(),
           "terminal Duck grace enters positive Undo without duck relocation");
@@ -177,13 +177,13 @@ int RunDuckKingCaptureOutcomeTest() {
           "terminal Duck inverse clears outcome and restores the live clock");
     physical |= MaskFor(52U);
     dispatcher.DispatchBoardObservation(runtime::BoardObservationEvent{
-        fxe::Millis(), sequence++, MaskFor(52U), physical});
+        fxc::Millis(), sequence++, MaskFor(52U), physical});
     Check(harness.stateMachine.GetChessInteractionModel().phase.requiredAction ==
               runtime::RequiredPhysicalAction::RestoreCapture,
           "terminal Duck inverse asks for the captured king last");
     physical |= MaskFor(4U);
     dispatcher.DispatchBoardObservation(runtime::BoardObservationEvent{
-        fxe::Millis(), sequence++, MaskFor(4U), physical});
+        fxc::Millis(), sequence++, MaskFor(4U), physical});
     harness.coordinator.Update();
     Check(harness.coordinator.GetUndoHistoryMoveCount() == 0U &&
               harness.coordinator.GetDuckSquare() == DUCK &&

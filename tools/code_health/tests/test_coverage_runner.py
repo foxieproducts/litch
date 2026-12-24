@@ -185,10 +185,10 @@ class CoverageRunnerTests(unittest.TestCase):
             "test/test_manual_manual/test_main.cpp",
             "test/test_opt_in/test_main.cpp",
             "test/test_missing_main/README.md",
-            "lib/foxie_embedded/tests/test_foxie/test_main.cpp",
+            "lib/cortex/tests/test_cortex/test_main.cpp",
             "tools/native/generate.py",
             "test/test_all_native/test_main.cpp",
-            "test/test_all_native_foxie/test_main.cpp",
+            "test/test_all_native_cortex/test_main.cpp",
         ):
             path = self.repo_root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -205,9 +205,9 @@ class CoverageRunnerTests(unittest.TestCase):
 
         manifest = plan.to_dict()["suite_manifest"]
         self.assertEqual(manifest["status"], "measured")
-        primary, foxie = manifest["aggregates"]
+        primary, cortex = manifest["aggregates"]
         self.assertEqual(
-            primary["included_suites"], ["test_all_native_foxie", "test_fast"]
+            primary["included_suites"], ["test_all_native_cortex", "test_fast"]
         )
         self.assertEqual(primary["included_count"], 2)
         self.assertEqual(
@@ -219,7 +219,7 @@ class CoverageRunnerTests(unittest.TestCase):
                 "test_slow_long": "name_ends_with__long",
             },
         )
-        self.assertEqual(foxie["included_suites"], ["test_foxie"])
+        self.assertEqual(cortex["included_suites"], ["test_cortex"])
         self.assertRegex(primary["generator"]["sha256"], r"^[0-9a-f]{64}$")
 
     def test_failure_diagnostic_prefers_compiler_error_over_suite_footer(self) -> None:

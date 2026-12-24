@@ -3,7 +3,7 @@
 #include <cstring>
 
 #include "duck_coordinator_test_support.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/duck_game_persistence.hpp"
 #include "modules/game_persistence.hpp"
 #include "runtime/chess_interaction_persistence.hpp"
@@ -38,7 +38,7 @@ uint64_t MaskFor(const uint8_t square) {
 void LatchDuck(Harness& harness) {
     harness.stateMachine.ApplyPhysicalOccupancySnapshot(
         INITIAL_OCCUPANCY | MaskFor(DUCK_FROM));
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
 }
 
@@ -60,7 +60,7 @@ uint64_t StageE2E4(Harness& harness) {
     physical |= MaskFor(36U);
     duck_coordinator_test::Observe(
         harness.stateMachine, MaskFor(36U), physical);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
     return physical;
@@ -74,7 +74,7 @@ bool StartPendingDuckTurn(Harness& harness,
     }
     LatchDuck(harness);
     if (timerSetting != 0U) {
-        fxe::ManualMillis::AdvanceMs(750U);
+        fxc::ManualMillis::AdvanceMs(750U);
         harness.coordinator.Update();
     }
     outPhysical = StageE2E4(harness);
@@ -85,7 +85,7 @@ bool StartPendingDuckTurn(Harness& harness,
 }
 
 void TestDuckActivationCancelsQueuedOpeningCpuMove() {
-    fxe::ManualMillis::SetNowMs(2500U);
+    fxc::ManualMillis::SetNowMs(2500U);
     Harness harness("build/test_duck_coord_cancel_opening_cpu.json");
     Check(harness.LoadFresh(), "opening CPU cancel harness initializes");
     harness.settings.Doc()["VS_CPU_LEVEL"] = 5U;
@@ -99,7 +99,7 @@ void TestDuckActivationCancelsQueuedOpeningCpuMove() {
     constexpr uint8_t DUCK_D6 = 19U;
     harness.stateMachine.ApplyPhysicalOccupancySnapshot(
         INITIAL_OCCUPANCY | MaskFor(DUCK_D6));
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
 
     Check(harness.coordinator.GetGameVariant() == modules::GameVariant::Duck,
@@ -111,7 +111,7 @@ void TestDuckActivationCancelsQueuedOpeningCpuMove() {
 }
 
 void TestCompletedClassicLatchPersists() {
-    fxe::ManualMillis::SetNowMs(3000U);
+    fxc::ManualMillis::SetNowMs(3000U);
     static constexpr char PATH[] =
         "build/test_duck_coord_classic_latch_reboot.json";
     Harness before(PATH);
@@ -119,7 +119,7 @@ void TestCompletedClassicLatchPersists() {
     before.stateMachine.ApplyPhysicalOccupancySnapshot(INITIAL_OCCUPANCY);
     before.stateMachine.HandleSensorChange(52U, false);
     before.stateMachine.HandleSensorChange(36U, true);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     before.stateMachine.Tick();
     before.coordinator.Update();
     Check(before.coordinator.GetGameVariant() ==
@@ -200,7 +200,7 @@ void CheckCommittedExactlyOnce(Harness& harness) {
 void TestRebootRestoresDuckInHand() {
     static constexpr char PATH[] =
         "build/test_duck_coord_reboot_in_hand.json";
-    fxe::ManualMillis::SetNowMs(40000U);
+    fxc::ManualMillis::SetNowMs(40000U);
     Harness before(PATH);
     uint64_t physical = 0ULL;
     const bool started = StartPendingDuckTurn(before, physical);
@@ -231,7 +231,7 @@ void TestRebootRestoresDuckInHand() {
 void TestRebootRestoresFreshLatchedDuck() {
     static constexpr char PATH[] =
         "build/test_duck_coord_reboot_fresh_latch.json";
-    fxe::ManualMillis::SetNowMs(39500U);
+    fxc::ManualMillis::SetNowMs(39500U);
     Harness before(PATH);
     Check(before.LoadFresh(), "fresh-latch reboot fixture initializes");
     before.settings.Doc()["VS_CPU_LEVEL"] = 7U;
@@ -264,7 +264,7 @@ void TestRebootRestoresFreshLatchedDuck() {
 void TestFreshPersistedClassicReopensVariantSelection() {
     static constexpr char PATH[] =
         "build/test_duck_coord_fresh_classic_migration.json";
-    fxe::ManualMillis::SetNowMs(39750U);
+    fxc::ManualMillis::SetNowMs(39750U);
     Harness before(PATH);
     Check(before.settings.Load(), "fresh Classic migration fixture loads");
     modules::GamePersistenceState state;
@@ -289,7 +289,7 @@ void TestFreshPersistedClassicReopensVariantSelection() {
           "fresh Classic snapshot reopens selection before any completed move");
     after.stateMachine.ApplyPhysicalOccupancySnapshot(
         INITIAL_OCCUPANCY | MaskFor(DUCK_FROM));
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     after.coordinator.Update();
     Check(after.coordinator.GetGameVariant() == modules::GameVariant::Duck &&
               after.coordinator.GetDuckSquare() == DUCK_FROM,
@@ -299,7 +299,7 @@ void TestFreshPersistedClassicReopensVariantSelection() {
 void TestRebootRestoresDuckAwaitingAction() {
     static constexpr char PATH[] =
         "build/test_duck_coord_reboot_awaiting_action.json";
-    fxe::ManualMillis::SetNowMs(41000U);
+    fxc::ManualMillis::SetNowMs(41000U);
     Harness before(PATH);
     uint64_t physical = 0ULL;
     const bool started = StartPendingDuckTurn(before, physical);
@@ -329,7 +329,7 @@ void TestRebootRestoresDuckAwaitingAction() {
 void TestRebootRestoresDuckActionCorrection() {
     static constexpr char PATH[] =
         "build/test_duck_coord_reboot_action_correction.json";
-    fxe::ManualMillis::SetNowMs(42000U);
+    fxc::ManualMillis::SetNowMs(42000U);
     Harness before(PATH);
     uint64_t physical = 0ULL;
     const bool started = StartPendingDuckTurn(before, physical);
@@ -386,7 +386,7 @@ void TestRebootRestoresDuckActionCorrection() {
 void TestRebootRestoresDuckSettlingCorrection() {
     static constexpr char PATH[] =
         "build/test_duck_coord_reboot_settling_correction.json";
-    fxe::ManualMillis::SetNowMs(42500U);
+    fxc::ManualMillis::SetNowMs(42500U);
     Harness before(PATH);
     uint64_t physical = 0ULL;
     const bool started = StartPendingDuckTurn(before, physical);
@@ -398,7 +398,7 @@ void TestRebootRestoresDuckSettlingCorrection() {
     LiftDuck(before, physical);
     physical |= MaskFor(DUCK_TO);
     before.stateMachine.HandleBoardObservation(
-        MaskFor(DUCK_TO), physical, fxe::Millis(),
+        MaskFor(DUCK_TO), physical, fxc::Millis(),
         before.stateMachine.GetLastBoardObservationSequence() + 1U);
     Check(before.stateMachine.GetChessInteractionModel().phase.tag ==
               runtime::ChessInteractionPhase::Settling,
@@ -409,7 +409,7 @@ void TestRebootRestoresDuckSettlingCorrection() {
     physical |= MaskFor(replacementSquare);
     before.stateMachine.HandleBoardObservation(
         MaskFor(DUCK_TO) | MaskFor(replacementSquare), physical,
-        fxe::Millis(),
+        fxc::Millis(),
         before.stateMachine.GetLastBoardObservationSequence() + 1U);
     const auto& correction =
         before.stateMachine.GetChessInteractionModel().phase;
@@ -436,7 +436,7 @@ void TestRebootRestoresDuckSettlingCorrection() {
               resumed.plan.afterOccupiedMask == physical &&
               !after.stateMachine.HasHumanIllegal(),
           "boot snapshot restored to pending Duck destination resumes settling");
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     after.stateMachine.Tick();
     after.coordinator.Update();
     CheckCommittedExactlyOnce(after);
@@ -445,7 +445,7 @@ void TestRebootRestoresDuckSettlingCorrection() {
 void TestRebootFailedDuckActionWithRetainedNextPickupRollsBack() {
     static constexpr char PATH[] =
         "build/test_duck_coord_reboot_failed_action_with_pickup.json";
-    fxe::ManualMillis::SetNowMs(42750U);
+    fxc::ManualMillis::SetNowMs(42750U);
     Harness before(PATH);
     uint64_t physical = 0ULL;
     const bool started = StartPendingDuckTurn(before, physical);
@@ -459,7 +459,7 @@ void TestRebootFailedDuckActionWithRetainedNextPickupRollsBack() {
     constexpr uint8_t F7 = 13U;
     physical &= ~MaskFor(F7);
     before.stateMachine.HandleBoardObservation(
-        MaskFor(F7), physical, fxe::Millis(),
+        MaskFor(F7), physical, fxc::Millis(),
         before.stateMachine.GetLastBoardObservationSequence() + 1U);
     Check(before.stateMachine.GetChessInteractionModel().phase.tag ==
               runtime::ChessInteractionPhase::AwaitingAction &&
@@ -510,7 +510,7 @@ void TestRebootFailedDuckActionWithRetainedNextPickupRollsBack() {
 void TestDuckInteractionWithoutPendingVariantFailsClosed() {
     static constexpr char PATH[] =
         "build/test_duck_coord_interaction_without_pending.json";
-    fxe::ManualMillis::SetNowMs(43000U);
+    fxc::ManualMillis::SetNowMs(43000U);
     Harness before(PATH);
     uint64_t physical = 0ULL;
     const bool started = StartPendingDuckTurn(before, physical);
@@ -527,7 +527,7 @@ void TestDuckInteractionWithoutPendingVariantFailsClosed() {
 }
 
 void TestTimerTwoIncrementOccursOnceAtCombinedCommit() {
-    fxe::ManualMillis::SetNowMs(44000U);
+    fxc::ManualMillis::SetNowMs(44000U);
     Harness harness("build/test_duck_coord_timer_two_increment.json");
     uint64_t physical = 0ULL;
     const bool started = StartPendingDuckTurn(harness, physical, 2U);
@@ -550,9 +550,9 @@ void TestTimerTwoIncrementOccursOnceAtCombinedCommit() {
               clock.GetRemainingMs(runtime::ClockSide::White) ==
                   beforeIncrement,
           "Duck-in-hand phase does not apply increment");
-    const uint32_t beforePlacementMs = fxe::Millis();
+    const uint32_t beforePlacementMs = fxc::Millis();
     (void)PlaceDuck(harness, physical);
-    const uint32_t confirmationElapsedMs = fxe::Millis() - beforePlacementMs;
+    const uint32_t confirmationElapsedMs = fxc::Millis() - beforePlacementMs;
     Check(clock.GetRemainingMs(runtime::ClockSide::White) ==
               beforeIncrement,
           "action-ready relocation still has no increment");
@@ -572,7 +572,7 @@ void TestTimerTwoIncrementOccursOnceAtCombinedCommit() {
 void TestUntouchedFreshSetupRetiresStaleTimerRecord() {
     static constexpr char PATH[] =
         "build/test_duck_coord_fresh_stale_timer.json";
-    fxe::ManualMillis::SetNowMs(45000U);
+    fxc::ManualMillis::SetNowMs(45000U);
     Harness before(PATH);
     Check(LoadFreshWithTimer(before, 3U),
           "stale-timer fixture initializes with the five-minute preset");
@@ -597,7 +597,7 @@ void TestUntouchedFreshSetupRetiresStaleTimerRecord() {
 void TestUntouchedTimedOutSetupPreservesTerminalAcrossNewerTimer() {
     static constexpr char PATH[] =
         "build/test_duck_coord_timed_out_stale_timer.json";
-    fxe::ManualMillis::SetNowMs(45500U);
+    fxc::ManualMillis::SetNowMs(45500U);
     Harness before(PATH);
     Check(LoadFreshWithTimer(before, 1U),
           "timed-out stale-timer fixture initializes");
@@ -632,7 +632,7 @@ void TestUntouchedTimedOutSetupPreservesTerminalAcrossNewerTimer() {
           "terminal result and exact times survive newer disabled TIMER");
     Check(after.settings.ReadValue("TIMER", 99U) == 0U,
           "restore retains the accepted next-game timer preference");
-    fxe::ManualMillis::AdvanceMs(3000U);
+    fxc::ManualMillis::AdvanceMs(3000U);
     after.coordinator.Update();
     Check(after.coordinator.HasClockTerminalOutcome() &&
               after.coordinator.FlushToSettingsNow(),
@@ -672,7 +672,7 @@ void TestUntouchedTimedOutSetupPreservesTerminalAcrossNewerTimer() {
 void TestElapsedClockWithStaleTimerStillFailsClosed() {
     static constexpr char PATH[] =
         "build/test_duck_coord_elapsed_stale_timer.json";
-    fxe::ManualMillis::SetNowMs(46000U);
+    fxc::ManualMillis::SetNowMs(46000U);
     Harness before(PATH);
     Check(LoadFreshWithTimer(before, 3U),
           "elapsed stale-timer fixture initializes");

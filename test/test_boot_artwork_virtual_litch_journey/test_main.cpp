@@ -5,7 +5,7 @@
 #include <cstring>
 #include <vector>
 #include "bounded_hint_engine.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/rmt_flash_arbiter.hpp"
 #include "modules/boot_display.hpp"
 #include "modules/litchcraft_physical_presentation.hpp"
@@ -57,8 +57,8 @@ void Service(stream::FrameStream& pager, store::FrameStore& frames) {
     }
 }
 void SavedArtworkOnce(uint16_t count, bool craft, bool skip, bool playing = false, bool skipFade = false) {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Check(frames.Recover() == store::Status::NoArtwork, "empty Store starts through production recovery");

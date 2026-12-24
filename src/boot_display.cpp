@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <string_view>
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/boot_fox_asset.hpp"
 #include "modules/litchcraft_animation.hpp"
 #include "modules/litchcraft_physical_presentation.hpp"
@@ -81,7 +81,7 @@ void BootDisplay::Presented() {
     if (WasCancelled())
         m_state = State::Retired;
     if (IsActive() && !m_hasPresented) {
-        m_startedMs = fxe::Millis();
+        m_startedMs = fxc::Millis();
         m_hasPresented = true;
     }
 }
@@ -94,7 +94,7 @@ void BootDisplay::ObserveBoard(const bool valid, const uint64_t occupied, const 
             return;
         }
         m_initialOccupancy = occupied;
-        m_startedMs = fxe::Millis();
+        m_startedMs = fxc::Millis();
         m_state = m_choice == BootDisplayChoice::StoredArtwork ? State::WaitingArtwork : State::Fox;
     } else if ((IsActive() || IsPending()) && occupied != m_initialOccupancy) {
         Cancel();
@@ -120,7 +120,7 @@ void BootDisplay::ObserveArtwork(const bool started, const bool finished,
             m_hasPresented = false;
         } else if (!playing) Cancel();
     } else if (IsArtworkCrossfading() && m_hasPresented &&
-               fxe::Millis() - m_startedMs >= CROSSFADE_MS) {
+               fxc::Millis() - m_startedMs >= CROSSFADE_MS) {
         m_state = State::Retired;
     }
 }
@@ -138,11 +138,11 @@ bool BootDisplay::ConsumeButton(const ButtonEvent& event) {
     const bool x = IsXButton(event.button);
     const uint8_t bit = event.button == UserButton::P2X ? 2U : 1U;
     if (x && (m_consumedXMask & bit) != 0U) {
-        if (event.event == fxe::Button::Event::Release)
+        if (event.event == fxc::Button::Event::Release)
             m_consumedXMask &= ~bit;
         return true;
     }
-    if (event.event != fxe::Button::Event::Press)
+    if (event.event != fxc::Button::Event::Press)
         return false;
     const bool skip = (IsActive() || m_state == State::WaitingArtwork) && x;
     if (skip)
@@ -186,8 +186,8 @@ uint16_t BootDisplay::Apply(hardware::PhysicalLedFrame& liveFrame,
     if (!IsActive() || IsArtworkCrossfading())
         return 256U;
     if (!m_hasPresented)
-        m_startedMs = fxe::Millis();
-    const uint32_t sinceBlack = fxe::Millis() - m_startedMs;
+        m_startedMs = fxc::Millis();
+    const uint32_t sinceBlack = fxc::Millis() - m_startedMs;
     const uint32_t elapsed = sinceBlack > BLACK_LEAD_IN_MS
         ? sinceBlack - BLACK_LEAD_IN_MS : 0U;
     if (elapsed >= FOX_MS + FOX_CROSSFADE_MS) {

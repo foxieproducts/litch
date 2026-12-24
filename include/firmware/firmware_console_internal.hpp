@@ -24,11 +24,11 @@ size_t SettingsKeyEnumCallback(const char* prefix,
 bool SettingsWritePolicyCallback(std::string_view key, bool* outForceSaveNow);
 void BeforeSettingsMutationCallback(std::string_view key);
 bool RequestSettingsClear(Console& console);
-const fxe::SettingDescriptor* SettingsDescriptorLookupCallback(std::string_view key);
-fxe::Console::SettingsSetResult SettingsValidateAndSetCallback(fxe::SettingsStore& settings,
+const fxc::SettingDescriptor* SettingsDescriptorLookupCallback(std::string_view key);
+fxc::Console::SettingsSetResult SettingsValidateAndSetCallback(fxc::SettingsStore& settings,
                                                                std::string_view key,
                                                                JsonVariantConst value);
-fxe::Console::SettingsSetResult SettingsResetCallback(fxe::SettingsStore& settings,
+fxc::Console::SettingsSetResult SettingsResetCallback(fxc::SettingsStore& settings,
                                                       std::string_view key);
 
 namespace console_commands {

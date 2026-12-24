@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "foxie_embedded/frame_hash.hpp"
+#include "fxc/frame_hash.hpp"
 #include "firmware/sleep_countdown_led_frame.hpp"
 #include "firmware/startup_led_sequence.hpp"
 #include "hardware/board_led_output_mapping.hpp"
@@ -15,6 +15,7 @@
 #include "modules/game_reset_hold_policy.hpp"
 #include "modules/brightness_scale_policy.hpp"
 #include "modules/led_render_policy.hpp"
+#include "modules/minimal_animations_setting.hpp"
 #include "modules/litchcraft_physical_presentation.hpp"
 #include "modules/startup_choreography.hpp"
 #include "modules/water_slosh_presentation.hpp"
@@ -40,34 +41,32 @@ virtual_litch_color ToColor(const modules::Rgb color) {
 
 CaptureLedRenderer::CaptureLedRenderer(const uint16_t ledCount,
                                        const bool rgbw)
-    : m_ledCount(ledCount), m_rgbw(rgbw) {
+    : m_rgbw(rgbw), m_pixels(ledCount) {
     Clear();
 }
 
 void CaptureLedRenderer::Clear() {
-    m_pixels.fill(virtual_litch_color{});
+    m_pixels.Clear();
 }
 
 void CaptureLedRenderer::SetLedRgb(const uint16_t ledIndex,
                                    const uint8_t r,
                                    const uint8_t g,
                                    const uint8_t b) {
-    if (ledIndex >= m_ledCount) {
+    if (ledIndex >= m_pixels.Size()) {
         return;
     }
     if (!m_rgbw) {
-        m_pixels[ledIndex] = virtual_litch_color{r, g, b, 0U};
+        m_pixels.Write(ledIndex, {r, g, b, 0U});
         return;
     }
     const modules::RgbwChannels mapped = modules::AutoMapRgbToRgbw(
         modules::Rgb{r, g, b}, 32U, m_rgbwWhiteMixScale256);
-    m_pixels[ledIndex] =
-        virtual_litch_color{mapped.r, mapped.g, mapped.b, mapped.w};
+    m_pixels.Write(ledIndex, {mapped.r, mapped.g, mapped.b, mapped.w});
 }
 
 void Session::BeginBootDisplay() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(m_nowMs);
+    fxc::simulation::ScopedTime clock(NowMs());
     uint64_t resumeOccupancy = 0ULL;
     const bool resumableGame = m_gamePersistence &&
         m_gamePersistence->TryGetBootResumeOccupancy(resumeOccupancy);
@@ -80,14 +79,13 @@ void Session::BeginBootDisplay() {
 }
 
 void Session::BeginStartupPieceAccent() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(m_nowMs);
+    fxc::simulation::ScopedTime clock(NowMs());
     m_startupPieceAccent.Begin();
 }
 
 void Session::CaptureStartupFrame(const uint32_t nowMs,
                                   const uint16_t fadeScale256) {
-    m_nowMs = nowMs;
+    m_hardware.SetBootTime(nowMs);
     m_cpuThinkingVisible = false;
     m_sidePrioritySquareMask = 0ULL;
     m_captureRemovalMask = 0ULL;
@@ -101,7 +99,7 @@ void Session::CaptureStartupFrame(const uint32_t nowMs,
         m_semanticLedFrame.fill(modules::BoardSquareLeds{});
     }
     m_statusFrame.fill(modules::RGB_BLACK);
-    ++m_frameSequence;
+    m_hardware.BeginFrame();
     CaptureSemanticFrame();
     modules::PowerBudgetPolicy policy(
         modules::led_render_policy::MakeConservativePowerBudgetPolicyConfig(
@@ -124,7 +122,7 @@ void Session::CaptureStartupFrame(const uint32_t nowMs,
 }
 
 void Session::CaptureFrame() {
-    m_stateMachine.RetireExpiredAllPiecesFlash(m_nowMs);
+    m_stateMachine.RetireExpiredAllPiecesFlash(NowMs());
     const bool initialStoreModePending = m_gamePersistence &&
         m_gamePersistence->Litchcraft().IsInitialStoreModePending();
     m_bootDisplay.UpdatePriority(
@@ -143,12 +141,12 @@ void Session::CaptureFrame() {
     if (m_mode == SessionMode::FactoryJourney || m_hardwareTest.IsActive()) {
         if (m_ownerPairing) (void)m_ownerPairing->SyncPhysicalMessage(
             m_menuOverlay, m_gridFrameBeforeMenuOverlay, false, false);
-        m_waterSlosh.SetAdmitted(false, m_nowMs);
+        m_waterSlosh.SetAdmitted(false, NowMs());
         CaptureManufacturingFrame();
         return;
     }
     m_identifyOverlayActive = m_bleIdentify.Update(
-        m_nowMs, m_quickSettingsOverlayActive, m_menuOverlay, m_gridFrameBeforeMenuOverlay);
+        NowMs(), m_quickSettingsOverlayActive, m_menuOverlay, m_gridFrameBeforeMenuOverlay);
     const bool ownerPairingAllowed = m_ownerPairing && !m_identifyOverlayActive &&
         !runtime::IsRuntimeHealthPlayPaused(m_runtimeHealth.Snapshot());
     const bool ownerPairingRestartMessage = m_ownerPairing &&
@@ -266,11 +264,11 @@ void Session::CaptureFrame() {
             .promotionActive = m_stateMachine.IsPromotionActive()})) {
         modules::ProjectGameResetHold(
             inputs.menuIntent, m_gameResetHoldOwner,
-            m_nowMs - m_gameResetHoldStartMs, m_gameResetHoldTriggered,
+            NowMs() - m_gameResetHoldStartMs, m_gameResetHoldTriggered,
             m_gameResetHoldRejected, m_gameResetHoldDurationMs);
     }
-    if (m_gamePersistence) m_gamePersistence->PresentGuidedResetHold(inputs.menuIntent, m_edgeCue, m_nowMs);
-    inputs.edgeCueIntent = m_edgeCue.Current(m_nowMs);
+    if (m_gamePersistence) m_gamePersistence->PresentGuidedResetHold(inputs.menuIntent, m_edgeCue, NowMs());
+    inputs.edgeCueIntent = m_edgeCue.Current(NowMs());
     inputs.paletteEditOwners = HardwareProfile(m_config).revision == hardware::BoardRevision::V3_3S3
         ? 0U : m_paletteEditPreview.VisibleOwners();
     inputs.beginnerModeP1Enabled =
@@ -291,7 +289,7 @@ void Session::CaptureFrame() {
         nullptr, &m_captureTapMask);
     if (m_gamePersistence && m_gamePersistence->Litchcraft().IsCanvasVisible()) {
         const auto sharedStatusFrame = m_statusFrame;
-        m_waterSlosh.SetAdmitted(false,m_nowMs);
+        m_waterSlosh.SetAdmitted(false,NowMs());
         m_startupPieceAccent.Cancel(); m_startupPieceScale256=256U;
         if (modules::LitchcraftCanvasOwnsFrame(
                 true,
@@ -325,15 +323,24 @@ void Session::CaptureFrame() {
     }
 
     ComposeControlFeedback(inputs);
+    if (m_gamePersistence && !inputs.menuActive && !inputs.litchcraftActive &&
+        !m_gameResetHoldActive && !m_identifyOverlayActive && !sleepCountdown.active &&
+        !runtime::IsRuntimeHealthPlayPaused(m_runtimeHealth.Snapshot())) {
+        if (const auto start = m_gamePersistence->NewGameCueStart()) {
+            modules::ControlLedFeedback::ComposeNewGameCue(NowMs() - *start,
+                modules::minimal_animations_setting::Read(m_settings),
+                m_statusFrame, m_fixedPhysicalStatusOverlay);
+        }
+    }
     if (ownerPairingAllowed) m_ownerPairing->ComposePhysicalCue(
         m_fixedPhysicalStatusOverlay, ControlBanksSwapped());
-    ++m_frameSequence;
+    m_hardware.BeginFrame();
     CaptureState();
     CaptureRuntimeHealth();
     CaptureSleepLifecycle();
     CaptureSemanticFrame();
     CapturePhysicalFrame(UINT16_MAX, nullptr, initialStoreModePending);
-    AppendHistory();
+    m_hardware.Record(m_current);
 }
 
 void Session::CaptureRuntimeHealth() {
@@ -343,8 +350,8 @@ void Session::CaptureRuntimeHealth() {
     out = virtual_litch_runtime_health{};
     out.struct_size = sizeof(out);
     out.abi_version = VIRTUAL_LITCH_RUNTIME_HEALTH_ABI_VERSION;
-    out.now_ms = m_nowMs;
-    out.frame_sequence = m_frameSequence;
+    out.now_ms = NowMs();
+    out.frame_sequence = m_hardware.Sequence();
     out.revision = snapshot.revision;
     out.causes = snapshot.causes;
     out.state = static_cast<uint8_t>(snapshot.state);
@@ -359,8 +366,8 @@ void Session::CaptureSleepLifecycle() {
     out = virtual_litch_sleep_lifecycle{};
     out.struct_size = sizeof(out);
     out.abi_version = VIRTUAL_LITCH_SLEEP_LIFECYCLE_ABI_VERSION;
-    out.now_ms = m_nowMs;
-    out.frame_sequence = m_frameSequence;
+    out.now_ms = NowMs();
+    out.frame_sequence = m_hardware.Sequence();
     out.remaining_countdown_ms = m_sleep.GetRemainingCountdownMs();
     out.transition_revision = m_sleep.GetRevision();
     out.state = static_cast<uint8_t>(m_sleep.GetState());
@@ -377,8 +384,8 @@ void Session::CaptureSleepLifecycle() {
 void Session::CaptureState() {
     auto& out = m_current.state;
     out = virtual_litch_state{};
-    out.now_ms = m_nowMs;
-    out.frame_sequence = m_frameSequence;
+    out.now_ms = NowMs();
+    out.frame_sequence = m_hardware.Sequence();
     out.board_observation_sequence = m_boardObservationSequence;
     out.pending_action_token =
         m_snapshot.interaction.taggedState.pendingActionToken;
@@ -410,8 +417,8 @@ void Session::CaptureState() {
 void Session::CaptureSemanticFrame() {
     auto& out = m_current.semantic;
     out = virtual_litch_semantic_frame{};
-    out.now_ms = m_nowMs;
-    out.frame_sequence = m_frameSequence;
+    out.now_ms = NowMs();
+    out.frame_sequence = m_hardware.Sequence();
     out.leds_per_square = hardware::LEDS_PER_SQUARE;
     const auto legacy = modules::ProjectLegacyBoardFrame(m_semanticLedFrame);
     for (uint8_t square = 0U; square < 64U; ++square) {
@@ -424,23 +431,12 @@ void Session::CaptureSemanticFrame() {
     for (uint8_t index = 0U; index < modules::EDGE_LED_COUNT; ++index) {
         out.status[index] = ToColor(m_statusFrame[index]);
     }
-    out.board_hash = fxe::HashRgbFrame(
+    out.board_hash = fxc::HashRgbFrame(
         legacy.data(), hardware::BOARD_LED_COUNT);
     out.status_hash =
-        fxe::HashRgbFrame(m_statusFrame.data(), m_statusFrame.size());
+        fxc::HashRgbFrame(m_statusFrame.data(), m_statusFrame.size());
     out.combined_hash =
-        fxe::HashCombineU64(out.board_hash, out.status_hash);
-}
-
-void Session::AppendHistory() {
-    if (m_history.empty()) {
-        return;
-    }
-    m_history[m_historyWriteIndex] = m_current;
-    m_historyWriteIndex = (m_historyWriteIndex + 1U) % m_history.size();
-    if (m_historyCount < m_history.size()) {
-        ++m_historyCount;
-    }
+        fxc::HashCombineU64(out.board_hash, out.status_hash);
 }
 
 } // namespace runtime::virtual_litch_internal

@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 #include "runtime/app_event.hpp"
 #include "runtime/app_event_dispatch.hpp"
@@ -21,12 +21,12 @@ void Check(const bool cond, const char* msg) {
 }
 
 void Tick(runtime::ManualClock& clock, runtime::GameStateMachine& sm) {
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     runtime::DispatchAppEventToStateMachine(sm, runtime::AppEvent::MakeTick(clock.NowMs()));
 }
 
 void Sensor(runtime::ManualClock& clock, runtime::GameStateMachine& sm, const uint8_t square, const bool occ) {
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     runtime::DispatchAppEventToStateMachine(sm, runtime::AppEvent::MakeSensorDelta(clock.NowMs(), square, occ));
 }
 
@@ -35,8 +35,8 @@ void Sensor(runtime::ManualClock& clock, runtime::GameStateMachine& sm, const ui
 int main() {
     std::puts("[GAME_STATE_MACHINE_CPU_MOVING] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0);
 
     runtime::ManualClock clock;
 

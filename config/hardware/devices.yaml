@@ -20,7 +20,7 @@ variants:
         address_or_pins: {partition_label: spiffs, base_path: /littlefs}
         purpose: Persistent settings and small files.
         init_notes: Mount LittleFS with max_open_files=10. Auto-format only on explicit or erased-partition paths.
-        source_files: [lib/foxie_embedded/src/settings_store_io.cpp]
+        source_files: [lib/cortex/src/settings_store_io.cpp]
         confidence: confirmed
       - device_name: board_led_strip
         type: led_strip
@@ -146,7 +146,7 @@ variants:
         address_or_pins: {partition_layout: board_default_unknown}
         purpose: Firmware storage and shared settings filesystem.
         init_notes: Current repo does not override the C3 partition table, so only the LittleFS mount contract is explicit.
-        source_files: [tools/idf6/sdkconfig.defaults, lib/foxie_embedded/src/settings_store_io.cpp]
+        source_files: [tools/idf6/sdkconfig.defaults, lib/cortex/src/settings_store_io.cpp]
         confidence: unknown
       - device_name: littlefs_settings_partition
         type: filesystem_partition
@@ -154,7 +154,7 @@ variants:
         address_or_pins: {partition_label: spiffs, base_path: /littlefs}
         purpose: Persistent settings and small files.
         init_notes: Same shared LittleFS mount code is used, but the exact C3 partition layout is not declared in this repo.
-        source_files: [lib/foxie_embedded/src/settings_store_io.cpp]
+        source_files: [lib/cortex/src/settings_store_io.cpp]
         confidence: inferred
       - device_name: board_led_strip
         type: led_strip

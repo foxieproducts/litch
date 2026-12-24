@@ -4,7 +4,7 @@
 #include <cstring>
 
 #include "duck_coordinator_test_support.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include <litch_max/duck_chess_rules.hpp>
 #include "modules/duck_game_persistence.hpp"
 #include "modules/game_persistence.hpp"
@@ -105,7 +105,7 @@ void RelocateDuck(ActualEngineHarness& harness,
 }
 
 void TestPseudoLegalHistoryRebuildAndCancelUndo() {
-    fxe::ManualMillis::SetNowMs(40000U);
+    fxc::ManualMillis::SetNowMs(40000U);
     ActualEngineHarness harness(
         "build/test_duck_coord_pseudo_history.json");
     modules::FenString postFen;

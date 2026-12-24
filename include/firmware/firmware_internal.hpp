@@ -40,8 +40,8 @@
 #include "firmware/settings_persistence_worker.hpp"
 #include "modules/board_health_notification.hpp"
 #include "modules/support_runtime_stats.hpp"
-#include "foxie_embedded/elapsed_time.hpp"
-#include "foxie_embedded/performance_telemetry.hpp"
+#include "fxc/elapsed_time.hpp"
+#include "fxc/performance_telemetry.hpp"
 #include "hardware/ambient_light_sensors.hpp"
 #include "hardware/board_hardware_profile.hpp"
 #include "hardware/board_led_output_mapping.hpp"
@@ -104,9 +104,9 @@ namespace firmware_internal {
 inline constexpr const char* LED_BROWNOUT_LIMIT_LATCH_SETTING_KEY =
     "LED_BROWNOUT_LIMIT_LATCH";
 
-inline fxe::SettingsStoreConfig MakeFirmwareSettingsStoreConfig(
+inline fxc::SettingsStoreConfig MakeFirmwareSettingsStoreConfig(
     bool* litchcraftStorageRecovered = nullptr) {
-    fxe::SettingsStoreConfig cfg;
+    fxc::SettingsStoreConfig cfg;
     cfg.path = "/settings.json";
     cfg.allowSynchronousDeferredSaves = false;
     cfg.migrateFunc = [](JsonDocument& doc) -> bool {
@@ -114,7 +114,7 @@ inline fxe::SettingsStoreConfig MakeFirmwareSettingsStoreConfig(
         return modules::settings_registry::CanonicalizeLoadedSettings(doc) ||
                mutated;
     };
-    cfg.scrubFunc = [litchcraftStorageRecovered](JsonDocument& doc, fxe::SettingsRemovedKeys* removed) -> bool {
+    cfg.scrubFunc = [litchcraftStorageRecovered](JsonDocument& doc, fxc::SettingsRemovedKeys* removed) -> bool {
         const bool artworkScrubbed = modules::ScrubLitchcraftRecord(doc, removed);
         if (artworkScrubbed && litchcraftStorageRecovered != nullptr) {
             *litchcraftStorageRecovered = true;
@@ -181,7 +181,7 @@ struct FirmwareSystem {
 
     hardware::RmtFlashArbiter rmtFlashArbiter;
     bool litchcraftStorageRecovered = false;
-    fxe::SettingsStore settings{MakeFirmwareSettingsStoreConfig(&litchcraftStorageRecovered)};
+    fxc::SettingsStore settings{MakeFirmwareSettingsStoreConfig(&litchcraftStorageRecovered)};
     bool settingsLoadAttempted = false;
     bool settingsLoadSucceeded = false;
     modules::BoardHealthLine lastBoardHealthLine;
@@ -209,14 +209,14 @@ struct FirmwareSystem {
         currentGameLogService,
         currentGameLogStorage.Ops(),
         settings};
-    fxe::ElapsedTime sleepPersistenceElapsed;
+    fxc::ElapsedTime sleepPersistenceElapsed;
     bool rebootPersistencePending = false;
     bool rebootPersistenceStarted = false;
     bool rebootToBootloader = false;
     bool settingsClearPending = false;
     uint32_t settingsClearReceipt = 0U;
     bool settingsClearPrimarySaved = false;
-    fxe::ElapsedTime rebootPersistenceElapsed;
+    fxc::ElapsedTime rebootPersistenceElapsed;
 
     modules::LitchMaxEngine engine;
 
@@ -229,7 +229,7 @@ struct FirmwareSystem {
             engine,
             stateMachine,
             &appEventQueue);
-    fxe::PerformanceTelemetry telemetry;
+    fxc::PerformanceTelemetry telemetry;
 
     hardware::Pca9555InputScan inputScan = hardware::Pca9555InputScan(Wire);
     hardware::Pca9555BoardInput boardInput = hardware::Pca9555BoardInput(inputScan);
@@ -272,7 +272,7 @@ struct FirmwareSystem {
     modules::UiOwner quickSettingsOverlayOwner = modules::UiOwner::None;
     uint8_t quickSettingsOverlayPhysicalEnd = 0U;
     uint8_t quickSettingsOverlaySelectedIndex = 0;
-    fxe::ElapsedTime quickSettingsOverlayIdleElapsed;
+    fxc::ElapsedTime quickSettingsOverlayIdleElapsed;
     modules::QuickSettingsOverlayController quickSettingsOverlayController = modules::QuickSettingsOverlayController();
     modules::ResetHoldGestureController resetHoldController{};
     modules::HintButtonGestureController hintButtonController{};
@@ -369,9 +369,9 @@ using AcceptedPhysicalLedFrame = hardware::AcceptedPhysicalLedFrame;
 FirmwareSystem& GetSystem();
 runtime::SystemContext& GetSystemContext();
 
-bool GetFlipSidesSetting(const fxe::SettingsStore& settings);
-bool GetFirstPlayerIsP2Setting(const fxe::SettingsStore& settings);
-bool GetVsCpuPlayerIsP2Setting(const fxe::SettingsStore& settings);
+bool GetFlipSidesSetting(const fxc::SettingsStore& settings);
+bool GetFirstPlayerIsP2Setting(const fxc::SettingsStore& settings);
+bool GetVsCpuPlayerIsP2Setting(const fxc::SettingsStore& settings);
 bool IsLedBrownoutLimitLatched(const modules::SettingsStore& settings);
 bool SetLedBrownoutLimitLatched(modules::SettingsStore& settings, bool latched);
 hardware::UsbCcThresholds LoadUsbCcThresholds(const modules::SettingsStore& settings);
@@ -423,11 +423,11 @@ void RenderPhysicalFrameWithRecoveryPowerBudget(
 
 // Brightness scale (Q8.8) used by the normal renderer.
 // Exposed so sleep fade-out can match the visible output.
-uint16_t ComputeEffectiveBrightnessScale256(const fxe::SettingsStore& settings,
+uint16_t ComputeEffectiveBrightnessScale256(const fxc::SettingsStore& settings,
                                             const modules::BootFadeIn& bootFade);
 
 void RecordBootRenderReturn(FirmwareSystem& sys,
-                            const fxe::ElapsedTime& bootRender,
+                            const fxc::ElapsedTime& bootRender,
                             uint16_t brightnessScale256);
 void EnsureSettingsLoaded();
 void EnsureConsoleInitialized();
@@ -491,7 +491,7 @@ uint32_t ComputeNextWakeMs(const PeriodicTaskCadence& ioCadence,
 
 #ifdef LITCH_TRACE
 trace::TraceRecorder& GetTraceRecorder();
-trace::TraceSettingsSnapshot GetTraceSettingsSnapshot(const fxe::SettingsStore& settings);
+trace::TraceSettingsSnapshot GetTraceSettingsSnapshot(const fxc::SettingsStore& settings);
 #endif
 
 } // namespace firmware_internal

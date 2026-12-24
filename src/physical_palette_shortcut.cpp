@@ -12,7 +12,7 @@ namespace modules::physical_palette_shortcut {
 
 bool TryApply(const modules::ButtonEvent& event,
               const bool pressLike,
-              fxe::SettingsStore& settings,
+              fxc::SettingsStore& settings,
               modules::ControlMutationService& controlMutation,
               EditPreview* const preview) {
     if (event.button != modules::UserButton::Up &&
@@ -23,7 +23,7 @@ bool TryApply(const modules::ButtonEvent& event,
     if (preview != nullptr) preview->Observe(event, pressLike);
     if (!pressLike) return false;
 
-    const int step = event.event == fxe::Button::Event::Repeat ? 2 : 1;
+    const int step = event.event == fxc::Button::Event::Repeat ? 2 : 1;
     const int delta = event.button == modules::UserButton::Up ? 1 : -1;
     const bool firstP2 = settings.ReadValue("GAME_FIRST_PLAYER", uint32_t{1U}) == 2U;
     const bool p2End = (event.owner == modules::UiOwner::P2) != firstP2;

@@ -9,9 +9,9 @@
 #include <thread>
 #include <vector>
 
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/checksum.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/checksum.hpp"
+#include "fxc/millis.hpp"
 #include "modules/litchcraft_frame_store_receiver.hpp"
 #include "modules/litchcraft_frame_store_layout.hpp"
 #include "modules/litchcraft_frame_stream.hpp"
@@ -183,9 +183,9 @@ std::vector<uint8_t> RepeatedBody(
               "256-frame receiver fixture encodes");
         const size_t start = body.size();
         body.resize(start + store::WIRE_RECORD_HEADER_BYTES + encodedSize);
-        fxe::WriteU16LE(static_cast<uint16_t>(encodedSize),
+        fxc::WriteU16LE(static_cast<uint16_t>(encodedSize),
                         body.data() + start);
-        fxe::WriteU32LE(fxe::Crc32(encoded.data(), encodedSize),
+        fxc::WriteU32LE(fxc::Crc32(encoded.data(), encodedSize),
                         body.data() + start + 2U);
         std::copy_n(encoded.data(), encodedSize,
                     body.data() + start + store::WIRE_RECORD_HEADER_BYTES);
@@ -220,9 +220,9 @@ std::vector<uint8_t> DenseBody() {
               "dense 256-frame receiver fixture encodes");
         const size_t start = body.size();
         body.resize(start + store::WIRE_RECORD_HEADER_BYTES + encodedSize);
-        fxe::WriteU16LE(static_cast<uint16_t>(encodedSize),
+        fxc::WriteU16LE(static_cast<uint16_t>(encodedSize),
                         body.data() + start);
-        fxe::WriteU32LE(fxe::Crc32(encoded.data(), encodedSize),
+        fxc::WriteU32LE(fxc::Crc32(encoded.data(), encodedSize),
                         body.data() + start + 2U);
         std::copy_n(encoded.data(), encodedSize,
                     body.data() + start + store::WIRE_RECORD_HEADER_BYTES);
@@ -237,8 +237,8 @@ std::vector<uint8_t> Packet(const uint8_t operation, const uint32_t session,
     packet[0] = 0x4dU;
     packet[1] = 2U;
     packet[2] = operation;
-    fxe::WriteU32LE(session, packet.data() + 3U);
-    fxe::WriteU16LE(transfer, packet.data() + 7U);
+    fxc::WriteU32LE(session, packet.data() + 3U);
+    fxc::WriteU16LE(transfer, packet.data() + 7U);
     return packet;
 }
 
@@ -250,14 +250,14 @@ std::vector<uint8_t> BeginPacket(const uint32_t session,
                                      store::FRAME_COUNT,
                                  const bool predecessorDeltas = true) {
     auto packet = Packet(store::STORE_BEGIN, session, transfer, 44U);
-    fxe::WriteU32LE(generation, packet.data() + 9U);
-    fxe::WriteU32LE(static_cast<uint32_t>(body.size()), packet.data() + 13U);
-    fxe::WriteU32LE(fxe::Crc32(body.data(), body.size()),
+    fxc::WriteU32LE(generation, packet.data() + 9U);
+    fxc::WriteU32LE(static_cast<uint32_t>(body.size()), packet.data() + 13U);
+    fxc::WriteU32LE(fxc::Crc32(body.data(), body.size()),
                     packet.data() + 17U);
-    fxe::WriteU16LE(frameCount, packet.data() + 21U);
+    fxc::WriteU16LE(frameCount, packet.data() + 21U);
     packet[23] = 3U;
     packet[24] = static_cast<uint8_t>(3U | (predecessorDeltas ? 4U : 0U));
-    fxe::WriteU32LE(0x13572468U, packet.data() + 25U);
+    fxc::WriteU32LE(0x13572468U, packet.data() + 25U);
     for (uint8_t index = 0U; index < 8U; ++index) {
         packet[29U + index * 3U] = index;
         packet[30U + index * 3U] = static_cast<uint8_t>(index + 10U);
@@ -271,7 +271,7 @@ std::vector<uint8_t> CursorPacket(const uint8_t operation,
                                   const uint16_t transfer,
                                   const uint32_t cursor) {
     auto packet = Packet(operation, session, transfer, 4U);
-    fxe::WriteU32LE(cursor, packet.data() + 9U);
+    fxc::WriteU32LE(cursor, packet.data() + 9U);
     return packet;
 }
 
@@ -317,7 +317,7 @@ void BoundedRepeatIngressMatchesDurableRootAndCancelsBetweenFrames() {
     result = Handle(receiver, commit.data(), commit.size(), OWNER);
     const auto expected = Handle(direct, commit.data(), commit.size(), OWNER);
     Check(Status(result) == 0U && Status(expected) == 0U && slicedFile.bodyWriteCalls == 256U &&
-        frames.CurrentBodyCrc32() == fxe::Crc32(body.data(), body.size()) && slicedFile.durable == referenceFile.durable,
+        frames.CurrentBodyCrc32() == fxc::Crc32(body.data(), body.size()) && slicedFile.durable == referenceFile.durable,
         "bounded parser preserves exact CRC, slots, summaries and durable root bytes");
     for (const uint16_t index : {0U, 31U, 32U, 255U}) {
         store::Frame frame{};
@@ -391,7 +391,7 @@ void ReusedOutputDoesNotRetainPacketsOrAliasTerminalReceipt() {
           "commit retains its terminal receipt independently of output slot");
     Check(output.responseSize == 66U && output.response[20U] == 1U &&
               output.response[19U] == output.response[21U] &&
-              fxe::ReadU32LE(output.response.data() + 22U) == frames.Generation(),
+              fxc::ReadU32LE(output.response.data() + 22U) == frames.Generation(),
           "successful Commit includes its selected resident proof without another lookup");
     auto inspect = Packet(1U, SESSION, 2U, 1U);
     inspect[9U] = store::RESIDENT_LISTING_PROBE;
@@ -441,8 +441,8 @@ void RgbWireCapabilityAndTransientBegin() {
               encoded.size(), encodedSize, wire::RgbOnlyMode::Enabled),
           "receiver fixture encodes an RGB raw anchor");
     std::vector<uint8_t> rgbBody(6U + encodedSize);
-    fxe::WriteU16LE(static_cast<uint16_t>(encodedSize), rgbBody.data());
-    fxe::WriteU32LE(fxe::Crc32(encoded.data(), encodedSize),
+    fxc::WriteU16LE(static_cast<uint16_t>(encodedSize), rgbBody.data());
+    fxc::WriteU32LE(fxc::Crc32(encoded.data(), encodedSize),
                     rgbBody.data() + 2U);
     std::copy_n(encoded.data(), encodedSize, rgbBody.data() + 6U);
     auto invalid = BeginPacket(SESSION, 41U, 0U, rgbBody, 1U, false);
@@ -515,7 +515,7 @@ void SameSessionExitRetiresQueuedStoreTraffic() {
         std::array<uint8_t, 8U> exit{0x4cU,
             static_cast<uint8_t>(modules::LitchcraftSession::Op::Exit),
             0U, 0U, 0U, 0U, 2U, 0U};
-        fxe::WriteU32LE(ownerSession, exit.data() + 2U);
+        fxc::WriteU32LE(ownerSession, exit.data() + 2U);
         session.HandlePacket(exit.data(), exit.size(), true, 0U);
         Check(!session.IsActive() && session.SessionId() == ownerSession,
               "compact Exit accepts without rolling the session id");
@@ -551,9 +551,9 @@ void StreamsExact256FrameBodyAndPublishesOneRoot() {
     auto inspect = Packet(1U, SESSION, 9U, 1U);
     inspect[9] = store::RESIDENT_LISTING_PROBE;
     auto result = Handle(receiver, inspect.data(), inspect.size(), OWNER);
-    Check(Status(result) == 0U && fxe::ReadU32LE(result.response.data() + 7U) == 0U &&
-              fxe::ReadU16LE(result.response.data() + 15U) == 0U &&
-              fxe::ReadU16LE(result.response.data() + 17U) == 0U &&
+    Check(Status(result) == 0U && fxc::ReadU32LE(result.response.data() + 7U) == 0U &&
+              fxc::ReadU16LE(result.response.data() + 15U) == 0U &&
+              fxc::ReadU16LE(result.response.data() + 17U) == 0U &&
               (result.response[14] & 4U) == 0U,
           "current Inspect reports a coherent fresh Store state");
     Check(Status(result) == 0U && result.responseSize == 21U &&
@@ -620,28 +620,28 @@ void StreamsExact256FrameBodyAndPublishesOneRoot() {
     Check(Status(result) == 0U &&
               result.response[2] == store::STORE_CHECKPOINT_RECEIPT &&
               result.responseSize == 18U &&
-              fxe::ReadU32LE(result.response.data() + 14U) == cursor,
+              fxc::ReadU32LE(result.response.data() + 14U) == cursor,
           "lost Checkpoint receipt replays its exact frozen cursor");
     auto commit = CursorPacket(
         store::STORE_COMMIT, SESSION, TRANSFER, cursor);
     result = Handle(receiver, commit.data(), commit.size(), OWNER);
     Check(Status(result) == 0U && !receiver.TransferActive() &&
-              fxe::ReadU32LE(result.response.data() + 7U) == 1U &&
-              fxe::ReadU16LE(result.response.data() + 15U) == 256U &&
-              fxe::ReadU16LE(result.response.data() + 17U) == 0U &&
+              fxc::ReadU32LE(result.response.data() + 7U) == 1U &&
+              fxc::ReadU16LE(result.response.data() + 15U) == 256U &&
+              fxc::ReadU16LE(result.response.data() + 17U) == 0U &&
               (result.response[14] & 7U) == 5U,
           "commit publishes generation one and exact 256-frame Store state");
     inspect[9] = store::RESIDENT_LISTING_PROBE;
     result = Handle(receiver, inspect.data(), inspect.size(), OWNER);
     Check(Status(result) == 0U && result.responseSize == 66U &&
               result.response[20U] == 1U && result.response[19U] < 2U &&
-              fxe::ReadU32LE(result.response.data() + 22U) == 1U &&
-              fxe::ReadU32LE(result.response.data() + 26U) ==
+              fxc::ReadU32LE(result.response.data() + 22U) == 1U &&
+              fxc::ReadU32LE(result.response.data() + 26U) ==
                   frames.CurrentBodyCrc32(),
           "resident-listing Inspect includes the committed resident descriptor");
     result = Handle(receiver, commit.data(), commit.size(), OWNER);
     Check(Status(result) == 0U && frames.Generation() == 1U &&
-              fxe::ReadU32LE(result.response.data() + 7U) == 1U,
+              fxc::ReadU32LE(result.response.data() + 7U) == 1U,
           "lost Commit receipt replays without publishing another root");
     store::Frame decoded{};
     Check(frames.ReadFrame(255U, decoded) == store::Status::Ok &&
@@ -687,7 +687,7 @@ void CommitsDense256BodyWithoutCheckpoint() {
     result = Handle(receiver, commit.data(), commit.size(), OWNER);
     Check(Status(result) == 0U && !receiver.TransferActive() &&
               frames.Generation() == 1U &&
-              fxe::ReadU16LE(result.response.data() + 15U) == 256U,
+              fxc::ReadU16LE(result.response.data() + 15U) == 256U,
           "dense body commits directly after cumulative Object admission");
     Check(file.bodyWriteCalls == store::FRAME_COUNT,
           "dense 256-frame body writes one fixed slot per frame");
@@ -712,8 +712,8 @@ void PredecessorBodyKeepsFrameZeroPreviewStable() {
               "preview predecessor fixture encodes");
         const size_t start = body.size();
         body.resize(start + store::WIRE_RECORD_HEADER_BYTES + encodedSize);
-        fxe::WriteU16LE(static_cast<uint16_t>(encodedSize), body.data() + start);
-        fxe::WriteU32LE(fxe::Crc32(encoded.data(), encodedSize),
+        fxc::WriteU16LE(static_cast<uint16_t>(encodedSize), body.data() + start);
+        fxc::WriteU32LE(fxc::Crc32(encoded.data(), encodedSize),
                         body.data() + start + 2U);
         std::copy_n(encoded.data(), encodedSize,
                     body.data() + start + store::WIRE_RECORD_HEADER_BYTES);
@@ -826,8 +826,8 @@ void AcceptedArtworkSurvivesFailedRootAndLatePaint() {
     Check(Status(result) == static_cast<uint8_t>(store::WireStatus::ResourceLimit),
           "Inspect does not report the old root as current during publication");
     auto snapshot = Packet(store::STORE_SNAPSHOT, SESSION, 91U, 8U);
-    fxe::WriteU32LE(0U, snapshot.data() + 9U);
-    fxe::WriteU32LE(0U, snapshot.data() + 13U);
+    fxc::WriteU32LE(0U, snapshot.data() + 9U);
+    fxc::WriteU32LE(0U, snapshot.data() + 13U);
     result = Handle(receiver, snapshot.data(), snapshot.size(), OWNER);
     Check(result.responseReady &&
               result.response[2U] == store::STORE_SNAPSHOT_CHUNK &&
@@ -835,7 +835,7 @@ void AcceptedArtworkSurvivesFailedRootAndLatePaint() {
                   static_cast<uint8_t>(store::WireStatus::ResourceLimit),
           "Snapshot cannot read the old root as the replacement during publication");
     snapshot.resize(19U);
-    fxe::WriteU16LE(0xffffU, snapshot.data() + 17U);
+    fxc::WriteU16LE(0xffffU, snapshot.data() + 17U);
     result = Handle(receiver, snapshot.data(), snapshot.size(), OWNER);
     Check(Status(result) == static_cast<uint8_t>(store::WireStatus::ResourceLimit) &&
               result.responseSize == 60U && !receiver.ReadActive(),
@@ -979,8 +979,8 @@ void DownloadsCommittedBodyWithoutCreatingAnotherAuthority() {
     cursor = 0U;
     constexpr uint16_t request = 20U;
     auto snapshot = Packet(store::STORE_SNAPSHOT, SESSION, request, 8U);
-    fxe::WriteU32LE(1U, snapshot.data() + 9U);
-    fxe::WriteU32LE(0U, snapshot.data() + 13U);
+    fxc::WriteU32LE(1U, snapshot.data() + 9U);
+    fxc::WriteU32LE(0U, snapshot.data() + 13U);
     auto result = Handle(receiver, snapshot.data(), snapshot.size(), OWNER);
     size_t reversePackets = 0U;
     while (cursor < body.size()) {
@@ -990,9 +990,9 @@ void DownloadsCommittedBodyWithoutCreatingAnotherAuthority() {
                   result.response[13U] == 0U &&
                   result.responseSize > 60U &&
                   result.responseSize <= 498U &&
-                  fxe::ReadU32LE(result.response.data() + 7U) == 1U &&
-                  fxe::ReadU32LE(result.response.data() + 20U) == body.size() &&
-                  fxe::ReadU32LE(result.response.data() + 28U) == cursor,
+                  fxc::ReadU32LE(result.response.data() + 7U) == 1U &&
+                  fxc::ReadU32LE(result.response.data() + 20U) == body.size() &&
+                  fxc::ReadU32LE(result.response.data() + 28U) == cursor,
               "snapshot chunk carries coherent root metadata and cursor");
         downloaded.insert(downloaded.end(), result.response.begin() + 60U,
                           result.response.begin() + result.responseSize);
@@ -1029,8 +1029,8 @@ void DownloadsCommittedBodyWithoutCreatingAnotherAuthority() {
         receiver.SetSnapshotResponseMaximum(limit);
         size_t offset = body.size() - 601U;
         auto suffix = Packet(store::STORE_SNAPSHOT, SESSION, nextRequest++, 8U);
-        fxe::WriteU32LE(1U, suffix.data() + 9U);
-        fxe::WriteU32LE(static_cast<uint32_t>(offset), suffix.data() + 13U);
+        fxc::WriteU32LE(1U, suffix.data() + 9U);
+        fxc::WriteU32LE(static_cast<uint32_t>(offset), suffix.data() + 13U);
         auto part = Handle(receiver, suffix.data(), suffix.size(), OWNER);
         while (offset < body.size()) {
             const size_t count = std::min<size_t>(link.expected - 60U, body.size() - offset);
@@ -1039,8 +1039,8 @@ void DownloadsCommittedBodyWithoutCreatingAnotherAuthority() {
                 break;
             }
             Check(part.response[13U] == 0U &&
-                      fxe::ReadU32LE(part.response.data() + 28U) == offset &&
-                      fxe::ReadU32LE(part.response.data() + 24U) == frames.CurrentBodyCrc32() &&
+                      fxc::ReadU32LE(part.response.data() + 28U) == offset &&
+                      fxc::ReadU32LE(part.response.data() + 24U) == frames.CurrentBodyCrc32() &&
                       std::equal(part.response.begin() + 60U,
                                  part.response.begin() + part.responseSize, body.begin() + offset),
                   "each resumed chunk preserves cursor, full-body CRC and bytes");
@@ -1054,8 +1054,8 @@ void DownloadsCommittedBodyWithoutCreatingAnotherAuthority() {
     receiver.SetSnapshotResponseMaximum(store::SnapshotResponseMaximum(20U, 10U, 8U));
     const size_t tailCursor = body.size() - 120U;
     auto smallLink = Packet(store::STORE_SNAPSHOT, SESSION, request + 1U, 8U);
-    fxe::WriteU32LE(1U, smallLink.data() + 9U);
-    fxe::WriteU32LE(static_cast<uint32_t>(tailCursor),
+    fxc::WriteU32LE(1U, smallLink.data() + 9U);
+    fxc::WriteU32LE(static_cast<uint32_t>(tailCursor),
                     smallLink.data() + 13U);
     auto smallResult = Handle(receiver,
         smallLink.data(), smallLink.size(), OWNER);
@@ -1064,7 +1064,7 @@ void DownloadsCommittedBodyWithoutCreatingAnotherAuthority() {
     while (smallCursor < body.size()) {
         Check(smallResult.responseReady && smallResult.responseSize > 60U &&
                   smallResult.responseSize <= 100U &&
-                  fxe::ReadU32LE(smallResult.response.data() + 28U) ==
+                  fxc::ReadU32LE(smallResult.response.data() + 28U) ==
                       smallCursor,
               "minimum-MTU read bounds each complete response and cursor");
         smallTail.insert(smallTail.end(),
@@ -1081,8 +1081,8 @@ void DownloadsCommittedBodyWithoutCreatingAnotherAuthority() {
           "minimum-MTU fragmented read completes a verified suffix");
 
     auto stale = Packet(store::STORE_SNAPSHOT, SESSION, request + 1U, 8U);
-    fxe::WriteU32LE(2U, stale.data() + 9U);
-    fxe::WriteU32LE(0U, stale.data() + 13U);
+    fxc::WriteU32LE(2U, stale.data() + 9U);
+    fxc::WriteU32LE(0U, stale.data() + 13U);
     const auto rejected = Handle(receiver, stale.data(), stale.size(), OWNER);
     Check(rejected.responseReady && rejected.responseSize == 60U &&
               rejected.response[13U] == 9U,
@@ -1104,8 +1104,8 @@ std::vector<uint8_t> KeyframeRecord(const store::Frame& frame,
                                    encoded.size(), encodedSize),
           "current-frame preview fixture encodes");
     std::vector<uint8_t> record(store::WIRE_RECORD_HEADER_BYTES + encodedSize);
-    fxe::WriteU16LE(static_cast<uint16_t>(encodedSize), record.data());
-    fxe::WriteU32LE(fxe::Crc32(encoded.data(), encodedSize), record.data() + 2U);
+    fxc::WriteU16LE(static_cast<uint16_t>(encodedSize), record.data());
+    fxc::WriteU32LE(fxc::Crc32(encoded.data(), encodedSize), record.data() + 2U);
     std::copy_n(encoded.data(), encodedSize,
                 record.data() + store::WIRE_RECORD_HEADER_BYTES);
     return record;
@@ -1138,7 +1138,7 @@ std::vector<uint8_t> CommitDenseFrames(MemoryFile& file,
     }
     Check(frames.Commit(token) == store::Status::Ok &&
               frames.CurrentBodyBytes() == body.size() &&
-              frames.CurrentBodyCrc32() == fxe::Crc32(body.data(), body.size()),
+              frames.CurrentBodyCrc32() == fxc::Crc32(body.data(), body.size()),
           "preview fixture commits the canonical predecessor body");
     return body;
 }
@@ -1149,9 +1149,9 @@ std::vector<uint8_t> PreviewPacket(const uint32_t session,
                                    const uint16_t frameIndex,
                                    const uint32_t cursor = 0U) {
     auto packet = Packet(store::STORE_SNAPSHOT, session, request, 10U);
-    fxe::WriteU32LE(generation, packet.data() + 9U);
-    fxe::WriteU32LE(cursor, packet.data() + 13U);
-    fxe::WriteU16LE(frameIndex, packet.data() + 17U);
+    fxc::WriteU32LE(generation, packet.data() + 9U);
+    fxc::WriteU32LE(cursor, packet.data() + 13U);
+    fxc::WriteU16LE(frameIndex, packet.data() + 17U);
     return packet;
 }
 
@@ -1187,12 +1187,12 @@ void Cold256FrameCurrentPreviewIsBoundedAndFrozenDuringPlayback() {
                   result.response[2U] == store::STORE_SNAPSHOT_CHUNK &&
                   Status(result) == 0U &&
                   (result.response[14U] & 0x28U) == 0x20U &&
-                  fxe::ReadU16LE(result.response.data() + 16U) == 256U &&
-                  fxe::ReadU16LE(result.response.data() + 18U) == SELECTED &&
-                  fxe::ReadU32LE(result.response.data() + 20U) == expected.size() &&
-                  fxe::ReadU32LE(result.response.data() + 24U) ==
-                      fxe::Crc32(expected.data(), expected.size()) &&
-                  fxe::ReadU32LE(result.response.data() + 28U) == cursor,
+                  fxc::ReadU16LE(result.response.data() + 16U) == 256U &&
+                  fxc::ReadU16LE(result.response.data() + 18U) == SELECTED &&
+                  fxc::ReadU32LE(result.response.data() + 20U) == expected.size() &&
+                  fxc::ReadU32LE(result.response.data() + 24U) ==
+                      fxc::Crc32(expected.data(), expected.size()) &&
+                  fxc::ReadU32LE(result.response.data() + 28U) == cursor,
               "preview freezes frame 108 with actual count and one-record identity");
         if (!result.responseReady || result.responseSize <= 60U) break;
         downloaded.insert(downloaded.end(), result.response.begin() + 60U,
@@ -1206,9 +1206,9 @@ void Cold256FrameCurrentPreviewIsBoundedAndFrozenDuringPlayback() {
     }
     store::Frame decoded{};
     Check(downloaded == expected &&
-              fxe::ReadU16LE(downloaded.data()) +
+              fxc::ReadU16LE(downloaded.data()) +
                   store::WIRE_RECORD_HEADER_BYTES == downloaded.size() &&
-              fxe::ReadU32LE(downloaded.data() + 2U) == fxe::Crc32(
+              fxc::ReadU32LE(downloaded.data() + 2U) == fxc::Crc32(
                   downloaded.data() + store::WIRE_RECORD_HEADER_BYTES,
                   downloaded.size() - store::WIRE_RECORD_HEADER_BYTES) &&
               wire::FrameCodec::Decode(nullptr,
@@ -1226,14 +1226,14 @@ void Cold256FrameCurrentPreviewIsBoundedAndFrozenDuringPlayback() {
     auto inspect = Packet(1U, SESSION, 21U, 1U);
     inspect[9U] = store::RESIDENT_LISTING_PROBE;
     result = Handle(receiver, inspect.data(), inspect.size(), OWNER);
-    Check(fxe::ReadU16LE(result.response.data() + 17U) == SELECTED + 1U &&
+    Check(fxc::ReadU16LE(result.response.data() + 17U) == SELECTED + 1U &&
               (result.response[14U] & 3U) == 1U,
           "preview does not mutate current selection or playback state");
 
     const auto resume = PreviewPacket(SESSION, 22U, 1U, SELECTED, 438U);
     result = Handle(receiver, resume.data(), resume.size(), OWNER);
     Check(Status(result) == 0U &&
-              fxe::ReadU16LE(result.response.data() + 18U) == SELECTED &&
+              fxc::ReadU16LE(result.response.data() + 18U) == SELECTED &&
               std::equal(result.response.begin() + 60U,
                   result.response.begin() + result.responseSize,
                   expected.begin() + 438U),
@@ -1242,13 +1242,13 @@ void Cold256FrameCurrentPreviewIsBoundedAndFrozenDuringPlayback() {
 
     // Returning to full Snapshot must discard the preview's shared wire page.
     auto full = Packet(store::STORE_SNAPSHOT, SESSION, 23U, 8U);
-    fxe::WriteU32LE(1U, full.data() + 9U);
-    fxe::WriteU32LE(438U, full.data() + 13U);
+    fxc::WriteU32LE(1U, full.data() + 9U);
+    fxc::WriteU32LE(438U, full.data() + 13U);
     result = Handle(receiver, full.data(), full.size(), OWNER);
     Check(Status(result) == 0U && (result.response[14U] & 0x28U) == 8U &&
-              fxe::ReadU32LE(result.response.data() + 20U) == fullBody.size() &&
-              fxe::ReadU32LE(result.response.data() + 24U) ==
-                  fxe::Crc32(fullBody.data(), fullBody.size()) &&
+              fxc::ReadU32LE(result.response.data() + 20U) == fullBody.size() &&
+              fxc::ReadU32LE(result.response.data() + 24U) ==
+                  fxc::Crc32(fullBody.data(), fullBody.size()) &&
               std::equal(result.response.begin() + 60U,
                   result.response.begin() + result.responseSize,
                   fullBody.begin() + 438U),
@@ -1444,7 +1444,7 @@ void EnumeratesAndSelectsTwoResidentRootsWithoutWrites() {
               result.response[2U] == store::STORE_RESIDENTS_STATE &&
               result.response[13U] == 0U && result.response[15U] == 2U &&
               result.responseSize == 106U && result.response[14U] < 2U &&
-              fxe::ReadU32LE(result.response.data() + 33U) == 0x13572468U,
+              fxc::ReadU32LE(result.response.data() + 33U) == 0x13572468U,
           "resident query returns selected root and both immutable descriptors");
     const uint8_t previousSlot = result.response[14U] ^ 1U;
     store::FrameStore::ResidentDescriptor previous{};
@@ -1458,8 +1458,8 @@ void EnumeratesAndSelectsTwoResidentRootsWithoutWrites() {
     const size_t writesBefore = file.bodyWriteCalls;
     auto select = Packet(store::STORE_SELECT, SESSION, 4U, 9U);
     select[9U] = previous.rootSlot;
-    fxe::WriteU32LE(previous.generation, select.data() + 10U);
-    fxe::WriteU32LE(previous.bodyCrc32, select.data() + 14U);
+    fxc::WriteU32LE(previous.generation, select.data() + 10U);
+    fxc::WriteU32LE(previous.bodyCrc32, select.data() + 14U);
     result = Handle(receiver, select.data(), select.size(), OWNER);
     Check(result.responseReady && result.playbackReady &&
               result.response[13U] == 0U &&
@@ -1474,10 +1474,10 @@ void EnumeratesAndSelectsTwoResidentRootsWithoutWrites() {
     result = Handle(receiver, inspect.data(), inspect.size(), OWNER);
     Check(Status(result) == 0U && previous.manifest.playbackOnEntry &&
               (result.response[14U] & 2U) == 0U &&
-              fxe::ReadU16LE(result.response.data() + 17U) == 0U,
+              fxc::ReadU16LE(result.response.data() + 17U) == 0U,
           "resident selection stops prior playback and shows paused frame zero");
 
-    fxe::WriteU32LE(previous.bodyCrc32 ^ 1U, select.data() + 14U);
+    fxc::WriteU32LE(previous.bodyCrc32 ^ 1U, select.data() + 14U);
     result = Handle(receiver, select.data(), select.size(), OWNER);
     Check(result.responseReady && !result.playbackReady &&
               result.response[13U] == 9U &&
@@ -1608,10 +1608,10 @@ std::vector<uint8_t> LivePacket(const uint32_t session, const uint16_t request,
                                const uint32_t generation, const uint32_t revision,
                                const uint16_t selector, const uint32_t cursor = 0U) {
     auto packet = Packet(store::STORE_SNAPSHOT, session, request, 14U);
-    fxe::WriteU32LE(generation, packet.data() + 9U);
-    fxe::WriteU32LE(cursor, packet.data() + 13U);
-    fxe::WriteU16LE(selector, packet.data() + 17U);
-    fxe::WriteU32LE(revision, packet.data() + 19U);
+    fxc::WriteU32LE(generation, packet.data() + 9U);
+    fxc::WriteU32LE(cursor, packet.data() + 13U);
+    fxc::WriteU16LE(selector, packet.data() + 17U);
+    fxc::WriteU32LE(revision, packet.data() + 19U);
     return packet;
 }
 
@@ -1628,20 +1628,20 @@ void PresentLive(modules::litchcraft_frame_stream::FrameStream& stream,
 std::vector<uint8_t> DrainLive(store::StoreReceiver& receiver,
                               store::StoreIngressResult result, const uint32_t owner) {
     std::vector<uint8_t> body;
-    const uint32_t total = fxe::ReadU32LE(result.response.data() + 20U);
-    const uint32_t crc = fxe::ReadU32LE(result.response.data() + 24U);
+    const uint32_t total = fxc::ReadU32LE(result.response.data() + 20U);
+    const uint32_t crc = fxc::ReadU32LE(result.response.data() + 24U);
     for (size_t chunk = 0U; chunk < 100U; ++chunk) {
         Check(result.responseReady && result.responseSize > 78U && Status(result) == 0U,
               "LIVE actual chunk executes successfully");
         if (!result.responseReady || result.responseSize <= 78U || Status(result) != 0U) break;
-        Check(fxe::ReadU32LE(result.response.data() + 28U) == body.size(),
+        Check(fxc::ReadU32LE(result.response.data() + 28U) == body.size(),
               "LIVE Object suffix preserves exact cursor");
         body.insert(body.end(), result.response.begin() + 78U,
                     result.response.begin() + result.responseSize);
         if (!receiver.ReadActive()) break;
         result = ContinueRead(receiver, owner);
     }
-    Check(body.size() == total && fxe::Crc32(body.data(), body.size()) == crc,
+    Check(body.size() == total && fxc::Crc32(body.data(), body.size()) == crc,
           "LIVE frozen body length and full CRC validate");
     return body;
 }
@@ -1649,8 +1649,8 @@ std::vector<uint8_t> DrainLive(store::StoreReceiver& receiver,
 void ModeExitAndReentryPreserveLiveArtworkAuthority() {
     const int priorFailures = failures;
     constexpr uint32_t OWNER = 80U;
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(10U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(10U);
     for (const uint16_t count : {32U, 256U}) {
         MemoryFile file;
         (void)CommitDenseFrames(file, count);
@@ -1687,7 +1687,7 @@ void ModeExitAndReentryPreserveLiveArtworkAuthority() {
             static_cast<uint8_t>(modules::LitchcraftSession::Op::Exit),
             0U, 0U, 0U, 0U, 111U, 0U};
         const uint32_t oldSession = session.SessionId();
-        fxe::WriteU32LE(oldSession, exit.data() + 2U);
+        fxc::WriteU32LE(oldSession, exit.data() + 2U);
         session.HandlePacket(exit.data(), exit.size(), true, 0U);
         Check(!session.IsActive(), "compact production Exit changes mode immediately");
         receiver.SetProjection({oldSession, 0U, 3U, false, false});
@@ -1743,7 +1743,7 @@ void ModeExitAndReentryPreserveLiveArtworkAuthority() {
               "repeated mode save is an idempotent publication");
         std::printf("[MODE_LIVE] frames=%u oldG=%u newG=%u commonR=%u liveR=%u status=%u layout=%zu crc=%08x\n",
             count, generation, stream.Generation(), revision, stream.LiveRevision(),
-            Status(result), layout.size(), fxe::Crc32(layout.data(), layout.size()));
+            Status(result), layout.size(), fxc::Crc32(layout.data(), layout.size()));
 
         store::FrameStore restored(file.Ops());
         store::StoreReceiver restoredReceiver(restored);
@@ -1775,8 +1775,8 @@ void LiveDirtyClearUndoDurationAndLayoutNeverReadsSavedPayload() {
     constexpr uint32_t SESSION = 0x87654321U;
     constexpr uint32_t OWNER = 77U;
     constexpr uint16_t SELECTED = 108U;
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(10U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(10U);
     MemoryFile file;
     (void)CommitDenseFrames(file, 256U);
     store::FrameStore frames(file.Ops());
@@ -1796,11 +1796,11 @@ void LiveDirtyClearUndoDurationAndLayoutNeverReadsSavedPayload() {
     auto request = LivePacket(SESSION, 81U, authority.generation, stream.LiveRevision(), 0xffffU);
     auto result = Handle(receiver, request.data(), request.size(), OWNER);
     Check((result.response[14U] & (64U | 32U | 8U)) == (64U | 32U) &&
-              fxe::ReadU16LE(result.response.data() + 16U) == 256U &&
-              fxe::ReadU16LE(result.response.data() + 18U) == SELECTED &&
-              fxe::ReadU32LE(result.response.data() + 68U) == authority.revision &&
+              fxc::ReadU16LE(result.response.data() + 16U) == 256U &&
+              fxc::ReadU16LE(result.response.data() + 18U) == SELECTED &&
+              fxc::ReadU32LE(result.response.data() + 68U) == authority.revision &&
               result.response[72U] == 1U &&
-              fxe::ReadU16LE(result.response.data() + 73U) == SELECTED,
+              fxc::ReadU16LE(result.response.data() + 73U) == SELECTED,
           "LIVE header covers real frame Clear and exact frozen index");
     auto clearFrame = DenseFrame(SELECTED);
     for (auto& emitter : clearFrame.emitters) emitter = {};
@@ -1822,8 +1822,8 @@ void LiveDirtyClearUndoDurationAndLayoutNeverReadsSavedPayload() {
     request = LivePacket(SESSION, 83U, stream.Generation(), stream.LiveRevision(), 0xfffeU);
     result = Handle(receiver, request.data(), request.size(), OWNER);
     Check((result.response[14U] & (128U | 64U | 32U | 8U)) == (128U | 64U) &&
-              fxe::ReadU32LE(result.response.data() + 20U) == 1536U &&
-              fxe::ReadU32LE(result.response.data() + 68U) == beforeDuration &&
+              fxc::ReadU32LE(result.response.data() + 20U) == 1536U &&
+              fxc::ReadU32LE(result.response.data() + 68U) == beforeDuration &&
               result.response[72U] == 1U,
           "LIVE layout has exact bounded rows and duration coverage");
     const auto layout = DrainLive(receiver, result, OWNER);
@@ -1832,9 +1832,9 @@ void LiveDirtyClearUndoDurationAndLayoutNeverReadsSavedPayload() {
         auto frame = DenseFrame(index);
         if (index == SELECTED) frame.durationMs = 1750U;
         const auto record = KeyframeRecord(frame, nullptr);
-        exact = fxe::ReadU16LE(layout.data() + index * 6U) == record.size() &&
-            fxe::ReadU32LE(layout.data() + index * 6U + 2U) ==
-                fxe::Crc32(record.data(), record.size());
+        exact = fxc::ReadU16LE(layout.data() + index * 6U) == record.size() &&
+            fxc::ReadU32LE(layout.data() + index * 6U + 2U) ==
+                fxc::Crc32(record.data(), record.size());
     }
     Check(exact && file.frameLoads == reads,
           "all 256 LIVE absolute Legacy signatures overlay dirty duration without payload scan");
@@ -1872,7 +1872,7 @@ void LiveHiddenStructuralHistoryAndReadFences() {
     const size_t reads = file.frameLoads;
     auto request = LivePacket(SESSION, 91U, stream.Generation(), stream.LiveRevision(), 7U);
     auto result = Handle(receiver, request.data(), request.size(), OWNER);
-    Check(fxe::ReadU32LE(result.response.data() + 68U) == 0U && result.response[72U] == 0U,
+    Check(fxc::ReadU32LE(result.response.data() + 68U) == 0U && result.response[72U] == 0U,
           "new document has explicitly unavailable mutation coverage");
     Check(DrainLive(receiver, result, OWNER) == KeyframeRecord(DenseFrame(7U), nullptr) &&
               stream.DisplayedIndex() == 3U && file.frameLoads == reads + 1U,
@@ -1905,10 +1905,10 @@ void LiveHiddenStructuralHistoryAndReadFences() {
     const auto firstDirtyRecord = KeyframeRecord(hiddenFrame, nullptr);
     const auto secondDirtyRecord = KeyframeRecord(secondDirty, nullptr);
     Check(dirtyLayout.size() == 48U &&
-              fxe::ReadU32LE(dirtyLayout.data() + 3U * 6U + 2U) ==
-                  fxe::Crc32(firstDirtyRecord.data(), firstDirtyRecord.size()) &&
-              fxe::ReadU32LE(dirtyLayout.data() + 4U * 6U + 2U) ==
-                  fxe::Crc32(secondDirtyRecord.data(), secondDirtyRecord.size()) &&
+              fxc::ReadU32LE(dirtyLayout.data() + 3U * 6U + 2U) ==
+                  fxc::Crc32(firstDirtyRecord.data(), firstDirtyRecord.size()) &&
+              fxc::ReadU32LE(dirtyLayout.data() + 4U * 6U + 2U) ==
+                  fxc::Crc32(secondDirtyRecord.data(), secondDirtyRecord.size()) &&
               file.frameLoads == hiddenReads,
           "unknown multi-frame gap signatures overlay both dirty cache slots without scanning");
     stream.Request(3U);
@@ -1917,11 +1917,11 @@ void LiveHiddenStructuralHistoryAndReadFences() {
     result = Handle(receiver, request.data(), request.size(), OWNER);
     Check(result.responseSize > 78U && receiver.ReadActive(), "LIVE dense capture streams chunks");
     const uint32_t frozenRevision = stream.LiveRevision();
-    const uint32_t frozenEpoch = fxe::ReadU32LE(result.response.data() + 64U);
+    const uint32_t frozenEpoch = fxc::ReadU32LE(result.response.data() + 64U);
     auto resume = LivePacket(SESSION, 93U, stream.Generation(), frozenRevision, 3U, 25U);
     auto resumed = Handle(receiver, resume.data(), resume.size(), OWNER);
-    Check(Status(resumed) == 0U && fxe::ReadU32LE(resumed.response.data() + 28U) == 25U &&
-              fxe::ReadU32LE(resumed.response.data() + 64U) == frozenEpoch,
+    Check(Status(resumed) == 0U && fxc::ReadU32LE(resumed.response.data() + 28U) == 25U &&
+              fxc::ReadU32LE(resumed.response.data() + 64U) == frozenEpoch,
           "LIVE explicit resume uses frozen bytes and epoch");
     Check(stream.PaintDisplayed(3U, 0U, 15U, {9U, 8U, 7U}, true), "foreign paint mutates");
     auto stale = ContinueRead(receiver, OWNER);
@@ -1963,14 +1963,14 @@ void LiveHiddenStructuralHistoryAndReadFences() {
     receiver.SetProjection({SESSION, selected, 3U, true, false});
     request = LivePacket(SESSION, 95U, stream.Generation(), stream.LiveRevision(), 0xfffeU);
     result = Handle(receiver, request.data(), request.size(), OWNER);
-    Check(result.response[72U] == 2U && fxe::ReadU16LE(result.response.data() + 73U) == 4U &&
-              fxe::ReadU32LE(result.response.data() + 68U) == authority.revision,
+    Check(result.response[72U] == 2U && fxc::ReadU16LE(result.response.data() + 73U) == 4U &&
+              fxc::ReadU32LE(result.response.data() + 68U) == authority.revision,
           "insert scope records exact base and shifted insertion index");
     const auto insertedLayout = DrainLive(receiver, result, OWNER);
     const auto hidden7 = KeyframeRecord(DenseFrame(7U), nullptr);
     Check(insertedLayout.size() == 54U &&
-              fxe::ReadU32LE(insertedLayout.data() + 8U * 6U + 2U) ==
-                  fxe::Crc32(hidden7.data(), hidden7.size()), "insert remaps hidden signatures");
+              fxc::ReadU32LE(insertedLayout.data() + 8U * 6U + 2U) ==
+                  fxc::Crc32(hidden7.data(), hidden7.size()), "insert remaps hidden signatures");
     const auto insertionRevision = stream.LiveRevision();
     Check(stream.QueueStructuralHistory(insertionRevision, false) == decltype(stream)::StructuralResult::Pending,
           "real insert Undo enters structural owner");
@@ -1980,8 +1980,8 @@ void LiveHiddenStructuralHistoryAndReadFences() {
     receiver.SetProjection({SESSION, selected, 3U, true, false});
     request = LivePacket(SESSION, 96U, stream.Generation(), stream.LiveRevision(), 0xfffeU);
     result = Handle(receiver, request.data(), request.size(), OWNER);
-    Check(result.response[72U] == 3U && fxe::ReadU16LE(result.response.data() + 73U) == 4U &&
-              fxe::ReadU32LE(result.response.data() + 68U) == insertionRevision,
+    Check(result.response[72U] == 3U && fxc::ReadU16LE(result.response.data() + 73U) == 4U &&
+              fxc::ReadU32LE(result.response.data() + 68U) == insertionRevision,
           "structural Undo exposes precise Delete scope");
     (void)DrainLive(receiver, result, OWNER);
     authority = stream.ReadLiveAuthority();
@@ -1999,7 +1999,7 @@ void LiveHiddenStructuralHistoryAndReadFences() {
     receiver.SetProjection({SESSION, selected, 3U, true, false});
     request = LivePacket(SESSION, 97U, stream.Generation(), stream.LiveRevision(), 0xfffeU);
     result = Handle(receiver, request.data(), request.size(), OWNER);
-    Check(result.response[72U] == 2U && fxe::ReadU16LE(result.response.data() + 73U) == 3U,
+    Check(result.response[72U] == 2U && fxc::ReadU16LE(result.response.data() + 73U) == 3U,
           "Delete Undo scope is exact restored insertion index");
     (void)DrainLive(receiver, result, OWNER);
     request = LivePacket(SESSION, 98U, stream.Generation(), stream.LiveRevision(), selected);

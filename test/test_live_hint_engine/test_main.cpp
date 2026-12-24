@@ -38,8 +38,8 @@ struct HeldFullRoot {
 };
 
 void CheckDiagnosticCoherence() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     AsyncThinkWorker worker;
     ThinkConfig config;
     worker.PrepareDiagnostics(41U, ThinkRequestKind::Hint, config, SideToMove::Black, true, 18U);
@@ -110,11 +110,11 @@ void CheckDiagnosticCoherence() {
            finalCandidate.scoreUnits == second.scoreUnits && finalCandidate.scorePerspective == second.scorePerspective &&
            finalCandidate.score == second.score && finalCandidate.completedNodes == second.completedNodes &&
            finalCandidate.scoreValid == second.scoreValid && finalCandidate.replayed == second.replayed);
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 10U);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 10U);
     worker.PrepareDiagnostics(42U, ThinkRequestKind::Cpu, config, SideToMove::White, false, 255U);
     assert(worker.TryGetDiagnostics(data) && !data.firstPublicationValid && data.completedRootCount == 0U &&
            !data.firstAcceptedHintValid && !data.effectiveValid);
-    fxe::ManualMillis::SetNowMs(5U);
+    fxc::ManualMillis::SetNowMs(5U);
     observer.Publish(first);
     assert(worker.TryGetDiagnostics(data) && data.firstPublicationValid &&
            data.firstPublicationAtMs - data.requestAtMs == 16U);
@@ -127,7 +127,7 @@ void CheckDiagnosticCoherence() {
 
 int main() {
  CheckDiagnosticCoherence();
- fxe::ScopedMillisProviderOverride realClock(nullptr);
+ fxc::ScopedMillisProviderOverride realClock(nullptr);
  AsyncThinkWorker mailbox;
  auto pub=mailbox.PrepareCandidateObserver();
  ThinkCandidate out;

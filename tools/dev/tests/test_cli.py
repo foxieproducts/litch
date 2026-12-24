@@ -95,7 +95,6 @@ class CliTests(unittest.TestCase):
                 self.assertIn(cli.sys.executable, message)
                 self.assertIn("-m venv .venv", message)
                 self.assertIn(". .venv/bin/activate", message)
-                self.assertNotIn("platformio", message)
                 self.assertIn("./litch bootstrap firmware", message)
                 self.assertEqual(raised.exception.exit_code, 23)
                 self.assertNotIn("--break-system-packages", message)
@@ -248,7 +247,7 @@ class CliTests(unittest.TestCase):
             ):
                 self.assertEqual(cli.run(args, runner=FakeRunner()), 0)
 
-        build.assert_called_once_with(workspace, "s3", mock.ANY, 30.0, compile_only=False)
+        build.assert_called_once_with(workspace, "s3", mock.ANY, 30.0, compile_only=False, clean=False)
         self.assertIn("building S3", output.getvalue())
         self.assertNotIn("c3", output.getvalue().casefold())
 
@@ -565,6 +564,55 @@ class CliTests(unittest.TestCase):
                 cli._build_one(workspace.root, "s3", runner, compile_only=compile_only)
                 build.assert_called_once_with(workspace.root, runner)
 
+    def test_native_parallelism_requires_an_explicit_aggregate(self) -> None:
+        workspace = FakeWorkspace(Path("/repo"))
+        runner = FakeRunner()
+        with mock.patch.object(cli, "LockManager", FakeLockManager), \
+             mock.patch.object(cli.Workspace, "discover", return_value=workspace):
+            for extra in ([], ["--suite-jobs", "1"], ["--suite-jobs", "3"]):
+                cli.run(cli._parser().parse_args(["test", "native", "--all", *extra]), runner=runner)
+                self.assertEqual(runner.calls[-1]["argv"][2:], ("--all", *extra))
+            cli.run(cli._parser().parse_args(
+                ["test", "native", "--filter", "test_one", "--suite-jobs", "1"]), runner=runner)
+            self.assertEqual(runner.calls[-1]["argv"][2:], ("-f", "test_one", "--suite-jobs", "1"))
+            with self.assertRaisesRegex(DevError, "requires --all"):
+                cli.run(cli._parser().parse_args(
+                    ["test", "native", "--filter", "test_one", "--suite-jobs", "3"]), runner=runner)
+        self.assertEqual(len(runner.calls), 4)
+
+    def test_local_acceleration_and_reference_routes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = FakeWorkspace(Path(directory))
+            runner = FakeRunner()
+            parser = cli._parser()
+            with (
+                mock.patch.object(cli, "LockManager", FakeLockManager),
+                mock.patch.object(cli.Workspace, "discover", return_value=workspace),
+                mock.patch.object(cli, "run_native_firmware") as firmware,
+                redirect_stdout(StringIO()),
+            ):
+                for environment, fast in (({}, True), ({"LITCH_DEV_FAST": "0"}, False),
+                                          ({"CI": "1", "LITCH_DEV_FAST": "1"}, False)):
+                    with self.subTest(environment=environment), mock.patch.dict(
+                            os.environ, environment, clear=True):
+                        cli.run(parser.parse_args(["build"]), runner=runner)
+                        if fast:
+                            firmware.assert_called_with(workspace.root, runner, incremental=True)
+                        else:
+                            firmware.assert_called_with(workspace.root, runner)
+                        cli.run(parser.parse_args(["build", "s3", "--clean"]), runner=runner)
+                        firmware.assert_called_with(workspace.root, runner)
+                        cli.run(parser.parse_args(["app", "test", "--all"]), runner=runner)
+                        self.assertEqual(runner.calls[-1]["argv"][-2:],
+                                         ("--profile", "local-parallel" if fast else "full"))
+                with mock.patch.dict(os.environ, {"LITCH_DEV_FAST": "invalid"}):
+                    for arguments in (["build"], ["app", "test", "--all"]):
+                        with self.assertRaisesRegex(DevError, "LITCH_DEV_FAST"):
+                            cli.run(parser.parse_args(arguments), runner=runner)
+                self.assertEqual(firmware.call_count, 6)
+                self.assertEqual(len(runner.calls), 3)
+
+    @mock.patch.dict(os.environ, {"LITCH_DEV_FAST": "1", "CI": ""})
     def test_test_selection_is_explicit_and_reuses_warm_app_inputs(self) -> None:
         with redirect_stdout(StringIO()), contextlib.redirect_stderr(StringIO()):
             with self.assertRaises(SystemExit) as missing:
@@ -600,7 +648,7 @@ class CliTests(unittest.TestCase):
                           "--plain-name", "named outcome", "test/example_test.dart"))
         self.assertEqual(runner.calls[2]["argv"],
                          (sys.executable, str(workspace.root / "tools/qa/interactive_sync.py"),
-                          "--profile", "full"))
+                          "--profile", "local-parallel"))
         self.assertEqual(runner.calls[3]["argv"],
                          ("flutter", "test", "--no-pub", "--concurrency=4", "--tags=slow"))
         self.assertEqual(runner.calls[1]["timeout_seconds"], 120)

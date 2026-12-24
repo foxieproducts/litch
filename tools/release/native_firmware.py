@@ -139,7 +139,8 @@ def manifest_from_tree(source_root: Path, base: dict) -> dict:
             continue
         relative = path.relative_to(source_root).as_posix()
         parts = PurePosixPath(relative).parts
-        if any(part in (".git", ".pio", "build", "__pycache__", ".cache") for part in parts):
+        if (any(part.startswith(".") for part in parts[:-1])
+                or any(part in (".git", ".cache", "build", "__pycache__") for part in parts)):
             raise ValueError("modified native source tree contains generated or repository metadata")
         data = path.read_bytes()
         total += len(data)
@@ -340,6 +341,9 @@ def prepare_bundle(root: Path, build: Path, work: Path, source_sha: str, output:
         root, source_sha, "docs/vendor/sparkfun_veml6030.md")
     files["notices/NOTICE.md"] = (
         "# Native S3 source and build notices\n\n"
+        "Foxie Cortex is distributed under MPL-2.0. Its complete integrated source, LICENSE, "
+        "PROVENANCE.md and SOURCE.json (upstream commit and file hashes) are included in "
+        "source/project/lib/cortex/. No repository access is required.\n\n"
         "Litch firmware and the pinned Litch-Max submodule sources are included under their "
         "respective licenses in this directory. The Litch-Max tree also includes its nested "
         "mcu-max, esp32-rust-chess, tinychess and Dog notices. SparkFun VEML6030 attribution "

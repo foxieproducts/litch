@@ -5,12 +5,12 @@
 #include <cstdint>
 #include <string_view>
 
-#include "foxie_embedded/console.hpp"
-#include "foxie_embedded/fixed_string.hpp"
+#include "fxc/console.hpp"
+#include "fxc/fixed_string.hpp"
 
 namespace firmware_internal {
 
-// Logger callbacks are serialized by fxe::logger. This single-producer,
+// Logger callbacks are serialized by fxc::logger. This single-producer,
 // single-consumer handoff keeps worker tasks out of Console and its transports.
 class FirmwareConsoleLoggerAdapter final {
   public:
@@ -47,9 +47,9 @@ class FirmwareConsoleLoggerAdapter final {
         return true;
     }
 
-    size_t DrainTo(fxe::Console& console) {
+    size_t DrainTo(fxc::Console& console) {
         size_t drained = 0U;
-        fxe::FixedString<LINE_CAPACITY> line;
+        fxc::FixedString<LINE_CAPACITY> line;
         for (; drained < MAX_DRAIN_LINES_PER_UPDATE; ++drained) {
             bool continues = false;
             if (!TryDequeue(line, continues)) {
@@ -95,7 +95,7 @@ class FirmwareConsoleLoggerAdapter final {
         return index + 1U == SLOT_COUNT ? 0U : index + 1U;
     }
 
-    bool TryDequeue(fxe::FixedString<LINE_CAPACITY>& outLine, bool& outContinues) {
+    bool TryDequeue(fxc::FixedString<LINE_CAPACITY>& outLine, bool& outContinues) {
         const size_t head = m_head.load(std::memory_order_relaxed);
         if (head == m_tail.load(std::memory_order_acquire)) {
             return false;
@@ -107,7 +107,7 @@ class FirmwareConsoleLoggerAdapter final {
         return true;
     }
 
-    fxe::FixedString<LINE_CAPACITY> m_lines[SLOT_COUNT] = {};
+    fxc::FixedString<LINE_CAPACITY> m_lines[SLOT_COUNT] = {};
     bool m_lineContinues[SLOT_COUNT] = {};
     std::atomic<size_t> m_head{0U};
     std::atomic<size_t> m_tail{0U};

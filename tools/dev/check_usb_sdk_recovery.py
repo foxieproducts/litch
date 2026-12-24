@@ -85,8 +85,8 @@ def main():
         executable = build / 'recovery'
         subprocess.run(['c++', '-std=c++17', '-Wno-c++11-narrowing', *defines, *includes,
                         '-I'+str(root/'include'), '-I'+str(root/'test/include'),
-                        '-I'+str(root/'lib/foxie_embedded/include'),
-                        str(fixture/'fixture.cpp'), str(root/'lib/foxie_embedded/src/millis.cpp'),
+                        '-I'+str(root/'lib/cortex/include'),
+                        str(fixture/'fixture.cpp'), str(root/'lib/cortex/src/millis.cpp'),
                         *objects, '-o', str(executable)], check=True)
         result = subprocess.run([str(executable)], text=True, capture_output=True)
         print(result.stdout + result.stderr, end='')

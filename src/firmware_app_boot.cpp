@@ -10,7 +10,7 @@
 #include "firmware/firmware_console_internal.hpp"
 #include "firmware/firmware_recovery_internal.hpp"
 #include "firmware/native_usb_reset_recovery.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/board_revision_runtime.hpp"
 #include "hardware/hardware_test_boot_entry.hpp"
 #include "logger.hpp"
@@ -45,7 +45,7 @@ uint32_t ComputeBootRngSeed() {
 #if defined(ESP32)
     return static_cast<uint32_t>(esp_random());
 #else
-    return fxe::Millis() ^ 0x9e3779b9U;
+    return fxc::Millis() ^ 0x9e3779b9U;
 #endif
 }
 
@@ -86,7 +86,7 @@ void ApplyRequestedFactoryBoot(FirmwareSystem& sys) {
 }
 
 void SetupApp() {
-    const auto setupElapsed = fxe::ElapsedTime::StartNow();
+    const auto setupElapsed = fxc::ElapsedTime::StartNow();
     BeginNativeUsbResetRecovery();
     Serial.begin(115200);
     InitializeBoardIdentityEntropy();
@@ -133,7 +133,7 @@ void SetupApp() {
     }
 
     runtime::NoteProgress(0U, runtime::ProgressStage::SettingsLoad);
-    auto phaseElapsed = fxe::ElapsedTime::StartNow();
+    auto phaseElapsed = fxc::ElapsedTime::StartNow();
     EnsureSettingsLoaded();
     sys.startupSettingsMs = phaseElapsed.ElapsedMs();
     runtime::FeedProgressWatchdog();
@@ -168,10 +168,10 @@ void SetupApp() {
     if (sys.settingsLoadAttempted &&
         !(sys.settingsLoadSucceeded && sys.settings.IsLoadRepairPending()) &&
         (!sys.settingsLoadSucceeded || sys.settings.IsDisabled() ||
-         sys.settings.GetLastError() != fxe::SettingsStoreError::None)) {
+         sys.settings.GetLastError() != fxc::SettingsStoreError::None)) {
         logger::Error(
             "boot: settings persistence unavailable; continuing with volatile defaults err=%s",
-            fxe::SettingsStoreErrorToString(sys.settings.GetLastError()));
+            fxc::SettingsStoreErrorToString(sys.settings.GetLastError()));
         // Preserve the failed durable state on flash. The cleared document is
         // an in-memory default store for this boot, and disabled saves cannot
         // overwrite evidence that support/rework may need.
@@ -247,7 +247,7 @@ void AdvanceStartup() {
                     modules::white_squares_setting::ReadBrightness0To8(sys.settings),
                     false, 0.0f, 256U,
                     sys.settings.ReadValue("AUTO_BRIGHTNESS", true));
-            const auto renderElapsed = fxe::ElapsedTime::StartNow();
+            const auto renderElapsed = fxc::ElapsedTime::StartNow();
             modules::BoardLedFrame startupFrame{};
             if (firmware::StartupLedSequence::UsesPreServiceGrid(sys.runtimeHardware.resolved.revision))
                 modules::led_frame_composer::ComposeStartupGrid(sys.settings, startupFrame);

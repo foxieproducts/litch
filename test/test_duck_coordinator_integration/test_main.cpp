@@ -3,7 +3,7 @@
 #include <cstring>
 
 #include "duck_coordinator_test_support.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_variant.hpp"
 #include "modules/home_state_notification.hpp"
 #include "modules/orientation.hpp"
@@ -36,13 +36,13 @@ uint64_t MaskFor(const uint8_t square) {
 }
 
 void SetTime(const uint32_t nowMs = 1000U) {
-    fxe::ManualMillis::SetNowMs(nowMs);
+    fxc::ManualMillis::SetNowMs(nowMs);
 }
 
 void LatchDuck(Harness& harness, const uint8_t duckSquare) {
     harness.stateMachine.ApplyPhysicalOccupancySnapshot(
         INITIAL_OCCUPANCY | MaskFor(duckSquare));
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
 }
 
@@ -69,12 +69,12 @@ void TestValidActivationAfterStability() {
     Check(rankSix.coordinator.ShouldDeferInitialPlacementForVariantDetection(
               occupancy),
           "valid candidate defers ordinary extra-piece feedback");
-    fxe::ManualMillis::AdvanceMs(199U);
+    fxc::ManualMillis::AdvanceMs(199U);
     rankSix.coordinator.Update();
     Check(rankSix.coordinator.GetGameVariant() ==
               modules::GameVariant::Undecided,
           "candidate does not latch before 200 ms stability");
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     rankSix.coordinator.Update();
     Check(rankSix.coordinator.GetGameVariant() == modules::GameVariant::Duck,
           "rank-6 candidate latches Duck after stability");
@@ -138,7 +138,7 @@ void TestHomeStateOwnsProvisionalDuckBeforeLatch() {
               DUCK_C6,
           "Home treats the valid provisional Duck as intentional before latch");
 
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
     const modules::GameVariantStateSnapshot afterLatch =
         harness.coordinator.GetGameVariantStateSnapshot();
@@ -178,7 +178,7 @@ void TestNewGameDiscardsStagedDuckTurn() {
     physical |= MaskFor(36U);
     duck_coordinator_test::Observe(
         harness.stateMachine, MaskFor(36U), physical);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
     Check(harness.coordinator.GetDuckTurnPhase() ==
@@ -204,7 +204,7 @@ void TestClockTimeoutAbandonsStagedDuckTurn() {
     harness.settings.Doc()["TIMER"] = 2U; // 3 minutes + 2-second increment.
     constexpr uint8_t DUCK = 24U;
     LatchDuck(harness, DUCK);
-    fxe::ManualMillis::AdvanceMs(750U);
+    fxc::ManualMillis::AdvanceMs(750U);
     harness.coordinator.Update();
 
     uint64_t physical = INITIAL_OCCUPANCY | MaskFor(DUCK);
@@ -215,7 +215,7 @@ void TestClockTimeoutAbandonsStagedDuckTurn() {
     physical |= MaskFor(36U);
     duck_coordinator_test::Observe(
         harness.stateMachine, MaskFor(36U), physical);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
     Check(harness.coordinator.GetDuckTurnPhase() ==
@@ -228,7 +228,7 @@ void TestClockTimeoutAbandonsStagedDuckTurn() {
     const uint32_t blackBefore =
         harness.coordinator.GetGameClock().GetRemainingMs(
             runtime::ClockSide::Black);
-    fxe::ManualMillis::AdvanceMs(whiteBefore);
+    fxc::ManualMillis::AdvanceMs(whiteBefore);
     harness.coordinator.Update();
 
     Check(harness.coordinator.HasClockTerminalOutcome() &&
@@ -279,7 +279,7 @@ void TestClockTimeoutClearsExternalizedDuckAction() {
           "externalized timeout Duck harness initializes");
     constexpr uint8_t DUCK = 24U;
     LatchDuck(harness, DUCK);
-    fxe::ManualMillis::AdvanceMs(750U);
+    fxc::ManualMillis::AdvanceMs(750U);
     harness.coordinator.Update();
     harness.coordinator.SetInteractionEventsExternalized(true);
 
@@ -291,7 +291,7 @@ void TestClockTimeoutClearsExternalizedDuckAction() {
     physical |= MaskFor(36U);
     duck_coordinator_test::Observe(
         harness.stateMachine, MaskFor(36U), physical);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
 
@@ -308,7 +308,7 @@ void TestClockTimeoutClearsExternalizedDuckAction() {
     const uint32_t blackBefore =
         harness.coordinator.GetGameClock().GetRemainingMs(
             runtime::ClockSide::Black);
-    fxe::ManualMillis::AdvanceMs(whiteBefore);
+    fxc::ManualMillis::AdvanceMs(whiteBefore);
     harness.coordinator.Update();
 
     harness.stateMachine.HandleInteractionActionResult(
@@ -341,7 +341,7 @@ void CheckRejectedCandidate(const char* path,
     Check(!harness.coordinator.ShouldDeferInitialPlacementForVariantDetection(
               occupancy),
           context);
-    fxe::ManualMillis::AdvanceMs(250U);
+    fxc::ManualMillis::AdvanceMs(250U);
     harness.coordinator.Update();
     Check(harness.coordinator.GetGameVariant() != modules::GameVariant::Duck,
           context);
@@ -366,7 +366,7 @@ void TestInvalidActivationMatrix() {
     Check(!missing.coordinator.ShouldDeferInitialPlacementForVariantDetection(
               occupancy),
           "candidate with a missing expected piece is not a fresh Duck setup");
-    fxe::ManualMillis::AdvanceMs(250U);
+    fxc::ManualMillis::AdvanceMs(250U);
     missing.coordinator.Update();
     Check(missing.coordinator.GetGameVariant() != modules::GameVariant::Duck,
           "missing-plus-extra setup never activates Duck");
@@ -384,7 +384,7 @@ void TestInvalidActivationMatrix() {
 
     missing.stateMachine.ApplyPhysicalOccupancySnapshot(
         INITIAL_OCCUPANCY | MaskFor(EXTRA_C6));
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     missing.coordinator.Update();
     Check(missing.coordinator.GetGameVariant() == modules::GameVariant::Duck &&
               missing.coordinator.GetDuckSquare() == EXTRA_C6,
@@ -399,7 +399,7 @@ void TestFirstCompletedMoveClassicLatch() {
     Harness harness("build/test_duck_coord_classic_latch.json");
     Check(harness.LoadFresh(), "Classic-latch harness initializes");
     harness.stateMachine.ApplyPhysicalOccupancySnapshot(INITIAL_OCCUPANCY);
-    fxe::ManualMillis::AdvanceMs(250U);
+    fxc::ManualMillis::AdvanceMs(250U);
     harness.coordinator.Update();
     Check(harness.coordinator.GetGameVariant() ==
               modules::GameVariant::Undecided,
@@ -418,7 +418,7 @@ void TestFirstCompletedMoveClassicLatch() {
 
     constexpr uint8_t DUCK_C6 = 18U;
     harness.stateMachine.HandleSensorChange(DUCK_C6, true);
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
     Check(harness.coordinator.GetGameVariant() == modules::GameVariant::Duck,
           "Duck can still be enabled after a returned chess-piece pickup");
@@ -429,7 +429,7 @@ void TestFirstCompletedMoveClassicLatch() {
 
     harness.stateMachine.HandleSensorChange(52U, false);
     harness.stateMachine.HandleSensorChange(36U, true);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
     Check(harness.coordinator.GetGameVariant() == modules::GameVariant::Classic,
@@ -441,9 +441,9 @@ void TestFirstCompletedMoveClassicLatch() {
         (INITIAL_OCCUPANCY & ~MaskFor(52U)) |
         MaskFor(36U) | MaskFor(DUCK_C6);
     harness.stateMachine.HandleBoardObservation(
-        MaskFor(DUCK_C6), laterExtra, fxe::Millis(),
+        MaskFor(DUCK_C6), laterExtra, fxc::Millis(),
         harness.stateMachine.GetLastBoardObservationSequence() + 1U);
-    fxe::ManualMillis::AdvanceMs(250U);
+    fxc::ManualMillis::AdvanceMs(250U);
     harness.coordinator.Update();
     Check(harness.coordinator.GetGameVariant() ==
               modules::GameVariant::Classic,
@@ -457,14 +457,14 @@ void TestUnstableCandidateSurvivesReturnedPickup() {
     constexpr uint8_t CANDIDATE = 18U;
     harness.stateMachine.ApplyPhysicalOccupancySnapshot(
         INITIAL_OCCUPANCY | MaskFor(CANDIDATE));
-    fxe::ManualMillis::AdvanceMs(100U);
+    fxc::ManualMillis::AdvanceMs(100U);
     harness.stateMachine.HandleSensorChange(52U, false);
     harness.coordinator.Update();
     Check(harness.coordinator.GetGameVariant() ==
               modules::GameVariant::Undecided,
           "first chess lift before candidate stability keeps setup reversible");
     harness.stateMachine.HandleSensorChange(52U, true);
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
     Check(harness.coordinator.GetGameVariant() ==
               modules::GameVariant::Duck,
@@ -481,7 +481,7 @@ void TestLogicalOrientationActivation() {
     const uint64_t physical = INITIAL_OCCUPANCY | MaskFor(physicalDuck);
     const uint64_t logical = MapPhysicalMaskToLogical(physical, true);
     harness.stateMachine.ApplyPhysicalOccupancySnapshot(logical);
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
     Check(physicalDuck == 42U,
           "rotated physical candidate lies on apparent rank 3");
@@ -578,7 +578,7 @@ uint64_t StageQuietMove(Harness& harness,
     physical |= MaskFor(36U);
     duck_coordinator_test::Observe(
         harness.stateMachine, MaskFor(36U), physical);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
     return physical;
@@ -591,7 +591,7 @@ void TestCombinedTurnTransaction() {
     constexpr uint8_t DUCK_FROM = 24U;
     constexpr uint8_t DUCK_TO = 25U;
     LatchDuck(harness, DUCK_FROM);
-    fxe::ManualMillis::AdvanceMs(750U);
+    fxc::ManualMillis::AdvanceMs(750U);
     harness.coordinator.Update();
     const uint32_t hintsAfterLatch = harness.engine.thinkStartCalls;
     const uint64_t chessMoved = StageQuietMove(harness, DUCK_FROM, true);
@@ -618,7 +618,7 @@ void TestCombinedTurnTransaction() {
     const uint32_t healthPauseBefore =
         harness.coordinator.GetGameClock().GetRemainingMs(
             runtime::ClockSide::White);
-    fxe::ManualMillis::AdvanceMs(500U);
+    fxc::ManualMillis::AdvanceMs(500U);
     harness.coordinator.Update();
     Check(harness.coordinator.GetGameClock().IsPaused() &&
               harness.coordinator.GetGameClock().GetRemainingMs(
@@ -644,7 +644,7 @@ void TestCombinedTurnTransaction() {
     const uint32_t recoverySequence =
         harness.stateMachine.GetLastBoardObservationSequence() + 1U;
     harness.stateMachine.HandleRecoveryBoardObservation(
-        0ULL, chessMoved, fxe::Millis(), recoverySequence);
+        0ULL, chessMoved, fxc::Millis(), recoverySequence);
     harness.coordinator.Update();
     Check(harness.coordinator.GetDuckTurnPhase() ==
                   modules::DuckTurnPhase::DuckRelocation &&
@@ -660,7 +660,7 @@ void TestCombinedTurnTransaction() {
         harness.stateMachine, MaskFor(DUCK_FROM), duckLifted);
     const uint32_t before = harness.coordinator.GetGameClock().GetRemainingMs(
         runtime::ClockSide::White);
-    fxe::ManualMillis::AdvanceMs(500U);
+    fxc::ManualMillis::AdvanceMs(500U);
     harness.coordinator.Update();
     const uint32_t after = harness.coordinator.GetGameClock().GetRemainingMs(
         runtime::ClockSide::White);
@@ -743,7 +743,7 @@ void PlayFowlingCase(const char* fen, uint8_t from, uint8_t to,
     harness.coordinator.UpdateLegalDestinationsMask();
     physical |= MaskFor(to);
     duck_coordinator_test::Observe(harness.stateMachine, MaskFor(to), physical);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
     physical &= ~MaskFor(duckFrom);
@@ -778,8 +778,8 @@ void TestFowlingOutcome() {
 
 int main() {
     std::puts("[DUCK_COORDINATOR_INTEGRATION] start");
-    fxe::ScopedMillisProviderOverride millisGuard(
-        &fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(
+        &fxc::ManualMillisProvider);
     TestValidActivationAfterStability();
     TestHomeStateOwnsProvisionalDuckBeforeLatch();
     TestNewGameDiscardsStagedDuckTurn();

@@ -17,7 +17,7 @@ uint8_t ReadDocumentWheel(const JsonDocument& doc,
     return modules::ui_color_wheel::ClampWheelValue01To255(raw);
 }
 
-uint8_t ReadPhysicalEndWheel(const fxe::SettingsStore& settings,
+uint8_t ReadPhysicalEndWheel(const fxc::SettingsStore& settings,
                              const bool p2End) {
     const JsonDocument& doc = settings.Doc();
     const char* const canonicalKey = p2End
@@ -63,7 +63,7 @@ bool IsPhysicalEndKey(const char* key) {
             std::strcmp(key, modules::ui_color_keys::P2_END_PIECE_WHEEL) == 0);
 }
 
-const char* ResolvePhysicalStorageKey(const fxe::SettingsStore& settings,
+const char* ResolvePhysicalStorageKey(const fxc::SettingsStore& settings,
                                       const char* requestedKey) {
     (void)settings;
     if (requestedKey == nullptr) {
@@ -81,7 +81,7 @@ const char* ResolvePhysicalStorageKey(const fxe::SettingsStore& settings,
     return requestedKey;
 }
 
-uint32_t ReadSettingUInt32(const fxe::SettingsStore& settings,
+uint32_t ReadSettingUInt32(const fxc::SettingsStore& settings,
                            const char* key,
                            const uint32_t defaultValue) {
     if (key == nullptr) {

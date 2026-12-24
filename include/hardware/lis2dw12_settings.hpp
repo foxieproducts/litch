@@ -1,6 +1,6 @@
 #pragma once
 
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/settings_store.hpp"
 #include "hardware/lis2dw12.hpp"
 
 namespace hardware::lis2dw12_settings {
@@ -20,7 +20,7 @@ inline constexpr uint16_t DEFAULT_MOTION_DURATION_MS = 80U;
 inline constexpr uint16_t DEFAULT_TAP_THRESHOLD_MG = Lis2dw12Config{}.tapThresholdMg;
 inline constexpr uint16_t DEFAULT_TAP_SHOCK_MS = Lis2dw12Config{}.tapShockMs;
 
-[[nodiscard]] Lis2dw12Config Read(const fxe::SettingsStore& settings);
+[[nodiscard]] Lis2dw12Config Read(const fxc::SettingsStore& settings);
 [[nodiscard]] const char* ModeToken(Lis2dw12WakeMode mode);
 
 } // namespace hardware::lis2dw12_settings

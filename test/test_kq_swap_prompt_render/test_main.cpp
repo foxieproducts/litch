@@ -4,7 +4,7 @@
 #include <cstdio>
 
 #include "../support/led_frame_composer_snapshot_adapter.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "hardware/led_layout.hpp"
 #include "modules/engine_derived_state.hpp"
@@ -112,8 +112,8 @@ void ComposeFreshKq(
 int main() {
     std::puts("[KQ_SWAP_PROMPT_RENDER] start");
 
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0);
 
     modules::SettingsStoreConfig settingsCfg;
     settingsCfg.path = "build/test_kq_swap_prompt_render.json";
@@ -147,7 +147,7 @@ int main() {
 
     sm.TriggerInitialKingPlacementPrompt();
     Check(sm.StartKingQueenSwapPrompt(KQ_MASK64), "start kq prompt");
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
 
     modules::led_frame_composer::ComposeInputs in;
     in.settings = &settings;
@@ -253,7 +253,7 @@ int main() {
     // The bright head travels across the two adjacent squares, through the
     // two LEDs at their shared seam, then reverses. This must be much stronger
     // than the previous all-square breathing cue.
-    fxe::ManualMillis::SetNowMs(320U);
+    fxc::ManualMillis::SetNowMs(320U);
     ComposeFreshKq(
         in, sm, derived, engine, ledFrame, edgeFrame, gridFrame);
     const modules::Rgb e1InnerDuringTravel = SquareLedAtSquare(
@@ -261,7 +261,7 @@ int main() {
     Check(Energy(e1InnerDuringTravel) > Energy(e1InnerAtStart),
           "reciprocal cue visibly travels across the shared d/e seam");
 
-    fxe::ManualMillis::SetNowMs(700U);
+    fxc::ManualMillis::SetNowMs(700U);
     ComposeFreshKq(
         in, sm, derived, engine, ledFrame, edgeFrame, gridFrame);
     Check(Energy(PieceLedAtSquare(ledFrame, D1)) == 0U &&
@@ -290,7 +290,7 @@ int main() {
     // After one square is lifted, stop the reciprocal loop and hold a strong
     // landing socket on the vacancy while its occupied partner points inward.
     sm.HandleSensorChange(E1, false);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     ComposeFreshKq(
         in, sm, derived, engine, ledFrame, edgeFrame, gridFrame);
     const modules::Rgb e1LandingStrong = SquareLedAtSquare(ledFrame, E1);
@@ -299,7 +299,7 @@ int main() {
     Check(!AnyStatusLit(edgeFrame),
           "K/Q vacancy remains calm and does not raise status-ring fault");
 
-    fxe::ManualMillis::SetNowMs(320U);
+    fxc::ManualMillis::SetNowMs(320U);
     ComposeFreshKq(
         in, sm, derived, engine, ledFrame, edgeFrame, gridFrame);
     Check(Energy(e1LandingStrong) > 0U && Energy(d1SourceStrong) > 0U,
@@ -314,7 +314,7 @@ int main() {
     Check((restored.interaction.kingQueenSwapPromptFlashMask &
            (1ULL << D1)) != 0ULL,
           "unvisited K/Q source remains locally guided");
-    fxe::ManualMillis::SetNowMs(1020U);
+    fxc::ManualMillis::SetNowMs(1020U);
     ComposeFreshKq(in, sm, derived, engine, ledFrame, edgeFrame, gridFrame);
     Check(Energy(PieceLedAtSquare(ledFrame, E1)) != 0U &&
               Energy(PieceLedAtSquare(ledFrame, D1)) == 0U,
@@ -324,7 +324,7 @@ int main() {
         sm.HandleSensorChange(square, false);
         sm.HandleSensorChange(square, true);
     }
-    fxe::ManualMillis::SetNowMs(10U);
+    fxc::ManualMillis::SetNowMs(10U);
     ComposeFreshKq(
         in, sm, derived, engine, ledFrame, edgeFrame, gridFrame);
     Check(sm.IsKingQueenSwapPromptActive() &&

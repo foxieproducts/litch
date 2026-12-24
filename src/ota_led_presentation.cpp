@@ -1,6 +1,6 @@
 #include "modules/ota_led_presentation.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace modules {
 
@@ -20,7 +20,7 @@ void ComposeOtaLedPresentation(
     constexpr std::array<uint8_t, 12> ring = {
         18U, 19U, 20U, 21U, 29U, 37U, 45U, 44U, 43U, 42U, 34U, 26U};
     constexpr uint32_t STEP_MS = 200U;
-    const uint32_t phase = fxe::Millis() % (STEP_MS * ring.size());
+    const uint32_t phase = fxc::Millis() % (STEP_MS * ring.size());
     const uint8_t head = phase / STEP_MS;
     const uint16_t fraction = (phase % STEP_MS) * 256U / STEP_MS;
     for (uint8_t i = 0U; i < ring.size(); ++i) {

@@ -2,14 +2,14 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 
 namespace firmware_internal {
 
 struct PeriodicTaskCadence {
     uint32_t periodMs = 0;
     bool initialized = false;
-    fxe::ElapsedTime sinceLast;
+    fxc::ElapsedTime sinceLast;
 
     void EnsureInitialized();
     bool IsDue() const;

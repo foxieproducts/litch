@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/initial_fen.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -183,7 +183,7 @@ void TestChoiceRevalidationAfterHallChange(const bool cancelAfterRejection) {
     (void)std::remove(config.path);
     (void)std::remove("build/test_promotion_choice_revalidation.json.bak");
     (void)std::remove("build/test_promotion_choice_revalidation.json.tmp");
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     runtime::GameStateMachineConfig stateConfig;
     stateConfig.settleDurationMs = 10U;
     stateConfig.placementStableRequiredMs = 0U;
@@ -203,16 +203,16 @@ void TestChoiceRevalidationAfterHallChange(const bool cancelAfterRejection) {
         physical = occupied ? physical | (UINT64_C(1) << square)
                             : physical & ~(UINT64_C(1) << square);
         state.HandleBoardObservation(UINT64_C(1) << square, physical,
-            fxe::Millis(), state.GetChessInteractionModel().board.sequence + 1U);
+            fxc::Millis(), state.GetChessInteractionModel().board.sequence + 1U);
     };
     observe(PAWN_FROM, false);
     coordinator.UpdateLegalDestinationsMask();
     observe(PAWN_TO, true);
-    fxe::ManualMillis::AdvanceMs(20U);
+    fxc::ManualMillis::AdvanceMs(20U);
     state.Tick();
     coordinator.Update();
     for (uint8_t i = 0U; i < 3U; ++i) {
-        state.HandleButtonEvent(modules::UserButton::Right, fxe::Button::Event::Press);
+        state.HandleButtonEvent(modules::UserButton::Right, fxc::Button::Event::Press);
     }
     const uint32_t token = state.GetChessInteractionModel().phase.pendingActionToken;
     const uint8_t history = coordinator.GetUndoHistoryMoveCount();
@@ -221,10 +221,10 @@ void TestChoiceRevalidationAfterHallChange(const bool cancelAfterRejection) {
           "choice revalidation starts with Knight selected");
     // Direct production input permits the Hall event before coordinator consumption;
     // this supporting seam bypasses raw ButtonManager debounce and session scheduling.
-    state.HandleButtonEvent(modules::UserButton::P1O, fxe::Button::Event::Press);
+    state.HandleButtonEvent(modules::UserButton::P1O, fxc::Button::Event::Press);
     Check(!state.IsPromotionActive(), "coherent O produces a deferred one-shot choice");
     observe(C2, false);
-    state.HandleButtonEvent(modules::UserButton::P1O, fxe::Button::Event::Press);
+    state.HandleButtonEvent(modules::UserButton::P1O, fxc::Button::Event::Press);
     coordinator.Update();
     char fen[128]{};
     Check(engine.GetFen(fen, sizeof(fen)), "choice revalidation reads the actual engine");
@@ -250,7 +250,7 @@ void TestChoiceRevalidationAfterHallChange(const bool cancelAfterRejection) {
         return;
     }
     // A stale additional O while correction owns the task must not survive restoration.
-    state.HandleButtonEvent(modules::UserButton::P1O, fxe::Button::Event::Press);
+    state.HandleButtonEvent(modules::UserButton::P1O, fxc::Button::Event::Press);
     observe(C2, true);
     state.Tick();
     coordinator.Update();
@@ -258,7 +258,7 @@ void TestChoiceRevalidationAfterHallChange(const bool cancelAfterRejection) {
               coordinator.GetUndoHistoryMoveCount() == history,
           "restoring c2 cannot accept the discarded O or reset Knight to Queen");
     const bool needsFreshO = state.IsPromotionActive() && coordinator.GetUndoHistoryMoveCount() == history;
-    state.HandleButtonEvent(modules::UserButton::P1O, fxe::Button::Event::Press);
+    state.HandleButtonEvent(modules::UserButton::P1O, fxc::Button::Event::Press);
     coordinator.Update();
     Check(needsFreshO && engine.GetFen(fen, sizeof(fen)) && FenBoardStartsWith(fen, "N6k/") &&
               engine.GetSideToMove() == modules::SideToMove::Black &&
@@ -271,7 +271,7 @@ void TestChoiceRevalidationAfterHallChange(const bool cancelAfterRejection) {
 int main() {
     std::puts("[GAME_PERSISTENCE_PROMOTION] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
 
 #ifndef ARDUINO
     static constexpr const char* PROMO_FEN_WHITE = "7k/P7/8/8/8/8/8/7K w - - 0 1";
@@ -292,7 +292,7 @@ int main() {
         (void)std::remove("build/test_game_persistence_promotion.json.tmp");
 
         runtime::ManualClock clock(1000);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
 
         runtime::GameStateMachineConfig smCfg;
         smCfg.settleDurationMs = 10;
@@ -329,7 +329,7 @@ int main() {
         Check(sm.IsMoveSettlingActive(), "promotion place enters Settling");
 
         clock.AdvanceMs(20);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
         sm.Tick();
         Check(sm.GetChessInteractionModel().phase.tag ==
                   runtime::ChessInteractionPhase::AwaitingAction,
@@ -359,14 +359,14 @@ int main() {
         Check(FenBoardEqualsFenBoard(beforeBuf, fen), "engine board unchanged during promotion modal");
 
         for (uint8_t i = 0; i < rightPressCount; ++i) {
-            sm.HandleButtonEvent(modules::UserButton::Right, fxe::Button::Event::Press);
+            sm.HandleButtonEvent(modules::UserButton::Right, fxc::Button::Event::Press);
         }
 
         settings.Doc()["PROMOTION_MODE"] = "queen";
         coord.Update();
         Check(sm.IsPromotionActive(), "mode change cannot auto-commit an open Choose modal");
         // Confirm selection.
-        sm.HandleButtonEvent(modules::UserButton::P1O, fxe::Button::Event::Press);
+        sm.HandleButtonEvent(modules::UserButton::P1O, fxc::Button::Event::Press);
         Check(!sm.IsPromotionActive(), "promotion modal exits after confirm");
 
         coord.Update();
@@ -405,7 +405,7 @@ int main() {
         (void)std::remove("build/test_game_persistence_promotion.json.tmp");
 
         runtime::ManualClock clock(1000);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
 
         runtime::GameStateMachineConfig smCfg;
         smCfg.settleDurationMs = 10;
@@ -435,7 +435,7 @@ int main() {
         sm.HandleSensorChange(8, false);
         sm.HandleSensorChange(0, true);
         clock.AdvanceMs(20);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
         sm.Tick();
 
         coord.Update();

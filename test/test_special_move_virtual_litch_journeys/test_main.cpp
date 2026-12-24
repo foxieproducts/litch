@@ -1,7 +1,7 @@
 #include "bounded_hint_engine.hpp"
 #include "virtual_litch_frame_checks.hpp"
 #include <array>
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -153,7 +153,7 @@ class ControlledCoachHintEngine final : public modules::IEngine {
         ++m_startCount;
         m_lastDifficulty = config.difficulty;
         m_lastConfig = config;
-        m_lastStartAtMs = fxe::Millis();
+        m_lastStartAtMs = fxc::Millis();
         m_currentSearch = m_startCount;
         m_cancelRequested = false;
         m_tailReleased = false;

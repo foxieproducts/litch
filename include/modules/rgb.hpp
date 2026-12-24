@@ -1,19 +1,19 @@
 #pragma once
 
-#include "foxie_embedded/rgb.hpp"
+#include "fxc/rgb.hpp"
 
 namespace modules {
 
-using Rgb = fxe::Rgb;
-static constexpr Rgb RGB_BLACK = fxe::RGB_BLACK;
-static constexpr Rgb RGB_WHITE = fxe::RGB_WHITE;
-static constexpr Rgb RGB_RED = fxe::RGB_RED;
-static constexpr Rgb RGB_GREEN = fxe::RGB_GREEN;
-static constexpr Rgb RGB_BLUE = fxe::RGB_BLUE;
-static constexpr Rgb RGB_YELLOW = fxe::RGB_YELLOW;
-static constexpr Rgb RGB_CYAN = fxe::RGB_CYAN;
-static constexpr Rgb RGB_MAGENTA = fxe::RGB_MAGENTA;
-static constexpr Rgb RGB_ORANGE = fxe::RGB_ORANGE;
+using Rgb = fxc::Rgb;
+static constexpr Rgb RGB_BLACK = fxc::RGB_BLACK;
+static constexpr Rgb RGB_WHITE = fxc::RGB_WHITE;
+static constexpr Rgb RGB_RED = fxc::RGB_RED;
+static constexpr Rgb RGB_GREEN = fxc::RGB_GREEN;
+static constexpr Rgb RGB_BLUE = fxc::RGB_BLUE;
+static constexpr Rgb RGB_YELLOW = fxc::RGB_YELLOW;
+static constexpr Rgb RGB_CYAN = fxc::RGB_CYAN;
+static constexpr Rgb RGB_MAGENTA = fxc::RGB_MAGENTA;
+static constexpr Rgb RGB_ORANGE = fxc::RGB_ORANGE;
 
 inline uint8_t ScaleU8By256(const uint8_t value, const uint16_t scale256) {
     const uint32_t scaled = static_cast<uint32_t>(value) * static_cast<uint32_t>(scale256);

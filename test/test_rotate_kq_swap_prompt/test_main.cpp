@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/initial_fen.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -30,7 +30,7 @@ void MakeSimpleMoveAndSettle(runtime::GameStateMachine& sm,
     sm.HandleSensorChange(fromSquare, false);
     coord.UpdateLegalDestinationsMask();
     sm.HandleSensorChange(toSquare, true);
-    fxe::ManualMillis::AdvanceMs(settleMs);
+    fxc::ManualMillis::AdvanceMs(settleMs);
     sm.Tick();
     coord.Update();
 }
@@ -40,8 +40,8 @@ void MakeSimpleMoveAndSettle(runtime::GameStateMachine& sm,
 int main() {
     std::puts("[ROTATE_KQ_SWAP_PROMPT] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000);
 
     modules::SettingsStoreConfig cfg;
     cfg.path = "build/test_rotate_kq_swap_prompt.json";
@@ -99,18 +99,18 @@ int main() {
                 physical &= ~squareMask;
                 sm.HandleBoardObservation(squareMask,
                                           physical,
-                                          fxe::Millis(),
+                                          fxc::Millis(),
                                           sequence++);
                 physical |= squareMask;
                 sm.HandleBoardObservation(squareMask,
                                           physical,
-                                          fxe::Millis(),
+                                          fxc::Millis(),
                                           sequence++);
             }
         }
 
         // Prompt exits only after stability window.
-        fxe::ManualMillis::AdvanceMs(10);
+        fxc::ManualMillis::AdvanceMs(10);
         sm.Tick();
         Check(!sm.IsKingQueenSwapPromptActive(), "prompt cleared after restore+stable");
     };
@@ -206,7 +206,7 @@ int main() {
     // moving the piece back from the destination square to the origin square.
     sm.HandleSensorChange(undoTo, false);
     sm.HandleSensorChange(undoFrom, true);
-    fxe::ManualMillis::AdvanceMs(smCfg.settleDurationMs);
+    fxc::ManualMillis::AdvanceMs(smCfg.settleDurationMs);
     sm.Tick();
     coord.Update();
 

@@ -14,6 +14,13 @@ four PCA9555 expanders use the 3.3 V supply and remain powered when the LED
 | V2 (earlier S3) | S3 | 34, 12, 48, 11 |
 | V1 (C3 prototype) | C3 | Polling |
 
+After a light-sleep wake, USB `sleep status` reports the S3 wake source and
+a separate `expander_low_mask` sample taken before the boot scan. Bits 0–3
+correspond to addresses `0x20`–`0x23`. With normal orientation, a8, h8,
+a1 and h1 exercise those four inputs respectively. Hold the piece clear until
+wake to make the sample unambiguous. A released line can already be high
+by the time it is sampled.
+
 Each expander supplies 16 inputs with inverted polarity. After reading a bank,
 the decoder treats a set bit at `15 - pin` as occupied and maps it to a raw
 square from `0=a8` to `63=h1`. The I2C bus defaults to 100 kHz. The

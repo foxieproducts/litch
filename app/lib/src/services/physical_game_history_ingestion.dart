@@ -80,6 +80,8 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
   int _authorityFence = 0;
   int _completedPulls = 0;
   int? _acknowledgedPublicationFence;
+  CurrentGameLineState? _observedCurrentLine;
+  int? _setupRetirementRevision;
   int _historyViews = 0;
   Timer? _visibleRefreshTimer;
   (String, String, int?, bool)? _visibleRefreshTarget;
@@ -351,6 +353,7 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
         _adoptConnection(id);
       } else if (!ready) {
         _clearVisibleRefresh();
+        _clearSetupRetirement();
         _pullRequested = false;
         unawaited(_activeClient?.cancel());
       }
@@ -360,7 +363,13 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
       if (id == null || !_ownsSession(id, _sessionToken)) return;
       ++_authorityFence;
       _durableNotificationsSupported = true;
-      if (state.present) _requestPull();
+      _observedCurrentLine = state;
+      if (state.present) {
+        _setupRetirementRevision = null;
+        _requestPull();
+      } else {
+        _requestSetupRetirement();
+      }
     });
     _paletteSubscription = bleService.firstPlayerPaletteStream.listen((_) {
       if (_awaitingAppearancePublishers &&
@@ -369,6 +378,14 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
       }
     });
     _homeSubscription = bleService.homeStateStream.listen((state) {
+      final id = _deviceId;
+      if (id != null && _ownsSession(id, _sessionToken)) {
+        if (_currentHomeIsFreshSetup) {
+          _requestSetupRetirement();
+        } else {
+          _setupRetirementRevision = null;
+        }
+      }
       _checkVisiblePosition(state);
       if (!_durableNotificationsSupported &&
           state.gameStatus.outcome != 'none') {
@@ -408,8 +425,38 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
       return;
     }
     _clearVisibleRefresh();
+    _clearSetupRetirement();
     _pullRequested = false;
     unawaited(_activeClient?.cancel());
+  }
+
+  void _clearSetupRetirement() {
+    _observedCurrentLine = null;
+    _setupRetirementRevision = null;
+  }
+
+  bool get _currentHomeIsFreshSetup {
+    // Home events can arrive asynchronously after a disconnect. The BLE
+    // service clears its retained Home snapshot when the connection changes.
+    final home = bleService.latestHomeState;
+    return home != null &&
+        home.freshSetup &&
+        home.gameStatus.variant == 'undecided' &&
+        home.undoPending != true;
+  }
+
+  void _requestSetupRetirement() {
+    final line = _observedCurrentLine;
+    if (!_currentHomeIsFreshSetup ||
+        line == null ||
+        line.present ||
+        _setupRetirementRevision == line.revision) {
+      return;
+    }
+    // Home and the durable line describe different publishers and can arrive
+    // in either order. Confirm absence through the existing serial pull.
+    _setupRetirementRevision = line.revision;
+    _requestPull();
   }
 
   void _onControlAction(LitchControlEvent event) {
@@ -444,6 +491,7 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
     if (update.deviceId == _deviceId || !bleService.isConnected) {
       ++_authorityFence;
       _clearVisibleRefresh();
+      _clearSetupRetirement();
       _lastPull = null;
       _activeBoardIdentity = null;
       _deviceId = null;
@@ -460,6 +508,7 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
       unawaited(_activeClient?.cancel());
       ++_authorityFence;
       _clearVisibleRefresh();
+      _clearSetupRetirement();
       _lastPull = null;
       _activeBoardIdentity = null;
       _deviceId = deviceId;
@@ -570,6 +619,7 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
         assignmentRead?.bind(client);
         if (assignmentRead?.cancelled() ?? false) return;
         _activeClient = client;
+        final retirementRevision = _setupRetirementRevision;
         final CurrentGameSyncResult result = await client.pull();
         if (_ownsSession(deviceId, sessionToken)) {
           _lastPull = result;
@@ -586,6 +636,14 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
             archive: result.archive,
             acknowledged: result.archiveAcknowledged,
           );
+          if (!result.linePresent && retirementRevision != null) {
+            await _retireGameAfterEmptySetup(
+              deviceId,
+              sessionToken,
+              identity,
+              retirementRevision,
+            );
+          }
         }
         _appTrace?.record(
           'game_history.pull_complete',
@@ -605,6 +663,29 @@ class PhysicalGameHistoryIngestion with WidgetsBindingObserver {
         _assignmentReadRunning = false;
         _activeClient = null;
       }
+    }
+  }
+
+  Future<void> _retireGameAfterEmptySetup(
+    String deviceId,
+    int sessionToken,
+    String identity,
+    int revision,
+  ) async {
+    bool isCurrent() =>
+        _ownsSession(deviceId, sessionToken) &&
+        _activeBoardIdentity == identity &&
+        _currentHomeIsFreshSetup &&
+        _setupRetirementRevision == revision &&
+        _observedCurrentLine?.present == false &&
+        _observedCurrentLine?.revision == revision;
+    final retired = await _receiveStore.retireLastCompletedGame(
+      boardIdentity: identity,
+      observedAt: _clock().toUtc(),
+      isCurrent: isCurrent,
+    );
+    if (retired != null && isCurrent()) {
+      _retiredBoardGames[identity] = retired;
     }
   }
 

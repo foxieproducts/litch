@@ -23,9 +23,9 @@ class OtaProofProbe final : public modules::OtaPlatformAdapter {
     }
     void SetEntry(size_t index, uint32_t sequence, uint32_t state) {
         auto& raw = boot.snapshot.selectors[index]; raw.fill(0xffU);
-        fxe::WriteU32LE(sequence, raw.data());
-        fxe::WriteU32LE(state, raw.data() + 24U);
-        fxe::WriteU32LE(fxe::Crc32(raw.data(), 4U, 0U), raw.data() + 28U);
+        fxc::WriteU32LE(sequence, raw.data());
+        fxc::WriteU32LE(state, raw.data() + 24U);
+        fxc::WriteU32LE(fxc::Crc32(raw.data(), 4U, 0U), raw.data() + 28U);
     }
     void Receiving() {
         admission.attempt = 7U; admission.phase = modules::OtaAdmissionPhase::Receiving;
@@ -49,8 +49,8 @@ class OtaProofProbe final : public modules::OtaPlatformAdapter {
 
 void TestCorrelatedOtaAttemptProofAtProductionBoundary() {
     using Peer = modules::BleServiceConnectionEpochTestPeer;
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     modules::SettingsStore settings;
     modules::ControlMutationService control;
     modules::BleService service;

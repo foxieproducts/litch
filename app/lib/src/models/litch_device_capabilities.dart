@@ -66,6 +66,10 @@ class LitchDeviceCapabilities {
       (capabilityMask & litchcraftShakeEraseBit) != 0;
   bool get supportsSettings =>
       supportsConnectionSession && (capabilityMask & settingsBit) != 0;
+  bool get supportsPieceWakeHardware =>
+      supportsSettings &&
+      (hardwareRevision == LitchHardwareRevision.v3 ||
+          hardwareRevision == LitchHardwareRevision.v3_3);
   bool get supportsIdentify =>
       supportsConnectionSession && (capabilityMask & identifyBit) != 0;
   bool get supportsFirmwareDigest =>

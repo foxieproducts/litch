@@ -4,8 +4,8 @@
 #include <mcu-max.h>
 #include <mcu-max-position.h>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "modules/game_persistence_coordinator_vs_cpu_internal.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/vs_cpu_difficulty.hpp"
@@ -24,9 +24,9 @@ struct RootObservation {
     }
 };
 
-void CheckCpuQueenEscape(fxe::test_support::TestResults& results) {
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+void CheckCpuQueenEscape(fxc::test_support::TestResults& results) {
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     modules::LitchMaxEngine engine;
     engine.Reset();
     if (!engine.SetFen(QUEEN_ESCAPE_FEN)) {
@@ -106,7 +106,7 @@ mcumax_position_move Move(const char* text) {
             static_cast<uint8_t>((('8' - text[3]) << 4U) + text[2] - 'a'), 0U};
 }
 
-void CheckEscapeFixture(fxe::test_support::TestResults& results, const EscapeFixture& fixture) {
+void CheckEscapeFixture(fxc::test_support::TestResults& results, const EscapeFixture& fixture) {
     const int failures = results.Failures();
     modules::LitchMaxEngine engine;
     engine.Reset();
@@ -141,7 +141,7 @@ void CheckEscapeFixture(fxe::test_support::TestResults& results, const EscapeFix
                 results.Failures() == failures ? "PASS" : "FAIL");
 }
 
-void CheckEscapeLegality(fxe::test_support::TestResults& results) {
+void CheckEscapeLegality(fxc::test_support::TestResults& results) {
     const EscapeFixture FIXTURES[] = {
         {"safe_Qe7", QUEEN_ESCAPE_FEN, {"h7h6", "g5e6"}, "d8e7", true},
         {"safe_Qc8", QUEEN_ESCAPE_FEN, {"h7h6", "g5e6"}, "d8c8", true},
@@ -165,7 +165,7 @@ void CheckEscapeLegality(fxe::test_support::TestResults& results) {
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("CLASSIC_QUEEN_ESCAPE_LMR");
+    fxc::test_support::TestResults results("CLASSIC_QUEEN_ESCAPE_LMR");
     results.Start();
     CheckCpuQueenEscape(results);
     CheckEscapeLegality(results);

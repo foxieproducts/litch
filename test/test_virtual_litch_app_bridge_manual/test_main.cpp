@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <string>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/lis2dw12.hpp"
 #include "logger.hpp"
 #include "modules/orientation.hpp"
@@ -117,8 +117,8 @@ void StoreFrame(runtime::VirtualLitchSession& session,
                 const uint16_t index, JsonObject out) {
     // Observe the same session clock as Pump; wall time would make a
     // replay frame anchor appear expired. The guard restores the provider.
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(session.State().now_ms);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(session.State().now_ms);
     const auto authority = ble.StoreLiveAuthority();
     out["has_artwork"] = ble.HasStoredArtwork();
     out["root_generation"] = ble.StoredGeneration();

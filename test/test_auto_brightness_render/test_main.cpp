@@ -4,7 +4,7 @@
 
 #include "firmware/firmware_internal.hpp"
 #include "firmware/ambient_runtime_health.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/ambient_lux_averager.hpp"
 #include "modules/boot_fade_in.hpp"
 #include "modules/budget_aware_led_pipeline.hpp"
@@ -49,7 +49,7 @@ class CaptureRenderer final : public modules::ILedRenderer {
     void Show() override {}
     std::array<modules::Rgb, 1> pixels{};
 };
-uint8_t Render(fxe::SettingsStore& settings) {
+uint8_t Render(fxc::SettingsStore& settings) {
     modules::BootFadeIn fade;
     const auto scale = brightness_fixture::ComputeEffectiveBrightnessScale256(settings, fade);
     modules::PowerBudgetPolicyConfig power;
@@ -69,13 +69,13 @@ uint8_t Render(fxe::SettingsStore& settings) {
 }
 void Sample(float lux) {
     brightness_fixture::system.ambientLux.Reset();
-    brightness_fixture::system.ambientLux.OnLuxSample(fxe::Millis(), lux);
+    brightness_fixture::system.ambientLux.OnLuxSample(fxc::Millis(), lux);
 }
 } // namespace
 
 int main() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     constexpr const char* path = "build/test_auto_brightness_render.json";
     std::filesystem::remove(path);
     modules::SettingsStoreConfig config;

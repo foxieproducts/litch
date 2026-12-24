@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter_reactive_ble/flutter_reactive_ble.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:litch_mobile/src/constants/ble_protocol.dart';
+import 'package:litch_mobile/src/cortex/virtual_hardware.dart'
+    show VirtualNotificationPipe;
 import 'package:litch_mobile/src/models/home_state_wire_codec.dart';
 import 'package:litch_mobile/src/services/connection_session_codec.dart';
 import 'package:litch_mobile/src/services/litchcraft_protocol.dart';
@@ -17,49 +19,14 @@ import 'package:litch_mobile/src/services/litch_gatt_session.dart';
 import '../support/memory_ota_target_store.dart';
 import 'native_process.dart';
 
+export 'package:litch_mobile/src/cortex/virtual_hardware.dart'
+    show VirtualNotificationPipe;
+
 class _Operation {
   _Operation(this.request, this.complete, this.fail);
   final Map<String, Object?> request;
   final void Function(Map<String, dynamic>) complete;
   final void Function(Object, StackTrace)? fail;
-}
-
-/// Keeps the SDK callback address so a test can deliberately deliver an old
-/// callback after cancellation. Ordinary delivery still uses the real Stream.
-class VirtualNotificationPipe extends Stream<List<int>> {
-  VirtualNotificationPipe(this.onCancel) {
-    _controller = StreamController<List<int>>(sync: true, onCancel: onCancel);
-  }
-  final void Function() onCancel;
-  late final StreamController<List<int>> _controller;
-  void Function(List<int>)? _callback;
-
-  @override
-  StreamSubscription<List<int>> listen(
-    void Function(List<int>)? onData, {
-    Function? onError,
-    void Function()? onDone,
-    bool? cancelOnError,
-  }) {
-    _callback = onData;
-    return _controller.stream.listen(
-      onData,
-      onError: onError,
-      onDone: onDone,
-      cancelOnError: cancelOnError,
-    );
-  }
-
-  void deliver(List<int> bytes, {bool lateCallback = false}) {
-    if (lateCallback) {
-      _callback?.call(bytes);
-    } else {
-      _controller.add(bytes);
-    }
-  }
-
-  void fail() => _controller.addError(StateError('scheduled SDK stream loss'));
-  Future<void> close() => _controller.close();
 }
 
 class VirtualPacket {

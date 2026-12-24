@@ -4,6 +4,7 @@ from dataclasses import replace
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,17 @@ import release_inventory  # noqa: E402
 
 
 class ReleaseInventoryTests(unittest.TestCase):
+    def test_engine_metadata_requires_one_reviewed_native_project_and_license(self) -> None:
+        project = "project(litch_max VERSION 1.1.0 LANGUAGES C CXX)"
+        license_set = 'set(LITCH_MAX_LICENSE_EXPRESSION "MPL-2.0 AND MIT AND LicenseRef-micro-Max-Public-Domain")'
+        valid = project + "\n" + license_set
+        self.assertEqual(release_inventory._litch_max_version(valid), "1.1.0")
+        for invalid in (project, license_set, valid.replace("litch_max", "other"),
+                        valid.replace("1.1.0", "unknown"), valid.replace(" AND MIT", ""),
+                        valid + "\n" + project, valid + "\n" + license_set):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "Litch-Max"):
+                release_inventory._litch_max_version(invalid)
+
     def _evidence_fixture(
         self,
         repo_root: Path,
@@ -611,6 +623,7 @@ class ReleaseInventoryTests(unittest.TestCase):
         self.assertEqual(litch_max.lock_digest, gitlink[2])
         self.assertEqual(litch_max.source_type, "git-submodule")
         self.assertIn(".gitmodules", litch_max.evidence_paths)
+        self.assertIn("lib/litch-max/CMakeLists.txt", litch_max.evidence_paths)
         self.assertEqual(litch_max.source_reference,
             "https://github.com/foxieproducts/litch-max/tree/" + gitlink[2])
         self.assertEqual(litch_max.license_evidence[0].path, "lib/litch-max/LICENSE")
@@ -771,7 +784,6 @@ class ReleaseInventoryTests(unittest.TestCase):
         ]
         self.assertEqual(len(s3_components), 9)
         self.assertTrue(all(component.source_type == "pinned-archive" for component in s3_components))
-        self.assertFalse(any("platformio" in component.ecosystem for component in inventory.components))
         cocoa_components = {
             component.name: component
             for component in inventory.components
@@ -810,10 +822,6 @@ class ReleaseInventoryTests(unittest.TestCase):
             in {
                 "dart-pub",
                 "cocoapods",
-                "platformio-platform",
-                "platformio-framework",
-                "platformio-lib",
-                "platformio-runtime",
             }
             and not component.license_status.startswith("resolved-")
         }
@@ -877,9 +885,11 @@ class ReleaseInventoryTests(unittest.TestCase):
         self.assertEqual(license_record["license_expression"], "MPL-2.0")
         self.assertEqual(license_record["evidence"]["sha256"], hashlib.sha256(data).hexdigest())
         self.assertEqual(sbom["metadata"]["component"]["license"], license_record)
-        foxie = next(component for component in inventory.components if component.name == "foxie_embedded")
-        self.assertEqual(foxie.license_expression, "MPL-2.0")
-        self.assertEqual(foxie.license_evidence[0].path, "LICENSE")
+        cortex = next(component for component in inventory.components if component.name == "Foxie Cortex")
+        self.assertEqual(cortex.license_expression, "MPL-2.0")
+        self.assertEqual(cortex.license_evidence[0].path, "lib/cortex/LICENSE")
+        self.assertEqual(cortex.lock_digest, json.loads((root / "app/lib/src/cortex/SOURCE.json").read_text())["commit"])
+        self.assertIn(f"Cortex revision {cortex.lock_digest}", release_inventory.app_native_notices_to_text(inventory))
         self.assertIn("[Canonical license and full scope](LICENSE)", release_inventory.notices_to_markdown(inventory))
         app_blocks = release_inventory.app_native_notices_to_text(inventory).split("\n" + "-" * 80 + "\n")
         project_bodies = [
@@ -1270,26 +1280,20 @@ class ReleaseInventoryTests(unittest.TestCase):
             self.assertEqual(component.source_type, "pinned-archive")
             self.assertEqual(component.source_reference, pin["url"])
 
-    def test_historical_platformio_evidence_is_retained_but_not_selected(self) -> None:
+    def test_historical_evidence_is_retained_but_not_selected(self) -> None:
         root = release_inventory.REPO_ROOT
         evidence = json.loads((root / release_inventory.DEPENDENCY_EVIDENCE_RELATIVE).read_text(encoding="utf-8"))
         old = evidence["historical_records"]
         counts = {}
         for record in old:
-            self.assertTrue(record["ecosystem"].startswith("platformio-"))
             counts[record["ecosystem"]] = counts.get(record["ecosystem"], 0) + 1
             for item in record["evidence_files"]:
                 path = root / item["path"]
                 self.assertTrue(path.is_file(), item["path"])
                 self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), item["sha256"])
-        self.assertEqual(counts, {
-            "platformio-framework": 1,
-            "platformio-lib": 3,
-            "platformio-platform": 2,
-            "platformio-runtime": 1,
-        })
+        self.assertEqual(sorted(counts.values()), [1, 1, 2, 3])
         inventory = release_inventory.build_inventory(root)
-        self.assertFalse(any(component.ecosystem.startswith("platformio-") for component in inventory.components))
+        self.assertTrue(set(counts).isdisjoint(c.ecosystem for c in inventory.components))
 
     def test_notices_do_not_overclaim_unknown_licenses(self) -> None:
         inventory = release_inventory.Inventory(
@@ -1370,6 +1374,13 @@ class ReleaseInventoryTests(unittest.TestCase):
     def test_custom_repo_root_owns_default_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             repo_root = Path(temporary_directory) / "repository"
+            # The fixture represents a complete consumer of the pinned firmware
+            # and Dart sources. Only the temporary repository receives output.
+            for relative in ("lib/cortex", "app/lib/src/cortex"):
+                shutil.copytree(release_inventory.REPO_ROOT / relative, repo_root / relative)
+            vectors = Path("test/fixtures/connection_session_v4.csv")
+            (repo_root / vectors).parent.mkdir(parents=True)
+            shutil.copyfile(release_inventory.REPO_ROOT / vectors, repo_root / vectors)
             (repo_root / "app" / "ios").mkdir(parents=True)
             (repo_root / "lib" / "litch-max" / "vendor" / "mcu-max").mkdir(parents=True)
             (repo_root / "lib" / "PCA95x5").mkdir(parents=True)
@@ -1379,9 +1390,6 @@ class ReleaseInventoryTests(unittest.TestCase):
             )
             (repo_root / "app" / "ios" / "Podfile.lock").write_text(
                 "PODS:\n", encoding="utf-8"
-            )
-            (repo_root / "platformio.ini").write_text(
-                "[env:native]\nplatform = native\n", encoding="utf-8"
             )
             (repo_root / "lib" / "litch-max" / "vendor" / "mcu-max" / "LICENSE").write_text(
                 "MIT License\n\nCopyright (c) Example\n", encoding="utf-8"

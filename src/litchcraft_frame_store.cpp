@@ -3,9 +3,9 @@
 #include <algorithm>
 #include <cstring>
 
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/checksum.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/checksum.hpp"
+#include "fxc/millis.hpp"
 #include "modules/litchcraft_fixed_slot_wire_view.hpp"
 #include "modules/litchcraft_frame_store_layout.hpp"
 #include "modules/litchcraft_wire_codec.hpp"
@@ -320,9 +320,9 @@ Status FrameStore::Clear(uint32_t minimumGeneration) {
     m_incomingRoot.generation = nextGeneration;
     ++m_incomingRoot.serial;
     if (m_incomingRoot.serial == 0U) ++m_incomingRoot.serial;
-    const uint32_t startedMs = fxe::Millis();
+    const uint32_t startedMs = fxc::Millis();
     const Status published = Map(storage.PublishRoot(m_incomingRoot, selectedCopy));
-    ReportTiming(TimingPhase::RootPublish, fxe::Millis() - startedMs);
+    ReportTiming(TimingPhase::RootPublish, fxc::Millis() - startedMs);
     if (published != Status::Ok) return published;
     m_currentRoot = m_incomingRoot;
     m_currentCopy = selectedCopy;
@@ -510,11 +510,11 @@ Status FrameStore::BeginWire(const Manifest& manifest,
 
 Status FrameStore::BeginEdit(uint32_t expectedGeneration, uint32_t ownerEpoch,
                              TransactionToken& outToken) {
-    const uint32_t startedMs = fxe::Millis();
+    const uint32_t startedMs = fxc::Millis();
     const Status status = StartTransaction(CurrentManifest(), expectedGeneration,
         ownerEpoch, TransactionKind::Edit, CurrentBodyBytes(),
         CurrentBodyCrc32(), outToken);
-    ReportTiming(TimingPhase::EditBegin, fxe::Millis() - startedMs);
+    ReportTiming(TimingPhase::EditBegin, fxc::Millis() - startedMs);
     return status;
 }
 
@@ -547,7 +547,7 @@ Status FrameStore::UpdateModeActive(const bool active,
 
 Status FrameStore::FinishRecord() {
     if (m_parsedFrames >= m_incomingRoot.manifest.frameCount ||
-        (~m_frameCrcState) != fxe::ReadU32LE(m_recordHeader.data() + 2U)) {
+        (~m_frameCrcState) != fxc::ReadU32LE(m_recordHeader.data() + 2U)) {
         return Status::Corrupt;
     }
     // Selection/read scratch is transient during a transaction. Its readers
@@ -584,24 +584,24 @@ Status FrameStore::FinishRecord() {
                 canonicalPrevious, decoded, canonical.data(),
                 canonical.size(), canonicalSize)) return Status::Corrupt;
         std::array<uint8_t, WIRE_RECORD_HEADER_BYTES> legacyHeader{};
-        fxe::WriteU16LE(static_cast<uint16_t>(canonicalSize),
+        fxc::WriteU16LE(static_cast<uint16_t>(canonicalSize),
                         legacyHeader.data());
-        fxe::WriteU32LE(fxe::Crc32(canonical.data(), canonicalSize),
+        fxc::WriteU32LE(fxc::Crc32(canonical.data(), canonicalSize),
                         legacyHeader.data() + 2U);
-        m_blockCrcState = fxe::UpdateCrc32(
+        m_blockCrcState = fxc::UpdateCrc32(
             m_blockCrcState, legacyHeader.data(), legacyHeader.size());
-        m_blockCrcState = fxe::UpdateCrc32(
+        m_blockCrcState = fxc::UpdateCrc32(
             m_blockCrcState, canonical.data(), canonicalSize);
         m_incomingRoot.blockBytes[m_parsedFrames / KEYFRAME_INTERVAL] +=
             static_cast<uint32_t>(legacyHeader.size() + canonicalSize);
     }
     fixed::Layout storage(m_ops, m_slotScratch.data(), m_slotScratch.size());
-    const uint32_t startedMs = fxe::Millis();
+    const uint32_t startedMs = fxc::Millis();
     const uint8_t slot = static_cast<uint8_t>(m_parsedFrames);
     const Status written = Map(m_transactionKind == TransactionKind::Wire
         ? storage.StageIncomingSlot(m_incomingRoot.resident, slot, decoded)
         : storage.WriteSlot(m_incomingRoot.resident, slot, decoded));
-    ReportTiming(TimingPhase::BodyWrite, fxe::Millis() - startedMs);
+    ReportTiming(TimingPhase::BodyWrite, fxc::Millis() - startedMs);
     if (written != Status::Ok) return written;
     m_incomingRoot.slots[m_parsedFrames] =
         static_cast<uint8_t>(m_parsedFrames);
@@ -642,12 +642,12 @@ Status FrameStore::ParseWireBytes(const uint8_t* bytes, size_t size,
         if (m_recordHeaderRead < WIRE_RECORD_HEADER_BYTES) {
             const size_t count = std::min(
                 WIRE_RECORD_HEADER_BYTES - m_recordHeaderRead, size - source);
-            m_bodyCrcState = fxe::UpdateCrc32(m_bodyCrcState, bytes + source, count);
+            m_bodyCrcState = fxc::UpdateCrc32(m_bodyCrcState, bytes + source, count);
             std::memcpy(m_recordHeader.data() + m_recordHeaderRead,
                         bytes + source, count);
             const size_t block = m_parsedFrames / KEYFRAME_INTERVAL;
             if (m_wireBodyMode == WireBodyMode::Legacy) {
-                m_blockCrcState = fxe::UpdateCrc32(
+                m_blockCrcState = fxc::UpdateCrc32(
                     m_blockCrcState, bytes + source, count);
                 m_incomingRoot.blockBytes[block] +=
                     static_cast<uint32_t>(count);
@@ -656,7 +656,7 @@ Status FrameStore::ParseWireBytes(const uint8_t* bytes, size_t size,
             m_bodyCursor += static_cast<uint32_t>(count);
             m_recordHeaderRead += static_cast<uint16_t>(count);
             if (m_recordHeaderRead != WIRE_RECORD_HEADER_BYTES) continue;
-            m_recordLength = fxe::ReadU16LE(m_recordHeader.data());
+            m_recordLength = fxc::ReadU16LE(m_recordHeader.data());
             if (m_recordLength < 3U ||
                 m_recordLength > WIRE_FRAME_MAX_BYTES ||
                 m_parsedFrames >= m_incomingRoot.manifest.frameCount) {
@@ -665,15 +665,15 @@ Status FrameStore::ParseWireBytes(const uint8_t* bytes, size_t size,
         }
         const size_t count = std::min<size_t>(
             m_recordLength - m_recordPayloadRead, size - source);
-        m_bodyCrcState = fxe::UpdateCrc32(m_bodyCrcState, bytes + source, count);
+        m_bodyCrcState = fxc::UpdateCrc32(m_bodyCrcState, bytes + source, count);
         std::memcpy(m_wireRecord.data() + WIRE_RECORD_HEADER_BYTES +
                         m_recordPayloadRead,
                     bytes + source, count);
-        m_frameCrcState = fxe::UpdateCrc32(
+        m_frameCrcState = fxc::UpdateCrc32(
             m_frameCrcState, bytes + source, count);
         const size_t block = m_parsedFrames / KEYFRAME_INTERVAL;
         if (m_wireBodyMode == WireBodyMode::Legacy) {
-            m_blockCrcState = fxe::UpdateCrc32(
+            m_blockCrcState = fxc::UpdateCrc32(
                 m_blockCrcState, bytes + source, count);
             m_incomingRoot.blockBytes[block] += static_cast<uint32_t>(count);
         }
@@ -742,8 +742,8 @@ Status FrameStore::WriteFrame(const TransactionToken& token,
         return Status::InvalidArgument;
     }
     std::array<uint8_t, WIRE_RECORD_HEADER_BYTES> header{};
-    fxe::WriteU16LE(static_cast<uint16_t>(encodedSize), header.data());
-    fxe::WriteU32LE(fxe::Crc32(encoded.data(), encodedSize),
+    fxc::WriteU16LE(static_cast<uint16_t>(encodedSize), header.data());
+    fxc::WriteU32LE(fxc::Crc32(encoded.data(), encodedSize),
                     header.data() + 2U);
     Status status = ParseWireBytes(header.data(), header.size());
     if (status == Status::Ok) status = ParseWireBytes(encoded.data(), encodedSize);
@@ -903,11 +903,11 @@ Status FrameStore::VerifyIncomingWireBody() {
 Status FrameStore::PrepareCommit(const TransactionToken& token) {
     if (!Owns(token)) return Status::RevisionConflict;
     if (m_commitPrepared) return Status::Ok;
-    const uint32_t startedMs = fxe::Millis();
+    const uint32_t startedMs = fxc::Millis();
     if (m_transactionKind == TransactionKind::Edit) {
         const Status edit = PrepareEdit();
         if (edit != Status::Ok) {
-            ReportTiming(TimingPhase::BodyPrepare, fxe::Millis() - startedMs);
+            ReportTiming(TimingPhase::BodyPrepare, fxc::Millis() - startedMs);
             return edit;
         }
     } else {
@@ -921,7 +921,7 @@ Status FrameStore::PrepareCommit(const TransactionToken& token) {
         uint32_t combinedCrc = 0U;
         uint32_t combinedBytes = 0U;
         for (size_t block = 0U; block < fixed::WIRE_BLOCK_COUNT; ++block) {
-            combinedCrc = fxe::CombineCrc32(
+            combinedCrc = fxc::CombineCrc32(
                 combinedCrc, m_incomingRoot.blockCrc32[block],
                 m_incomingRoot.blockBytes[block]);
             combinedBytes += m_incomingRoot.blockBytes[block];
@@ -937,7 +937,7 @@ Status FrameStore::PrepareCommit(const TransactionToken& token) {
     if (prepared == Status::Ok && m_transactionKind != TransactionKind::Edit) {
         prepared = VerifyIncomingWireBody();
     }
-    ReportTiming(TimingPhase::BodyPrepare, fxe::Millis() - startedMs);
+    ReportTiming(TimingPhase::BodyPrepare, fxc::Millis() - startedMs);
     if (prepared != Status::Ok) return prepared;
     m_commitPrepared = true;
     return Status::Ok;
@@ -949,7 +949,7 @@ Status FrameStore::PublishPreparedCommit(const TransactionToken& token) {
     fixed::Layout storage(m_transactionKind == TransactionKind::Edit
                               ? EditStorageOps() : m_ops,
                           m_slotScratch.data(), m_slotScratch.size());
-    const uint32_t startedMs = fxe::Millis();
+    const uint32_t startedMs = fxc::Millis();
     Status published = Status::Ok;
     if (m_transactionKind == TransactionKind::Edit && m_editHasFrame &&
         !m_editStructural) {
@@ -971,7 +971,7 @@ Status FrameStore::PublishPreparedCommit(const TransactionToken& token) {
                 m_incomingCopy, &m_workspace.summaries));
         }
     }
-    ReportTiming(TimingPhase::RootPublish, fxe::Millis() - startedMs);
+    ReportTiming(TimingPhase::RootPublish, fxc::Millis() - startedMs);
     if (published != Status::Ok) return published;
     if (m_transactionKind != TransactionKind::Edit) {
         if (m_hasCurrent) {
@@ -1148,8 +1148,8 @@ Status FrameStore::ReadWireFrame(
                 nullptr, m_decodeCachedFrame,
                 m_wireRecord.data() + WIRE_RECORD_HEADER_BYTES,
                 WIRE_FRAME_MAX_BYTES, encoded)) return Status::Corrupt;
-        fxe::WriteU16LE(static_cast<uint16_t>(encoded), m_wireRecord.data());
-        fxe::WriteU32LE(fxe::Crc32(
+        fxc::WriteU16LE(static_cast<uint16_t>(encoded), m_wireRecord.data());
+        fxc::WriteU32LE(fxc::Crc32(
             m_wireRecord.data() + WIRE_RECORD_HEADER_BYTES, encoded),
             m_wireRecord.data() + 2U);
         m_wireRecordSize = WIRE_RECORD_HEADER_BYTES + encoded;
@@ -1158,7 +1158,7 @@ Status FrameStore::ReadWireFrame(
     }
     if (cursor >= m_wireRecordSize) return Status::InvalidArgument;
     totalBytes = static_cast<uint32_t>(m_wireRecordSize);
-    bodyCrc32 = fxe::Crc32(m_wireRecord.data(), m_wireRecordSize);
+    bodyCrc32 = fxc::Crc32(m_wireRecord.data(), m_wireRecordSize);
     outSize = std::min<size_t>(capacity, m_wireRecordSize - cursor);
     std::memcpy(out, m_wireRecord.data() + cursor, outSize);
     return Status::Ok;

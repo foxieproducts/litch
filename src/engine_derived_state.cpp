@@ -65,7 +65,7 @@ bool FindKingSquareInFenPlacement(const char* fen,
 } // namespace
 
 void EngineDerivedState::RefreshFromEngine(const IEngine& engine) {
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     const bool wasCheckmate = inCheckmate;
     const bool wasCheck = inCheck;
     const auto previousSide = sideToMove;

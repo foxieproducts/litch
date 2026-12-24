@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "modules/engine_derived_state.hpp"
 #include "modules/led_frame_composer.hpp"
@@ -49,7 +49,7 @@ int main() {
     // physically execute it (CpuMoving), the mover piece LED blinks with a
     // deterministic cadence: 600ms on, 200ms off.
 
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
 
     modules::SettingsStoreConfig settingsCfg;
     settingsCfg.path = "build/test_cpu_move_piece_blink_ux.json";
@@ -105,14 +105,14 @@ int main() {
     in.menuActive = false;
 
     // t=0ms => ON window.
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledFrame, edgeFrame, gridFrame);
     const modules::Rgb onRgb = PieceLedAtSquare(ledFrame, FROM_E2);
     Check(!RgbEq(onRgb, modules::RGB_BLACK), "mover piece LED is on at t=0ms");
 
     // t=700ms => OFF window.
-    fxe::ManualMillis::SetNowMs(700);
+    fxc::ManualMillis::SetNowMs(700);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledFrame, edgeFrame, gridFrame);
     const modules::Rgb offRgb = PieceLedAtSquare(ledFrame, FROM_E2);

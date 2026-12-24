@@ -2,7 +2,7 @@
 
 #include <cstring>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "logger.hpp"
 #include <litch_max/chess_notation.hpp>
 #include "modules/draw_rules.hpp"
@@ -265,6 +265,7 @@ bool GamePersistenceCoordinator::LatchGameVariant(
 }
 
 void GamePersistenceCoordinator::ResetGameVariantForNewGame() {
+    m_rerack.Cancel();
     ClearClockTerminalOutcome();
     m_gameVariant = GameVariant::Undecided;
     m_duckSquare = INVALID_DUCK_SQUARE;
@@ -342,7 +343,7 @@ void GamePersistenceCoordinator::UpdateGameVariantActivation() {
     const runtime::ChessInteractionModel& interaction =
         m_stateMachine.GetChessInteractionModel();
     const bool stable = interaction.board.valid &&
-                        fxe::ElapsedTime(interaction.board.stableSinceMs)
+                        fxc::ElapsedTime(interaction.board.stableSinceMs)
                             .HasElapsed(DUCK_DETECTION_STABLE_MS);
     if (m_pendingSetupPresentationEvents != 0U &&
         interaction.board.valid &&
@@ -471,7 +472,7 @@ bool GamePersistenceCoordinator::RestoreDuckGameState(
     m_duckSquare = durable.duckSquare;
     m_duckTurnPhase = durable.phase;
     m_variantOutcome = durable.outcome;
-    m_variantTerminalStartMs = fxe::Millis();
+    m_variantTerminalStartMs = fxc::Millis();
     m_variantDetectionArmed =
         durable.variant == GameVariant::Undecided;
     if (!durable.pendingChessMoveValid) {
@@ -490,9 +491,11 @@ bool GamePersistenceCoordinator::RestoreDuckGameState(
                           uci.CStr(), applied)) {
         return false;
     }
+    if (!m_pendingDuckTurn.afterFen.Assign(applied.resultingFen.View())) {
+        return false;
+    }
     m_pendingDuckTurn.valid = true;
     m_pendingDuckTurn.uci = uci;
-    m_pendingDuckTurn.afterFen = applied.resultingFen;
     m_pendingDuckTurn.capturedKing = applied.capturedKing;
     m_pendingDuckTurn.winner = WinnerForSide(
         m_engine.GetSideToMove());

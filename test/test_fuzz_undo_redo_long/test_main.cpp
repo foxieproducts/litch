@@ -6,7 +6,7 @@
 #include <cstring>
 #include <utility>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include "modules/beginner_mode_controller.hpp"
 #include "modules/game_persistence_coordinator.hpp"
@@ -982,7 +982,7 @@ bool RunClassicUndoCapacityJourney() {
 int main() {
     std::puts("[FUZZ_UNDO_REDO_LONG] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
 
     // Keep the fuzz output small so failures (and repro logs) are readable.
     // If you need the full state-machine logs, opt in via LITCH_FUZZ_SHOW_LOGS=1.
@@ -1468,11 +1468,11 @@ int main() {
                 for (uint8_t step = 0U; step < promotionChoice; ++step) {
                     sm.HandleButtonEvent(
                         modules::UserButton::Right,
-                        fxe::Button::Event::Press);
+                        fxc::Button::Event::Press);
                 }
                 sm.HandleButtonEvent(
                     modules::UserButton::P1O,
-                    fxe::Button::Event::Press);
+                    fxc::Button::Event::Press);
                 coord.Update();
             }
 

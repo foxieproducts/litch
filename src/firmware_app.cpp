@@ -4,7 +4,7 @@
 #include "firmware/firmware_app_internal.hpp"
 #include "runtime/progress_watchdog.hpp"
 #include "firmware/boot_platform_timing.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #if defined(LITCH_BOOT_ENTRY_DIAGNOSTIC)
 #include "runtime/panic_diagnostic.hpp"
 #endif
@@ -17,9 +17,9 @@ void Setup() {
 #if defined(LITCH_BOOT_ENTRY_DIAGNOSTIC)
     runtime::panic_diagnostic::NoteSetupEntry();
 #endif
-    PlatformBootTiming().setupBeginMs = fxe::Millis();
+    PlatformBootTiming().setupBeginMs = fxc::Millis();
     runtime::StartProgressWatchdog();
-    PlatformBootTiming().watchdogEndMs = fxe::Millis();
+    PlatformBootTiming().watchdogEndMs = fxc::Millis();
     firmware_internal::SetupApp();
     runtime::FeedProgressWatchdog();
 }

@@ -2,7 +2,7 @@
 #include <cstdio>
 
 #include "duck_coordinator_test_support.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/move_confirm_setting.hpp"
 #include "runtime/interaction_dispatcher.hpp"
 
@@ -33,15 +33,15 @@ void Observe(runtime::InteractionDispatcher& dispatcher,
              const uint64_t after) {
     dispatcher.DispatchBoardObservation(
         runtime::BoardObservationEvent{
-            fxe::Millis(), sequence++, before ^ after, after});
+            fxc::Millis(), sequence++, before ^ after, after});
 }
 
 uint64_t CommitQuietDuckTurn(Harness& harness) {
     harness.stateMachine.ApplyPhysicalOccupancySnapshot(
         INITIAL_OCCUPANCY | MaskFor(DUCK_BEFORE));
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
-    fxe::ManualMillis::AdvanceMs(750U);
+    fxc::ManualMillis::AdvanceMs(750U);
     harness.coordinator.Update();
 
     uint64_t physical =
@@ -53,7 +53,7 @@ uint64_t CommitQuietDuckTurn(Harness& harness) {
     physical |= MaskFor(36U);
     duck_coordinator_test::Observe(
         harness.stateMachine, MaskFor(36U), physical);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
 
@@ -68,7 +68,7 @@ uint64_t CommitQuietDuckTurn(Harness& harness) {
 }
 
 void TestDuckChessPieceBounceCannotStartInvisibleTakeback() {
-    fxe::ManualMillis::SetNowMs(4500U);
+    fxc::ManualMillis::SetNowMs(4500U);
     Harness harness("build/test_duck_coord_grace_takeback.json");
     Check(harness.LoadFresh(),
           "Duck grace-takeback harness initializes");
@@ -94,7 +94,7 @@ void TestDuckChessPieceBounceCannotStartInvisibleTakeback() {
 }
 
 void TestGraceTakebackKeepsDuckPlacementTimeCharged() {
-    fxe::ManualMillis::SetNowMs(5000U);
+    fxc::ManualMillis::SetNowMs(5000U);
     Harness harness("build/test_duck_coord_grace_clock.json");
     Check(harness.settings.Load(),
           "Duck grace clock settings load");
@@ -107,9 +107,9 @@ void TestGraceTakebackKeepsDuckPlacementTimeCharged() {
           "Duck grace clock harness initializes");
     harness.stateMachine.ApplyPhysicalOccupancySnapshot(
         INITIAL_OCCUPANCY | MaskFor(DUCK_BEFORE));
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
-    fxe::ManualMillis::AdvanceMs(750U);
+    fxc::ManualMillis::AdvanceMs(750U);
     harness.coordinator.Update();
 
     uint64_t physical =
@@ -121,7 +121,7 @@ void TestGraceTakebackKeepsDuckPlacementTimeCharged() {
     physical |= MaskFor(36U);
     duck_coordinator_test::Observe(
         harness.stateMachine, MaskFor(36U), physical);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
 
@@ -129,11 +129,11 @@ void TestGraceTakebackKeepsDuckPlacementTimeCharged() {
         harness.coordinator.GetGameClock();
     const uint32_t afterChess =
         clock.GetRemainingMs(runtime::ClockSide::White);
-    fxe::ManualMillis::AdvanceMs(500U);
+    fxc::ManualMillis::AdvanceMs(500U);
     harness.coordinator.Update();
     const uint32_t beforeCombinedCommit =
         clock.GetRemainingMs(runtime::ClockSide::White);
-    const uint32_t beforePlacementMs = fxe::Millis();
+    const uint32_t beforePlacementMs = fxc::Millis();
     Check(beforeCombinedCommit < afterChess,
           "Duck grace clock charges mandatory relocation time");
 
@@ -146,7 +146,7 @@ void TestGraceTakebackKeepsDuckPlacementTimeCharged() {
     harness.coordinator.Update();
 
     const uint32_t confirmedClockBoundary = beforeCombinedCommit -
-        (fxe::Millis() - beforePlacementMs);
+        (fxc::Millis() - beforePlacementMs);
 
     runtime::InteractionDispatcher dispatcher(
         harness.stateMachine, harness.coordinator);

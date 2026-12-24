@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/settings_store.hpp"
@@ -79,7 +79,7 @@ void Observe(Fixture& fixture,
              const uint64_t after) {
     fixture.dispatcher.DispatchBoardObservation(
         runtime::BoardObservationEvent{
-            fxe::Millis(), fixture.sequence++, before ^ after, after});
+            fxc::Millis(), fixture.sequence++, before ^ after, after});
 }
 
 void SettleMove(Fixture& fixture,
@@ -90,8 +90,8 @@ void SettleMove(Fixture& fixture,
     const uint64_t lifted = start & ~(1ULL << from);
     Observe(fixture, start, lifted);
     Observe(fixture, lifted, lifted | (1ULL << to));
-    fxe::ManualMillis::AdvanceMs(11U);
-    fixture.dispatcher.DispatchTick(fxe::Millis());
+    fxc::ManualMillis::AdvanceMs(11U);
+    fixture.dispatcher.DispatchTick(fxc::Millis());
     fixture.coordinator.Update();
 }
 
@@ -106,7 +106,7 @@ void BeginGraceUndo(Fixture& fixture, const uint8_t destination) {
 }
 
 void TestClassicMateCanBeTakenBack() {
-    fxe::ManualMillis::SetNowMs(70000U);
+    fxc::ManualMillis::SetNowMs(70000U);
     Fixture fixture("build/test_takeback_terminal_mate.json");
     static constexpr char FEN[] =
         "7k/5Qpp/8/8/8/8/8/K7 w - - 0 1";
@@ -135,7 +135,7 @@ void TestClassicMateCanBeTakenBack() {
 }
 
 void TestPromotionMateCancelRedoRestoresTerminalState() {
-    fxe::ManualMillis::SetNowMs(80000U);
+    fxc::ManualMillis::SetNowMs(80000U);
     Fixture fixture("build/test_takeback_terminal_promotion.json");
     static constexpr char FEN[] =
         "7k/5Ppp/8/8/8/8/8/K7 w - - 0 1";
@@ -146,7 +146,7 @@ void TestPromotionMateCancelRedoRestoresTerminalState() {
     Check(fixture.stateMachine.IsPromotionActive(),
           "promotion mate: choice is requested before commit");
     fixture.stateMachine.HandleButtonEvent(
-        modules::UserButton::P1O, fxe::Button::Event::Press);
+        modules::UserButton::P1O, fxc::Button::Event::Press);
     fixture.coordinator.Update();
     Check(fixture.coordinator.GetEngineDerivedState().inCheckmate,
           "promotion mate: default queen produces checkmate");

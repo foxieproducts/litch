@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../cortex/ota_upload.dart' show readOtaEvidence;
 import 'litch_ota_control_channel.dart';
 import 'ota_attempt_proof.dart';
 
@@ -331,33 +332,13 @@ class OtaPostRebootVerifier {
     OtaChannelFreshness isChannelFresh, {
     required bool Function(T?) retryWhile,
     int? maximumAttempts = 3,
-  }) async {
-    const Duration retryDelay = Duration(milliseconds: 350);
-    bool active = true;
-    Future<T?> recover() async {
-      for (int attempt = 0; ; ++attempt) {
-        if (!active || !isChannelFresh(channel)) {
-          return null;
-        }
-        final T? value = await read(channel);
-        if (!active || !isChannelFresh(channel)) {
-          return null;
-        }
-        if (!retryWhile(value)) {
-          return value;
-        }
-        if (maximumAttempts != null && attempt + 1 >= maximumAttempts) {
-          return null;
-        }
-        await Future<void>.delayed(retryDelay);
-      }
-    }
-
-    try {
-      return await recover().timeout(timeout);
-    } finally {
-      // A timed-out native read may still finish; it cannot start another read.
-      active = false;
-    }
-  }
+  }) => readOtaEvidence(
+    channel,
+    read,
+    isChannelFresh,
+    retryWhile: retryWhile,
+    timeout: timeout,
+    maximumAttempts: maximumAttempts,
+    retryDelay: const Duration(milliseconds: 350),
+  );
 }

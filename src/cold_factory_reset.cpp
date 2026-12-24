@@ -1,6 +1,6 @@
 #include "firmware/cold_factory_reset.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/board_hardware_profile.hpp"
 #include "hardware/user_input_timing.hpp"
 #include "logger.hpp"
@@ -16,13 +16,13 @@ constexpr modules::Rgb GREEN{0U, 112U, 0U};
 RecoveryOwner ReadStableEntryOwner(ColdFactoryResetTarget& target) {
     const auto owner = SelectFactoryResetEntryOwner(target.ReadResetControls());
     if (owner == RecoveryOwner::None) return owner;
-    const uint32_t startedMs = fxe::Millis();
+    const uint32_t startedMs = fxc::Millis();
     do {
         target.WaitForResetInput(SAMPLE_MS);
         if (SelectFactoryResetEntryOwner(target.ReadResetControls()) != owner) {
             return RecoveryOwner::None;
         }
-    } while (fxe::Millis() - startedMs <
+    } while (fxc::Millis() - startedMs <
              hardware::user_input_timing::BUTTON_DEBOUNCE_MS);
     return owner;
 }
@@ -61,13 +61,13 @@ RecoveryActionFailure RunColdFactoryReset(
         "boot: factory reset armed owner=%s (release Down, then hold X and Circle for two seconds)",
         owner == RecoveryOwner::P1 ? "P1" : "P2");
     auto& policy = target.Policy();
-    const uint32_t promptStartedMs = fxe::Millis();
+    const uint32_t promptStartedMs = fxc::Millis();
     policy.BeginColdFactoryReset(promptStartedMs);
     bool shownOn = true;
 
     while (true) {
         const auto input = NormalizeFactoryResetInput(target.ReadResetControls(), owner);
-        const uint32_t nowMs = fxe::Millis();
+        const uint32_t nowMs = fxc::Millis();
         const auto update = policy.Update(input, nowMs);
         if (update.snapshot.state == RecoveryState::Inactive) break;
 
@@ -81,13 +81,13 @@ RecoveryActionFailure RunColdFactoryReset(
         }
         if (update.action != RecoveryAction::None) {
             const auto failure = ExecuteRecoveryActionSequence(update.action, target);
-            policy.ReportActionFailure(failure, fxe::Millis());
+            policy.ReportActionFailure(failure, fxc::Millis());
             return failure;
         }
         target.WaitForResetInput(SAMPLE_MS);
     }
 
-    policy.Begin(RecoveryCause::None, RecoveryBeginMode::ArmImmediately, fxe::Millis());
+    policy.Begin(RecoveryCause::None, RecoveryBeginMode::ArmImmediately, fxc::Millis());
     target.ShowResetControls(modules::RGB_BLACK);
     return RecoveryActionFailure::None;
 }

@@ -86,7 +86,7 @@ bool GamePersistenceCoordinator::LoadSettingsForRecovery() {
     if (!marker.add(m_guidedRequest.id) || !marker.add(static_cast<uint8_t>(guided_resume::Phase::Idle)) ||
         !marker.add(static_cast<uint8_t>(guided_resume::Operation::DiscardHeldGame)) ||
         !marker.add(generation) || m_snapshotDocument.overflowed() ||
-        measureJson(m_snapshotDocument) >= fxe::SETTINGS_STORE_MAX_FILE_SIZE_BYTES)
+        measureJson(m_snapshotDocument) >= fxc::SETTINGS_STORE_MAX_FILE_SIZE_BYTES)
         return false;
     (void)doc.set(m_snapshotDocument);
     m_guidedSaveGeneration.store(generation, std::memory_order_release);
@@ -197,7 +197,7 @@ void GamePersistenceCoordinator::RecordAcceptedHintDiagnostic() {
         !m_diagnosticFen.Equals(m_cachedFen.View()) ||
         m_hintDiagnostics.firstAcceptedHintValid) return;
     m_hintDiagnostics.firstAcceptedHintValid = true;
-    m_hintDiagnostics.firstAcceptedHintAtMs = fxe::Millis();
+    m_hintDiagnostics.firstAcceptedHintAtMs = fxc::Millis();
 }
 
 uint32_t GamePersistenceCoordinator::NextClockIdentity(

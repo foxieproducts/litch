@@ -6,8 +6,8 @@
 #include <cstring>
 #include <thread>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "modules/async_think_worker.hpp"
 #include "modules/beginner_mode_controller.hpp"
 #include <litch_max/chess_notation.hpp>
@@ -25,8 +25,8 @@
 #include "runtime/interaction_model_snapshot_builder.hpp"
 #include "../../src/virtual_litch_session_internal.hpp"
 
-void CheckCpuThinkingJourneys(fxe::test_support::TestResults& results);
-void CheckDuckPlacementPublicationPanel(fxe::test_support::TestResults& results);
+void CheckCpuThinkingJourneys(fxc::test_support::TestResults& results);
+void CheckDuckPlacementPublicationPanel(fxc::test_support::TestResults& results);
 
 namespace {
 
@@ -327,7 +327,7 @@ void ObserveExpectedBoard(runtime::GameStateMachine& stateMachine,
     runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
     const uint64_t occupied = stateMachine.GetExpectedOccupancyMask();
     (void)dispatcher.DispatchBoardObservation({
-        fxe::Millis(), 1U,
+        fxc::Millis(), 1U,
         stateMachine.GetPhysicalOccupancyMask() ^ occupied, occupied});
 }
 
@@ -395,7 +395,7 @@ bool SamePixel(const virtual_litch_color a, const virtual_litch_color b) {
 }
 
 void CheckPollReturnIsNotWorkerQuiescence(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     ControlledHintEngine engine;
     modules::AsyncThinkWorker worker;
     (void)engine.SetFen(POSITION_X);
@@ -417,7 +417,7 @@ void CheckPollReturnIsNotWorkerQuiescence(
 }
 
 void CheckClassicResultWaitsForWorkerCleanup(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     constexpr const char* PATH =
         "build/test_async_engine_classic_result_cleanup.json";
     RemoveSettingsFiles(PATH);
@@ -463,7 +463,7 @@ void CheckClassicResultWaitsForWorkerCleanup(
             projectedWhileOwned && worker.IsActive() &&
             engine.unsafeEngineAccesses.load() == unsafeBeforeSnapshot,
         "Home snapshots requested thinking state and the observed board's Hint affordance without reading the worker-owned engine");
-    fxe::ManualMillis::AdvanceMs(500U);
+    fxc::ManualMillis::AdvanceMs(500U);
     results.Check(engine.PublishCandidate(1U),
                   "controlled calculation publishes its qualified root after500ms before the statistics tail");
     engine.ReleaseFirstPoll();
@@ -501,7 +501,7 @@ void CheckClassicResultWaitsForWorkerCleanup(
 }
 
 void CheckEmptyOpeningWaitsForWorkerCleanup(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     constexpr const char* PATH = "build/test_async_engine_empty_opening_cleanup.json";
     RemoveSettingsFiles(PATH);
     modules::SettingsStoreConfig settingsConfig;
@@ -518,7 +518,7 @@ void CheckEmptyOpeningWaitsForWorkerCleanup(
     results.Check(coordinator.LoadOrInitialize(), "empty opening cleanup initializes a fresh game");
     ObserveExpectedBoard(stateMachine, coordinator);
     runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
-    dispatcher.DispatchTick(fxe::Millis());
+    dispatcher.DispatchTick(fxc::Millis());
     coordinator.Update();
     results.Check(engine.WaitForPollEntry() && worker.IsActive(),
                   "opening Hint owns the real worker");
@@ -530,11 +530,11 @@ void CheckEmptyOpeningWaitsForWorkerCleanup(
     const uint32_t white = coordinator.GetGameClock().GetRemainingMs(runtime::ClockSide::White);
     const auto history = coordinator.GetGameHistoryPersistenceState();
     (void)dispatcher.DispatchBoardObservation({
-        fxe::Millis(), stateMachine.GetLastBoardObservationSequence() + 1U,
+        fxc::Millis(), stateMachine.GetLastBoardObservationSequence() + 1U,
         INITIAL_OCCUPANCY, 0ULL});
     for (uint32_t tick = 0U; tick < 3U; ++tick) {
-        fxe::ManualMillis::AdvanceMs(500U);
-        dispatcher.DispatchTick(fxe::Millis());
+        fxc::ManualMillis::AdvanceMs(500U);
+        dispatcher.DispatchTick(fxc::Millis());
         coordinator.Update();
     }
     results.Check(worker.IsActive() && engine.unsafeEngineAccesses.load() == 0U &&
@@ -548,8 +548,8 @@ void CheckEmptyOpeningWaitsForWorkerCleanup(
     const uint32_t starts = engine.startThinkCalls.load();
     const auto revision = settings.GetRevision();
     for (uint32_t tick = 0U; tick < 3U; ++tick) {
-        fxe::ManualMillis::AdvanceMs(500U);
-        dispatcher.DispatchTick(fxe::Millis());
+        fxc::ManualMillis::AdvanceMs(500U);
+        dispatcher.DispatchTick(fxc::Millis());
         coordinator.Update();
     }
     uint8_t from = 64U;
@@ -574,7 +574,7 @@ void CheckEmptyOpeningWaitsForWorkerCleanup(
                 coordinator.GetGameClock().GetRemainingMs(runtime::ClockSide::White));
 }
 
-void CheckCpuTakeoverWaitsForHint(fxe::test_support::TestResults& results,
+void CheckCpuTakeoverWaitsForHint(fxc::test_support::TestResults& results,
                                 const bool duringCleanup,
                                 const bool changeSeat,
                                 const bool duck = false) {
@@ -614,13 +614,13 @@ void CheckCpuTakeoverWaitsForHint(fxe::test_support::TestResults& results,
     results.Check(coordinator.LoadOrInitialize(), "CPU takeover coordinator load");
     runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
     (void)dispatcher.DispatchBoardObservation({
-        fxe::Millis(), 1U,
+        fxc::Millis(), 1U,
         duck ? POSITION_X_OCCUPANCY | (UINT64_C(1) << 24U) : INITIAL_OCCUPANCY,
         duck ? POSITION_X_OCCUPANCY | (UINT64_C(1) << 24U) : INITIAL_OCCUPANCY});
     coordinator.Update();
     results.Check(engine.WaitForPollEntry() && worker.IsActive(),
                   "human Hint owns engine before CPU takeover");
-    fxe::ManualMillis::SetNowMs(fxe::Millis() + 500U);
+    fxc::ManualMillis::SetNowMs(fxc::Millis() + 500U);
     results.Check(engine.PublishCandidate(1U),
                   "human Hint publishes a scored root through the real worker mailbox after500ms before takeover");
     coordinator.RequestHintToggle();
@@ -665,8 +665,8 @@ void CheckCpuTakeoverWaitsForHint(fxe::test_support::TestResults& results,
         results.Check(engine.WaitForStatsEntry() && worker.IsActive(),
                       "CPU takeover occurs inside the real worker cleanup tail");
     }
-    fxe::ManualMillis::SetNowMs(fxe::Millis() + 10U);
-    dispatcher.DispatchTick(fxe::Millis());
+    fxc::ManualMillis::SetNowMs(fxc::Millis() + 10U);
+    dispatcher.DispatchTick(fxc::Millis());
     modules::ControlMutationCallbacks callbacks;
     callbacks.context = &coordinator;
     callbacks.cancelCpuWork = [](void* context) {
@@ -743,7 +743,7 @@ void CheckCpuTakeoverWaitsForHint(fxe::test_support::TestResults& results,
 }
 
 void CheckCancelBeforeReadyAndRetry(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     constexpr const char* PATH =
         "build/test_async_engine_ownership_cancel_before_ready.json";
     RemoveSettingsFiles(PATH);
@@ -817,14 +817,14 @@ void CheckCancelBeforeReadyAndRetry(
     const uint64_t observedBefore =
         stateMachine.GetPhysicalOccupancyMask();
     (void)dispatcher.DispatchBoardObservation({
-        fxe::Millis(), stateMachine.GetLastBoardObservationSequence() + 1U,
+        fxc::Millis(), stateMachine.GetLastBoardObservationSequence() + 1U,
         observedBefore ^ POSITION_Y_OCCUPANCY,
         POSITION_Y_OCCUPANCY});
     coordinator.Update();
     results.Check(engine.startThinkCalls.load() == 2U &&
                       engine.WaitForPollEntry() && worker.IsActive(),
                   "next-position Hint owns the worker before its controlled completion");
-    fxe::ManualMillis::AdvanceMs(500U);
+    fxc::ManualMillis::AdvanceMs(500U);
     results.Check(engine.PublishCandidate(1U),
                   "the replacement calculation publishes its qualified current-Y root at500ms");
     engine.ReleaseFirstPoll();
@@ -872,7 +872,7 @@ void CheckCancelBeforeReadyAndRetry(
 }
 
 void CheckReadyBeforeCancel(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     constexpr const char* PATH =
         "build/test_async_engine_ownership_ready_before_cancel.json";
     RemoveSettingsFiles(PATH);
@@ -934,7 +934,7 @@ void CheckReadyBeforeCancel(
 }
 
 void CheckPendingMoveSurvivesCancellation(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     constexpr const char* PATH =
         "build/test_async_engine_ownership_pending_move.json";
     RemoveSettingsFiles(PATH);
@@ -957,7 +957,7 @@ void CheckPendingMoveSurvivesCancellation(
     uint64_t physical = 0ULL;
     const auto observe = [&](const uint64_t occupied) {
         sequence = dispatcher.DispatchBoardObservation({
-            fxe::Millis(), sequence + 1U, physical ^ occupied, occupied});
+            fxc::Millis(), sequence + 1U, physical ^ occupied, occupied});
         physical = occupied;
         coordinator.Update();
     };
@@ -975,7 +975,7 @@ void CheckPendingMoveSurvivesCancellation(
     observe(afterMoveOccupancy);
     // Quiet moves pass through the production settle tick before exposing the
     // reducer action token, even when this fixture configures a zero duration.
-    dispatcher.DispatchTick(fxe::Millis());
+    dispatcher.DispatchTick(fxc::Millis());
     coordinator.Update();
 
     const uint32_t pendingToken =
@@ -1031,7 +1031,7 @@ void CheckPendingMoveSurvivesCancellation(
 }
 
 void CheckNewGameControlTruthfullyRetries(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     constexpr const char* PATH =
         "build/test_async_engine_ownership_new_game.json";
     RemoveSettingsFiles(PATH);
@@ -1110,7 +1110,7 @@ void CheckNewGameControlTruthfullyRetries(
 }
 
 void CheckLoadOrInitializeReuseRetries(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     constexpr const char* PATH =
         "build/test_async_engine_ownership_reinitialize.json";
     RemoveSettingsFiles(PATH);
@@ -1179,7 +1179,7 @@ void CheckLoadOrInitializeReuseRetries(
 }
 
 void CheckClockTimeoutWaitsForQuiescence(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     constexpr const char* PATH =
         "build/test_async_engine_ownership_clock_timeout.json";
     RemoveSettingsFiles(PATH);
@@ -1206,7 +1206,7 @@ void CheckClockTimeoutWaitsForQuiescence(
     uint64_t physical = 0ULL;
     const auto observe = [&](const uint64_t occupied) {
         sequence = dispatcher.DispatchBoardObservation({
-            fxe::Millis(), sequence + 1U, physical ^ occupied, occupied});
+            fxc::Millis(), sequence + 1U, physical ^ occupied, occupied});
         physical = occupied;
         coordinator.Update();
     };
@@ -1215,7 +1215,7 @@ void CheckClockTimeoutWaitsForQuiescence(
     results.Check(engine.WaitForWorkerCompletion(worker, 1U),
                   "opening-side Hint completes before clock fixture move");
     coordinator.Update();
-    fxe::ManualMillis::AdvanceMs(750U);
+    fxc::ManualMillis::AdvanceMs(750U);
 
     observe(POSITION_X_OCCUPANCY & ~(UINT64_C(1) << 36U));
     coordinator.UpdateLegalDestinationsMask();
@@ -1223,7 +1223,7 @@ void CheckClockTimeoutWaitsForQuiescence(
         (POSITION_X_OCCUPANCY & ~(UINT64_C(1) << 36U)) |
         (UINT64_C(1) << 28U);
     observe(afterMoveOccupancy);
-    dispatcher.DispatchTick(fxe::Millis());
+    dispatcher.DispatchTick(fxc::Millis());
     coordinator.Update();
     results.Check(
         coordinator.GetUndoHistoryMoveCount() == 1U &&
@@ -1240,7 +1240,7 @@ void CheckClockTimeoutWaitsForQuiescence(
     results.Check(!coordinator.GetGameClock().IsPaused(),
                   "post-commit cadence resumes the acknowledged position's clock");
 
-    fxe::ManualMillis::AdvanceMs(60000U);
+    fxc::ManualMillis::AdvanceMs(60000U);
     coordinator.Update();
     results.Check(
         coordinator.HasClockTerminalOutcome() && worker.IsActive() &&
@@ -1289,7 +1289,7 @@ void CheckClockTimeoutWaitsForQuiescence(
 }
 
 void CheckFastFinalUndoRearmWaitsForQuiescence(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     constexpr const char* PATH =
         "build/test_async_engine_ownership_final_undo.json";
     RemoveSettingsFiles(PATH);
@@ -1315,7 +1315,7 @@ void CheckFastFinalUndoRearmWaitsForQuiescence(
     uint64_t physical = 0ULL;
     const auto dispatchOnly = [&](const uint64_t occupied) {
         sequence = dispatcher.DispatchBoardObservation({
-            fxe::Millis(), sequence + 1U, physical ^ occupied, occupied});
+            fxc::Millis(), sequence + 1U, physical ^ occupied, occupied});
         physical = occupied;
     };
     const auto observe = [&](const uint64_t occupied) {
@@ -1345,7 +1345,7 @@ void CheckFastFinalUndoRearmWaitsForQuiescence(
         (POSITION_X_OCCUPANCY & ~(UINT64_C(1) << 36U)) |
         (UINT64_C(1) << 28U);
     dispatchOnly(afterMoveOccupancy);
-    dispatcher.DispatchTick(fxe::Millis());
+    dispatcher.DispatchTick(fxc::Millis());
     coordinator.Update();
     results.Check(
         coordinator.GetUndoHistoryMoveCount() == 0U && worker.IsActive(),
@@ -1373,8 +1373,8 @@ void CheckFastFinalUndoRearmWaitsForQuiescence(
     // a new Hint while the completed-Undo close window is still retained.
     dispatchOnly(afterMoveOccupancy & ~(UINT64_C(1) << 28U));
     dispatchOnly(POSITION_X_OCCUPANCY);
-    fxe::ManualMillis::AdvanceMs(1U);
-    dispatcher.DispatchTick(fxe::Millis());
+    fxc::ManualMillis::AdvanceMs(1U);
+    dispatcher.DispatchTick(fxc::Millis());
     coordinator.Update();
     results.Check(
         engine.startThinkCalls.load() + 1U == blockedStart &&
@@ -1468,7 +1468,7 @@ void CheckFastFinalUndoRearmWaitsForQuiescence(
 }
 
 void CheckStartOnlySettingAdmitsBackgroundHint(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     constexpr const char* PATH =
         "build/test_async_engine_ownership_start_only_setting.json";
     RemoveSettingsFiles(PATH);
@@ -1489,7 +1489,7 @@ void CheckStartOnlySettingAdmitsBackgroundHint(
                   "start-only ownership coordinator load");
     runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
     (void)dispatcher.DispatchBoardObservation({
-        fxe::Millis(), 1U, INITIAL_OCCUPANCY, INITIAL_OCCUPANCY});
+        fxc::Millis(), 1U, INITIAL_OCCUPANCY, INITIAL_OCCUPANCY});
     coordinator.Update();
     results.Check(engine.WaitForPollEntry() && worker.IsActive(),
                   "initial-position Hint owns engine before setting request");
@@ -1551,7 +1551,7 @@ void CheckStartOnlySettingAdmitsBackgroundHint(
 }
 
 void CheckAdmittedFirstPlayerIntentRetriesAfterWorker(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     constexpr const char* PATH =
         "build/test_async_engine_ownership_admitted_setting.json";
     RemoveSettingsFiles(PATH);
@@ -1572,7 +1572,7 @@ void CheckAdmittedFirstPlayerIntentRetriesAfterWorker(
                   "admitted-setting coordinator load");
     runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
     (void)dispatcher.DispatchBoardObservation({
-        fxe::Millis(), 1U, INITIAL_OCCUPANCY, INITIAL_OCCUPANCY});
+        fxc::Millis(), 1U, INITIAL_OCCUPANCY, INITIAL_OCCUPANCY});
     coordinator.Update();
     results.Check(engine.WaitForPollEntry() && worker.IsActive(),
                   "admitted-setting fixture owns engine with Hint");
@@ -1618,7 +1618,7 @@ void CheckAdmittedFirstPlayerIntentRetriesAfterWorker(
 }
 
 void CheckProgressiveHintWindowAndStages(
-    fxe::test_support::TestResults& results, const bool automatic,
+    fxc::test_support::TestResults& results, const bool automatic,
     const uint8_t manualCeiling, const bool earlyCompletion,
     const bool duck = false) {
     constexpr const char* PATH = "build/test_progressive_hint_window.json";
@@ -1646,7 +1646,7 @@ void CheckProgressiveHintWindowAndStages(
     }
     // One corpus crosses millis wrap; no search timing depends on wall time.
     const uint32_t startMs = automatic ? UINT32_MAX - 200U : 10000U;
-    fxe::ManualMillis::SetNowMs(startMs);
+    fxc::ManualMillis::SetNowMs(startMs);
     ControlledHintEngine engine;
     engine.refineBest = true;
     runtime::GameStateMachine sm(MakeStateMachineConfig());
@@ -1661,7 +1661,7 @@ void CheckProgressiveHintWindowAndStages(
     uint64_t physical = 0ULL;
     const auto observe = [&](const uint64_t occupied) {
         sequence = dispatcher.DispatchBoardObservation({
-            fxe::Millis(), sequence + 1U, physical ^ occupied, occupied});
+            fxc::Millis(), sequence + 1U, physical ^ occupied, occupied});
         physical = occupied;
         coordinator.Update();
     };
@@ -1692,7 +1692,7 @@ void CheckProgressiveHintWindowAndStages(
                         "checkpoint=%s elapsed=%lu phase=%u selected=%u "
                         "hint=%u actual=%u-%u target=%u rgbw=%u,%u,%u,%u\n",
                         duck ? "Duck" : "Classic", automatic, earlyCompletion,
-                        checkpoint, static_cast<unsigned long>(fxe::Millis() - startMs),
+                        checkpoint, static_cast<unsigned long>(fxc::Millis() - startMs),
                         static_cast<unsigned>(sm.GetChessInteractionModel().phase.tag),
                         sm.GetChessInteractionModel().phase.selectedSquare,
                         targetHint, hintFrom, hintTo, targetSquare,
@@ -1719,7 +1719,7 @@ void CheckProgressiveHintWindowAndStages(
                   "hint has one90second analysis window without old level/node caps");
     const uint32_t cancelBefore = engine.cancelThinkCalls.load();
     const uint32_t getterBefore = engine.classicResultReads.load();
-    fxe::ManualMillis::SetNowMs(startMs + (earlyCompletion ? 50U : 499U));
+    fxc::ManualMillis::SetNowMs(startMs + (earlyCompletion ? 50U : 499U));
     if (!automatic) coordinator.RequestHintToggle();
     else sm.SetHintDisplayRequested(true); // Existing Coaching visibility adapter; no manual request.
     coordinator.Update();
@@ -1727,7 +1727,7 @@ void CheckProgressiveHintWindowAndStages(
                   "manual O and automatic Coaching retain pending intent before the common500ms scored-root boundary");
     observe(baselineOccupancy & ~(UINT64_C(1) << 48U));
     coordinator.UpdateLegalDestinationsMask();
-    fxe::ManualMillis::SetNowMs(startMs + 500U);
+    fxc::ManualMillis::SetNowMs(startMs + 500U);
     results.Check(engine.PublishCandidate(1U), "worker publishes a legal scored first root at500ms");
     coordinator.Update();
     results.Check(hintIs(48U, 40U) && worker.IsActive(),
@@ -1746,12 +1746,12 @@ void CheckProgressiveHintWindowAndStages(
                       shownColors[41U].g == hiddenColors[41U].g &&
                       shownColors[41U].b == hiddenColors[41U].b,
                   "first live Hint preserves its full opposite target rail while b3 retains ordinary pre-budget output");
-    fxe::ManualMillis::SetNowMs(startMs + 1000U);
+    fxc::ManualMillis::SetNowMs(startMs + 1000U);
     coordinator.Update();
     results.Check(worker.IsActive() && hintIs(48U, 40U),
                   "one-second request window retains actual calculated hint");
     results.Check(engine.PublishCandidate(2U), "same worker publishes refined actual best");
-    fxe::ManualMillis::SetNowMs(startMs + 3000U);
+    fxc::ManualMillis::SetNowMs(startMs + 3000U);
     coordinator.Update();
     results.Check(hintIs(48U, 40U), "refinement cannot retarget a held piece");
     coordinator.SetBoardSettingsActive(true);
@@ -1803,19 +1803,19 @@ void CheckProgressiveHintWindowAndStages(
                       engine.classicResultReads.load() == getterBefore,
                   "explicit request reads latest active snapshot immediately without cancel/live getter");
     for (const uint32_t waited : {10000U, 30000U, 89999U}) {
-        fxe::ManualMillis::SetNowMs(startMs + waited);
+        fxc::ManualMillis::SetNowMs(startMs + waited);
         coordinator.Update();
         results.Check(worker.IsActive() && engine.startThinkCalls.load() == 1U &&
                           hintIs(36U, 28U),
                       "one background search remains active through10s30sandjustbefore90s");
     }
     observe(baselineOccupancy & ~(UINT64_C(1) << 36U));
-    fxe::ManualMillis::SetNowMs(startMs + 90000U);
+    fxc::ManualMillis::SetNowMs(startMs + 90000U);
     engine.ReleaseFirstPoll();
     results.Check(engine.WaitForWorkerCompletion(worker, 1U),
                   "controlled deadline publishes terminal result through real worker cleanup");
     coordinator.Update();
-    fxe::ManualMillis::AdvanceMs(10000U);
+    fxc::ManualMillis::AdvanceMs(10000U);
     uint8_t terminalProgress = 0U;
     modules::UciMove terminalBest;
     uint32_t terminalElapsed = 0U;
@@ -1843,7 +1843,7 @@ void CheckProgressiveHintWindowAndStages(
 }
 
 void CheckHintCandidateAcrossPickupTimings(
-    fxe::test_support::TestResults& results,
+    fxc::test_support::TestResults& results,
     const uint32_t pickupAtMs) {
     constexpr const char* PATH = "build/test_hint_pickup_timing.json";
     RemoveSettingsFiles(PATH);
@@ -1855,7 +1855,7 @@ void CheckHintCandidateAcrossPickupTimings(
     settings.Doc()["HINT_LEVEL"] = 8U;
     settings.Doc()["P1_PIECE_WHEEL"] = 0U;
 
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     ControlledHintEngine engine;
     engine.refineBest = true;
     runtime::GameStateMachine stateMachine(MakeStateMachineConfig());
@@ -1871,7 +1871,7 @@ void CheckHintCandidateAcrossPickupTimings(
     uint64_t physical = 0ULL;
     const auto observe = [&](const uint64_t occupied) {
         sequence = dispatcher.DispatchBoardObservation({
-            fxe::Millis(), sequence + 1U, physical ^ occupied, occupied});
+            fxc::Millis(), sequence + 1U, physical ^ occupied, occupied});
         physical = occupied;
         coordinator.Update();
     };
@@ -1890,26 +1890,26 @@ void CheckHintCandidateAcrossPickupTimings(
     coordinator.RequestHintToggle();
     coordinator.Update();
 
-    fxe::ManualMillis::SetNowMs(pickupAtMs);
+    fxc::ManualMillis::SetNowMs(pickupAtMs);
     observe(baselineOccupancy & ~(UINT64_C(1) << 48U));
     coordinator.UpdateLegalDestinationsMask();
 
     const uint32_t firstCandidateAtMs = pickupAtMs + 500U;
-    fxe::ManualMillis::SetNowMs(firstCandidateAtMs);
+    fxc::ManualMillis::SetNowMs(firstCandidateAtMs);
     results.Check(engine.PublishCandidate(1U),
                   "first candidate publishes while piece remains held");
     coordinator.Update();
     results.Check(hintIs(48U, 40U),
                   "best available hint becomes visible during held pickup");
 
-    fxe::ManualMillis::SetNowMs(firstCandidateAtMs + 100U);
+    fxc::ManualMillis::SetNowMs(firstCandidateAtMs + 100U);
     results.Check(engine.PublishCandidate(2U),
                   "deeper candidate publishes during the same pickup");
     coordinator.Update();
     results.Check(hintIs(48U, 40U),
                   "deeper refinement cannot retarget a held piece");
 
-    fxe::ManualMillis::SetNowMs(firstCandidateAtMs + 200U);
+    fxc::ManualMillis::SetNowMs(firstCandidateAtMs + 200U);
     observe(baselineOccupancy);
     results.Check(hintIs(36U, 28U),
                   "latest completed candidate appears after pickup returns Idle");
@@ -1934,14 +1934,14 @@ void CheckHintCandidateAcrossPickupTimings(
 
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    fxe::test_support::TestResults results("ASYNC_ENGINE_OWNERSHIP");
+    fxc::test_support::TestResults results("ASYNC_ENGINE_OWNERSHIP");
     results.Start();
     if (std::getenv("LITCH_DUCK_PLACEMENT_PANEL") != nullptr) {
         CheckDuckPlacementPublicationPanel(results);
         return results.Finish();
     }
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     CheckPollReturnIsNotWorkerQuiescence(results);
     CheckClassicResultWaitsForWorkerCleanup(results);
     CheckEmptyOpeningWaitsForWorkerCleanup(results);

@@ -111,7 +111,7 @@ bool EncodeHardwareTestRecord(const HardwareTestRecord& record,
                        static_cast<unsigned long>(record.radioDurationMs))) {
         return false;
     }
-    fxe::FixedString<16> suffix;
+    fxc::FixedString<16> suffix;
     if (!suffix.Format("|%08lX",
                        static_cast<unsigned long>(Crc32(prefix.View())))) {
         return false;

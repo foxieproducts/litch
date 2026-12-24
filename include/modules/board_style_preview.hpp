@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "modules/checkmate_animation_setting.hpp"
 #include "modules/settle_animation_setting.hpp"
 
@@ -36,7 +36,7 @@ class BoardStylePreview final {
 
   private:
     BoardStylePreviewFrame m_frame{};
-    fxe::ElapsedTime m_elapsed;
+    fxc::ElapsedTime m_elapsed;
     bool m_anchorPending = false;
 };
 

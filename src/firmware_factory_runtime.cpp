@@ -7,7 +7,7 @@
 #include "firmware/firmware_tasks_internal.hpp"
 #include "firmware/litchcraft_persistence_runtime.hpp"
 #include "firmware/ota_boot_health.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include "modules/ota_runtime_acceptance.hpp"
 #include "runtime/progress_watchdog.hpp"
@@ -15,7 +15,7 @@
 namespace firmware_internal {
 
 void LoopFactoryRuntime(FirmwareSystem& sys) {
-    const uint32_t loopStartedAtMs = fxe::Millis();
+    const uint32_t loopStartedAtMs = fxc::Millis();
     (void)PollRuntimeBootHealth(sys);
     PollLedPowerSourceStatus(sys, loopStartedAtMs);
     sys.ble.DrainEventQueue();
@@ -35,7 +35,7 @@ void LoopFactoryRuntime(FirmwareSystem& sys) {
         PollButtonsAndDispatch();
         // A hold may start during button dispatch. Tick it with a later clock
         // sample so elapsed time stays valid even when polling crosses a millisecond.
-        const uint32_t nowMs = fxe::Millis();
+        const uint32_t nowMs = fxc::Millis();
         if (sys.hardwareTest.IsActive()) {
             if (hardware::HasFourLedSquares(sys.runtimeHardware.resolved.revision)) {
                 sys.hardwareTest.ReportMotionPresence(

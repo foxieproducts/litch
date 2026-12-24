@@ -12,14 +12,14 @@
 
 #include "firmware/usb_boot_probe.hpp"
 #include "firmware/native_usb_reset_recovery.hpp"
-#include "foxie_embedded/console.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/console.hpp"
+#include "fxc/millis.hpp"
 
 namespace {
 
 // [DEBUG-b5f1] First 64 control/lifecycle/startup events of one diagnostic boot.
 // ISR records contain no time calls, logging, allocation or waits. Task markers
-// use fxe::Millis(), truncated to 24 bits; trials must finish within 4 hours.
+// use fxc::Millis(), truncated to 24 bits; trials must finish within 4 hours.
 constexpr unsigned USB_PROBE_WORDS = 64U;
 static_assert(std::atomic<uint32_t>::is_always_lock_free);
 DRAM_ATTR std::atomic<uint32_t> g_usbProbeCount{0U};
@@ -49,7 +49,7 @@ void IRAM_ATTR RecordUsbProbe(const uint32_t word, const bool isSetup = false) {
 
 void RecordUsbTaskMarker(const uint8_t marker) {
     RecordUsbProbe((static_cast<uint32_t>(marker) << 24U) |
-                   (fxe::Millis() & 0x00FFFFFFU));
+                   (fxc::Millis() & 0x00FFFFFFU));
 }
 
 } // namespace
@@ -178,7 +178,7 @@ void RecordUsbBootServicesReady() {
     RecordUsbTaskMarker(0xF4U);
 }
 
-void PrintUsbBootProbe(fxe::Console& console) {
+void PrintUsbBootProbe(fxc::Console& console) {
     const auto count = g_usbProbeCount.load(std::memory_order_acquire);
     const auto retained = count < USB_PROBE_WORDS ? count : USB_PROBE_WORDS;
     const auto published0 = g_usbProbePublished[0].load(std::memory_order_acquire);

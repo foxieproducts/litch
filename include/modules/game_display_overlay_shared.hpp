@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "modules/rgb.hpp"
 
 namespace modules::game_display_overlay_shared {
@@ -18,7 +18,7 @@ struct Timeline {
 template <size_t N>
 struct TimedSnapshotOverlayState {
     bool active = false;
-    fxe::ElapsedTime elapsed;
+    fxc::ElapsedTime elapsed;
     std::array<Rgb, N> snapshot{};
 };
 
@@ -59,7 +59,7 @@ inline uint8_t ComputeAlpha255(const Timeline& timeline, const uint32_t elapsedM
 template <size_t N>
 inline void ResetTimedSnapshotOverlay(TimedSnapshotOverlayState<N>& state) {
     state.active = false;
-    state.elapsed = fxe::ElapsedTime();
+    state.elapsed = fxc::ElapsedTime();
 }
 
 template <size_t N>

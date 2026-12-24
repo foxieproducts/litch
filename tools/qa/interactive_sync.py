@@ -107,7 +107,9 @@ OPTIONAL_FOR_NAMED_CASES = {
     "test/native_connected_engine_test.dart": FLUTTER_BACKENDS["test/native_connected_engine_test.dart"],
 }
 
-SOFTWARE_PROFILES = ("focused", "fast", "bridge", "all", "full")
+SOFTWARE_PROFILES = ("focused", "fast", "bridge", "all", "full", "local-parallel")
+SYNC_JOURNEY = "test/virtual_litch_interactive_sync_journey_test.dart"
+LOCAL_JOURNEY_GROUPS = 16
 PHYSICAL_CHECKS = ("drawing", "frame_edit", "playback", "board_input")
 MAX_PHYSICAL_INPUT_BYTES = 1024 * 1024
 MAX_FAILURE_LABELS = 64
@@ -806,13 +808,20 @@ def _run_flutter(tests: Iterable[str], root: Path, env: dict[str, str], dry_run:
                  *, full: bool = False, focused: bool = False,
                  plain_names: Iterable[str] = (), shard_index: int | None = None,
                  total_shards: int | None = None, concurrency: int | None = None,
-                 reporter: str = "json") -> dict | None:
+                 reporter: str = "json", local_groups: tuple[str, ...] = ()) -> dict | None:
     tests = tuple(tests)
     app = root / "app"
     plain_names = tuple(plain_names)
     shard_options = ({} if shard_index is None else
                      {"shard_index": shard_index, "total_shards": total_shards})
-    command = _flutter_command(tests, full=full, plain_names=plain_names,
+    scheduled = tests
+    if local_groups:
+        _require(not full and not focused and not plain_names and not shard_options and
+                 tests == tuple(_full_tests(root)) and SYNC_JOURNEY in tests and
+                 len(set(local_groups)) == len(local_groups) == LOCAL_JOURNEY_GROUPS,
+                 "local parallel execution requires every test and every journey group")
+        scheduled = (*local_groups, *(test for test in tests if test != SYNC_JOURNEY))
+    command = _flutter_command(scheduled, full=full, plain_names=plain_names,
                                concurrency=concurrency, reporter=reporter, **shard_options)
     _display(command, app)
     if dry_run:
@@ -825,10 +834,10 @@ def _run_flutter(tests: Iterable[str], root: Path, env: dict[str, str], dry_run:
         backend_keys.update(key for key in FLUTTER_BACKENDS.get(test, ())
                             if key not in optional or env.get(key))
     backends = {key: str(_backend(env, key)) for key in sorted(backend_keys)}
-    results = FlutterResults(tests, app, focused=focused, plain_names=plain_names,
+    results = FlutterResults(scheduled, app, focused=focused or bool(local_groups), plain_names=plain_names,
                              sharded=shard_index is not None)
     deadline = (SHARD_FLUTTER_TIMEOUT_SECONDS if shard_index is not None else
-                FULL_FLUTTER_TIMEOUT_SECONDS if full else COMMAND_TIMEOUT_SECONDS["flutter-test"])
+                FULL_FLUTTER_TIMEOUT_SECONDS if full or local_groups else COMMAND_TIMEOUT_SECONDS["flutter-test"])
     started = time.monotonic()
     stream = _FlutterMachineStream(results, started)
     print(json.dumps({"event": "flutter.start", "deadline_s": deadline}), flush=True)
@@ -847,6 +856,14 @@ def _run_flutter(tests: Iterable[str], root: Path, env: dict[str, str], dry_run:
     validation_error = None
     try:
         evidence = results.finish()
+        if local_groups:
+            # finish() has already required a successful body in each entry point.
+            names = [name for group in local_groups for name in results.passed[group]]
+            for name in REQUIRED_FLUTTER_CASES.get(SYNC_JOURNEY, ()):
+                _require(name in names, f"required named body not executed: {name}")
+            for group in local_groups:
+                del evidence["bodies"][group]
+            evidence["bodies"][SYNC_JOURNEY] = len(names)
     except ValueError as error:
         validation_error = error
     if code or validation_error is not None:
@@ -861,7 +878,8 @@ def _run_flutter(tests: Iterable[str], root: Path, env: dict[str, str], dry_run:
         assert validation_error is not None
         raise validation_error
     summary = {**evidence, "backends": backends, "command": command,
-               "scope": ("full-shard" if shard_index is not None else
+               "scope": ("local-parallel" if local_groups else
+                         "full-shard" if shard_index is not None else
                          "focused" if focused else "full" if full else "profile"),
                "deadline_s": deadline, "elapsed_s": round(time.monotonic() - started, 3)}
     print(json.dumps(summary), flush=True)
@@ -889,6 +907,32 @@ def _full_tests(root: Path) -> list[str]:
              for path in (root / "app" / "test").rglob("*_test.dart")}
     # Keep named contract journeys mandatory even if a file disappears.
     return sorted(tests | set(FAST_FLUTTER_TESTS) | set(BRIDGE_FLUTTER_TESTS) | set(FLUTTER_BACKENDS))
+
+
+def run_local_parallel(root: Path, env: dict[str, str], dry_run: bool) -> dict | None:
+    """Spread the longest suite across Flutter isolates in one local invocation."""
+    tests = _full_tests(root)
+    app = root / "app"
+
+    def run(work: Path):
+        entries = []
+        for index in range(LOCAL_JOURNEY_GROUPS):
+            path = work / f"sync_group_{index:02d}_test.dart"
+            if not dry_run:
+                path.write_text(
+                    f"import '../../{SYNC_JOURNEY}' as journey;\n"
+                    f"void main() => journey.registerInteractiveSyncGroup({index}, {LOCAL_JOURNEY_GROUPS});\n",
+                    encoding="utf-8")
+            entries.append(path.relative_to(app).as_posix())
+        return _run_flutter(tests, root, env, dry_run, concurrency=6, local_groups=tuple(entries))
+
+    # Keep generated entry points outside test/ so ordinary discovery never
+    # sees the same tests twice, even if a local run is interrupted.
+    scratch = app / ".dart_tool"
+    if dry_run:
+        return run(scratch / "litch-local-preview")
+    with tempfile.TemporaryDirectory(dir=scratch, prefix="litch-local-") as directory:
+        return run(Path(directory))
 
 
 def _test_hashes(root: Path) -> dict[str, str]:
@@ -1253,6 +1297,8 @@ def main() -> None:
         run_fast(root, env, args.dry_run)
     if args.profile in ("bridge", "all"):
         run_bridge(root, env, args.dry_run, args.skip_bridge_build)
+    if args.profile == "local-parallel":
+        run_local_parallel(root, env, args.dry_run)
     if args.profile == "full":
         run_full(root, env, args.dry_run, shard_index=args.shard_index,
                  total_shards=args.total_shards, shard_manifest=args.shard_manifest,

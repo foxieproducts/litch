@@ -71,10 +71,10 @@ bool GameStateMachine::ConsumePromotionChoice(modules::PromotionChoice& outChoic
 }
 
 void GameStateMachine::HandleButtonEvent(const modules::UserButton button,
-                                         const fxe::Button::Event event) {
+                                         const fxc::Button::Event event) {
     if (m_guidedSetupHold) return;
     if (button == modules::UserButton::Press) return;
-    if (m_placementModeActive && event == fxe::Button::Event::Press && modules::IsXButton(button)) {
+    if (m_placementModeActive && event == fxc::Button::Event::Press && modules::IsXButton(button)) {
         // Keep placement mode state fresh for this interaction. This also lets
         // us immediately exit placement mode once the mismatch is resolved and
         // sensors are stable (without needing an explicit Tick first).
@@ -87,14 +87,14 @@ void GameStateMachine::HandleButtonEvent(const modules::UserButton button,
         }
     }
 
-    if (event == fxe::Button::Event::Press &&
+    if (event == fxc::Button::Event::Press &&
         (button == modules::UserButton::P1O || button == modules::UserButton::P2O) &&
         IsHumanOConfirmSettleActive()) {
         StartHumanOConfirmFinalizeSettle();
         return;
     }
 
-    if (event == fxe::Button::Event::Press &&
+    if (event == fxc::Button::Event::Press &&
         (button == modules::UserButton::P1X || button == modules::UserButton::P2X)) {
         // Undo is a coordinator-owned semantic command. Direct button events
         // do not have access to engine history and are ignored here.

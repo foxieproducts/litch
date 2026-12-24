@@ -1,7 +1,7 @@
 #include "bounded_hint_engine.hpp"
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 #include "modules/game_persistence.hpp"
 #include "modules/game_persistence_coordinator.hpp"
@@ -66,7 +66,7 @@ bool GenerateHistoryIdentity(void* context, modules::game_history::GameId& id) {
 int main() {
     std::puts("[GAME_PERSISTENCE_SAVE_SEMANTICS] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
 
     modules::SettingsStoreConfig cfg;
     cfg.path = "build/test_game_persistence_save_semantics.json";
@@ -116,11 +116,11 @@ int main() {
               movedHistory.currentPly == 1U && movedHistory.lineRevision == 2U,
           "committed move advances same game identity and line revision");
     Check(settings.Doc().containsKey(modules::KEY_GAME_UNDO_HISTORY), "undo history persisted");
-    fxe::ManualMillis::AdvanceMs(cfg.mustSaveDelayMs - 1U);
+    fxc::ManualMillis::AdvanceMs(cfg.mustSaveDelayMs - 1U);
     settings.Update();
     Check(settings.GetSaveCount() == savesBeforeMove,
           "move snapshot remains queued through 99 ms");
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     settings.Update();
     Check(settings.GetSaveCount() == savesBeforeMove + 1U,
           "move snapshot saves at the 100 ms deadline");
@@ -157,7 +157,7 @@ int main() {
 
     Check(!settings.Doc().containsKey(modules::KEY_GAME_UNDO_HISTORY), "undo history cleared on external fen");
     CheckInsufficientMaterialVisible(sm, coord, "external insufficient material draw visible immediately");
-    fxe::ManualMillis::AdvanceMs(cfg.mustSaveDelayMs);
+    fxc::ManualMillis::AdvanceMs(cfg.mustSaveDelayMs);
     settings.Update();
     Check(settings.GetSaveCount() == savesBeforeFen + 1U,
           "external fen snapshot saves at the must-save deadline");

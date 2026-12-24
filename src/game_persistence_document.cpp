@@ -103,7 +103,7 @@ bool PrepareGamePersistenceDocument(JsonDocument& candidate,
         }
     }
     return !candidate.overflowed() && WriteGamePersistenceState(candidate, state) &&
-        measureJson(candidate) < fxe::SETTINGS_STORE_MAX_FILE_SIZE_BYTES;
+        measureJson(candidate) < fxc::SETTINGS_STORE_MAX_FILE_SIZE_BYTES;
 }
 
 bool WriteGamePersistenceState(JsonDocument& doc, const GamePersistenceState& s) {

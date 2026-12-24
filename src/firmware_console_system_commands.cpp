@@ -1,13 +1,15 @@
 #ifdef ARDUINO
 
 #include <Arduino.h>
+#include <esp_sleep.h>
 
 #include "firmware/firmware_console_internal.hpp"
 
 #include "firmware/firmware_internal.hpp"
 #include "firmware/p1x_deep_wake.hpp"
 #include "firmware/recovery_status.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
+#include "modules/settings_registry.hpp"
 
 namespace firmware_internal::console_commands {
 bool SafeModeCommand(Console& console, const Console::Args& args) {
@@ -81,11 +83,23 @@ bool SleepCommand(Console& console, const Console::Args& args) {
             static_cast<unsigned>(sys.sleep.GetCancelCause()),
             static_cast<unsigned>(sys.sleep.GetLastPreparationFailure()),
             static_cast<unsigned>(sys.sleep.WokeFromTimer() ? 1U : 0U));
+        const auto cause = sys.sleep.LastLightWakeCause();
+        const char* source = cause == ESP_SLEEP_WAKEUP_GPIO ? "gpio" :
+                             cause == ESP_SLEEP_WAKEUP_EXT1 ? "ext1" :
+                             cause == ESP_SLEEP_WAKEUP_ULP ? "ulp" :
+                             cause == ESP_SLEEP_WAKEUP_TIMER ? "timer" :
+                             cause == ESP_SLEEP_WAKEUP_UNDEFINED ? "none" : "other";
+        const auto pieceWakePins = firmware::BuildPieceWakePinSet(
+            sys.runtimeHardware.resolved, modules::settings_registry::PieceWakeEnabled(sys.settings));
+        console.PrintLn(
+            "sleep: piece_wake=%u last_light_wake=%s expander_low_mask=0x%02x",
+            static_cast<unsigned>(pieceWakePins.count != 0U),
+            source, static_cast<unsigned>(sys.sleep.LastExpanderLowMask()));
         return true;
     }
 
     if (!sys.sleep.RequestSleep(
-            firmware::SleepRequestOrigin::Console, fxe::Millis(), false,
+            firmware::SleepRequestOrigin::Console, fxc::Millis(), false,
             wakeAfterMs)) {
         console.PrintLn("sleep: request rejected by current transition or wake capability");
         return false;

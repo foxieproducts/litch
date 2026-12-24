@@ -29,9 +29,15 @@ def _cache(root: Path) -> Path:
     configured = os.environ.get("LITCH_RELEASE_CACHE")
     if configured:
         return Path(configured).expanduser().resolve()
-    checkout = hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:16]
     user_cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    return user_cache / "litch" / "idf6" / checkout
+    base = user_cache / "litch" / "idf6"
+    legacy = base / hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:16]
+    manifest = root / "tools/idf6/dependencies.json"
+    # Keep an existing checkout usable offline. Only archives are shared.
+    # build.py still verifies each digest and extracts into its own work tree.
+    if legacy.is_dir() or not manifest.is_file():
+        return legacy
+    return base / hashlib.sha256(manifest.read_bytes()).hexdigest()
 
 
 def _publish(root: Path, build: Path) -> None:
@@ -60,7 +66,13 @@ def _publish(root: Path, build: Path) -> None:
             old.rmdir()
 
 
-def run_native_firmware(root: Path, runner: Runner, *, prepare_only: bool = False) -> None:
+def run_native_firmware(root: Path, runner: Runner, *, prepare_only: bool = False,
+                        incremental: bool = False) -> None:
+    if incremental and not prepare_only:
+        # Imported lazily because the iteration helpers use this module's audits.
+        from .firmware_iteration import build_incremental
+        build_incremental(root, runner)
+        return
     with tempfile.TemporaryDirectory(prefix="litch-idf6-") as scratch:
         work = Path(scratch) / "work"
         argv = [sys.executable, root / "tools/idf6/build.py", "--work", work, "--cache", _cache(root)]
@@ -70,18 +82,26 @@ def run_native_firmware(root: Path, runner: Runner, *, prepare_only: bool = Fals
         if prepare_only:
             return
         build = work / "build"
-        runner.run([sys.executable, root / "tools/dev/verify_usb_configuration.py",
-                    "--firmware", build / "litch_esp32s3.elf"], cwd=root, timeout_seconds=60)
-        runner.run([sys.executable, root / "tools/idf6/audit_firmware.py", build, "--release"],
-                   cwd=root, timeout_seconds=5 * 60)
-        size = runner.run([sys.executable, "-m", "esp_idf_size", "--format=json2",
-                           build / "litch_esp32s3.map"], cwd=build, timeout_seconds=60, capture=True)
-        compiler = runner.run(["xtensa-esp32s3-elf-gcc", "--version"], cwd=build,
-                              timeout_seconds=10, capture=True)
+        qualify_native_firmware(root, runner, build)
         try:
-            report = json.loads(size.stdout)
-            report["compiler"] = compiler.stdout.splitlines()[0]
-            (build / "size.json").write_text(json.dumps(report) + "\n", encoding="utf-8")
             _publish(root, build)
         except (OSError, ValueError, TypeError, IndexError) as error:
             raise DevError(f"Cannot publish the qualified S3 build: {error}") from error
+
+
+def qualify_native_firmware(root: Path, runner: Runner, build: Path) -> None:
+    """Run the full developer audits and size measurement without installing any files."""
+    runner.run([sys.executable, root / "tools/dev/verify_usb_configuration.py",
+                "--firmware", build / "litch_esp32s3.elf"], cwd=root, timeout_seconds=60)
+    runner.run([sys.executable, root / "tools/idf6/audit_firmware.py", build, "--release"],
+               cwd=root, timeout_seconds=5 * 60)
+    size = runner.run([sys.executable, "-m", "esp_idf_size", "--format=json2",
+                       build / "litch_esp32s3.map"], cwd=build, timeout_seconds=60, capture=True)
+    compiler = runner.run(["xtensa-esp32s3-elf-gcc", "--version"], cwd=build,
+                          timeout_seconds=10, capture=True)
+    try:
+        report = json.loads(size.stdout)
+        report["compiler"] = compiler.stdout.splitlines()[0]
+        (build / "size.json").write_text(json.dumps(report) + "\n", encoding="utf-8")
+    except (OSError, ValueError, TypeError, IndexError) as error:
+        raise DevError(f"Cannot measure the qualified S3 build: {error}") from error

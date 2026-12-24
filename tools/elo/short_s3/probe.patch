@@ -23,18 +23,6 @@ index 856895b..0666ba0 100644
      };
      litch_max::ClassicGame m_game;
      bool m_thinking = false;
-diff --git a/platformio.ini b/platformio.ini
-index f672fe3..66e7946 100644
---- a/platformio.ini
-+++ b/platformio.ini
-@@ -233,6 +233,7 @@ extends = env:litch-esp32s3-rust
- build_flags =
-   ${env:litch-esp32s3-rust.build_flags}
-   -D LITCH_CLASSIC_MATE_THREAT=1
-+  -D LITCH_S3_CALIBRATION=1
- 
- [env:litch-esp32s3-rust-mate-30]
- extends = env:litch-esp32s3-rust-mate
 diff --git a/src/async_think_worker.cpp b/src/async_think_worker.cpp
 index d49c917..44c93e8 100644
 --- a/src/async_think_worker.cpp

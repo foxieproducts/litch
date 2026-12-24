@@ -31,6 +31,47 @@ Map<String, String> metricFields(String summary) => <String, String>{
 };
 
 void main() {
+  test('a receipt cannot grant credit for an unsent image suffix', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'litch-ota-credit-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final file = await File(
+      '${directory.path}/image.bin',
+    ).writeAsBytes([1, 2, 3, 4]);
+    final events = StreamController<OtaStatusEvent>.broadcast(sync: true);
+    addTearDown(events.close);
+    final commands = <String>[];
+    var writes = 0, prepared = 0;
+    final uploader = LitchFirmwareUploader(
+      connectionToken: 7,
+      events: events.stream,
+      options: const LitchFirmwareUploadOptions(
+        chunkBytes: 2,
+        maximumWindowBytes: 2,
+      ),
+      beforeEnd: () async {
+        prepared++;
+      },
+      sendControl: (payload) async {
+        final cmd = payload['cmd'] as String;
+        commands.add(cmd);
+        if (cmd == 'ota_begin') events.add(event(OtaStatusKind.begin));
+        return true;
+      },
+      writeChunk: (bytes, {required reliable}) async {
+        writes++;
+        events.add(event(OtaStatusKind.progress, rx: 4));
+      },
+    );
+    final result = await uploader.upload(firmwareFile: file, totalBytes: 4);
+    expect(result, isA<OtaUploadFailed>());
+    expect((result as OtaUploadFailed).retryableTransfer, isFalse);
+    expect(writes, 1);
+    expect(prepared, 0);
+    expect(commands, ['ota_begin', 'ota_abort']);
+  });
+
   for (final kind in [OtaStatusKind.error, OtaStatusKind.aborted]) {
     test(
       'post-End ${kind.name} retains uncertain activation without Abort',

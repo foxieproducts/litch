@@ -495,6 +495,43 @@ void main() {
     );
   });
 
+  test(
+    'settings order follows the payload across wrap, not the packet CRC',
+    () {
+      final assembler = SettingsStateWireAssembler();
+
+      SettingsStateSnapshot? deliver(int counter, int identity) {
+        final bytes = fixture();
+        ByteData.sublistView(bytes).setUint32(0, counter, Endian.little);
+        SettingsStateSnapshot? published;
+        for (final index in [8, 1, 2, 3, 4, 5, 6, 7, 0]) {
+          final start = index * SettingsStateWireCodec.fragmentBytes;
+          final part = Uint8List.sublistView(
+            bytes,
+            start,
+            start + SettingsStateWireCodec.fragmentLength(index),
+          );
+          published = assembler.accept(
+            code: SettingsStateWireCodec.fragmentCode(index),
+            revision: identity,
+            body: part,
+          );
+          // A transport is allowed to recycle the notification's backing store.
+          part.fillRange(0, part.length, 0xff);
+          if (index != 0) expect(published, isNull);
+        }
+        return published;
+      }
+
+      expect(deliver(0xffffffff, 900)?.settingsRevision, 0xffffffff);
+      expect(deliver(0, 3)?.settingsRevision, 0);
+      expect(deliver(0xffffffff, 901), isNull);
+      expect(deliver(0x80000000, 902), isNull);
+      expect(deliver(1, 2)?.settingsRevision, 1);
+      expect(assembler.isIncomplete, isFalse);
+    },
+  );
+
   test('clear retires Settings publication identity between connections', () {
     final assembler = SettingsStateWireAssembler();
     final bytes = fixture();
@@ -654,6 +691,70 @@ void main() {
       );
     },
   );
+
+  test('piece wake uses mutation 48 and State 44 v2 without changing v1', () {
+    expect(SettingsStateWireCodec.requestPieceWakeReadback, [4, 48]);
+    expect(
+      SettingsStateWireCodec.tryEncodeMutation('PIECE_WAKE_ENABLED', true),
+      [2, 48, 1, 0],
+    );
+    expect(
+      SettingsStateWireCodec.tryEncodeMutation('PIECE_WAKE_ENABLED', false),
+      [2, 48, 0, 0],
+    );
+    expect(
+      SettingsStateWireCodec.tryEncodeMutation('PIECE_WAKE_ENABLED', 1),
+      isNull,
+    );
+
+    Uint8List body(int version, int pieceWake) => Uint8List.fromList([
+      version,
+      7,
+      0,
+      0,
+      0,
+      1,
+      if (version == 2) pieceWake,
+    ]);
+
+    SettingsStateSnapshot? assembled(Uint8List extension) {
+      final assembler = SettingsStateWireAssembler();
+      final base = fixture();
+      ByteData.sublistView(base).setUint32(0, 7, Endian.little);
+      for (
+        var index = 0;
+        index < SettingsStateWireCodec.fragmentCount;
+        index++
+      ) {
+        assembler.accept(
+          code: SettingsStateWireCodec.fragmentCode(index),
+          revision: 70,
+          body: Uint8List.sublistView(
+            base,
+            index * 10,
+            index * 10 + SettingsStateWireCodec.fragmentLength(index),
+          ),
+        );
+      }
+      assembler.accept(
+        code: 43,
+        revision: 100,
+        body: Uint8List.fromList([1, 7, 0, 0, 0, 0]),
+      );
+      return assembler.accept(code: 44, revision: 101, body: extension);
+    }
+
+    final legacy = assembled(body(1, 0));
+    expect(legacy!.values['BOOT_DISPLAY'], 'artwork');
+    expect(legacy.values.containsKey('PIECE_WAKE_ENABLED'), isFalse);
+    for (final enabled in [0, 1]) {
+      final snapshot = assembled(body(2, enabled));
+      expect(snapshot!.values['BOOT_DISPLAY'], 'artwork');
+      expect(snapshot.values['PIECE_WAKE_ENABLED'], enabled == 1);
+    }
+    expect(assembled(body(2, 2)), isNull);
+    expect(assembled(Uint8List.fromList([2, 7, 0, 0, 0, 1])), isNull);
+  });
 
   test('encodes typed mutations and rejects mismatched types', () {
     expect(

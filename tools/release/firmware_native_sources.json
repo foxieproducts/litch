@@ -4,7 +4,7 @@
   "project_prefixes": [
     "include/",
     "src/",
-    "lib/foxie_embedded/",
+    "lib/cortex/",
     "lib/PCA95x5/",
     "lib/SparkFun_Ambient_Light_Sensor_Arduino_Library/",
     "variants/litch_esp32s3/"

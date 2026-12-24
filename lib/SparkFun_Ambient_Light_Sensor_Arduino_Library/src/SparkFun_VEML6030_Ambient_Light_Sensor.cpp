@@ -14,19 +14,21 @@ SparkFun_Ambient_Light::SparkFun_Ambient_Light(uint8_t address){  _address = add
 
 bool SparkFun_Ambient_Light::begin( TwoWire &wirePort )
 {
-  
+  startPowerOn(wirePort);
+  delay(POWER_ON_MS);
+  return probe();
+}
+
+void SparkFun_Ambient_Light::startPowerOn(TwoWire &wirePort)
+{
   _i2cPort = &wirePort;
+  _writeRegister(SETTING_REG, SD_MASK, POWER, NO_SHIFT);
+}
 
-  // Device is powered down by default. 
-  powerOn(); 
-
+bool SparkFun_Ambient_Light::probe()
+{
   _i2cPort->beginTransmission(_address);
-  uint8_t _ret = _i2cPort->endTransmission();
-  if( !_ret )
-    return true; 
-  else 
-    return false; 
-
+  return _i2cPort->endTransmission() == 0;
 }
 
 // REG0x00, bits [12:11]
@@ -218,8 +220,8 @@ void SparkFun_Ambient_Light::shutDown(){
 // osciallator and signal processor to power up.   
 void SparkFun_Ambient_Light::powerOn(){
 
-  _writeRegister(SETTING_REG, SD_MASK, POWER, NO_SHIFT);
-  delay(4);
+  startPowerOn(*_i2cPort);
+  delay(POWER_ON_MS);
 
 }
 

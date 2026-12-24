@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "runtime/clock.hpp"
 #include "runtime/game_state_machine.hpp"
 
@@ -22,7 +22,7 @@ void Check(const bool cond, const char* msg) {
 int main() {
     std::puts("[ILLEGAL_SUITE] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
     runtime::ManualClock clock(0);
     runtime::GameStateMachineConfig cfg;
     cfg.settleDurationMs = 100;
@@ -33,11 +33,11 @@ int main() {
     sm.Reset();
 
     // Flash cadence sanity.
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     Check(sm.IsIllegalFlashOn(), "illegal flash on at t=0");
-    fxe::ManualMillis::SetNowMs(299);
+    fxc::ManualMillis::SetNowMs(299);
     Check(sm.IsIllegalFlashOn(), "illegal flash still on before toggle");
-    fxe::ManualMillis::SetNowMs(300);
+    fxc::ManualMillis::SetNowMs(300);
     Check(!sm.IsIllegalFlashOn(), "illegal flash toggles at period");
 
     // Placing while idle latches human-illegal.
@@ -55,7 +55,7 @@ int main() {
 
     // Auto-clear: if board matches expected occupancy everywhere, illegal clears.
     sm.Reset();
-    fxe::ManualMillis::SetNowMs(300);
+    fxc::ManualMillis::SetNowMs(300);
     sm.HandleSensorChange(40, true);
     Check(sm.HasHumanIllegal(), "illegal latched (phase 2)");
     Check(sm.IsIllegalFlashOn(), "phase resets when illegal reappears");
@@ -68,7 +68,7 @@ int main() {
     // CPU prompt lifecycle is not itself correction feedback. Queueing or
     // canceling a prompt with no CPU-illegal markers must leave the shared
     // cadence untouched.
-    fxe::ManualMillis::SetNowMs(1000);
+    fxc::ManualMillis::SetNowMs(1000);
     runtime::GameStateMachine cpuSm(cfg);
     cpuSm.Reset();
     const uint64_t cpuSource = 1ULL << 8U;
@@ -76,7 +76,7 @@ int main() {
     cpuSm.SetExpectedMoverAndOpponentOccupancyMasks(cpuSource, 0ULL);
     cpuSm.DebugSetPhysicalOccupancyMask(cpuSource);
 
-    fxe::ManualMillis::SetNowMs(1300);
+    fxc::ManualMillis::SetNowMs(1300);
     Check(!cpuSm.IsIllegalFlashOn(),
           "shared cadence reaches off-phase before CPU prompt");
     Check(cpuSm.QueueCpuMove(8U, 16U, false, 0U, '\0'),
@@ -84,7 +84,7 @@ int main() {
     Check(!cpuSm.IsIllegalFlashOn(),
           "queue without CPU-illegal markers preserves cadence");
 
-    fxe::ManualMillis::SetNowMs(1301);
+    fxc::ManualMillis::SetNowMs(1301);
     cpuSm.CancelQueuedCpuMove();
     Check(!cpuSm.IsIllegalFlashOn(),
           "cancel without CPU-illegal markers preserves cadence");

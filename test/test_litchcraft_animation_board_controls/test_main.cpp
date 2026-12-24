@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "bounded_hint_engine.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/lis2dw12.hpp"
 #include "hardware/user_input_timing.hpp"
 #include "modules/ble_device_capabilities.hpp"
@@ -73,9 +73,9 @@ struct DeferredAdvancedBackend {
         void*, Persistence::AdvancedSlot, uint8_t*, size_t, size_t&) {
         return Persistence::AdvancedReadOutcome::Missing;
     }
-    static fxe::SettingsStore::AsyncSaveAdmission Enqueue(
+    static fxc::SettingsStore::AsyncSaveAdmission Enqueue(
         void*, const uint8_t*, size_t, uint32_t&) {
-        return fxe::SettingsStore::AsyncSaveAdmission::Deferred;
+        return fxc::SettingsStore::AsyncSaveAdmission::Deferred;
     }
 };
 
@@ -85,10 +85,10 @@ struct ControlledExitBackend {
     std::array<uint8_t, Persistence::ADVANCED_MAX_ENVELOPE_BYTES> advanced{};
     size_t advancedSize = 0U;
 
-    static fxe::SettingsStore::AsyncSaveAdmission EnqueueStatic(
+    static fxc::SettingsStore::AsyncSaveAdmission EnqueueStatic(
         void*, const JsonDocument&, uint32_t& receipt) {
         receipt = 2U;
-        return fxe::SettingsStore::AsyncSaveAdmission::Accepted;
+        return fxc::SettingsStore::AsyncSaveAdmission::Accepted;
     }
     static Persistence::SaveOutcome Poll(void*, uint32_t) {
         return Persistence::SaveOutcome::Saved;
@@ -118,17 +118,17 @@ struct ControlledExitBackend {
         size = self.advancedSize;
         return Persistence::AdvancedReadOutcome::Present;
     }
-    static fxe::SettingsStore::AsyncSaveAdmission EnqueueAdvanced(
+    static fxc::SettingsStore::AsyncSaveAdmission EnqueueAdvanced(
         void* context, const uint8_t* bytes, const size_t size,
         uint32_t& receipt) {
         auto& self = *static_cast<ControlledExitBackend*>(context);
         if (self.rejectAdvanced || size > self.advanced.size()) {
-            return fxe::SettingsStore::AsyncSaveAdmission::Rejected;
+            return fxc::SettingsStore::AsyncSaveAdmission::Rejected;
         }
         std::copy_n(bytes, size, self.advanced.begin());
         self.advancedSize = size;
         receipt = 1U;
-        return fxe::SettingsStore::AsyncSaveAdmission::Accepted;
+        return fxc::SettingsStore::AsyncSaveAdmission::Accepted;
     }
 };
 
@@ -1088,8 +1088,8 @@ void RunPaintStatusAndPaletteJourney(const uint8_t hardware, const bool rotate,
 
 Art::Status ApplyOrderedPlayback(Fixture& fixture, const uint8_t action,
                                  const uint8_t frame) {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(fixture.session.State().now_ms);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(fixture.session.State().now_ms);
     const uint8_t payload[]{action, frame};
     return fixture.session.Litchcraft().ApplyConnectionOrdered(
         2U, payload, sizeof(payload));

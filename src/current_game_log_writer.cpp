@@ -4,7 +4,7 @@
 #include <array>
 #include <cstring>
 
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/checksum.hpp"
 
 namespace modules::current_game_log {
 namespace {
@@ -27,7 +27,7 @@ Result WriteChunk(const StorageOps &storage, const Slot slot, const uint8_t *con
         if (std::memcmp(bytes + at, readback.data(), count) != 0) {
             return Result::ReadbackMismatch;
         }
-        crc = fxe::Crc32(readback.data(), count, ~crc);
+        crc = fxc::Crc32(readback.data(), count, ~crc);
         at += count;
     }
     return Result::Ready;

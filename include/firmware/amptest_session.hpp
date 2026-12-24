@@ -5,11 +5,11 @@
 #include <cstdint>
 #include <string_view>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "modules/rgb.hpp"
 #include "modules/user_input.hpp"
 
-namespace fxe {
+namespace fxc {
 class Console;
 }
 
@@ -76,16 +76,16 @@ class Session final {
     static constexpr uint8_t MIN_LEVEL = 1U;
     static constexpr uint8_t MAX_LEVEL = LED_LEVEL_COUNT;
 
-    void Start(fxe::Console& console);
-    void Stop(fxe::Console& console);
+    void Start(fxc::Console& console);
+    void Stop(fxc::Console& console);
 
     bool IsActive() const { return m_active; }
     bool HasResults() const { return m_hasResults; }
 
-    bool HandleEnteredLine(fxe::Console& console, std::string_view line);
+    bool HandleEnteredLine(fxc::Console& console, std::string_view line);
     bool HandleButtonEvent(const modules::ButtonEvent& event);
 
-    void PrintStatus(fxe::Console& console) const;
+    void PrintStatus(fxc::Console& console) const;
     void Render() const;
 
   private:
@@ -103,11 +103,11 @@ class Session final {
     void Reset();
     void ApplyCurrentHardwareState();
     void RestoreRuntimeHardwareState();
-    void PrintCurrentStep(fxe::Console& console) const;
-    void PrintSummary(fxe::Console& console) const;
-    bool Advance(fxe::Console& console);
-    void RecordCurrent(fxe::Console& console, uint32_t milliAmps);
-    void RecordSample(fxe::Console& console, uint32_t milliAmps);
+    void PrintCurrentStep(fxc::Console& console) const;
+    void PrintSummary(fxc::Console& console) const;
+    bool Advance(fxc::Console& console);
+    void RecordCurrent(fxc::Console& console, uint32_t milliAmps);
+    void RecordSample(fxc::Console& console, uint32_t milliAmps);
 
     Measurement* CurrentMeasurement();
     const Measurement* CurrentMeasurement() const;
@@ -135,7 +135,7 @@ class Session final {
     bool m_appliedAmbientOn = false;
     bool m_appliedRailKnown = false;
     bool m_appliedRailOn = false;
-    fxe::ElapsedTime m_lastLevelPrintElapsed;
+    fxc::ElapsedTime m_lastLevelPrintElapsed;
 };
 
 class VerifySession final {
@@ -154,14 +154,14 @@ class VerifySession final {
 
     static constexpr size_t STEP_COUNT = static_cast<size_t>(Step::Count);
 
-    void Start(fxe::Console& console);
-    void Stop(fxe::Console& console);
+    void Start(fxc::Console& console);
+    void Stop(fxc::Console& console);
 
     bool IsActive() const { return m_active; }
     bool HasResults() const { return m_hasResults; }
 
-    bool HandleEnteredLine(fxe::Console& console, std::string_view line);
-    void PrintStatus(fxe::Console& console) const;
+    bool HandleEnteredLine(fxc::Console& console, std::string_view line);
+    void PrintStatus(fxc::Console& console) const;
     void Render();
 
   private:
@@ -174,10 +174,10 @@ class VerifySession final {
     void Reset();
     void ApplyCurrentHardwareState();
     void RestoreRuntimeHardwareState();
-    void PrintCurrentStep(fxe::Console& console) const;
-    void PrintSummary(fxe::Console& console) const;
-    bool Advance(fxe::Console& console);
-    void RecordActualMeasurement(fxe::Console& console, uint32_t milliAmps);
+    void PrintCurrentStep(fxc::Console& console) const;
+    void PrintSummary(fxc::Console& console) const;
+    bool Advance(fxc::Console& console);
+    void RecordActualMeasurement(fxc::Console& console, uint32_t milliAmps);
 
     StepMeasurement& CurrentMeasurement();
     const StepMeasurement& CurrentMeasurement() const;

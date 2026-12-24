@@ -9,10 +9,10 @@
 #include "modules/board_owner_persistence.hpp"
 #include "modules/game_persistence.hpp"
 #include "modules/settings_store.hpp"
-#include "foxie_embedded/console.hpp"
-#include "foxie_embedded/console_transport_memory.hpp"
-#include "foxie_embedded/test_support/console_test_helpers.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/console.hpp"
+#include "fxc/console_transport_memory.hpp"
+#include "fxc/test_support/console_test_helpers.hpp"
+#include "fxc/millis.hpp"
 
 namespace {
 int failures = 0;
@@ -117,18 +117,18 @@ void TestGenerationAndDurability() {
     (void)first;
 }
 void TestConsoleIdentityProtection() {
-    fxe::SettingsStoreConfig config; config.path = "build/test_identity_console.json";
+    fxc::SettingsStoreConfig config; config.path = "build/test_identity_console.json";
     std::remove(config.path); std::remove("build/test_identity_console.json.bak");
-    fxe::SettingsStore settings(config); settings.Load();
+    fxc::SettingsStore settings(config); settings.Load();
     modules::BoardIdentity identity; identity.bytes.fill(0xabU);
     Check(modules::WriteBoardIdentity(settings.Doc(), identity), "console identity fixture");
     Check(modules::WriteBoardOwner(settings.Doc(), modules::BoardOwnerRecord::Active),
           "console owner fixture");
     settings.Doc()["ORDINARY"] = "ordinary-value";
-    fxe::MemoryConsoleTransport transport;
-    fxe::test_support::ConsoleOutputCapture output; output.Attach(transport);
-    fxe::Console console(transport); console.SetSettingsStore(&settings);
-    auto command = [&](const char* text) { output.Clear(); fxe::test_support::RunCommand(console, transport, text); };
+    fxc::MemoryConsoleTransport transport;
+    fxc::test_support::ConsoleOutputCapture output; output.Attach(transport);
+    fxc::Console console(transport); console.SetSettingsStore(&settings);
+    auto command = [&](const char* text) { output.Clear(); fxc::test_support::RunCommand(console, transport, text); };
     command("settings get BOARD_IDENTITY_V1");
     Check(output.Str().find("abababab") != std::string::npos, "default diagnostic policy preserves existing callers");
     console.SetSettingsDiagnosticAccessCallback([](std::string_view key) {
@@ -145,11 +145,11 @@ void TestConsoleIdentityProtection() {
             return true;
         });
     console.SetSettingsValidateAndSetCallback(
-        [](fxe::SettingsStore&, std::string_view key, JsonVariantConst) {
+        [](fxc::SettingsStore&, std::string_view key, JsonVariantConst) {
             return modules::IsBoardIdentitySettingKey(key) ||
                            modules::IsBoardOwnerSettingKey(key)
-                       ? fxe::Console::SettingsSetResult::UnknownKey
-                       : fxe::Console::SettingsSetResult::Ok;
+                       ? fxc::Console::SettingsSetResult::UnknownKey
+                       : fxc::Console::SettingsSetResult::Ok;
         });
     for (const char* cmd : {"settings get BOARD_IDENTITY_V1", "settings get board_identity_v1",
                             "settings get BOARD_OWNER_V1", "settings get board_owner_v1",
@@ -185,7 +185,7 @@ void TestConsoleIdentityProtection() {
     command("settings get ORDINARY");
     Check(output.Str().find("ordinary-value") != std::string::npos, "ordinary reads remain available");
     command("settings paste");
-    fxe::test_support::FeedConsole(
+    fxc::test_support::FeedConsole(
         console, transport,
         "board_identity_v1=\nboard_owner_v1=[1,2]\nORDINARY=\n");
     transport.PushChar(0x04); console.Update();
@@ -199,7 +199,7 @@ void TestConsoleIdentityProtection() {
     Check(settings.SaveNowBlocking(), "console fixture has durable identity before full reset");
     unsigned attemptedStorageMutations = 0U;
     console.SetSettingsStorageAdmissionCallback(
-        [&](fxe::Console::SettingsStorageOperation) {
+        [&](fxc::Console::SettingsStorageOperation) {
             ++attemptedStorageMutations;
             return false;
         });
@@ -261,7 +261,7 @@ void TestEntropyFailures() {
     }
 }
 void TestPrimaryLoadProofAndReadOnlyRecovery() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     for (const unsigned source : {0U, 1U, 2U}) {
         char directory[] = "/tmp/litch-identity-load-proof-XXXXXX";
         Check(::mkdtemp(directory) != nullptr, "temporary reader-proven identity fixture");
@@ -296,14 +296,14 @@ void TestPrimaryLoadProofAndReadOnlyRecovery() {
               "RAM repair keeps exact existing identity without generating a replacement");
         unsigned requests = 0U;
         store.SetAsyncSaveRequestCallback([&](const JsonDocument&) { ++requests; return true; });
-        fxe::ManualMillis::AdvanceMs(10000U);
+        fxc::ManualMillis::AdvanceMs(10000U);
         store.Update();
         Check(requests == 0U && store.GetSaveCount() == 0U, "idle boot repair cannot request a deferred or retry save");
         Check(read(name) == primary && read(name + ".tmp") == pending && read(name + ".bak") == backup,
               "Load and idle preserve primary pending and backup bytes exactly");
         store.Doc()["USER_ACTION"] = 9U;
         store.MarkDirty();
-        fxe::ManualMillis::AdvanceMs(10000U);
+        fxc::ManualMillis::AdvanceMs(10000U);
         store.Update();
         Check(requests == 1U, "a later real user mutation admits pending RAM repairs through the existing save owner");
         std::filesystem::remove_all(directory);

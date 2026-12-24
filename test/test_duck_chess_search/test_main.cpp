@@ -3,7 +3,7 @@
 #include <cstring>
 
 #include <litch_max/chess_notation.hpp>
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/chess_strings.hpp"
 #include <litch_max/duck_chess_search.hpp>
 #include <litch_max/duck_chess_analysis.hpp>
@@ -434,7 +434,7 @@ void TestDuckDeadlinePreservesCompletedCandidate() {
         deadlineClockTicks = 0U;
         cancelAtClockTick = explicitCancel ? 10001U : 0U;
         deadlineEngine = &engine;
-        const fxe::ScopedMillisProviderOverride clock(&DeadlineClock);
+        const fxc::ScopedMillisProviderOverride clock(&DeadlineClock);
         auto config = modules::MakeThinkConfigForVsCpuLevel(4U, 1U, modules::CpuSearchVariant::Duck);
         config.maxThinkMs = 10000U;
         struct Publications {
@@ -488,7 +488,7 @@ void TestDuckDeadlinePreservesCompletedCandidate() {
     engine.Reset();
     deadlineClockTicks = 0U;
     cancelAtClockTick = 0U;
-    const fxe::ScopedMillisProviderOverride clock(&DeadlineClock);
+    const fxc::ScopedMillisProviderOverride clock(&DeadlineClock);
     auto config = modules::MakeThinkConfigForVsCpuLevel(4U, 1U, modules::CpuSearchVariant::Duck);
     config.maxThinkMs = 1U;
     modules::ThinkCandidate seed;

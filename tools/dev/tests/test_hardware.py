@@ -37,6 +37,14 @@ TEST_BLE_UUID = "00000000-0000-0000-0000-000000000001"
 TEST_S3_MAC = "24:6f:28:ab:cd:ef"
 
 
+def enter_s3(inventory, *, application, major=5):
+    dialect = hardware.EsptoolDialect(major, (major, 9 if major == 4 else 3, 0))
+    return hardware.enter_s3_rom_from_application(
+        inventory, application=application, bound=mock.sentinel.bound,
+        esptool_argv=("esptool",), dialect=dialect,
+    )
+
+
 
 
 _BLOCKING_SERIAL_CHILD = r"""
@@ -375,6 +383,33 @@ class SelectionAndAdapterTests(unittest.TestCase):
         transport.read.assert_not_called()
         transport.close.assert_called_once()
 
+    def test_console_fallback_only_for_complete_legacy_or_silent_response(self):
+        for response, error in (
+            (b"", hardware.S3ConsoleUnavailable),
+            (b"> reboot bootloader\r\nUnknown command: reboot\r\n", hardware.S3ConsoleUnavailable),
+            (b"ERR owner required\r\n", hardware.S3ConsoleUnavailable),
+            (b"reboot bootloader rejected: busy\r\n", RuntimeVerificationError),
+            (b"reboot bootloader aborted: save failed\r\n", RuntimeVerificationError),
+            (b"> reboot bootloader\r\nsaving state\r\n", RuntimeVerificationError),
+            (b"noise\r\nUnknown command: reboot\r\n", RuntimeVerificationError),
+            (b"Unknown command: rebo", RuntimeVerificationError),
+        ):
+            transport = mock.Mock()
+            transport.write.side_effect = len
+            transport.read.return_value = response
+            factory = mock.Mock()
+            factory.open.return_value = transport
+            with (
+                self.subTest(response=response),
+                mock.patch.object(hardware, "PySerialFactory", return_value=factory),
+                mock.patch.object(hardware.time, "monotonic", side_effect=(0, 0, 14)),
+                self.assertRaises(error) as raised,
+            ):
+                hardware.touch_s3_application_bootloader("/dev/cu.app")
+            if error is RuntimeVerificationError:
+                self.assertNotIsInstance(raised.exception, hardware.S3ConsoleUnavailable)
+            transport.close.assert_called_once()
+
     def test_durable_terminal_retains_expected_detach_teardown_error(self) -> None:
         transport = mock.Mock()
         transport.write.side_effect = len
@@ -392,7 +427,7 @@ class SelectionAndAdapterTests(unittest.TestCase):
         rom = parent("ABC", "1-2", ESP32S3_ROM_PID, "/dev/cu.rom")
         with (mock.patch.object(hardware, "touch_s3_application_bootloader", return_value=admission) as request,
               mock.patch.object(hardware, "wait_for_exact_usb_transition", return_value=rom) as transition):
-            self.assertIs(hardware.enter_s3_rom_from_application(FakeInventory(((app,),)), application=app), rom)
+            self.assertIs(enter_s3(FakeInventory(((app,),)), application=app), rom)
         request.assert_called_once()
         transition.assert_called_once()
 
@@ -401,49 +436,81 @@ class SelectionAndAdapterTests(unittest.TestCase):
         rom = parent("ABC", "1-2", ESP32S3_ROM_PID, "/dev/cu.rom")
         with (mock.patch.object(hardware, "touch_s3_application_bootloader") as request,
               mock.patch.object(hardware, "wait_for_exact_usb_transition", return_value=rom) as transition):
-            result = hardware.enter_s3_rom_from_application(FakeInventory(((app,),)), application=app)
+            result = enter_s3(FakeInventory(((app,),)), application=app)
         self.assertIs(result, rom)
         request.assert_called_once_with("/dev/cu.app")
         self.assertEqual(transition.call_args.kwargs["identity"], app.identity)
         self.assertEqual(transition.call_args.kwargs["from_pid"], LITCH_APP_PID)
         self.assertEqual(transition.call_args.kwargs["to_pid"], ESP32S3_ROM_PID)
 
-    def test_old_or_protected_console_falls_back_to_standard_touch_same_parent(self):
+    def test_busy_or_aborted_console_never_resets(self):
         app = parent("ABC", "1-2", LITCH_APP_PID, "/dev/cu.app")
-        rom = parent("ABC", "1-2", ESP32S3_ROM_PID, "/dev/cu.rom")
-        transport = mock.Mock()
-        with (
-            mock.patch.object(hardware, "touch_s3_application_bootloader", side_effect=RuntimeVerificationError("ERR owner required")),
-            mock.patch.object(hardware, "admit_s3_usb_parent", return_value=app),
-            mock.patch.object(hardware, "PySerialFactory") as factory,
-            mock.patch.object(hardware, "close_serial_transport"),
-            mock.patch.object(hardware.time, "sleep"),
-            mock.patch.object(hardware, "wait_for_exact_usb_transition", return_value=rom),
-            contextlib.redirect_stdout(output := io.StringIO()),
-        ):
-            factory.return_value.open.return_value = transport
-            self.assertIs(hardware.enter_s3_rom_from_application(FakeInventory(((app,),)), application=app), rom)
-        self.assertEqual(factory.return_value.open.call_args.kwargs["baudrate"], 1200)
-        self.assertNotIn("flash complete", output.getvalue())
+        for reason in ("reboot bootloader rejected: busy", "reboot bootloader aborted: save failed"):
+            with (
+                self.subTest(reason=reason),
+                mock.patch.object(hardware, "touch_s3_application_bootloader", side_effect=RuntimeVerificationError(reason)),
+                mock.patch.object(hardware, "_esptool_read_mac") as probe,
+                mock.patch.object(hardware, "wait_for_exact_usb_transition") as transition,
+                self.assertRaisesRegex(RuntimeVerificationError, reason),
+            ):
+                enter_s3(FakeInventory(((app,),)), application=app)
+            probe.assert_not_called()
+            transition.assert_not_called()
 
-    def test_failed_touch_reports_physical_recovery_and_drift_never_touches_other_board(self):
+    def test_unavailable_console_uses_esptool_then_requires_rom_mac(self):
+        app = parent(TEST_S3_MAC, "1-2", LITCH_APP_PID, "/dev/cu.app")
+        rom = parent(TEST_S3_MAC, "1-2", ESP32S3_ROM_PID, "/dev/cu.rom")
+        for major, reset, command in ((4, "default_reset", "read_mac"), (5, "default-reset", "read-mac")):
+            bound = mock.Mock()
+            bound.run.side_effect = [CompletedCommand((), 1, "port detached", ""),
+                                     CompletedCommand((), 0, f"MAC: {TEST_S3_MAC}", "")]
+            dialect = hardware.EsptoolDialect(major, (major, 9 if major == 4 else 3, 0))
+            with (
+                self.subTest(major=major),
+                mock.patch.object(hardware, "touch_s3_application_bootloader", side_effect=hardware.S3ConsoleUnavailable("silent")),
+                mock.patch.object(hardware, "admit_s3_usb_parent", return_value=app),
+                mock.patch.object(hardware, "wait_for_exact_usb_transition", return_value=rom),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertIs(hardware.enter_s3_rom_from_application(FakeInventory(((app,),)), application=app,
+                    bound=bound, esptool_argv=("esptool",), dialect=dialect), rom)
+                hardware._probe_s3_rom_entry(bound, ("esptool",), dialect, rom, reset=False)
+            first, second = (call.args[0] for call in bound.run.call_args_list)
+            no_reset = "no_reset" if major == 4 else "no-reset"
+            for argv, port, before in ((first, app.port, reset), (second, rom.port, no_reset)):
+                self.assertEqual(argv[argv.index("--port") + 1], port)
+                self.assertEqual(argv[argv.index("--before") + 1], before)
+                self.assertEqual(argv[argv.index("--after") + 1], no_reset)
+                self.assertIn("--no-stub", argv)
+                self.assertEqual(argv[-1], command)
+
+    def test_fallback_rejects_mac_drift_before_transition(self):
+        app = parent("ABC", "1-2", LITCH_APP_PID, "/dev/cu.app")
+        with (
+            mock.patch.object(hardware, "touch_s3_application_bootloader", side_effect=hardware.S3ConsoleUnavailable("silent")),
+            mock.patch.object(hardware, "admit_s3_usb_parent", return_value=app),
+            mock.patch.object(hardware, "_esptool_read_mac", return_value=CompletedCommand((), 0, "MAC: 00:11:22:33:44:55", "")),
+            mock.patch.object(hardware, "wait_for_exact_usb_transition") as transition,
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaisesRegex(DeviceInventoryError, "different board MAC"),
+        ):
+            enter_s3(FakeInventory(((app,),)), application=app)
+        transition.assert_not_called()
+
+    def test_console_io_failure_and_identity_drift_never_reset(self):
         app = parent("ABC", "1-2", LITCH_APP_PID, "/dev/cu.app")
         other = parent("ABC", "1-9", LITCH_APP_PID, "/dev/cu.other")
-        for selected in (app, other):
+        for error, selected, expected in ((OSError("serial failure"), app, OSError),
+                                          (hardware.S3ConsoleUnavailable("silent"), other, DeviceInventoryError)):
             with (
                 self.subTest(location=selected.identity.location),
-                mock.patch.object(hardware, "touch_s3_application_bootloader", side_effect=RuntimeVerificationError("no console")),
+                mock.patch.object(hardware, "touch_s3_application_bootloader", side_effect=error),
                 mock.patch.object(hardware, "admit_s3_usb_parent", return_value=selected),
-                mock.patch.object(hardware, "PySerialFactory") as factory,
-                mock.patch.object(hardware, "close_serial_transport"),
-                mock.patch.object(hardware.time, "sleep"),
-                mock.patch.object(hardware, "wait_for_exact_usb_transition", side_effect=UsbTransitionTimeout("no ROM")),
-                contextlib.redirect_stdout(io.StringIO()),
-                self.assertRaisesRegex(DeviceInventoryError, "P1-X|identity changed"),
+                mock.patch.object(hardware, "_esptool_read_mac") as probe,
+                self.assertRaises(expected),
             ):
-                hardware.enter_s3_rom_from_application(FakeInventory(((app,),)), application=app)
-            if selected is other:
-                factory.return_value.open.assert_not_called()
+                enter_s3(FakeInventory(((app,),)), application=app)
+            probe.assert_not_called()
 
     def test_s3_admission_fails_before_build_when_parent_is_wrong_or_ambiguous(self) -> None:
         app = parent("ABC", "1-2", LITCH_APP_PID, "/dev/cu.app")
@@ -1007,7 +1074,7 @@ class HighLevelHardwareTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
-    def test_usb_uses_native_generation_even_with_retired_build_override(self) -> None:
+    def test_usb_uses_native_generation_despite_alternate_build_directory(self) -> None:
         from tools.dev.tests.test_rom_flash import DirectRunner
 
         stale = self.workspace.root / "private-preview" / "litch-esp32s3"
@@ -1030,7 +1097,7 @@ class HighLevelHardwareTests(unittest.TestCase):
             runner = CliRunner()
             with (
                 self.subTest(override=override),
-                mock.patch.dict(os.environ, {"PLATFORMIO_BUILD_DIR": override}),
+                mock.patch.dict(os.environ, {"IDF_BUILD_DIR": override}),
                 mock.patch.object(hardware, "LockManager", return_value=self.manager),
                 mock.patch.object(hardware, "SerialUsbInventory", return_value=FakeInventory(((self.s3_rom,),))),
                 mock.patch.object(hardware, "admit_s3_usb_parent", return_value=self.s3_rom),
@@ -1049,7 +1116,7 @@ class HighLevelHardwareTests(unittest.TestCase):
         runner = mock.Mock()
         runner.run.return_value = CompletedCommand((), 0, "", "")
         with (
-            mock.patch.dict(os.environ, {"PLATFORMIO_BUILD_DIR": "private-preview"}),
+            mock.patch.dict(os.environ, {"IDF_BUILD_DIR": "private-preview"}),
             mock.patch.object(hardware, "LockManager", return_value=self.manager),
             mock.patch.object(hardware, "read_firmware_header_version", return_value="0.9.0-7"),
             mock.patch.object(hardware, "inspect_firmware_image", return_value=SimpleNamespace(image_sha256="a" * 64)) as inspect,
@@ -1113,6 +1180,7 @@ class HighLevelHardwareTests(unittest.TestCase):
             for initial in (self.s3_app, self.s3_rom):
                 for factory in (False, True):
                     with self.subTest(major=major, initial=initial.pid, factory=factory):
+                        rom_port = self.s3_rom.port
                         class CliRunner(DirectRunner):
                             # A blank chip can enumerate while macOS returns ENXIO
                             # on open. Only the read-only probe can wait for it.
@@ -1129,10 +1197,10 @@ class HighLevelHardwareTests(unittest.TestCase):
                                     if not (
                                         kwargs["extra_env"].get("ESPTOOL_OPEN_PORT_ATTEMPTS") == "30"
                                         and kwargs["timeout_seconds"] == 30
-                                        and argv[argv.index("--before") + 1] == default_reset
+                                        and argv[argv.index("--before") + 1] == (no_reset if initial.pid == LITCH_APP_PID else default_reset)
                                         and argv[argv.index("--after") + 1] == no_reset
                                         and argv[argv.index("--chip") + 1] == "esp32s3"
-                                        and argv[argv.index("--port") + 1] == initial.port
+                                        and argv[argv.index("--port") + 1] == rom_port
                                         and "--no-stub" in argv
                                     ):
                                         return CompletedCommand(tuple(argv), 2, "", "Invalid ROM probe")
@@ -1174,7 +1242,7 @@ class HighLevelHardwareTests(unittest.TestCase):
                         self.assertEqual(write[write.index("--after") + 1],
                                          "watchdog_reset" if major == 4 else "watchdog-reset")
                         self.assertNotIn("--no-stub", write)
-                        self.assertEqual(runner.probe_count, int(initial.pid == ESP32S3_ROM_PID))
+                        self.assertEqual(runner.probe_count, 1)
                         self.assertEqual(len(runner.calls), 2 + runner.probe_count + int(factory))
                         self.assertEqual(runner.flash[0x10000:0x10000 + len(firmware)], firmware)
                         first, second = ota_trial.parse_otadata(bytes(runner.flash[0xE000:0x10000]))

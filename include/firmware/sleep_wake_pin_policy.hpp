@@ -8,7 +8,8 @@
 namespace firmware {
 
 struct SleepWakePinSet {
-    static constexpr uint8_t CAPACITY = 15U;
+    // Twelve controls, optional motion, and four independent expander inputs.
+    static constexpr uint8_t CAPACITY = 17U;
 
     constexpr bool Add(const uint8_t pin) {
         if (pin == hardware::NO_GPIO || Contains(pin)) {
@@ -93,6 +94,25 @@ constexpr SleepWakePinSet BuildDeepSleepWakePinSet(
         (void)pins.Add(profile.p2.o);
         if (includeMotion) {
             (void)pins.Add(profile.accelerometerInterrupt);
+        }
+    }
+    return pins;
+}
+
+// These digital-only pins must never enter the EXT1/RTC mask. A directed
+// timer request still uses the verified deep-sleep path.
+constexpr SleepWakePinSet BuildPieceWakePinSet(
+    const hardware::BoardHardwareProfile& profile,
+    const bool enabled,
+    const uint32_t wakeAfterMs = 0U) {
+    SleepWakePinSet pins;
+    if (!enabled || wakeAfterMs != 0U || !profile.isS3 ||
+        !profile.hasExpanderInterrupts || !hardware::HasFourLedSquares(profile.revision)) {
+        return pins;
+    }
+    for (const uint8_t pin : profile.expanderInterrupts) {
+        if (pin >= 64U || pins.Contains(pin) || !pins.Add(pin)) {
+            return {};
         }
     }
     return pins;

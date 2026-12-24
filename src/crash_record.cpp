@@ -30,14 +30,10 @@ void BeginBoot() {
     for (unsigned i = 0; i < 8; ++i) g_crashElf[i] = imageId[i];
     __atomic_thread_fence(__ATOMIC_RELEASE);
     g_crashElfValid = imageValid ? 1U : 0U;
-    previousValid = imageValid && Valid(g_crashRetained, esp_reset_reason() == ESP_RST_PANIC, imageId);
-    if (previousValid) {
-        auto* dst = reinterpret_cast<uint8_t*>(&previous);
-        const auto* src = reinterpret_cast<const volatile uint8_t*>(&g_crashRetained.evidence);
-        for (size_t i = 0; i < sizeof(previous); ++i) dst[i] = src[i];
-    }
-    // Consume even on a clean boot or mismatch so stale RTC data cannot reappear.
-    g_crashRetained.magic = 0U;
+    // Consume on every boot. A clean reset, unknown image or mismatch must
+    // also retire the retained record before another boot can observe it.
+    previousValid = Consume(g_crashRetained, imageValid && esp_reset_reason() == ESP_RST_PANIC,
+                            imageId, previous);
     Sample(0U, false, 0U);
 }
 void Sample(uint32_t uptimeMs, bool otaActive, uint32_t otaReceived) {

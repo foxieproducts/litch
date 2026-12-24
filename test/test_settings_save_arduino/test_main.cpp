@@ -9,11 +9,11 @@
 #include <unistd.h>
 #include <sys/stat.h>
 
-#include "foxie_embedded/logger.hpp"
+#include "fxc/logger.hpp"
 #include "hardware/rmt_flash_arbiter.hpp"
 #include "firmware/settings_physical_access.hpp"
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/checksum.hpp"
 #include "modules/litchcraft_wire_codec.hpp"
 #include "modules/litchcraft_frame_stream.hpp"
 #include "freertos/task.h"
@@ -42,7 +42,7 @@ void WaitForFlash(const uint32_t ticks) {
     if (flashWait != nullptr) flashWait();
     else std::this_thread::yield();
 }
-TickType_t CurrentTick() { return fxe::ManualMillis::NowMs(); }
+TickType_t CurrentTick() { return fxc::ManualMillis::NowMs(); }
 TaskHandle_t CurrentTask() { errno = EBUSY; return task; }
 int Access(const esp_partition_t* p, size_t at, const void* data, size_t size) {
     if (activeArbiter != nullptr && activeArbiter->TryBeginRender()) {
@@ -52,7 +52,7 @@ int Access(const esp_partition_t* p, size_t at, const void* data, size_t size) {
     if (activeArbiter != nullptr) ++deniedRenderAttempts;
     inputError = errno;
     partition = p; offset = at; buffer = data; bytes = size; ++calls;
-    fxe::ManualMillis::AdvanceMs(delayMs);
+    fxc::ManualMillis::AdvanceMs(delayMs);
     elapsedUs += static_cast<uint64_t>(delayMs) * 1000U + delayUs;
     if (sdkYield != nullptr) sdkYield();
     errno = resultError;
@@ -96,7 +96,7 @@ extern "C" esp_err_t __real_esp_partition_erase_range(
 // verification, promotion, dirty/error handling and arbiter are production code.
 #define SettingsStore ArduinoSaveSettingsStore
 #define CachedSetting ArduinoSaveCachedSetting
-#include "../../lib/foxie_embedded/src/settings_store.cpp"
+#include "../../lib/cortex/src/settings_store.cpp"
 #define File SettingsSaveFile
 #define Print SettingsSavePrint
 #define LittleFS SettingsSaveLittleFS
@@ -161,9 +161,9 @@ void ObserveAccess(const char* operation) {
         Need(std::rename(temporary.c_str(), held.c_str()) == 0,
              "controlled verification-open refusal preserves staging bytes");
     }
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     if (std::strcmp(operation, delayedOperation) == 0) {
-        fxe::ManualMillis::AdvanceMs(operationDelayMs);
+        fxc::ManualMillis::AdvanceMs(operationDelayMs);
     }
 }
 
@@ -171,11 +171,11 @@ void ProgramBytes(const size_t size) {
     // Controlled per-512-byte cost, NOT measured ESP32 timing. The same leaf
     // cost applies to raw writes and the adapter's configured stdio buffer.
     Need(saveArbiter == nullptr || !saveArbiter->TryBeginRender(), "controlled exclusive data scope");
-    fxe::ManualMillis::AdvanceMs(static_cast<unsigned>((size + 511U) / 512U) * 8U);
+    fxc::ManualMillis::AdvanceMs(static_cast<unsigned>((size + 511U) / 512U) * 8U);
 }
 } // namespace
 
-namespace fxe {
+namespace fxc {
 int OpenSettingsWriteFile(const char* path) {
     settings_save_sdk::Touch("raw_open");
     return ::open(settings_save_sdk::Path(path).c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -196,12 +196,12 @@ bool SyncSettingsFile(const int fd) {
             physical_sdk::delayMs = 26U;
             (void)__wrap_esp_partition_write(&physical_sdk::settingsPartition, i * 128U, nullptr, 128U);
         }
-        fxe::ManualMillis::AdvanceMs(20U);
+        fxc::ManualMillis::AdvanceMs(20U);
     } else if (physical_sdk::syncMode == 2U) {
         physical_sdk::delayMs = 228U;
         (void)__wrap_esp_partition_erase_range(&physical_sdk::settingsPartition, 4096U, 4096U);
     } else if (physical_sdk::syncMode == 3U) {
-        fxe::ManualMillis::AdvanceMs(228U);
+        fxc::ManualMillis::AdvanceMs(228U);
     } else if (physical_sdk::syncMode == 4U) {
         // Actual V3.3 metadata witness: 573 reads / 93440 B / 52 ms,
         // one 128 B write / 2 ms, no erase, 65 ms whole operation. Keep the
@@ -210,7 +210,7 @@ bool SyncSettingsFile(const int fd) {
             physical_sdk::delayMs = i % 11U == 10U ? 1U : 0U;
             (void)__wrap_esp_partition_read(&physical_sdk::settingsPartition,
                                           0U, nullptr, i < 157U ? 256U : 128U);
-            if (i % 53U == 52U) fxe::ManualMillis::AdvanceMs(1U);
+            if (i % 53U == 52U) fxc::ManualMillis::AdvanceMs(1U);
         }
         physical_sdk::delayMs = 2U;
         (void)__wrap_esp_partition_write(&physical_sdk::settingsPartition,
@@ -236,12 +236,12 @@ bool SettingsSaveMount(bool) {
     settings_save_sdk::Touch("mount");
     return true;
 }
-} // namespace fxe
+} // namespace fxc
 
 #define TryMountLittleFsErasedPartitionSafe SettingsSaveMount
 #define ARDUINO 1
 #ifndef SETTINGS_SAVE_IMPLEMENTATION
-#define SETTINGS_SAVE_IMPLEMENTATION "../../lib/foxie_embedded/src/settings_store_save.cpp"
+#define SETTINGS_SAVE_IMPLEMENTATION "../../lib/cortex/src/settings_store_save.cpp"
 #endif
 #include SETTINGS_SAVE_IMPLEMENTATION
 #undef LITCH_NATIVE
@@ -395,15 +395,15 @@ void RunMetadataOpenCase(const MetadataCase scenario) {
     const std::string primary = "{\"BRIGHTNESS\":2}";
     std::ofstream(path) << primary;
     std::ofstream(path + ".bak") << "{\"BRIGHTNESS\":1}";
-    fxe::SettingsStoreConfig config; config.path = path.c_str();
+    fxc::SettingsStoreConfig config; config.path = path.c_str();
     config.verifyWrites = scenario != MetadataCase::PromotionWithoutVerification;
-    fxe::ArduinoSaveSettingsStore store(config);
+    fxc::ArduinoSaveSettingsStore store(config);
     hardware::RmtFlashArbiter arbiter;
     saveArbiter = &arbiter;
     struct MetadataWitness {
         unsigned opens = 0U, operations = 0U, verificationOpens = 0U;
         unsigned observedOpens = settings_save_sdk::counts["open"];
-        fxe::SettingsSaveOperation failedRename{};
+        fxc::SettingsSaveOperation failedRename{};
     } witness;
     store.SetStorageAccessCallbacks([&] {
         Need(arbiter.TryBeginFlash(arbiter.CompletedRenderGeneration()), "metadata save acquires flash");
@@ -413,10 +413,10 @@ void RunMetadataOpenCase(const MetadataCase scenario) {
         arbiter.EndRender();
         errno = EBUSY; // Operation diagnostics must retain the filesystem error.
     });
-    store.SetSaveOperationCallback([&](const fxe::SettingsSaveOperation& op) {
+    store.SetSaveOperationCallback([&](const fxc::SettingsSaveOperation& op) {
         const unsigned opened = settings_save_sdk::counts["open"] - witness.observedOpens;
         witness.observedOpens = settings_save_sdk::counts["open"];
-        using Kind = fxe::SettingsSaveOperationKind;
+        using Kind = fxc::SettingsSaveOperationKind;
         if (op.kind == Kind::Exists || op.kind == Kind::Remove || op.kind == Kind::Rename) {
             ++witness.operations;
             witness.opens += opened;
@@ -461,7 +461,7 @@ void RunMetadataOpenCase(const MetadataCase scenario) {
          "failed metadata promotion preserves primary, backup directory and completed staging");
     Need(store.GetPersistedSaveTotal() == savedTotal,
          "rejected promotion cannot advance the persisted save count");
-    Need(witness.failedRename.kind == fxe::SettingsSaveOperationKind::Rename &&
+    Need(witness.failedRename.kind == fxc::SettingsSaveOperationKind::Rename &&
              witness.failedRename.operationError != 0 && witness.failedRename.operationError != EBUSY &&
              !store.HasConfirmedStorageFailure(),
          "rename refusal retains its actual errno without manufacturing flash failure");
@@ -487,10 +487,10 @@ void RunCase(const bool verifyWrites) {
     settings_save_sdk::programBytes = ProgramBytes;
     const auto path = settings_save_sdk::root / "settings.json";
     const std::string pathString = path.string();
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = pathString.c_str();
     config.verifyWrites = verifyWrites;
-    fxe::ArduinoSaveSettingsStore store(config);
+    fxc::ArduinoSaveSettingsStore store(config);
     hardware::RmtFlashArbiter arbiter;
     saveArbiter = &arbiter;
     settings_save_sdk::access = ObserveAccess;
@@ -525,7 +525,7 @@ void RunCase(const bool verifyWrites) {
         failClose = failure == 1U;
         shortWrite = failure == 2U;
         Need(!store.SaveNowBlocking(), "write/sync/close failure must reject save");
-        Need(store.GetLastError() == fxe::SettingsStoreError::WriteFailed, "failed durability stays visible");
+        Need(store.GetLastError() == fxc::SettingsStoreError::WriteFailed, "failed durability stays visible");
         Need(store.HasConfirmedStorageFailure(), "actual short-write/sync/close failures certify operation evidence");
         Need(ReadBytes(path) == first, "failed staging cannot replace prior primary");
         Need(store.GetPersistedSaveTotal() == firstSaveTotal,
@@ -552,7 +552,7 @@ void RunCase(const bool verifyWrites) {
     Need(!std::filesystem::exists(pending), "obsolete recovery tmp removed after success");
     if (verifyWrites) {
         refuseVerificationOpen = true;
-        Need(!store.SaveNowBlocking() && store.GetLastError() == fxe::SettingsStoreError::VerifyFailed,
+        Need(!store.SaveNowBlocking() && store.GetLastError() == fxc::SettingsStoreError::VerifyFailed,
              "verification open ENOENT remains a truthful failed save");
         Need(!store.HasConfirmedStorageFailure(),
              "verification open refusal without EIO cannot certify flash failure");
@@ -571,37 +571,37 @@ void RunOperationWitnessCase() {
     settings_save_sdk::access = ObserveAccess;
     settings_save_sdk::programBytes = ProgramBytes;
     const std::string path = (settings_save_sdk::root / "settings.json").string();
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = path.c_str();
-    fxe::ArduinoSaveSettingsStore store(config);
+    fxc::ArduinoSaveSettingsStore store(config);
     hardware::RmtFlashArbiter arbiter;
     saveArbiter = &arbiter;
     struct Witness {
-        fxe::SettingsSaveOperation last{}, worst{}, sync{}, write{}, read{}, openFailure{};
+        fxc::SettingsSaveOperation last{}, worst{}, sync{}, write{}, read{}, openFailure{};
         unsigned count = 0U;
     } witness;
     store.SetStorageAccessCallbacks([&] {
-        fxe::ManualMillis::AdvanceMs(83U); // Waiting for a completed render.
+        fxc::ManualMillis::AdvanceMs(83U); // Waiting for a completed render.
         Need(arbiter.TryBeginFlash(arbiter.CompletedRenderGeneration()), "witness acquires lease");
     }, [&] {
         arbiter.EndFlash();
-        fxe::ManualMillis::AdvanceMs(41U); // Post-release paging/hand-off work.
+        fxc::ManualMillis::AdvanceMs(41U); // Post-release paging/hand-off work.
         errno = EBUSY;
     });
-    store.SetSaveOperationCallback([&](const fxe::SettingsSaveOperation& operation) {
+    store.SetSaveOperationCallback([&](const fxc::SettingsSaveOperation& operation) {
         Need(arbiter.TryBeginRender(), "observer runs after flash lease release");
         arbiter.EndRender();
         if (witness.last.saveGeneration != operation.saveGeneration ||
             operation.durationMs > witness.worst.durationMs) witness.worst = operation;
         witness.last = operation;
         ++witness.count;
-        if (operation.kind == fxe::SettingsSaveOperationKind::Write) witness.write = operation;
-        if (operation.kind == fxe::SettingsSaveOperationKind::Read) witness.read = operation;
-        if (operation.kind == fxe::SettingsSaveOperationKind::Sync) {
+        if (operation.kind == fxc::SettingsSaveOperationKind::Write) witness.write = operation;
+        if (operation.kind == fxc::SettingsSaveOperationKind::Read) witness.read = operation;
+        if (operation.kind == fxc::SettingsSaveOperationKind::Sync) {
             witness.sync = operation;
             if (!operation.succeeded) Need(errno == EIO, "release cannot clobber original sync errno");
         }
-        if (operation.kind == fxe::SettingsSaveOperationKind::OpenRead && !operation.succeeded) {
+        if (operation.kind == fxc::SettingsSaveOperationKind::OpenRead && !operation.succeeded) {
             witness.openFailure = operation;
             Need(errno == ENOENT, "observer sees original open errno after release");
         }
@@ -610,37 +610,37 @@ void RunOperationWitnessCase() {
     store.Doc()["BRIGHTNESS"] = 3U;
     delayedOperation = "mount"; operationDelayMs = 1999U;
     Need(store.SaveNowBlocking(), "slow startup witness still saves");
-    Need(witness.worst.kind == fxe::SettingsSaveOperationKind::Mount && witness.worst.durationMs == 2000U,
+    Need(witness.worst.kind == fxc::SettingsSaveOperationKind::Mount && witness.worst.durationMs == 2000U,
          "slow startup mount is attributed without acquisition or release wait");
     const uint32_t startupGeneration = witness.last.saveGeneration;
     delayedOperation = "raw_sync"; operationDelayMs = 365U;
     Need(store.SaveNowBlocking(), "ordinary save after slow startup succeeds");
     Need(witness.last.saveGeneration != startupGeneration &&
-         witness.worst.kind == fxe::SettingsSaveOperationKind::Sync && witness.worst.durationMs == 366U &&
-         witness.worst.path == fxe::SettingsSavePathRole::Pending && witness.worst.succeeded,
+         witness.worst.kind == fxc::SettingsSaveOperationKind::Sync && witness.worst.durationMs == 366U &&
+         witness.worst.path == fxc::SettingsSavePathRole::Pending && witness.worst.succeeded,
          "next save exposes its 366 ms sync rather than a prior 2 second mount");
-    Need(witness.last.kind == fxe::SettingsSaveOperationKind::Rename &&
-         witness.last.path == fxe::SettingsSavePathRole::Pending &&
-         witness.last.destination == fxe::SettingsSavePathRole::Primary,
+    Need(witness.last.kind == fxc::SettingsSaveOperationKind::Rename &&
+         witness.last.path == fxc::SettingsSavePathRole::Pending &&
+         witness.last.destination == fxc::SettingsSavePathRole::Primary,
          "promotion witness identifies source and destination without filenames");
     Need(witness.sync.requestedBytes == 0U && witness.write.requestedBytes == 40U &&
          witness.read.requestedBytes == 512U && witness.count > 0U,
          "witness reports actual write and verification read requests, zero bytes for metadata");
     failSync = true;
-    Need(!store.SaveNowBlocking() && store.GetLastError() == fxe::SettingsStoreError::WriteFailed &&
+    Need(!store.SaveNowBlocking() && store.GetLastError() == fxc::SettingsStoreError::WriteFailed &&
          store.HasConfirmedStorageFailure(), "timing preserves actual sync failure result and evidence");
     Need(!witness.sync.succeeded && witness.sync.operationError == EIO && witness.sync.durationMs == 366U,
          "failed slow sync retains its original operation errno and duration");
     failSync = false; operationDelayMs = 0U;
     refuseVerificationOpen = true;
-    Need(!store.SaveNowBlocking() && store.GetLastError() == fxe::SettingsStoreError::VerifyFailed &&
+    Need(!store.SaveNowBlocking() && store.GetLastError() == fxc::SettingsStoreError::VerifyFailed &&
          witness.openFailure.operationError == ENOENT,
          "observer errno cannot overwrite verification-open failure");
     // Confirmed sync evidence is sticky until a successful save, as before.
     refuseVerificationOpen = false;
     Need(store.SaveNowBlocking() && !store.HasConfirmedStorageFailure(), "ordinary successful retry clears evidence");
     std::printf("SAVE_OPERATION_WITNESS observed=%u startup_ms=2000 ordinary_sync_ms=366 acquire_wait_ms=83 release_work_ms=41 record_bytes=%zu\n",
-                witness.count, sizeof(fxe::SettingsSaveOperation));
+                witness.count, sizeof(fxc::SettingsSaveOperation));
     delayedOperation = "";
     settings_save_sdk::access = nullptr;
     settings_save_sdk::programBytes = nullptr;
@@ -653,8 +653,8 @@ void RunPhysicalWitnessCase() {
     settings_save_sdk::root = directory;
     settings_save_sdk::access = ObserveAccess;
     const std::string path = (settings_save_sdk::root / "settings.json").string();
-    fxe::SettingsStoreConfig config; config.path = path.c_str();
-    fxe::ArduinoSaveSettingsStore store(config);
+    fxc::SettingsStoreConfig config; config.path = path.c_str();
+    fxc::ArduinoSaveSettingsStore store(config);
     hardware::RmtFlashArbiter arbiter;
     saveArbiter = nullptr;
     firmware::SettingsPhysicalAccess physical;
@@ -674,10 +674,10 @@ void RunPhysicalWitnessCase() {
         (void)__wrap_esp_partition_read(&physical_sdk::settingsPartition, 0U, nullptr, 128U);
         physical.EndFlashLease();
     });
-    fxe::SettingsSaveOperation sync;
+    fxc::SettingsSaveOperation sync;
     firmware::SettingsPhysicalAccessSample sample;
-    store.SetSaveOperationCallback([&](const fxe::SettingsSaveOperation& operation) {
-        if (operation.kind == fxe::SettingsSaveOperationKind::Sync) {
+    store.SetSaveOperationCallback([&](const fxc::SettingsSaveOperation& operation) {
+        if (operation.kind == fxc::SettingsSaveOperationKind::Sync) {
             sync = operation;
             sample = physical.Sample();
         }
@@ -717,7 +717,7 @@ void RunPhysicalWitnessCase() {
 uint32_t PhysicalWitnessClock() {
     ++physical_sdk::clockReads;
     errno = EAGAIN;
-    return fxe::ManualMillis::NowMs();
+    return fxc::ManualMillis::NowMs();
 }
 
 void RunPhysicalWrapperFilters() {
@@ -727,7 +727,7 @@ void RunPhysicalWrapperFilters() {
     physical.Bind(physical_sdk::task, &physical_sdk::settingsPartition);
     physical.BindFlashArbiter(arbiter);
     firmware::RegisterSettingsPhysicalAccess(&physical);
-    fxe::ScopedMillisProviderOverride clock(PhysicalWitnessClock);
+    fxc::ScopedMillisProviderOverride clock(PhysicalWitnessClock);
     const auto invoke = [&](const esp_partition_t* partition) {
         physical_sdk::clockReads = 0U; physical_sdk::delayMs = 7U;
         physical_sdk::result = 1234; physical_sdk::resultError = EIO;
@@ -767,7 +767,7 @@ void RunPhysicalWrapperFilters() {
     Need(writeResult == 1234 && errno == EIO && physical_sdk::inputError == ENOENT &&
          physical_sdk::offset == 99U && physical_sdk::buffer == &physical && physical_sdk::bytes == 17U,
          "write forwards the exact const buffer, offset, length and errors");
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 3U);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 3U);
     errno = ENOENT;
     const int eraseResult = __wrap_esp_partition_erase_range(&physical_sdk::settingsPartition, 4096U, 4096U);
     Need(eraseResult == 1234 && errno == EIO && physical_sdk::inputError == ENOENT &&
@@ -871,11 +871,11 @@ void RunPhysicalAcquireTimeout() {
     Need(arbiter.TryBeginRender(), "timeout fixture starts an actual RMT transfer");
     arbiter.EndRender(false);
     const uint32_t generation = arbiter.CompletedRenderGeneration();
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 49U);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 49U);
     static unsigned waits;
     waits = 0U;
     physical_sdk::flashWait = [] {
-        fxe::ManualMillis::AdvanceMs(1U);
+        fxc::ManualMillis::AdvanceMs(1U);
         ++waits;
         Need(waits <= 100U, "unsafe RMT acquisition must return within the existing 100ms hardware budget");
     };
@@ -984,16 +984,16 @@ void RunFrameFileSdkSchedulingCase() {
         physical_sdk::activeArbiter->EndRender();
         ++cooperationWaits;
         cooperationTicks += physical_sdk::requestedDelayTicks;
-        fxe::ManualMillis::AdvanceMs(physical_sdk::requestedDelayTicks);
+        fxc::ManualMillis::AdvanceMs(physical_sdk::requestedDelayTicks);
         physical_sdk::elapsedUs += static_cast<uint64_t>(physical_sdk::requestedDelayTicks) * 1000U;
     };
     physical.BeginTransaction();
     const auto calls = physical_sdk::calls;
-    const auto started = fxe::Millis();
+    const auto started = fxc::Millis();
     readyFrameSchedule = true;
     Need(ops.sync(ops.context), "checked sync and close finish with hardware exclusion and no future-frame wait");
     readyFrameSchedule = false;
-    const auto elapsed = fxe::Millis() - started;
+    const auto elapsed = fxc::Millis() - started;
     physical.EndTransaction();
     physical_sdk::flashWait = nullptr;
     const auto timing = physical.TransactionSample().work;
@@ -1004,7 +1004,7 @@ void RunFrameFileSdkSchedulingCase() {
          renderer.CompletedRenderGeneration() == generation + 10U,
          "only actual ready transfers interrupt the metadata train, without artificial save sleeps or future frames");
     Need(ops.read(ops.context, offset, readback.data(), readback.size()) && readback == payload &&
-         fxe::Crc32(readback.data(), readback.size()) == fxe::Crc32(payload.data(), payload.size()),
+         fxc::Crc32(readback.data(), readback.size()) == fxc::Crc32(payload.data(), payload.size()),
          "independent scheduling preserves complete bytes and CRC after real sync");
     std::printf("FRAME_SYNC_HARDWARE_EXCLUSION sdk_calls=%u lower_yields=%u cooperation=%u/%lu requested_ticks=%lu primitive_us=%lu app_render_generation=%lu elapsed_ms=%lu exact_crc=1\n",
         physical_sdk::calls - calls, sdkYields, cooperationWaits, static_cast<unsigned long>(timing.handoffWaitMs),
@@ -1540,12 +1540,12 @@ void RunReplacementBankTailCase() {
                      encoded.data(), encoded.size(), size), "encode actual wire frame");
             const size_t at = body.size();
             body.resize(at + store::WIRE_RECORD_HEADER_BYTES + size);
-            fxe::WriteU16LE(static_cast<uint16_t>(size), body.data() + at);
-            fxe::WriteU32LE(fxe::Crc32(encoded.data(), size), body.data() + at + 2U);
+            fxc::WriteU16LE(static_cast<uint16_t>(size), body.data() + at);
+            fxc::WriteU32LE(fxc::Crc32(encoded.data(), size), body.data() + at + 2U);
             std::copy_n(encoded.data(), size,
                         body.data() + at + store::WIRE_RECORD_HEADER_BYTES);
         }
-        const uint32_t crc = fxe::Crc32(body.data(), body.size());
+        const uint32_t crc = fxc::Crc32(body.data(), body.size());
         prepares = firmware::bankPrepareOpens;
         Need(frames.BeginWire(manifest, 1U, 2U, body.size(), crc, token) ==
                  store::Status::Ok && firmware::bankPrepareOpens == prepares &&
@@ -1686,8 +1686,8 @@ void RunReplacementBankTailCase() {
 } // namespace
 
 void RunFirstBodyPreparationLatencyProbe() {
-    fxe::ScopedMillisProviderOverride probeClock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ScopedMillisProviderOverride probeClock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(100U);
     namespace store = modules::litchcraft_frame_store;
     char directory[] = "/tmp/litch-first-body-prepare-XXXXXX";
     Need(::mkdtemp(directory) != nullptr, "create first-body preparation fixture");
@@ -1722,21 +1722,21 @@ void RunFirstBodyPreparationLatencyProbe() {
         Need(modules::litchcraft_wire_codec::FrameCodec::Encode(nullptr, frame,
             encoded.data(), encoded.size(), encodedSize), "encode real first frame");
         std::vector<uint8_t> body(6U + encodedSize);
-        fxe::WriteU16LE(uint16_t(encodedSize), body.data());
-        fxe::WriteU32LE(fxe::Crc32(encoded.data(), encodedSize), body.data() + 2U);
+        fxc::WriteU16LE(uint16_t(encodedSize), body.data());
+        fxc::WriteU32LE(fxc::Crc32(encoded.data(), encodedSize), body.data() + 2U);
         std::copy_n(encoded.data(), encodedSize, body.data() + 6U);
         store::Manifest manifest{};
         store::TransactionToken token{};
         Need(frames.BeginWire(manifest, 0U, 1U, uint32_t(body.size()),
-            fxe::Crc32(body.data(), body.size()), token) == store::Status::Ok,
+            fxc::Crc32(body.data(), body.size()), token) == store::Status::Ok,
             "real BeginWire admits before replacement preparation");
         const unsigned before = firmware::bankPrepareOpens;
         delayedOperation = "bank_prepare_sync";
         operationDelayMs = 300U; // Controlled leaf cost, not an ESP32 measurement.
-        const uint32_t started = fxe::Millis();
+        const uint32_t started = fxc::Millis();
         Need(frames.WriteBodyChunk(token, 0U, body.data(), body.size()) == store::Status::Ok,
             "first body traverses real bank preparation and slot write");
-        elapsed = fxe::Millis() - started;
+        elapsed = fxc::Millis() - started;
         prepares = firmware::bankPrepareOpens - before;
         delayedOperation = ""; operationDelayMs = 0U;
         (void)frames.Abort(token);
@@ -1750,7 +1750,7 @@ void RunFirstBodyPreparationLatencyProbe() {
 
 int main() {
     if (std::getenv("LITCH_FIRST_BODY_PREPARE_LATENCY") != nullptr) { RunFirstBodyPreparationLatencyProbe(); return 0; }
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     if (std::getenv("LITCH_FRAME_READ_STDIO") != nullptr) {
         RunFrameReadPathCase();
         RunFrameReadFaultCase();

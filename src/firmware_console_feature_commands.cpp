@@ -69,7 +69,7 @@ void RegisterFeatureConsoleCommands(FirmwareSystem& sys,
     if (sys.factoryBootOnly) return;
 
     console.SetUnknownCommandHandler(
-        [](fxe::Console& out, const fxe::Console::Args& args, void* context) {
+        [](fxc::Console& out, const fxc::Console::Args& args, void* context) {
             return static_cast<modules::ConsoleJokes*>(context)->Handle(out, args);
         }, &sys.consoleJokes);
 

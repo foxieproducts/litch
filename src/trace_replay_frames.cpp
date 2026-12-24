@@ -79,9 +79,9 @@ FrameHashes ComputeComposedFrameHashes(
     std::copy_n(ledFrame.begin(), hardware::BOARD_LED_COUNT,
                 boardOnly.begin());
     FrameHashes out;
-    out.board = fxe::HashRgbFrame(boardOnly.data(), boardOnly.size());
-    out.edge = fxe::HashRgbFrame(edgeFrame.data(), edgeFrame.size());
-    out.all = fxe::HashCombineU64(out.board, out.edge);
+    out.board = fxc::HashRgbFrame(boardOnly.data(), boardOnly.size());
+    out.edge = fxc::HashRgbFrame(edgeFrame.data(), edgeFrame.size());
+    out.all = fxc::HashCombineU64(out.board, out.edge);
     return out;
 }
 

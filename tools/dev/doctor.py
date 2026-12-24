@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from .native_firmware import _cache
 from .runner import DevError, Runner
 from .tool_requirements import (
     ESPTOOL_INSTALL_REMEDIATION,
@@ -80,7 +81,7 @@ def _compiler_check(workspace: Path, runner: Runner) -> Check:
     banner = result.stdout.splitlines()
     first = banner[0] if banner else "empty compiler version"
     valid = re.search(r"\besp-15\.2\.0_20251204\) 15\.2\.0\b", first) is not None
-    return Check(name, valid, first, "" if valid else remediation)
+    return Check(name, valid, f"{first} ({executable})", "" if valid else remediation)
 
 
 def _flutter_check() -> Check:
@@ -185,6 +186,14 @@ def collect_checks(workspace: Path, scope: str, runner: Runner) -> list[Check]:
 
     if "firmware" in requested:
         checks.append(_compiler_check(workspace, runner))
+        try:
+            result = runner.run(
+                [sys.executable, workspace / "tools/idf6/verify_litch_max.py", workspace],
+                cwd=workspace, timeout_seconds=60, capture=True)
+            checks.append(Check("litch-max", True, result.stdout.strip()))
+        except DevError as error:
+            checks.append(Check("litch-max", False, str(error),
+                                "restore the committed engine gitlink and its exact source tree"))
         checks.extend(_executable(name) for name in ("cmake", "ninja"))
         checks.append(_esptool_check(workspace, runner))
         checks.append(_module_check("serial", PYSERIAL_REQUIREMENT))
@@ -240,6 +249,8 @@ def render_checks(checks: Iterable[Check]) -> str:
 def run_doctor(workspace: object, scope: str, runner: Runner) -> None:
     root = Path(getattr(workspace, "root"))
     print(getattr(workspace, "describe")())
+    if scope in {"firmware", "hardware", "all"}:
+        print(f"S3 archive cache: {_cache(root)}")
     checks = collect_checks(root, scope, runner)
     print(render_checks(checks))
     failures = [check.name for check in checks if not check.ok]

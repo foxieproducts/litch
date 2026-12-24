@@ -415,48 +415,48 @@ class LockManagerTest(unittest.TestCase):
             self.assertEqual(lease.path.stat().st_mode & 0o777, 0o600)
 
     def test_same_lane_contends_across_worktrees_and_reports_owner(self) -> None:
-        holder = self._start_holder(kind="lane", identity="pio")
+        holder = self._start_holder(kind="lane", identity="firmware")
         manager = self._manager(self.workspace_b)
 
         started = time.monotonic()
         with self.assertRaises(LockTimeoutError) as context:
-            with manager.lane("pio", timeout=0.15, poll_interval=0.01):
+            with manager.lane("firmware", timeout=0.15, poll_interval=0.01):
                 self.fail("contended lock unexpectedly acquired")
         elapsed = time.monotonic() - started
 
         self.assertGreaterEqual(elapsed, 0.10)
         self.assertLess(elapsed, 1.0)
         error = context.exception
-        self.assertEqual(error.resource, "lane:pio")
+        self.assertEqual(error.resource, "lane:firmware")
         self.assertIsNotNone(error.owner)
         assert error.owner is not None
         self.assertEqual(error.owner["pid"], holder.pid)
         self.assertEqual(error.owner["checkout"], str(self.checkout_a.resolve()))
         self.assertEqual(error.owner["branch"], "main")
         self.assertEqual(error.owner["head"], self.workspace_a.head)
-        self.assertEqual(error.owner["argv"], ["holder", "lane", "pio"])
+        self.assertEqual(error.owner["argv"], ["holder", "lane", "firmware"])
         self.assertIn("acquired_utc", error.owner)
 
         self._stop_holder(holder)
-        with manager.lane("pio", timeout=0.2) as lease:
+        with manager.lane("firmware", timeout=0.2) as lease:
             self.assertTrue(lease.path.exists())
         self.assertTrue(lease.path.exists(), "lock diagnostics file must not be deleted")
 
-    def test_pio_and_flutter_lanes_may_overlap(self) -> None:
-        self._start_holder(kind="lane", identity="pio")
+    def test_firmware_and_flutter_lanes_may_overlap(self) -> None:
+        self._start_holder(kind="lane", identity="firmware")
 
         with self._manager(self.workspace_b).lane("flutter", timeout=0.0) as lease:
             self.assertEqual(lease.resource, "lane:flutter")
 
     def test_kernel_releases_lock_after_holder_process_dies(self) -> None:
-        holder = self._start_holder(kind="lane", identity="pio")
+        holder = self._start_holder(kind="lane", identity="firmware")
         manager = self._manager(self.workspace_b)
-        lock_path = manager.lane("pio").path
+        lock_path = manager.lane("firmware").path
 
         holder.terminate()
         holder.wait(timeout=2.0)
 
-        with manager.lane("pio", timeout=0.5):
+        with manager.lane("firmware", timeout=0.5):
             pass
         self.assertTrue(lock_path.exists(), "stale diagnostics file should be retained")
 
@@ -478,7 +478,7 @@ class LockManagerTest(unittest.TestCase):
 
     def test_owner_json_contains_required_diagnostics(self) -> None:
         manager = self._manager()
-        with manager.lane("pio", timeout=0.0) as lease:
+        with manager.lane("firmware", timeout=0.0) as lease:
             owner = json.loads(lease.path.read_text(encoding="utf-8"))
 
         self.assertEqual(owner["pid"], os.getpid())
@@ -503,11 +503,11 @@ class LockManagerTest(unittest.TestCase):
     def test_invalid_lane_and_timeout_are_rejected_without_creating_state(self) -> None:
         manager = self._manager()
         with self.assertRaises(ValueError):
-            manager.lane("pio/native")
+            manager.lane("firmware/native")
         with self.assertRaises(ValueError):
-            manager.lane("pio", timeout=-1.0)
+            manager.lane("firmware", timeout=-1.0)
         with self.assertRaises(ValueError):
-            manager.lane("pio", timeout=float("inf"))
+            manager.lane("firmware", timeout=float("inf"))
         self.assertFalse(self.state_root.exists())
 
 

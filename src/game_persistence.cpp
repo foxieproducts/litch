@@ -203,7 +203,7 @@ bool WriteUndoHistory(JsonDocument& doc,
     static constexpr size_t HEX_STRING_CAPACITY =
         (UNDO_HISTORY_FIELDS_PER_MOVE * UNDO_HISTORY_MOVE_CAPACITY * 2U) + 1U;
 
-    fxe::FixedString<HEX_STRING_CAPACITY> hex;
+    fxc::FixedString<HEX_STRING_CAPACITY> hex;
 
     const auto nibble = [](const uint8_t v) -> char {
         const uint8_t x = static_cast<uint8_t>(v & 0x0FU);

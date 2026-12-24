@@ -466,10 +466,11 @@ class ReleaseIdentityTests(unittest.TestCase):
                         self.prepare(version=version, code=code, previous=code-1,
                                      releases=history, current=manifest("1.0.2"))
                     self.assertEqual(identity.read_sources(self.root), before)
-        self.assertEqual(identity.next_beta_version(history), "1.0.7")
+        self.assertEqual(identity.next_beta_version(history), "1.0.8")
         for series, prior in (("1.0.2", "1.0.1-0"), ("1.0.3", "1.0.2"),
                               ("1.0.4", "1.0.3"), ("1.0.5", "1.0.4"),
-                              ("1.0.6", "1.0.5"), ("1.0.7", "1.0.6")):
+                              ("1.0.6", "1.0.5"), ("1.0.7", "1.0.6"),
+                              ("1.0.8", "1.0.7")):
             history = [published(prior)]
             spellings = (series, f"{series}-0")
             for spelling in spellings:
@@ -486,25 +487,25 @@ class ReleaseIdentityTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "deployed|superseded"):
                     identity.check_next_beta(series, history, published_beta=live)
 
-    def test_107_firmware_series_preserves_bare_106_and_starts_bare_107(self):
-        self.assertEqual(identity.SERIES, "1.0.7")
-        self.assertIn("1.0.6", identity.BARE_INITIAL_SERIES)
-        self.assertEqual(identity.canonical_version("1.0.6-0"), "1.0.6")
-        self.assertEqual(identity.sequence("1.0.6"), 0)
+    def test_108_firmware_series_preserves_bare_107_and_starts_bare_108(self):
+        self.assertEqual(identity.SERIES, "1.0.8")
+        self.assertIn("1.0.7", identity.BARE_INITIAL_SERIES)
+        self.assertEqual(identity.canonical_version("1.0.7-0"), "1.0.7")
+        self.assertEqual(identity.sequence("1.0.7"), 0)
         self.assertEqual(identity.firmware_version(
-            'static constexpr const char* FIRMWARE_VERSION = "1.0.6";'), "1.0.6")
+            'static constexpr const char* FIRMWARE_VERSION = "1.0.7";'), "1.0.7")
 
         app_before = {name: (self.root / name).read_bytes()
                       for name in (identity.PUBSPEC, identity.APP_IDENTITY)}
-        history = [published("1.0.6")]
-        self.assertEqual(identity.next_beta_version(history), "1.0.7")
-        self.assertEqual(identity.next_beta_version(history, series="1.0.6"), "1.0.6-1")
+        history = [published("1.0.7")]
+        self.assertEqual(identity.next_beta_version(history), "1.0.8")
+        self.assertEqual(identity.next_beta_version(history, series="1.0.7"), "1.0.7-1")
         self.assertEqual(
-            identity.prepare(self.root, "1.0.7", None, None, history, manifest("1.0.6"),
+            identity.prepare(self.root, "1.0.8", None, None, history, manifest("1.0.7"),
                              product="firmware"),
-            {"version": "1.0.7"},
+            {"version": "1.0.8"},
         )
-        self.assertEqual(identity.check(self.root, "firmware"), {"version": "1.0.7"})
+        self.assertEqual(identity.check(self.root, "firmware"), {"version": "1.0.8"})
         self.assertEqual(
             {name: (self.root / name).read_bytes() for name in app_before}, app_before)
 

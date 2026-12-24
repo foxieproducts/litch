@@ -29,8 +29,8 @@ except ImportError:  # pragma: no cover - exercised by direct unittest discovery
 
 NATIVE_SOURCE_SCOPES = (
     "include",
-    "lib/foxie_embedded/include",
-    "lib/foxie_embedded/src",
+    "lib/cortex/include",
+    "lib/cortex/src",
     "src",
 )
 FLUTTER_SOURCE_SCOPES = ("app/lib",)
@@ -173,7 +173,7 @@ class NativeCoveragePlan:
             "requested_backend": self.requested_backend,
             "suite_filter": self.suite_filter,
             "aggregate_exclusions": list(NATIVE_AGGREGATE_EXCLUSIONS),
-            "includes_foxie_aggregate": self.suite_filter == DEFAULT_NATIVE_FILTER,
+            "includes_cortex_aggregate": self.suite_filter == DEFAULT_NATIVE_FILTER,
             "build_dir": _relative_display(self.build_dir, self.repo_root),
             "output_dir": _relative_display(self.output_dir, self.repo_root),
             "build_flags_mode": "append",
@@ -1100,11 +1100,11 @@ def _native_suite_manifest(repo_root: Path, suite_filter: str) -> dict[str, obje
             "exclude_long_manual": True,
         },
         {
-            "name": "test_all_native_foxie",
-            "source_root": repo_root / "lib/foxie_embedded/tests",
+            "name": "test_all_native_cortex",
+            "source_root": repo_root / "lib/cortex/tests",
             "aggregate_dir_name": "test_all_native",
             "generator": repo_root / "tools/native/generate.py",
-            "entrypoint": repo_root / "test/test_all_native_foxie/test_main.cpp",
+            "entrypoint": repo_root / "test/test_all_native_cortex/test_main.cpp",
             "exclude_long_manual": False,
         },
     )
@@ -1253,7 +1253,7 @@ def _unavailable_native(
             "requested_backend": requested_backend,
             "suite_filter": suite_filter,
             "aggregate_exclusions": list(NATIVE_AGGREGATE_EXCLUSIONS),
-            "includes_foxie_aggregate": suite_filter == DEFAULT_NATIVE_FILTER,
+            "includes_cortex_aggregate": suite_filter == DEFAULT_NATIVE_FILTER,
         },
         tools=tuple(tools),
         commands=tuple(commands),

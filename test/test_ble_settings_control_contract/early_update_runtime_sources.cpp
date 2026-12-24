@@ -6,7 +6,7 @@
 
 #include "firmware/ota_boot_health.hpp"
 #include "firmware/ota_platform_adapter.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/board_hardware_profile.hpp"
 #include "hardware/rmt_flash_arbiter.hpp"
 #include "modules/ble_service.hpp"
@@ -95,7 +95,7 @@ modules::OtaPlatformAdapter* EarlyUpdaterFixtureInitialize(
     hardware::RmtFlashArbiter& arbiter) {
     early_update_runtime_test::Note('w');
     early_update_runtime_test::boundArbiter = &arbiter;
-    fxe::ManualMillis::SetNowMs(fxe::Millis() + 11U);
+    fxc::ManualMillis::SetNowMs(fxc::Millis() + 11U);
     early_update_runtime_test::workerAvailable =
         early_update_runtime_test::initializationFailures == 0U;
     if (!early_update_runtime_test::workerAvailable) {
@@ -106,14 +106,14 @@ modules::OtaPlatformAdapter* EarlyUpdaterFixtureInitialize(
 }
 bool EarlyUpdaterFixtureReadState(modules::OtaPostBootRunningState& state) {
     early_update_runtime_test::Note('s');
-    fxe::ManualMillis::SetNowMs(fxe::Millis() + 3U);
+    fxc::ManualMillis::SetNowMs(fxc::Millis() + 3U);
     state = early_update_runtime_test::runningState;
     return early_update_runtime_test::stateReadable &&
            early_update_runtime_test::workerAvailable;
 }
 OtaBootHealthCommitResult EarlyUpdaterFixtureCheck(hardware::RmtFlashArbiter&) {
     early_update_runtime_test::Note('p');
-    fxe::ManualMillis::SetNowMs(fxe::Millis() + 2U);
+    fxc::ManualMillis::SetNowMs(fxc::Millis() + 2U);
     return early_update_runtime_test::workerAvailable
                ? OtaBootHealthCommitResult::AwaitingHealth
                : OtaBootHealthCommitResult::SnapshotUnavailable;
@@ -139,8 +139,8 @@ int TestEarlyUpdaterRuntime(modules::SettingsStore& settings,
                             hardware::RmtFlashArbiter& arbiter) {
     using namespace early_update_runtime_test;
     using namespace firmware_internal;
-    const uint32_t previousTime = fxe::Millis();
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    const uint32_t previousTime = fxc::Millis();
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     adapter.imageOperations = 0U;
     initializationFailures = 0U;
     int failures = 0;
@@ -205,7 +205,7 @@ int TestEarlyUpdaterRuntime(modules::SettingsStore& settings,
     // The fixture has no settings-load, engine, game or sensor member/API. The
     // actual production helper therefore cannot depend on those normal owners.
     service.Stop();
-    fxe::ManualMillis::SetNowMs(previousTime);
+    fxc::ManualMillis::SetNowMs(previousTime);
     std::printf("[EARLY_UPDATER_RUNTIME] failures=%d\n", failures);
     return failures;
 }

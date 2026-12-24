@@ -125,12 +125,12 @@ int main() {
     dispatcher.DispatchButtonEvent({
         .tMs = 1010,
         .button = static_cast<modules::UserButton>(4U),
-        .event = fxe::Button::Event::Press,
+        .event = fxc::Button::Event::Press,
     });
     dispatcher.DispatchButtonEvent({
         .tMs = 1011,
         .button = modules::UserButton::Up,
-        .event = fxe::Button::Event::Release,
+        .event = fxc::Button::Event::Release,
     });
     const uint32_t secondObservationSequence = dispatcher.DispatchBoardObservation({
         .tMs = 1012,

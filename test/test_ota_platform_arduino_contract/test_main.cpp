@@ -19,9 +19,9 @@
 #include "firmware/ota_platform_adapter.hpp"
 #include "firmware/ota_boot_health.hpp"
 #include "firmware/ota_runtime_evidence_internal.hpp"
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/checksum.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/checksum.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "hardware/rmt_flash_arbiter.hpp"
 #include "firmware/settings_physical_access.hpp"
 #include "modules/ota_boot_policy.hpp"
@@ -38,7 +38,7 @@
 
 namespace ota_platform_contract {
 using Image = std::array<uint8_t, 400U>;
-using Results = fxe::test_support::TestResults;
+using Results = fxc::test_support::TestResults;
 
 uint32_t Crc(const uint32_t sequence) {
     uint32_t crc = 0U;
@@ -437,7 +437,7 @@ struct RuntimeGuard {
     void MarkBootHealthy() { ++healthy; }
 };
 struct HealthRuntimeFixture {
-    fxe::SettingsStore& settings;
+    fxc::SettingsStore& settings;
     RuntimeBle ble;
     hardware::RmtFlashArbiter& rmtFlashArbiter;
     RuntimeGuard bootGuard;
@@ -885,7 +885,7 @@ void RuntimeHealthJourney(Results& r, Board& storage,
 
 int Run() {
     Results r("sdk_ota_platform"); r.Start(); Board b; hardware::RmtFlashArbiter arbiter; b.arbiter = &arbiter; g_board = &b;
-    const fxe::ScopedMillisProviderOverride clock(&EvidenceClock);
+    const fxc::ScopedMillisProviderOverride clock(&EvidenceClock);
     firmware::OtaBootHealthTicket unavailable = 99U;
     r.Check(firmware::BeginEsp32OtaBootHealthForContract(modules::OtaPostBootHealth::Passed, unavailable) ==
                 firmware::OtaBootHealthRequestStatus::Unavailable && unavailable == 0U,
@@ -1020,7 +1020,7 @@ int Run() {
         b.resumeReadTicksPerFour = 3U;
         const auto selectorBeforeRepeatedResume = b.entries;
         r.Check(adapter->Resume(largeImage.size(), firstLargeOffer, crc) &&
-                    crc == fxe::UpdateCrc32(0xFFFFFFFFU, largeImage.data(), firstOffset) &&
+                    crc == fxc::UpdateCrc32(0xFFFFFFFFU, largeImage.data(), firstOffset) &&
                     b.resumePrefixReads == 2U + firstOffset / 512U,
                 "first realistic prefix passes SHA identity and CRC reconstruction");
         bool wroteDurableTail = true;
@@ -1042,7 +1042,7 @@ int Run() {
         const TickType_t warmSecondStarted = b.ticks;
         r.Check(adapter->ResumeWithScratch(largeImage.size(), secondLargeOffer, crc,
                                            scratch.data(), scratch.size()) &&
-                    crc == fxe::UpdateCrc32(0xFFFFFFFFU, largeImage.data(), secondOffset) &&
+                    crc == fxc::UpdateCrc32(0xFFFFFFFFU, largeImage.data(), secondOffset) &&
                     b.resumePrefixReads - warmReadsBefore == 2U + secondOffset / 4096U &&
                     static_cast<TickType_t>(b.ticks - warmSecondStarted) < 2500U,
                 "warm 4 KiB second resume reconstructs the larger prefix and CRC within budget");
@@ -1056,7 +1056,7 @@ int Run() {
         const uint32_t prefixReadsBeforeSecond = b.resumePrefixReads;
         r.Check(coldSecondAdapter.ResumeWithScratch(
                     largeImage.size(), secondLargeOffer, crc, scratch.data(), scratch.size()) &&
-                    crc == fxe::UpdateCrc32(0xFFFFFFFFU, largeImage.data(), secondOffset) &&
+                    crc == fxc::UpdateCrc32(0xFFFFFFFFU, largeImage.data(), secondOffset) &&
                     b.resumePrefixReads - prefixReadsBeforeSecond ==
                         2U + secondOffset / 4096U &&
                     static_cast<TickType_t>(b.ticks - secondStarted) < 2500U &&

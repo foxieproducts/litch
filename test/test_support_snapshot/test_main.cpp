@@ -1,6 +1,6 @@
 #include <array>
 #include <cstdio>
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 #include "modules/support_snapshot.hpp"
 #include "runtime/crash_record_internal.hpp"
 #include "trace/trace_recorder.hpp"
@@ -38,27 +38,27 @@ int main() {
     modules::SupportRuntimeSnapshot stats{};
     stats.available = true; stats.uptimeMs = now;
     const auto size = modules::support_snapshot::EncodeHistory(bytes.data(), bytes.size(), 42U, stats, 7U, 2U, 0U, actions);
-    Check(size == 480U && bytes[7U] == 20U && fxe::ReadU32LE(bytes.data() + 2U) == 42U &&
-          fxe::ReadU64LE(bytes.data() + 80U) == actions.At(0U).uptimeMs,
+    Check(size == 480U && bytes[7U] == 20U && fxc::ReadU32LE(bytes.data() + 2U) == 42U &&
+          fxc::ReadU64LE(bytes.data() + 80U) == actions.At(0U).uptimeMs,
           "maximum history capsule is exactly480bytes, full64 timestamps, no common capacity increase");
     Check(modules::support_snapshot::EncodeHistory(bytes.data(), 479U, 42U, stats, 7U, 2U, 0U, actions) == 0U,
           "undersized output refuses a partial support capsule");
     modules::support_snapshot::PublicHealth health{};
     health.validity = 4U; health.uptimeMs = now; health.releaseLabel = "0.9.5-test";
     Check(modules::support_snapshot::EncodePublic(bytes.data(), bytes.size(), 99U, health) == 106U &&
-          bytes[1U] == 4U && fxe::ReadU32LE(bytes.data() + 82U) == 99U &&
-          fxe::ReadU64LE(bytes.data() + 10U) == now,
+          bytes[1U] == 4U && fxc::ReadU32LE(bytes.data() + 82U) == 99U &&
+          fxc::ReadU64LE(bytes.data() + 10U) == now,
           "public capsule exactly106bytes version2 with correlation and explicit unavailable health");
     runtime::ProgressSnapshot progress{};
     Check(modules::support_snapshot::EncodeIncident(bytes.data(), bytes.size(), 9U, progress, 7U, 2U, 3U) == 136U &&
-          fxe::ReadU32LE(bytes.data() + 127U) == 7U && bytes[135U] == 3U,
+          fxc::ReadU32LE(bytes.data() + 127U) == 7U && bytes[135U] == 3U,
           "typed compact incident preserves existing inventory without Console");
     runtime::crash_record::Evidence crash{};
     crash.flags = runtime::crash_record::PcValid;
     crash.pc = 0x42001234U;
     Check(runtime::crash_record::AppendIncident(bytes.data(), bytes.size(), 136U, 0xd1000001U,
           &crash) == 180U && bytes[136U] == 1U &&
-          bytes[137U] == 2U && fxe::ReadU32LE(bytes.data() + 144U) == crash.pc,
+          bytes[137U] == 2U && fxc::ReadU32LE(bytes.data() + 144U) == crash.pc,
           "opted-in private incident appends exact extension");
     Check(runtime::crash_record::AppendIncident(bytes.data(), bytes.size(), 136U, 9U, &crash) == 136U &&
           runtime::crash_record::AppendIncident(bytes.data(), bytes.size(), 136U, 0xd1000001U, nullptr) == 136U &&

@@ -101,7 +101,7 @@ Result CurrentGameLogService::EnsureOpen(const CommitPointer& authority) {
 
 bool CurrentGameLogService::Fail(const Result result) {
     if (result == Result::ReadbackMismatch && m_worker != nullptr) {
-        m_worker->NoteSnapshotStorageFailure(fxe::SettingsStoreError::VerifyFailed);
+        m_worker->NoteSnapshotStorageFailure(fxc::SettingsStoreError::VerifyFailed);
     }
     m_lastResult = result;
     ++m_failureCount;

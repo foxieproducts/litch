@@ -40,15 +40,15 @@ bool EqualsNoCase(const char* lhs, const char* rhs) {
     }
 }
 
-const fxe::SettingDescriptor* LookupByKeyNoCase(const char* key) {
+const fxc::SettingDescriptor* LookupByKeyNoCase(const char* key) {
     if (key == nullptr || key[0] == '\0') {
         return nullptr;
     }
 
     size_t descriptorCount = 0;
-    const fxe::SettingDescriptor* descriptors = EnumerateAll(descriptorCount);
+    const fxc::SettingDescriptor* descriptors = EnumerateAll(descriptorCount);
     for (size_t i = 0; i < descriptorCount; ++i) {
-        const fxe::SettingDescriptor& descriptor = descriptors[i];
+        const fxc::SettingDescriptor& descriptor = descriptors[i];
         if (EqualsNoCase(key, descriptor.key)) {
             return &descriptor;
         }
@@ -129,7 +129,7 @@ uint8_t ResolveSeparatedPieceWheelValue(const uint8_t proposed,
     return (distanceToLower <= distanceToUpper) ? lowerAllowed : upperAllowed;
 }
 
-uint32_t CoercePieceWheelValueForPair(const fxe::SettingsStore& settings,
+uint32_t CoercePieceWheelValueForPair(const fxc::SettingsStore& settings,
                                       const char* storageKey,
                                       const uint32_t proposedRaw) {
     if (!modules::player_end_palette::IsPhysicalEndKey(storageKey)) {
@@ -150,8 +150,8 @@ uint32_t CoercePieceWheelValueForPair(const fxe::SettingsStore& settings,
     return static_cast<uint32_t>(ResolveSeparatedPieceWheelValue(proposed, other));
 }
 
-ValidateAndSetResult PrepareUInt32(const fxe::SettingsStore& settings,
-                                   const fxe::SettingDescriptor& descriptor,
+ValidateAndSetResult PrepareUInt32(const fxc::SettingsStore& settings,
+                                   const fxc::SettingDescriptor& descriptor,
                                    JsonVariantConst value,
                                    PreparedSettingMutation& outMutation) {
     uint32_t numericValue = 0;
@@ -159,7 +159,7 @@ ValidateAndSetResult PrepareUInt32(const fxe::SettingsStore& settings,
         return ValidateAndSetResult::TypeMismatch;
     }
 
-    if (numericValue < descriptor.min || numericValue > descriptor.max) {
+    if (!descriptor.AcceptsNumber(numericValue)) {
         return ValidateAndSetResult::OutOfRange;
     }
 
@@ -173,8 +173,8 @@ ValidateAndSetResult PrepareUInt32(const fxe::SettingsStore& settings,
     return ValidateAndSetResult::Ok;
 }
 
-ValidateAndSetResult PrepareBool(const fxe::SettingsStore& settings,
-                                 const fxe::SettingDescriptor& descriptor,
+ValidateAndSetResult PrepareBool(const fxc::SettingsStore& settings,
+                                 const fxc::SettingDescriptor& descriptor,
                                  JsonVariantConst value,
                                  PreparedSettingMutation& outMutation) {
     bool boolValue = false;
@@ -185,7 +185,7 @@ ValidateAndSetResult PrepareBool(const fxe::SettingsStore& settings,
         if (!TryReadUInt32(value, numericValue)) {
             return ValidateAndSetResult::TypeMismatch;
         }
-        if (numericValue > 1U) {
+        if (!descriptor.AcceptsNumber(numericValue)) {
             return ValidateAndSetResult::OutOfRange;
         }
         boolValue = (numericValue != 0U);
@@ -197,8 +197,8 @@ ValidateAndSetResult PrepareBool(const fxe::SettingsStore& settings,
     return ValidateAndSetResult::Ok;
 }
 
-ValidateAndSetResult PrepareString(const fxe::SettingsStore& settings,
-                                   const fxe::SettingDescriptor& descriptor,
+ValidateAndSetResult PrepareString(const fxc::SettingsStore& settings,
+                                   const fxc::SettingDescriptor& descriptor,
                                    JsonVariantConst value,
                                    PreparedSettingMutation& outMutation) {
     if (!value.is<const char*>()) {
@@ -215,11 +215,8 @@ ValidateAndSetResult PrepareString(const fxe::SettingsStore& settings,
             strValue, text.size(), 20U, 31U)) {
         return ValidateAndSetResult::OutOfRange;
     }
-    for (size_t i = 0U; i < text.size(); ++i) {
-        const unsigned char byte = static_cast<unsigned char>(strValue[i]);
-        if (byte < 32U || byte == 127U) {
-            return ValidateAndSetResult::OutOfRange;
-        }
+    if (!descriptor.AcceptsText(strValue, text.size())) {
+        return ValidateAndSetResult::OutOfRange;
     }
 
     const char* defaultValue = descriptor.defaultStr != nullptr
@@ -232,8 +229,8 @@ ValidateAndSetResult PrepareString(const fxe::SettingsStore& settings,
     return ValidateAndSetResult::Ok;
 }
 
-ValidateAndSetResult PrepareEnum(const fxe::SettingsStore& settings,
-                                 const fxe::SettingDescriptor& descriptor,
+ValidateAndSetResult PrepareEnum(const fxc::SettingsStore& settings,
+                                 const fxc::SettingDescriptor& descriptor,
                                  JsonVariantConst value,
                                  PreparedSettingMutation& outMutation) {
     if (!value.is<const char*>()) {
@@ -241,23 +238,7 @@ ValidateAndSetResult PrepareEnum(const fxe::SettingsStore& settings,
     }
 
     const char* strValue = value.as<const char*>();
-    if (strValue == nullptr || descriptor.allowedValues == nullptr || descriptor.allowedCount == 0U) {
-        return ValidateAndSetResult::InvalidEnumValue;
-    }
-    if (std::strlen(strValue) != value.as<JsonString>().size()) {
-        return ValidateAndSetResult::InvalidEnumValue;
-    }
-
-    bool found = false;
-    for (size_t i = 0; i < descriptor.allowedCount; ++i) {
-        const char* allowed = descriptor.allowedValues[i];
-        if (allowed != nullptr && std::strcmp(allowed, strValue) == 0) {
-            found = true;
-            break;
-        }
-    }
-
-    if (!found) {
+    if (!descriptor.AcceptsText(strValue, value.as<JsonString>().size())) {
         return ValidateAndSetResult::InvalidEnumValue;
     }
 
@@ -290,15 +271,15 @@ const char* ValidateAndSetResultToString(const ValidateAndSetResult result) {
     return "unknown_error";
 }
 
-const fxe::SettingDescriptor* LookupByKey(const char* key) {
+const fxc::SettingDescriptor* LookupByKey(const char* key) {
     if (key == nullptr || key[0] == '\0') {
         return nullptr;
     }
 
     size_t descriptorCount = 0;
-    const fxe::SettingDescriptor* descriptors = EnumerateAll(descriptorCount);
+    const fxc::SettingDescriptor* descriptors = EnumerateAll(descriptorCount);
     for (size_t i = 0; i < descriptorCount; ++i) {
-        const fxe::SettingDescriptor& descriptor = descriptors[i];
+        const fxc::SettingDescriptor& descriptor = descriptors[i];
         if (std::strcmp(key, descriptor.key) == 0) {
             return &descriptor;
         }
@@ -308,14 +289,14 @@ const fxe::SettingDescriptor* LookupByKey(const char* key) {
 }
 
 bool UsesMustSaveTier(const char* key) {
-    const fxe::SettingDescriptor* descriptor = LookupByKey(key);
+    const fxc::SettingDescriptor* descriptor = LookupByKey(key);
     if (descriptor == nullptr) {
         descriptor = LookupByKeyNoCase(key);
     }
     return descriptor != nullptr && descriptor->IsForceSave();
 }
 
-bool IsDirectAppAccessible(const fxe::SettingDescriptor& descriptor) {
+bool IsDirectAppAccessible(const fxc::SettingDescriptor& descriptor) {
     return !descriptor.IsRetired() &&
            ((descriptor.IsVisibleToApp() && !descriptor.IsInternal()) ||
            modules::player_end_palette::IsPhysicalEndKey(descriptor.key) ||
@@ -323,8 +304,8 @@ bool IsDirectAppAccessible(const fxe::SettingDescriptor& descriptor) {
            std::strcmp(descriptor.key, "BLE_DEVICE_NAME") == 0);
 }
 
-uint32_t ReadCurrentUInt32(const fxe::SettingsStore& settings,
-                           const fxe::SettingDescriptor& descriptor) {
+uint32_t ReadCurrentUInt32(const fxc::SettingsStore& settings,
+                           const fxc::SettingDescriptor& descriptor) {
     if (std::strcmp(descriptor.key, light_square_appearance::KEY_BRIGHTNESS) == 0)
         return light_square_appearance::ReadBrightness(settings);
     return modules::player_end_palette::ReadSettingUInt32(
@@ -343,9 +324,9 @@ bool CanonicalizeLoadedSettings(JsonDocument& doc) {
     }
 
     size_t descriptorCount = 0;
-    const fxe::SettingDescriptor* descriptors = EnumerateAll(descriptorCount);
+    const fxc::SettingDescriptor* descriptors = EnumerateAll(descriptorCount);
     for (size_t i = 0; i < descriptorCount; ++i) {
-        const fxe::SettingDescriptor& descriptor = descriptors[i];
+        const fxc::SettingDescriptor& descriptor = descriptors[i];
         if (descriptor.IsRetired()) {
             if (doc.containsKey(descriptor.key)) {
                 doc.remove(descriptor.key);
@@ -353,7 +334,7 @@ bool CanonicalizeLoadedSettings(JsonDocument& doc) {
             }
             continue;
         }
-        if (descriptor.type != fxe::SettingType::Bool) {
+        if (descriptor.type != fxc::SettingType::Bool) {
             continue;
         }
 
@@ -379,12 +360,12 @@ bool CanonicalizeLoadedSettings(JsonDocument& doc) {
     return mutated;
 }
 
-ValidateAndSetResult PrepareMutation(const fxe::SettingsStore& settings,
+ValidateAndSetResult PrepareMutation(const fxc::SettingsStore& settings,
                                      const char* key,
                                      const JsonVariantConst value,
                                      PreparedSettingMutation& outMutation) {
     outMutation = PreparedSettingMutation{};
-    const fxe::SettingDescriptor* descriptor = LookupByKey(key);
+    const fxc::SettingDescriptor* descriptor = LookupByKey(key);
     if (descriptor == nullptr) {
         descriptor = LookupByKeyNoCase(key);
     }
@@ -397,26 +378,26 @@ ValidateAndSetResult PrepareMutation(const fxe::SettingsStore& settings,
             settings, descriptor->key);
 
     switch (descriptor->type) {
-        case fxe::SettingType::UInt32:
+        case fxc::SettingType::UInt32:
             return PrepareUInt32(settings, *descriptor, value, outMutation);
-        case fxe::SettingType::Bool:
+        case fxc::SettingType::Bool:
             return PrepareBool(settings, *descriptor, value, outMutation);
-        case fxe::SettingType::String:
+        case fxc::SettingType::String:
             return PrepareString(settings, *descriptor, value, outMutation);
-        case fxe::SettingType::Enum:
+        case fxc::SettingType::Enum:
             return PrepareEnum(settings, *descriptor, value, outMutation);
     }
 
     return ValidateAndSetResult::TypeMismatch;
 }
 
-void ApplyPreparedMutation(fxe::SettingsStore& settings,
+void ApplyPreparedMutation(fxc::SettingsStore& settings,
                            const PreparedSettingMutation& mutation) {
     if (mutation.descriptor == nullptr) {
         return;
     }
 
-    const fxe::SettingDescriptor& descriptor = *mutation.descriptor;
+    const fxc::SettingDescriptor& descriptor = *mutation.descriptor;
     const char* const storageKey = mutation.storageKey != nullptr
                                        ? mutation.storageKey
                                        : descriptor.key;
@@ -427,7 +408,7 @@ void ApplyPreparedMutation(fxe::SettingsStore& settings,
         settings.Doc()["WHITE_SQUARES_ON"] = 1U;
     }
     switch (descriptor.type) {
-        case fxe::SettingType::UInt32:
+        case fxc::SettingType::UInt32:
             if (std::strcmp(storageKey, light_square_appearance::KEY_BRIGHTNESS) == 0) {
                 light_square_appearance::StoreBrightness(settings, mutation.uintValue);
                 return;
@@ -439,11 +420,11 @@ void ApplyPreparedMutation(fxe::SettingsStore& settings,
                     settings.Doc());
             }
             return;
-        case fxe::SettingType::Bool:
+        case fxc::SettingType::Bool:
             settings.Doc()[storageKey] = mutation.boolValue;
             return;
-        case fxe::SettingType::String:
-        case fxe::SettingType::Enum:
+        case fxc::SettingType::String:
+        case fxc::SettingType::Enum:
             settings.Doc()[storageKey].set(
                 const_cast<char*>(mutation.stringValue != nullptr
                                       ? mutation.stringValue
@@ -452,7 +433,7 @@ void ApplyPreparedMutation(fxe::SettingsStore& settings,
     }
 }
 
-ValidateAndSetResult ValidateAndSet(fxe::SettingsStore& settings,
+ValidateAndSetResult ValidateAndSet(fxc::SettingsStore& settings,
                                     const char* key,
                                     const JsonVariantConst value) {
     PreparedSettingMutation mutation;

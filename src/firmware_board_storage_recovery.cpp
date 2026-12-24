@@ -7,7 +7,7 @@
 
 namespace firmware_internal {
 namespace {
-using Status = fxe::Console::StorageReformatStatus;
+using Status = fxc::Console::StorageReformatStatus;
 using State = firmware::SettingsPersistenceWorker::StorageReformatState;
 using Result = modules::ControlCoordinatorResult;
 bool Blocked(FirmwareSystem& sys) {

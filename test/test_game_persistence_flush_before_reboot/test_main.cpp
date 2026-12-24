@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/initial_fen.hpp"
 #include "modules/settings_store.hpp"
@@ -86,7 +86,7 @@ class FakeEngine final : public modules::IEngine {
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("GAME_PERSISTENCE_FLUSH_BEFORE_REBOOT");
+    fxc::test_support::TestResults results("GAME_PERSISTENCE_FLUSH_BEFORE_REBOOT");
     results.Start();
 
     // Regression coverage:

@@ -23,7 +23,6 @@ class ToolRequirementsTests(unittest.TestCase):
 
         self.assertIn("'/fixture/python with spaces/bin/python3' -m venv .venv", guidance)
         self.assertIn(". .venv/bin/activate", guidance)
-        self.assertNotIn("platformio", guidance)
         self.assertIn("./litch bootstrap firmware", guidance)
         self.assertIn("distribution's Python venv package", guidance)
 

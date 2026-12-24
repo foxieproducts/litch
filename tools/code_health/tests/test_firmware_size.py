@@ -18,62 +18,29 @@ sys.path.insert(0, str(CODE_HEALTH_DIR))
 import firmware_size  # noqa: E402
 
 
-class PlatformioSizeParserTests(unittest.TestCase):
-    def test_ansi_log_is_scrubbed_and_metrics_are_target_scoped(self) -> None:
-        fixture = (FIXTURES / "size_pio_ansi.txt").read_text(encoding="utf-8")
-        ansi_log = fixture.replace("{ESC}", "\x1b")
+def native_report(ram=100, flash=1000):
+    return {"layout": [{"name": "DIRAM", "used": ram, "total": 327680}], "total_size": flash}
 
-        c3 = firmware_size.parse_platformio_size_log(ansi_log, target="c3")
-        s3 = firmware_size.parse_platformio_size_log(ansi_log, target="s3")
 
-        self.assertEqual(c3["environment"], "litch-esp32c3")
-        self.assertEqual(c3["ram"]["used_bytes"], 163840)
-        self.assertEqual(c3["flash"]["used_bytes"], 786432)
-        self.assertEqual(c3["flash"]["capacity_bytes"], 1310720)
-        self.assertEqual(s3["ram"]["used_bytes"], 181212)
-        self.assertEqual(s3["ram"]["remaining_bytes"], 146468)
-        self.assertEqual(s3["flash"]["used_bytes"], 988745)
-        self.assertEqual(s3["flash"]["remaining_bytes"], 2353591)
+class NativeSizeReportTests(unittest.TestCase):
+    def test_reader_checks_size_and_shape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "size.json"
+            path.write_text(json.dumps(native_report()))
+            self.assertEqual(firmware_size.read_size_report(path), native_report())
+            path.write_text("[]")
+            with self.assertRaisesRegex(ValueError, "object"):
+                firmware_size.read_size_report(path)
+            path.write_bytes(b" " * (firmware_size._MAX_NATIVE_SIZE_REPORT_BYTES + 1))
+            with self.assertRaisesRegex(ValueError, "byte limit"):
+                firmware_size.read_size_report(path)
 
-    def test_absent_metric_is_null_with_a_specific_reason(self) -> None:
-        fixture = (FIXTURES / "size_pio_flash_only.txt").read_text(encoding="utf-8")
-
-        parsed = firmware_size.parse_platformio_size_log(fixture, target="litch-esp32s3")
-
-        self.assertIsNone(parsed["ram"]["used_bytes"])
-        self.assertIsNone(parsed["ram"]["capacity_bytes"])
-        self.assertIn("RAM summary", parsed["ram"]["unavailable_reason"])
-        self.assertEqual(parsed["flash"]["used_bytes"], 988745)
-        self.assertIsNone(parsed["flash"]["unavailable_reason"])
-
-    def test_unscoped_single_target_log_is_accepted_but_ambiguous_log_is_not(self) -> None:
-        unscoped = "RAM: (used 10 bytes from 20 bytes)\nFlash: (used 30 bytes from 40 bytes)\n"
-        parsed = firmware_size.parse_platformio_size_log(unscoped, target="s3")
-        self.assertEqual(parsed["ram"]["used_bytes"], 10)
-
-        combined = (FIXTURES / "size_pio_ansi.txt").read_text(encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "multiple environments"):
-            firmware_size.parse_platformio_size_log(combined.replace("{ESC}", "\x1b"))
-
-    def test_unscoped_metrics_are_not_borrowed_when_another_target_is_named(self) -> None:
-        mixed = (
-            "RAM: (used 10 bytes from 20 bytes)\n"
-            "Processing unrelated-env (platform: example)\n"
-            "Flash: (used 30 bytes from 40 bytes)\n"
-        )
-
-        parsed = firmware_size.parse_platformio_size_log(mixed, target="s3")
-
-        self.assertIsNone(parsed["ram"]["used_bytes"])
-        self.assertIsNone(parsed["flash"]["used_bytes"])
-
-    def test_conflicting_repeated_unscoped_metrics_are_rejected(self) -> None:
-        combined = (
-            "RAM: (used 10 bytes from 20 bytes)\n"
-            "RAM: (used 11 bytes from 20 bytes)\n"
-        )
-        with self.assertRaisesRegex(ValueError, "conflicting RAM"):
-            firmware_size.parse_platformio_size_log(combined, target="s3")
+    def test_invalid_layout_and_measurements_are_rejected(self):
+        for report in ({}, {"layout": []}, native_report(-1), native_report(flash=True)):
+            with self.subTest(report=report), self.assertRaises(ValueError):
+                firmware_size.create_firmware_size_snapshot(
+                    target="s3", role="current", artifact_path=None, native_size_report=report,
+                )
 
 
 class FirmwareSizeSnapshotTests(unittest.TestCase):
@@ -175,16 +142,13 @@ class FirmwareSizeSnapshotTests(unittest.TestCase):
 
     def test_snapshot_hashes_exact_artifact_and_keeps_linked_usage_separate(self) -> None:
         artifact = FIXTURES / "size_current.bin"
-        log = (FIXTURES / "size_pio_ansi.txt").read_text(encoding="utf-8").replace(
-            "{ESC}", "\x1b"
-        )
-
         snapshot = firmware_size.create_firmware_size_snapshot(
             target="s3",
             role="current",
             artifact_path=artifact,
             repository_root=CODE_HEALTH_DIR.parents[1],
-            platformio_log_text=log,
+            native_size_report=native_report(flash=988745),
+            native_toolchain="15.2.0",
             revision="abc123",
         )
 
@@ -199,12 +163,12 @@ class FirmwareSizeSnapshotTests(unittest.TestCase):
         )
         self.assertEqual(snapshot["linked_usage"]["flash"]["used_bytes"], 988745)
         self.assertEqual(
-            snapshot["linked_usage"]["toolchain"]["platform"]["version"],
-            "6.12.0",
+            snapshot["linked_usage"]["toolchain"]["compiler"],
+            "15.2.0",
         )
         self.assertEqual(
             snapshot["linked_usage"]["toolchain"]["toolchain_packages"][0]["name"],
-            "toolchain-xtensa-esp32s3",
+            "xtensa-esp-elf-gcc",
         )
         self.assertTrue(
             snapshot["linked_usage"]["flash"]["capacity_matches_configuration"]
@@ -360,7 +324,7 @@ class FirmwareSizeSnapshotTests(unittest.TestCase):
                 "firmware artifact is not a regular file",
             )
 
-    def test_missing_log_and_artifact_are_reported_without_zero_substitution(self) -> None:
+    def test_missing_report_and_artifact_are_reported_without_zero_substitution(self) -> None:
         snapshot = firmware_size.create_firmware_size_snapshot(
             target="c3",
             role="baseline",
@@ -372,94 +336,49 @@ class FirmwareSizeSnapshotTests(unittest.TestCase):
         self.assertIsNone(snapshot["linked_usage"]["ram"]["used_bytes"])
         self.assertEqual(
             snapshot["linked_usage"]["ram"]["unavailable_reason"],
-            "PlatformIO log not supplied",
+            "ESP-IDF size report not supplied",
         )
         self.assertEqual(snapshot["linked_usage"]["toolchain"]["status"], "unavailable")
 
-    def test_strict_snapshot_rejects_measured_linked_capacity_mismatch(self) -> None:
+    def test_strict_snapshot_rejects_measured_capacity_mismatch(self):
         snapshot = firmware_size.create_firmware_size_snapshot(
-            target="s3",
-            role="current",
-            artifact_path=FIXTURES / "size_current.bin",
-            platformio_log_text=(
-                "RAM: (used 100 bytes from 327680 bytes)\n"
-                "Flash: (used 1000 bytes from 2000000 bytes)\n"
-            ),
+            target="s3", role="current", artifact_path=FIXTURES / "size_current.bin",
+            native_size_report=native_report(),
         )
-
-        with self.assertRaisesRegex(ValueError, "linked flash capacity"):
-            firmware_size.validate_measured_linked_capacities(snapshot)
-
-    def test_strict_snapshot_rejects_measured_ram_capacity_mismatch(self) -> None:
-        snapshot = firmware_size.create_firmware_size_snapshot(
-            target="c3",
-            role="current",
-            artifact_path=FIXTURES / "size_current.bin",
-            platformio_log_text=(
-                "RAM: (used 100 bytes from 300000 bytes)\n"
-                "Flash: (used 1000 bytes from 2621440 bytes)\n"
-            ),
-        )
-
-        with self.assertRaisesRegex(ValueError, "linked ram capacity"):
-            firmware_size.validate_measured_linked_capacities(snapshot)
-
-    def test_strict_snapshot_accepts_matching_measured_capacities(self) -> None:
-        snapshot = firmware_size.create_firmware_size_snapshot(
-            target="c3",
-            role="current",
-            artifact_path=FIXTURES / "size_current.bin",
-            platformio_log_text=(
-                "RAM: (used 100 bytes from 327680 bytes)\n"
-                "Flash: (used 1000 bytes from 2621440 bytes)\n"
-            ),
-        )
-
         firmware_size.validate_measured_linked_capacities(snapshot)
-
-    def test_non_strict_import_retains_capacity_mismatch_as_evidence(self) -> None:
-        snapshot = firmware_size.create_firmware_size_snapshot(
-            target="s3",
-            role="current",
-            artifact_path=FIXTURES / "size_current.bin",
-            platformio_log_text=(
-                "RAM: (used 100 bytes from 327680 bytes)\n"
-                "Flash: (used 1000 bytes from 2000000 bytes)\n"
-            ),
-        )
-
-        self.assertFalse(
-            snapshot["linked_usage"]["flash"]["capacity_matches_configuration"]
-        )
+        for kind in ("flash", "ram"):
+            with self.subTest(kind=kind):
+                metric = snapshot["linked_usage"][kind]
+                metric["capacity_bytes"] -= 1
+                with self.assertRaisesRegex(ValueError, f"linked {kind} capacity"):
+                    firmware_size.validate_measured_linked_capacities(snapshot)
+                metric["capacity_bytes"] += 1
 
     def test_paths_are_normalized_and_external_host_directories_are_scrubbed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             repository = Path(temporary_directory) / "checkout"
-            artifact = repository / ".pio" / "build" / "litch-esp32s3" / "firmware.bin"
+            artifact = repository / "build" / "litch_esp32s3.bin"
             artifact.parent.mkdir(parents=True)
             artifact.write_bytes(b"firmware")
-            external_log = Path(temporary_directory) / "private" / "build-output.log"
-            external_log.parent.mkdir()
-            external_log.write_text(
-                "RAM: (used 1 bytes from 327680 bytes)\n"
-                "Flash: (used 2 bytes from 3342336 bytes)\n",
-                encoding="utf-8",
-            )
+            external_report = Path(temporary_directory) / "private" / "size.json"
+            external_report.parent.mkdir()
+            external_report.write_text(json.dumps(native_report()))
 
             snapshot = firmware_size.create_firmware_size_snapshot(
                 target="s3",
                 role="current",
                 artifact_path=artifact,
                 repository_root=repository,
-                platformio_log_path=external_log,
+                native_size_source_path=external_report,
+                native_size_report=firmware_size.read_size_report(external_report),
             )
             rendered = firmware_size.render_json(snapshot)
 
         self.assertEqual(
             snapshot["artifact"]["path"],
-            ".pio/build/litch-esp32s3/firmware.bin",
+            "build/litch_esp32s3.bin",
         )
-        self.assertEqual(snapshot["linked_usage"]["source"]["path"], "build-output.log")
+        self.assertEqual(snapshot["linked_usage"]["source"]["path"], "size.json")
         self.assertNotIn(temporary_directory, rendered)
         self.assertEqual(
             firmware_size.scrub_path(r"C:\\Users\\person\\firmware.bin"),
@@ -482,39 +401,30 @@ class FirmwareSizeSnapshotTests(unittest.TestCase):
 
 
 class FirmwareSizeComparisonTests(unittest.TestCase):
-    def _snapshot(self, target: str, role: str, artifact: str, log: str | None):
+    def _snapshot(self, target: str, role: str, artifact: str, report: dict | None):
         return firmware_size.create_firmware_size_snapshot(
             target=target,
             role=role,
             artifact_path=FIXTURES / artifact,
             repository_root=CODE_HEALTH_DIR.parents[1],
-            platformio_log_text=log,
+            native_size_report=report,
             revision=f"{role}-{target}",
         )
 
     def test_per_target_delta_math_uses_current_minus_baseline(self) -> None:
-        baseline_log = (
-            "RAM: (used 100 bytes from 327680 bytes)\n"
-            "Flash: (used 1000 bytes from {flash_capacity} bytes)\n"
-        )
-        current_log = (
-            "RAM: (used 125 bytes from 327680 bytes)\n"
-            "Flash: (used 1040 bytes from {flash_capacity} bytes)\n"
-        )
-
-        for target, flash_capacity in (("c3", 0x280000), ("s3", 0x330000)):
+        for target in ("c3", "s3"):
             with self.subTest(target=target):
                 baseline = self._snapshot(
                     target,
                     "baseline",
                     "size_baseline.bin",
-                    baseline_log.format(flash_capacity=flash_capacity),
+                    native_report(),
                 )
                 current = self._snapshot(
                     target,
                     "current",
                     "size_current.bin",
-                    current_log.format(flash_capacity=flash_capacity),
+                    native_report(125, 1040),
                 )
 
                 comparison = firmware_size.compare_firmware_size_snapshots(baseline, current)
@@ -548,7 +458,7 @@ class FirmwareSizeComparisonTests(unittest.TestCase):
             "s3",
             "current",
             "size_current.bin",
-            "RAM: (used 1 bytes from 327680 bytes)\n",
+            native_report(ram=1),
         )
 
         comparison = firmware_size.compare_firmware_size_snapshots(baseline, current)
@@ -580,8 +490,7 @@ class FirmwareSizeComparisonTests(unittest.TestCase):
             "c3",
             "current",
             "size_current.bin",
-            "RAM: (used 100 bytes from 327680 bytes)\n"
-            "Flash: (used 1000 bytes from 1310720 bytes)\n",
+            native_report(),
         )
         del current["linked_usage"]["flash"]["remaining_bytes"]
 
@@ -590,7 +499,7 @@ class FirmwareSizeComparisonTests(unittest.TestCase):
 
     def test_measured_artifact_larger_than_slot_is_rejected(self) -> None:
         snapshot = self._snapshot(
-            "c3", "baseline", "size_baseline.bin", "size_pio_c3.txt"
+            "c3", "baseline", "size_baseline.bin", None
         )
         slot_bytes = snapshot["configuration"]["application_slot_bytes"]
         snapshot["artifact"]["size_bytes"] = slot_bytes + 1

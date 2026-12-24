@@ -10,7 +10,7 @@
 #include "modules/ota_platform_adapter.hpp"
 #include "modules/ota_boot_policy.hpp"
 #include "modules/sha256.hpp"
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/checksum.hpp"
 
 using namespace modules;
 namespace {
@@ -138,7 +138,7 @@ bool Test() {
     CHECK(largeTx.ResumeWithScratch(largeImage.size(),largeOffer,largeCrc,
                                     scratch.data(),scratch.size()));
     CHECK(large.reads==1U+largeOffset/4096U);
-    CHECK(largeCrc==fxe::UpdateCrc32(0xffffffffU,largeImage.data(),largeOffset));
+    CHECK(largeCrc==fxc::UpdateCrc32(0xffffffffU,largeImage.data(),largeOffset));
     CHECK(largeTx.Write(largeImage.data()+largeOffset,largeImage.size()-largeOffset));
     CHECK(largeTx.End() && large.ends==1U);
     Fake brokenLarge(largeImage.size()); brokenLarge.Seed(largeImage,largeOffset);
@@ -150,7 +150,7 @@ bool Test() {
 
     Fake f; f.Seed(image,4096); auto tx=f.Tx(); uint32_t crc=0;
     CHECK(tx.Resume(image.size(),offer,crc)); CHECK(f.resumes==1 && f.begins==0 && !f.lease);
-    CHECK(crc==fxe::UpdateCrc32(0xffffffff,image.data(),4096));
+    CHECK(crc==fxc::UpdateCrc32(0xffffffff,image.data(),4096));
     CHECK(tx.Write(image.data()+4096,100)); CHECK(tx.Write(image.data()+4196,image.size()-4196)); CHECK(tx.End()); CHECK(f.ends==1);
     for(int fault=0;fault<5;fault++) {
         Fake broken; broken.Seed(image,4096);
@@ -187,7 +187,7 @@ bool Test() {
         size_t n=std::min<size_t>(20,image.size()-p);
         CHECK(ble.WriteChunk(7,image.data()+p,n,101,ops)==BleOtaTransactionResult::Accepted); p+=n;
     }
-    const uint32_t expected=fxe::UpdateCrc32(0xffffffff,image.data(),image.size())^0xffffffff;
+    const uint32_t expected=fxc::UpdateCrc32(0xffffffff,image.data(),image.size())^0xffffffff;
     CHECK(ble.ComputedCrc32()==expected);
     char crcHex[9]; std::snprintf(crcHex,sizeof(crcHex),"%08x",expected);
     CHECK(ble.End({true,static_cast<uint32_t>(image.size()),crcHex},ops)==BleOtaTransactionResult::Accepted);
@@ -196,4 +196,8 @@ bool Test() {
 }
 }
 int main() {
-    if(!Test())return 1; std::printf("PASS: %d resume contract checks\n",checks); }
+    if (!Test()) return 1;
+    std::printf("PASS: %d resume contract checks\n", checks);
+    // The aggregate renames main, so it needs an explicit success status.
+    return 0;
+}

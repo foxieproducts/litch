@@ -2,8 +2,8 @@
 
 #include <algorithm>
 
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/millis.hpp"
 
 namespace modules {
 namespace {
@@ -230,7 +230,7 @@ void LitchcraftSession::CompleteColorPick(const Rgb sample) {
         SelectTool(false, m_target, sample, 0U);
     }
     m_pickConfirmed = true;
-    m_pickConfirmedMs = fxe::Millis();
+    m_pickConfirmedMs = fxc::Millis();
     Ack(0U);
     PublishColorPickStatus();
 }
@@ -294,7 +294,7 @@ void LitchcraftSession::CompleteStreamedColorPick(const Rgb sample) {
     const bool erase = Same(sample, RGB_BLACK);
     SelectTool(erase, m_target, erase ? m_color : sample, 0U);
     m_pickConfirmed = true;
-    m_pickConfirmedMs = fxe::Millis();
+    m_pickConfirmedMs = fxc::Millis();
     Ack(0U);
     PublishColorPickStatus();
 }
@@ -340,7 +340,7 @@ void LitchcraftSession::RecordPhysicalStoreEdit(
         PHYSICAL_STORE_BATCH_CAPACITY);
     uint8_t* const record = m_physicalStoreBatch.data() +
         slot * PHYSICAL_STORE_BATCH_RECORD_BYTES;
-    fxe::WriteU32LE(m_physicalStoreEdit.generation, record);
+    fxc::WriteU32LE(m_physicalStoreEdit.generation, record);
     record[4U] = m_physicalStoreEdit.frame;
     record[5U] = static_cast<uint8_t>(
         m_physicalStoreEdit.mask |
@@ -348,8 +348,8 @@ void LitchcraftSession::RecordPhysicalStoreEdit(
     record[6U] = color.r;
     record[7U] = color.g;
     record[8U] = color.b;
-    fxe::WriteU64LE(footprint, record + 9U);
-    fxe::WriteU32LE(authority.revision, record + 17U);
+    fxc::WriteU64LE(footprint, record + 9U);
+    fxc::WriteU32LE(authority.revision, record + 17U);
     ++m_physicalStoreBatchCount;
 }
 
@@ -381,11 +381,11 @@ bool LitchcraftSession::PeekPhysicalStoreBatch(
     out[0U] = 0x4dU;
     out[1U] = 2U;
     out[2U] = PHYSICAL_STORE_BATCH_EVENT;
-    fxe::WriteU32LE(m_session, out + 3U);
-    fxe::WriteU32LE(terminalRevision, out + 7U);
+    fxc::WriteU32LE(m_session, out + 3U);
+    fxc::WriteU32LE(terminalRevision, out + 7U);
     uint16_t request = static_cast<uint16_t>(terminalRevision);
     if (request == 0U) request = 1U;
-    fxe::WriteU16LE(request, out + 11U);
+    fxc::WriteU16LE(request, out + 11U);
     // An inverse may need several records at one live revision. A prefix
     // cannot establish that whole revision even when the ring did not overflow.
     const uint8_t lastSlot = static_cast<uint8_t>(
@@ -393,9 +393,9 @@ bool LitchcraftSession::PeekPhysicalStoreBatch(
     const uint8_t nextSlot = static_cast<uint8_t>(
         (m_physicalStoreBatchHead + count) % PHYSICAL_STORE_BATCH_CAPACITY);
     const bool splitRevision = count < m_physicalStoreBatchCount &&
-        fxe::ReadU32LE(m_physicalStoreBatch.data() +
+        fxc::ReadU32LE(m_physicalStoreBatch.data() +
             lastSlot * PHYSICAL_STORE_BATCH_RECORD_BYTES + 17U) ==
-        fxe::ReadU32LE(m_physicalStoreBatch.data() +
+        fxc::ReadU32LE(m_physicalStoreBatch.data() +
             nextSlot * PHYSICAL_STORE_BATCH_RECORD_BYTES + 17U);
     out[13U] = m_physicalStoreBatchOverflow || splitRevision ? 1U : 0U;
     out[14U] = count;

@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace modules {
 
@@ -31,7 +31,7 @@ class CpuThinkingEstimate {
         m_presentation.side = side;
         m_budgetNodes = budgetNodes;
         m_maxThinkMs = maxThinkMs;
-        m_startMs = fxe::Millis();
+        m_startMs = fxc::Millis();
         m_lastAdvanceMs = m_startMs;
     }
 
@@ -40,7 +40,7 @@ class CpuThinkingEstimate {
         constexpr uint32_t PUBLISH_INTERVAL_MS = 500U;
         constexpr uint32_t STALE_SAMPLE_MS = 2000U;
         constexpr uint32_t CUSHION_SECONDS = 2U;
-        const uint32_t nowMs = fxe::Millis();
+        const uint32_t nowMs = fxc::Millis();
         const uint32_t elapsedMs = nowMs - m_startMs;
         if (nodes > m_nodes) {
             m_nodes = nodes;
@@ -84,7 +84,7 @@ class CpuThinkingEstimate {
     }
 
     uint32_t RemainingBudgetMs() const {
-        const uint32_t elapsed = fxe::Millis() - m_startMs;
+        const uint32_t elapsed = fxc::Millis() - m_startMs;
         return elapsed < m_maxThinkMs ? m_maxThinkMs - elapsed : 0U;
     }
 

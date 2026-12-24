@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "modules/engine_derived_state.hpp"
 #include "modules/led_frame_composer.hpp"
@@ -47,8 +47,8 @@ bool RgbEq(const modules::Rgb a, const modules::Rgb b) {
 int main() {
     std::puts("[MENU_BACKGROUND_DIM] start");
 
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0);
 
     modules::SettingsStoreConfig settingsCfg;
     settingsCfg.path = "build/test_menu_background_dim.json";

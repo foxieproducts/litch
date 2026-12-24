@@ -63,7 +63,8 @@ class RepeatReleaseIdentityTests(unittest.TestCase):
     def test_repeat_does_not_consume_next_version_or_weaken_default_allocation(self):
         history = [release("fw-beta-1.0.6"), release("fw-beta-1.0.7", "2026-12-02T00:00:00Z"),
                    release("fw-beta-1.0.7-r901-1", "2026-12-03T00:00:00Z")]
-        self.assertEqual(identity.next_beta_version(history), "1.0.7-1")
+        self.assertEqual(identity.next_beta_version(history), "1.0.8")
+        self.assertEqual(identity.next_beta_version(history, series="1.0.7"), "1.0.7-1")
         identity.check_next_beta("1.0.7-1", history)
         with self.assertRaisesRegex(ValueError, "already published"):
             identity.check_next_beta("1.0.7", history)

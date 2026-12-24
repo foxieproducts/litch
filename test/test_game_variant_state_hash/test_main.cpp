@@ -1,8 +1,8 @@
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "modules/game_variant_state.hpp"
 
 int main() {
-    fxe::test_support::TestResults results("GAME_VARIANT_STATE_HASH");
+    fxc::test_support::TestResults results("GAME_VARIANT_STATE_HASH");
     results.Start();
 
     constexpr uint64_t LEGACY_HASH = 0x0123456789abcdefULL;

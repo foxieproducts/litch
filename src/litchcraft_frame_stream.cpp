@@ -7,7 +7,7 @@
 #include <freertos/task.h>
 #endif
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace modules::litchcraft_frame_stream {
 namespace store = litchcraft_frame_store;
@@ -490,7 +490,7 @@ bool FrameStream::RestoreDisplayedSquare(
         changed = true;
     }
     if (changed) {
-        m_lastEditAtMs.store(fxe::Millis(), std::memory_order_release);
+        m_lastEditAtMs.store(fxc::Millis(), std::memory_order_release);
         RecordEdit(slot);
         AdvanceLiveRevision(store::MutationScope::Frame, m_indices[slot].load());
     }
@@ -582,7 +582,7 @@ FrameStream::GuardedEditResult FrameStream::PaintDisplayedImpl(
             }
         }
         if (changed) {
-            m_lastEditAtMs.store(fxe::Millis(), std::memory_order_release);
+            m_lastEditAtMs.store(fxc::Millis(), std::memory_order_release);
         }
     } else {
         UnlockPublication();
@@ -672,7 +672,7 @@ FrameStream::GuardedEditResult FrameStream::ApplyDisplayedEffectImpl(
             }
         }
         if (changed) {
-            m_lastEditAtMs.store(fxe::Millis(), std::memory_order_release);
+            m_lastEditAtMs.store(fxc::Millis(), std::memory_order_release);
         }
     } else {
         UnlockPublication();

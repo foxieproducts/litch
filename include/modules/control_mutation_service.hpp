@@ -186,6 +186,7 @@ class ControlMutationService final {
     [[nodiscard]] bool AbandonCompletion(uint16_t requestId);
     void ResetTransientState();
 
+    [[nodiscard]] bool HasPendingAction() const { return m_pending.active; }
     [[nodiscard]] ControlActionState GetActionState() const;
 
     [[nodiscard]] uint16_t AllocateRequestId();

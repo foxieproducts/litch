@@ -28,7 +28,7 @@ void LegacyWakeAndNormalizedIngress() {
               "runtime and wake-release sampling contain only twelve fitted controls");
         for (const auto owner : {modules::UiOwner::P1, modules::UiOwner::P2})
             Check(modules::button_state_wire_codec::SwitchIndex(
-                {static_cast<modules::UserButton>(4U), fxe::Button::Event::Press, owner}) < 0,
+                {static_cast<modules::UserButton>(4U), fxc::Button::Event::Press, owner}) < 0,
                 "reserved ID4 never publishes a center switch state");
     }
     virtual_litch_config config{}; virtual_litch_default_config(&config);

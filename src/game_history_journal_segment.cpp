@@ -16,7 +16,7 @@ bool NeedsTerminalSeal(const Record& record) {
         record.position.bytes[POSITION_BYTES - 1U] == INVALID_SQUARE) {
         return false;
     }
-    fxe::FixedString<litch_max::FEN_BUFFER_CAPACITY> fen;
+    fxc::FixedString<litch_max::FEN_BUFFER_CAPACITY> fen;
     uint8_t duck = INVALID_SQUARE;
     if (!DecodePosition(record.position, Variant::Duck, fen, duck)) return true;
     bool whiteKing = false;

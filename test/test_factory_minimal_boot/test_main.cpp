@@ -188,36 +188,36 @@ void PassedUpReentry() {
     }
 }
 void DelayedAcknowledgement() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(100U);
     firmware::FactoryCompletionReboot completion;
     completion.NoteFrameAcknowledged(true);
     Check(!completion.IsReady(false, true), "failed save/NVS/origin cannot acknowledge completion that was never begun");
     completion.Begin();
-    fxe::ManualMillis::AdvanceMs(1500U); // Slow owners/render before the actual ACK.
+    fxc::ManualMillis::AdvanceMs(1500U); // Slow owners/render before the actual ACK.
     completion.NoteFrameAcknowledged(false);
     Check(!completion.IsAcknowledged() && !completion.IsReady(false, true), "denied frame cannot start result dwell");
     completion.NoteFrameAcknowledged(true);
     Check(completion.AcknowledgedAtMs() == 1600U && !completion.IsReady(false, true),
           "delayed Completed ACK starts1s at post-transfer clock; no same-iteration stale-clock wrap");
-    fxe::ManualMillis::AdvanceMs(999U);
+    fxc::ManualMillis::AdvanceMs(999U);
     Check(!completion.IsReady(false, true), "999ms after actual ACK retains green");
     completion.NoteFrameAcknowledged(true);
     Check(completion.AcknowledgedAtMs() == 1600U, "later accepted frames cannot move the originating ACK deadline");
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     Check(completion.IsReady(false, true), "1000ms after actual ACK permits reboot eligibility");
     Check(!completion.IsReady(true, true) && !completion.IsReady(false, false),
           "live storage/terminal/OTA operation or unconfirmed OTA health retains completion");
     completion.Cancel();
     Check(!completion.IsReady(false, true), "accepted reboot/cancel consumes completion once");
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 500U);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 500U);
     completion.Begin(); completion.NoteFrameAcknowledged(true);
-    fxe::ManualMillis::AdvanceMs(1000U);
+    fxc::ManualMillis::AdvanceMs(1000U);
     Check(completion.IsReady(false, true), "post-ACK interval remains correct across timer wrap");
     std::puts("[FACTORY_COMPLETION_ACK] pre_ACK_work=1500ms ACK=1600ms no_reboot_at_ACK/+999 eligible_at_+1000; denied/save_authority/operation/health/cancel/wrap guards retained");
 }
 void TwoBoardCompletion() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     Board first, late(true);
     first.Capture("Required_boot", "inspect R/G/B/W fields");
     first.Local();
@@ -230,7 +230,7 @@ void TwoBoardCompletion() {
     const auto synchronizeBoards = [&](uint32_t now) {
         first.Advance(now - first.Now());
         late.Advance(now - late.Now());
-        fxe::ManualMillis::SetNowMs(now);
+        fxc::ManualMillis::SetNowMs(now);
     };
     auto update = [&](uint32_t now) {
         synchronizeBoards(now);

@@ -1,6 +1,6 @@
 #include "modules/volatile_persistence_session.hpp"
 
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/settings_store.hpp"
 #include "modules/game_persistence.hpp"
 #include "modules/control_mutation_service.hpp"
 #include "modules/game_persistence_coordinator.hpp"
@@ -8,7 +8,7 @@
 namespace modules {
 
 namespace {
-void DisablePreservingPowerLatch(fxe::SettingsStore& settings) {
+void DisablePreservingPowerLatch(fxc::SettingsStore& settings) {
     // Game quarantine must not erase positively known power protection. The
     // original document stays on disk; retain only this safety fact in the new
     // RAM session. Unreadable settings alone are not power-fault evidence.
@@ -21,9 +21,9 @@ void DisablePreservingPowerLatch(fxe::SettingsStore& settings) {
 }
 }
 PersistenceDegradation QuarantineUnavailableSettings(
-    fxe::SettingsStore& settings, const bool loadSucceeded) {
+    fxc::SettingsStore& settings, const bool loadSucceeded) {
     if (loadSucceeded && !settings.IsDisabled() &&
-        (settings.GetLastError() == fxe::SettingsStoreError::None ||
+        (settings.GetLastError() == fxc::SettingsStoreError::None ||
          settings.IsLoadRepairPending())) {
         return PersistenceDegradation::None;
     }
@@ -33,7 +33,7 @@ PersistenceDegradation QuarantineUnavailableSettings(
 }
 
 bool LoadGameForPersistenceSession(
-    fxe::SettingsStore& settings, GamePersistenceCoordinator& game,
+    fxc::SettingsStore& settings, GamePersistenceCoordinator& game,
     PersistenceDegradation& degradation) {
     if (game.LoadOrInitialize()) {
         return true;
@@ -43,7 +43,7 @@ bool LoadGameForPersistenceSession(
 }
 
 bool BeginVolatilePersistenceSession(
-    fxe::SettingsStore& settings,
+    fxc::SettingsStore& settings,
     GamePersistenceCoordinator& gamePersistence,
     const PersistenceDegradation degradation) {
     if (degradation == PersistenceDegradation::None) {
@@ -69,7 +69,7 @@ bool BeginVolatilePersistenceSession(
 }
 
 bool UpdateRuntimePersistenceSession(
-    fxe::SettingsStore& settings, ControlMutationService& controls,
+    fxc::SettingsStore& settings, ControlMutationService& controls,
     PersistenceDegradation& degradation, const bool workerAvailable) {
     if (!workerAvailable || settings.HasTerminalSaveFailure()) {
         settings.DisablePersistenceForSession();

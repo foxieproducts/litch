@@ -1,10 +1,11 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import '../cortex/storage.dart';
+import '../cortex/storage_io.dart';
 import '../models/game_archive.dart';
 import 'current_game_sync_protocol.dart';
 import 'game_history_protocol.dart';
@@ -60,15 +61,33 @@ class CurrentGameReceiveStore {
 
   final Directory directory;
   final GameHistorySegmentImporter importer;
-  Future<void> _mutationTail = Future<void>.value();
+  final _mutations = StorageQueue();
 
   Future<CurrentGameReceiveCursor?> loadCursor(String boardIdentity) {
-    return _serialize<CurrentGameReceiveCursor?>(() async {
+    return _mutations.run<CurrentGameReceiveCursor?>(() async {
       await _prepareMetadata(boardIdentity);
       final _ReceiveState? state = await _loadState(boardIdentity);
       return state?.cursor;
     });
   }
+
+  /// Retires the last captured game after a confirmed empty fresh setup.
+  Future<String?> retireLastCompletedGame({
+    required String boardIdentity,
+    required DateTime observedAt,
+    required bool Function() isCurrent,
+  }) => _mutations.run<String?>(() async {
+    if (!isCurrent()) return null;
+    final metadata = await _loadMetadata(boardIdentity);
+    final gameId = metadata?.completedGameId;
+    if (gameId == null || !isCurrent()) return null;
+    await importer.repository.markBoardGameUnfinished(
+      gameId,
+      observedAt: observedAt,
+      isCurrent: isCurrent,
+    );
+    return isCurrent() ? gameId : null;
+  });
 
   /// Replays the exact archive acknowledgement after a restart or lost reply.
   /// A complete cursor exists only after durable merge or intentional deletion.
@@ -78,7 +97,7 @@ class CurrentGameReceiveStore {
     required CurrentGameBounds bounds,
     required DateTime observedAt,
   }) {
-    return _serialize<CurrentGameAcceptedSegment?>(() async {
+    return _mutations.run<CurrentGameAcceptedSegment?>(() async {
       _validateBoardIdentity(boardIdentity);
       advertisedDigest.encode(allowAbsent: false);
       bounds.encode();
@@ -121,7 +140,7 @@ class CurrentGameReceiveStore {
     required DateTime observedAt,
     bool restartFromBeginning = false,
   }) {
-    return _serialize<CurrentGameAcceptedSegment>(() async {
+    return _mutations.run<CurrentGameAcceptedSegment>(() async {
       _validateBoardIdentity(boardIdentity);
       advertisedDigest.encode(allowAbsent: false);
       bounds.encode();
@@ -373,31 +392,11 @@ class CurrentGameReceiveStore {
 
   Future<_SyncMetadata?> _loadMetadata(String boardIdentity) async {
     _validateBoardIdentity(boardIdentity);
-    for (final file in [
+    final record = await readFirstValid([
       _stateFile(boardIdentity),
       _previousStateFile(boardIdentity),
-    ]) {
-      try {
-        return await _readMetadata(file);
-      } on FormatException {
-        // Preserve uncertain associations; only a validated receipt can classify.
-      } on FileSystemException {
-        // Existing atomic metadata backup remains a possible recovery source.
-      }
-    }
-    return null;
-  }
-
-  Future<T> _serialize<T>(Future<T> Function() action) {
-    final Completer<T> result = Completer<T>();
-    _mutationTail = _mutationTail.then<void>((_) async {
-      try {
-        result.complete(await action());
-      } catch (error, stackTrace) {
-        result.completeError(error, stackTrace);
-      }
-    });
-    return result.future;
+    ], _readMetadata);
+    return record?.value;
   }
 
   Future<_ReceiveState?> _loadState(String boardIdentity) async {
@@ -471,7 +470,6 @@ class CurrentGameReceiveStore {
   Future<void> _saveMetadata(String boardIdentity, _SyncMetadata state) async {
     state.validate();
     final File target = _stateFile(boardIdentity);
-    final File temporary = _temporaryStateFile(boardIdentity);
     final File previous = _previousStateFile(boardIdentity);
     final String encoded = '${jsonEncode(state.toJson())}\n';
     if (utf8.encode(encoded).length > _maximumStateBytes) {
@@ -479,44 +477,15 @@ class CurrentGameReceiveStore {
         'Current-game receive state is too large.',
       );
     }
-    try {
-      await temporary.writeAsString(encoded, flush: true);
-      await _readMetadata(temporary);
-      if (await target.exists()) {
-        try {
-          await _readMetadata(target);
-          await target.copy(previous.path);
-        } on FormatException {
-          // Preserve the earlier validated backup.
-        } on FileSystemException {
-          // Preserve the earlier validated backup.
-        }
-      }
-      await temporary.rename(target.path);
-    } finally {
-      if (await temporary.exists()) await temporary.delete();
-    }
+    await StagedFile(target).replace(
+      utf8.encode(encoded),
+      previous: previous,
+      validate: _readMetadata,
+    );
   }
 
   Future<_SyncMetadata> _readMetadata(File file) async {
-    if (!await file.exists()) {
-      throw FileSystemException(
-        'Current-game receive state is absent.',
-        file.path,
-      );
-    }
-    final int length = await file.length();
-    if (length <= 0 || length > _maximumStateBytes) {
-      throw const FormatException(
-        'Current-game receive state size is invalid.',
-      );
-    }
-    final Object? decoded = jsonDecode(await file.readAsString());
-    if (decoded is! Map<String, Object?>) {
-      throw const FormatException(
-        'Current-game receive state must be an object.',
-      );
-    }
+    final decoded = await readJsonObject(file, _maximumStateBytes);
     return _SyncMetadata.fromJson(decoded);
   }
 
@@ -544,24 +513,13 @@ class CurrentGameReceiveStore {
   }
 
   Future<void> _replaceData(String boardIdentity, Uint8List bytes) async {
-    final File temporary = _temporaryDataFile(boardIdentity);
-    final File target = _dataFile(boardIdentity);
-    try {
-      await temporary.writeAsBytes(bytes, flush: true);
-      await temporary.rename(target.path);
-    } finally {
-      if (await temporary.exists()) await temporary.delete();
-    }
+    await StagedFile(_dataFile(boardIdentity)).replace(bytes);
   }
 
   File _dataFile(String boardIdentity) =>
       File('${directory.path}/current-game-$boardIdentity.bin');
-  File _temporaryDataFile(String boardIdentity) =>
-      File('${_dataFile(boardIdentity).path}.tmp');
   File _stateFile(String boardIdentity) =>
       File('${directory.path}/current-game-$boardIdentity.json');
-  File _temporaryStateFile(String boardIdentity) =>
-      File('${_stateFile(boardIdentity).path}.tmp');
   File _previousStateFile(String boardIdentity) =>
       File('${_stateFile(boardIdentity).path}.previous');
 }

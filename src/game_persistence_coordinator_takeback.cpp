@@ -150,7 +150,7 @@ void GamePersistenceCoordinator::ArmPreparedTakebackGrace(
     m_takebackGrace.requiresDuckFirst = requiresDuckFirst;
     m_takebackGrace.duckFrom = duckFrom;
     m_takebackGrace.duckTo = duckTo;
-    m_takebackGrace.armedAtMs = fxe::Millis();
+    m_takebackGrace.armedAtMs = fxc::Millis();
     m_takebackGrace.durationMs = durationMs;
     m_takebackGrace.historyFieldCountAfter =
         m_undoHistoryFieldCount;
@@ -597,7 +597,7 @@ void GamePersistenceCoordinator::CompleteTakebackGraceReseat() {
     }
 
     // Expiry limits the next pickup, never restoration of this played turn.
-    grace.armed = fxe::Millis() - grace.armedAtMs < grace.durationMs;
+    grace.armed = fxc::Millis() - grace.armedAtMs < grace.durationMs;
     grace.undoInProgress = false;
     grace.reseatCancelPending = false;
     grace.returnVia = runtime::CHESS_INTERACTION_INVALID_SQUARE;

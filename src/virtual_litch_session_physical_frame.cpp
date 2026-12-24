@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "foxie_embedded/frame_hash.hpp"
+#include "fxc/frame_hash.hpp"
 #include "firmware/sleep_countdown_led_frame.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "hardware/rmt_flash_arbiter.hpp"
@@ -34,12 +34,12 @@ uint64_t HashPhysicalFrame(
                      VIRTUAL_LITCH_MAX_PHYSICAL_LED_COUNT>& pixels,
     const uint16_t ledCount,
     const uint8_t channelCount) {
-    uint64_t hash = fxe::FNV1A64_OFFSET_BASIS;
-    hash = fxe::Fnv1a64Update(hash, &channelCount, 1U);
+    uint64_t hash = fxc::FNV1A64_OFFSET_BASIS;
+    hash = fxc::Fnv1a64Update(hash, &channelCount, 1U);
     for (uint16_t index = 0U; index < ledCount; ++index) {
         const auto& pixel = pixels[index];
         const uint8_t channels[4] = {pixel.r, pixel.g, pixel.b, pixel.w};
-        hash = fxe::Fnv1a64Update(hash, channels, channelCount);
+        hash = fxc::Fnv1a64Update(hash, channels, channelCount);
     }
     return hash;
 }
@@ -139,7 +139,7 @@ void Session::CapturePhysicalFrame(const uint16_t scaleOverride,
     // fallback. The production owner still requires an actual Hall observation.
     m_startupPieceScale256 = m_startupPieceAccent.Update(
         m_stateMachine.GetLastBoardObservationSequence() != 0U,
-        m_snapshot.board.physicalOccupiedMask, true,
+        m_snapshot.board.physicalOccupiedMask,
         m_ordinaryPieceMask != 0ULL && startupPipeline == nullptr,
         !m_bootDisplay.IsComplete());
     const bool captureAccent = m_captureRemovalMask != 0ULL && !sleepCountdownActive &&
@@ -187,7 +187,7 @@ void Session::CapturePhysicalFrame(const uint16_t scaleOverride,
         m_runtimeHealth.Snapshot().state != runtime::RuntimeHealthState::Healthy ||
         m_settings.IsDisabled() || m_settings.GetLastError() != modules::SettingsStoreError::None ||
         sleepCountdownActive || m_identifyOverlayActive || m_menuOverlay.IsActive() ||
-        m_edgeCue.Current(m_nowMs).kind == modules::EdgeLedCueKind::OccupiedBoardBlocked ||
+        m_edgeCue.Current(NowMs()).kind == modules::EdgeLedCueKind::OccupiedBoardBlocked ||
         (m_gamePersistence && (m_gamePersistence->Litchcraft().IsEntryHoldActive() ||
                               m_gamePersistence->Litchcraft().IsExitHoldActive()));
     m_bootDisplay.ObserveBoard(
@@ -198,9 +198,9 @@ void Session::CapturePhysicalFrame(const uint16_t scaleOverride,
         {m_gamePersistence ? m_gamePersistence->Litchcraft().ModeGeneration() : 0U,
          m_gamePersistence ? m_gamePersistence->Litchcraft().CanvasGeneration() : 0U});
     if (m_bootDisplay.WasCancelled()) m_litchcraftCrossfade.Reset();
-    if (m_bootDisplay.NeedsCrossfadeStart()) m_litchcraftCrossfade.TransitionFromPresented(litchcraft, m_nowMs);
+    if (m_bootDisplay.NeedsCrossfadeStart()) m_litchcraftCrossfade.TransitionFromPresented(litchcraft, NowMs());
     if (!m_bootDisplay.IsActive() || m_bootDisplay.IsArtworkCrossfading())
-        m_litchcraftCrossfade.Apply(physical, litchcraft, m_nowMs, urgent);
+        m_litchcraftCrossfade.Apply(physical, litchcraft, NowMs(), urgent);
     if (initialStoreModePending && !urgent && !m_menuForeground.IsVisible()) {
         std::fill_n(physical.begin(), HardwareProfile(outputConfig).leds.physicalBoardLedCount,
                     modules::Rgb{});
@@ -234,8 +234,8 @@ void Session::CapturePhysicalFrame(const uint16_t scaleOverride,
 
     auto& out = m_current.physical;
     out = virtual_litch_physical_frame{};
-    out.now_ms = m_nowMs;
-    out.frame_sequence = m_frameSequence;
+    out.now_ms = NowMs();
+    out.frame_sequence = m_hardware.Sequence();
     out.led_count = ledCount;
     out.channels_per_led =
         HardwareProfile(m_config).isS3 &&

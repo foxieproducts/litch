@@ -1,7 +1,7 @@
 #include "modules/async_think_worker.hpp"
 
 #include <cstring>
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include "runtime/progress_watchdog.hpp"
 
@@ -51,7 +51,7 @@ void AsyncThinkWorker::PrepareDiagnostics(
     m_diagnostics = ThinkDiagnostics{};
     m_diagnostics.requestId = requestId;
     m_diagnostics.kind = kind;
-    m_diagnostics.requestAtMs = fxe::Millis();
+    m_diagnostics.requestAtMs = fxc::Millis();
     m_diagnostics.requested = ThinkProfile::Requested(config);
     m_diagnostics.side = side;
     m_diagnostics.isDuck = isDuck;
@@ -84,7 +84,7 @@ bool AsyncThinkWorker::TryGetDiagnostics(ThinkDiagnostics& out) const {
 
 void AsyncThinkWorker::RecordPreflight() {
     if (IsActive()) return;
-    m_diagnostics.preflightAtMs = fxe::Millis();
+    m_diagnostics.preflightAtMs = fxc::Millis();
     m_diagnostics.preflightValid = true;
     PublishDiagnostics();
 }
@@ -93,7 +93,7 @@ void AsyncThinkWorker::RecordSynchronousPollStarted() {
     if (IsActive()) return;
     if (!m_diagnostics.startValid) {
         m_diagnostics.startValid = true;
-        m_diagnostics.startAtMs = fxe::Millis();
+        m_diagnostics.startAtMs = fxc::Millis();
     }
     if (!m_diagnostics.pollValid) RecordPollStarted();
 }
@@ -103,7 +103,7 @@ void AsyncThinkWorker::RecordSynchronousResult(const ThinkState state,
                                               const uint32_t stackLimitedNodes) {
     if (IsActive() || state == ThinkState::Thinking) return;
     m_diagnostics.state = state;
-    m_diagnostics.finalAtMs = fxe::Millis();
+    m_diagnostics.finalAtMs = fxc::Millis();
     m_diagnostics.finalValid = true;
     m_diagnostics.finalNodes = nodes;
     m_diagnostics.finalNodesValid = nodesValid;
@@ -116,7 +116,7 @@ void AsyncThinkWorker::RecordStartFailure() {
     m_diagnostics.state = ThinkState::Error;
     m_diagnostics.stopReason = ThinkStopReason::Error;
     m_diagnostics.finalValid = true;
-    m_diagnostics.finalAtMs = fxe::Millis();
+    m_diagnostics.finalAtMs = fxc::Millis();
     RecordQuiescent();
 }
 
@@ -141,24 +141,24 @@ void AsyncThinkWorker::RecordCompletedRoot(void* context, const ThinkCandidate& 
     self.m_diagnostics.lastCompletedRoot = candidate;
     if (candidate.rootKind == ThinkRootKind::ClassicFull && !self.m_diagnostics.firstFullRootValid) {
         self.m_diagnostics.firstFullRootValid = true;
-        self.m_diagnostics.firstFullRootAtMs = fxe::Millis();
+        self.m_diagnostics.firstFullRootAtMs = fxc::Millis();
     }
     if (candidate.rootKind == ThinkRootKind::ClassicFull &&
         candidate.completedDepth == 3U && !self.m_diagnostics.firstFull3RootValid) {
         self.m_diagnostics.firstFull3RootValid = true;
-        self.m_diagnostics.firstFull3RootAtMs = fxe::Millis();
+        self.m_diagnostics.firstFull3RootAtMs = fxc::Millis();
     }
     self.PublishDiagnostics();
 }
 
 void AsyncThinkWorker::RecordPollStarted() {
-    m_diagnostics.pollAtMs = fxe::Millis();
+    m_diagnostics.pollAtMs = fxc::Millis();
     m_diagnostics.pollValid = true;
     PublishDiagnostics();
 }
 
 void AsyncThinkWorker::RecordQuiescent() {
-    m_diagnostics.quiescentAtMs = fxe::Millis();
+    m_diagnostics.quiescentAtMs = fxc::Millis();
     m_diagnostics.quiescentValid = true;
     PublishDiagnostics();
 }
@@ -166,7 +166,7 @@ void AsyncThinkWorker::RecordQuiescent() {
 ThinkProgressObserver AsyncThinkWorker::PrepareProgressObserver(const bool continuousHint) {
     if (IsActive()) return {};
     m_continuousProgress = continuousHint;
-    m_lastProgressAtMs = fxe::Millis();
+    m_lastProgressAtMs = fxc::Millis();
     m_liveNodes.store(0U, std::memory_order_release);
     return {&AsyncThinkWorker::PublishProgress, this};
 }
@@ -216,7 +216,7 @@ void AsyncThinkWorker::PublishCandidate(void* context,
         (static_cast<uint32_t>(candidate.capturedKing) << 23U) | (1U << 24U) |
         (depth << 25U);
     auto& self = *static_cast<AsyncThinkWorker*>(context);
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     const bool newPublication = !candidate.replayed &&
         (!self.m_diagnostics.firstPublicationValid || self.m_diagnostics.latestPublication.replayed ||
          candidate.rootKind != self.m_diagnostics.latestPublication.rootKind ||
@@ -268,7 +268,7 @@ void AsyncThinkWorker::PublishProgress(void* context, const uint32_t nodes) {
         return;
     }
     constexpr uint32_t SAMPLE_INTERVAL_MS = 250U;
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     if (nodes != 0U &&
         (self.m_liveNodes.load(std::memory_order_relaxed) == 0U ||
          nowMs - self.m_lastProgressAtMs >= SAMPLE_INTERVAL_MS)) {
@@ -290,7 +290,7 @@ bool AsyncThinkWorker::Start(IEngine& engine) {
     }
 #endif
 
-    m_diagnostics.startAtMs = fxe::Millis();
+    m_diagnostics.startAtMs = fxc::Millis();
     m_diagnostics.startValid = true;
     m_diagnostics.state = ThinkState::Thinking;
     PublishDiagnostics();
@@ -409,7 +409,7 @@ void AsyncThinkWorker::StoreResult(const ThinkState state,
     }
 
     m_diagnostics.state = state;
-    m_diagnostics.finalAtMs = fxe::Millis();
+    m_diagnostics.finalAtMs = fxc::Millis();
     m_diagnostics.finalValid = true;
     m_diagnostics.finalNodes = nodeCount;
     PublishDiagnostics();
@@ -452,7 +452,7 @@ void AsyncThinkWorker::Run() {
     }
 
     RecordPollStarted();
-    fxe::ElapsedTime elapsed;
+    fxc::ElapsedTime elapsed;
     elapsed.Reset();
     uint8_t progress = 0;
     UciMove best;
@@ -475,7 +475,7 @@ void AsyncThinkWorker::Run() {
 #else
 void AsyncThinkWorker::Run(IEngine& engine) {
     RecordPollStarted();
-    fxe::ElapsedTime elapsed;
+    fxc::ElapsedTime elapsed;
     elapsed.Reset();
     uint8_t progress = 0;
     UciMove best;

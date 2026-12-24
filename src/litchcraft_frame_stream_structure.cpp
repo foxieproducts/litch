@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace modules::litchcraft_frame_stream {
 namespace store = litchcraft_frame_store;
@@ -137,7 +137,7 @@ bool FrameStream::ApplyStructuralLocked() {
     edit.selected = selected;
     edit.revision = m_liveRevision.load();
     edit.result = StructuralResult::Changed;
-    m_lastEditAtMs.store(fxe::Millis());
+    m_lastEditAtMs.store(fxc::Millis());
     return true;
 }
 

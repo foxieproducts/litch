@@ -4,7 +4,9 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "foxie_embedded/ordered_receive_window.hpp"
+#include "fxc/object_transfer.hpp"
+#include "fxc/ordered_receive_window.hpp"
+#include "fxc/retained_state.hpp"
 #include "modules/connection_session_codec.hpp"
 
 namespace modules {
@@ -81,7 +83,7 @@ class ConnectionSession final {
         uint32_t streamToken = 0U;
         uint32_t sequence = 0U;
         uint8_t opcode = 0U;
-        fxe::ConstByteSpan body{};
+        fxc::ConstByteSpan body{};
     };
 
     struct ObjectCommand final {
@@ -89,7 +91,7 @@ class ConnectionSession final {
         uint32_t streamToken = 0U;
         uint32_t sequence = 0U;
         uint8_t opcode = 0U;
-        fxe::ConstByteSpan body{};
+        fxc::ConstByteSpan body{};
         uint32_t ingressOrdinal = 0U;
     };
 
@@ -105,7 +107,7 @@ class ConnectionSession final {
                         bool retainCredit = false);
     void RejectObject(uint32_t streamToken, uint32_t sequence);
     bool PeekPendingObject(ObjectCommand& object) const;
-    bool HasPendingObject() const { return m_objectPendingSequence != 0U; }
+    bool HasPendingObject() const { return m_objects.HasPending(); }
     void ReturnObjectCredit(uint32_t streamToken);
     // Accepted fragment prefixes remain owned by the existing domain adapter.
     void SetObjectStreamBusy(bool busy) { m_objectStreamBusy = busy; }
@@ -119,10 +121,10 @@ class ConnectionSession final {
                               const uint8_t* body, size_t size, bool bulk = false);
     bool HasBulkReverseObject() const;
     [[nodiscard]] bool HasReverseObjectCredit() const {
-        return m_reverseObjectNextSequence <= m_reverseObjectGrantThrough;
+        return m_replies.HasCredit();
     }
     [[nodiscard]] uint32_t LastPublishedReverseObjectSequence() const {
-        return m_reverseObjectNextSequence - 1U;
+        return m_replies.LastPublishedSequence();
     }
     // FIFO-copy admission is handed off only after native notify accepts its
     // retained Progress. Domain work can block without consuming this output.
@@ -134,7 +136,7 @@ class ConnectionSession final {
     Result BeginNext(OrderedCommand& out);
     bool ReadApplying(OrderedCommand& out) const;
     Result Complete(uint32_t streamToken, uint32_t sequence,
-                    fxe::OrderedReceiveWindow<ORDERED_CAPACITY,
+                    fxc::OrderedReceiveWindow<ORDERED_CAPACITY,
                                               INTERACTIVE_PACKET_BYTES>::Outcome outcome,
                     uint32_t domainRevision, uint32_t domainDigest);
 
@@ -142,31 +144,31 @@ class ConnectionSession final {
     uint32_t Generation() const { return m_generation; }
     uint32_t ConnectionToken() const { return m_connectionToken; }
     uint32_t StreamToken() const { return m_streamToken; }
-    uint32_t StateStreamToken() const { return m_stateStreamToken; }
-    uint32_t ObjectStreamToken() const { return m_objectStreamToken; }
+    uint32_t StateStreamToken() const { return m_states.Token(); }
+    uint32_t ObjectStreamToken() const { return m_objects.Token(); }
     uint32_t ReverseObjectStreamToken() const {
-        return m_reverseObjectStreamToken;
+        return m_replies.Token();
     }
     uint16_t PacketMaximum() const { return m_packetMaximum; }
-    uint16_t ObjectMaximumBody() const { return m_objectMaximumBody; }
-    uint16_t ReverseObjectMaximumBody() const { return m_reverseObjectMaximumBody; }
-    uint8_t ReverseObjectCapacity() const { return m_reverseObjectCapacity; }
-    uint32_t SuccessfulReverseObjectReplays() const { return m_successfulReverseObjectReplays; }
+    uint16_t ObjectMaximumBody() const { return m_objects.MaximumBody(); }
+    uint16_t ReverseObjectMaximumBody() const { return m_replies.MaximumBody(); }
+    uint8_t ReverseObjectCapacity() const { return m_replies.Capacity(); }
+    uint32_t SuccessfulReverseObjectReplays() const { return m_replies.SuccessfulReplays(); }
 #if defined(LITCH_PANIC_DIAGNOSTIC) || defined(LITCH_NATIVE)
     struct LiveObjectDiagnostics {
         uint32_t generation, accepted, grant, pending, reverseConfirmed, reverseGrant;
     };
     // Cooperative-loop owner only; never a callback or worker-thread read.
     LiveObjectDiagnostics GetLiveObjectDiagnostics() const {
-        return {m_generation, m_objectAcceptedThrough, m_objectGrantThrough,
-                m_objectPendingSequence, m_reverseObjectConfirmedThrough,
-                m_reverseObjectGrantThrough};
+        return {m_generation, m_objects.AcceptedThrough(), m_objects.GrantThrough(),
+                m_objects.PendingSequence(), m_replies.ConfirmedThrough(),
+                m_replies.GrantThrough()};
     }
 #endif
 
   private:
     friend struct ConnectionSessionCreditTestPeer;
-    using Window = fxe::OrderedReceiveWindow<ORDERED_CAPACITY,
+    using Window = fxc::OrderedReceiveWindow<ORDERED_CAPACITY,
                                              INTERACTIVE_PACKET_BYTES>;
     enum class State : uint8_t { Inactive, AwaitHello, AwaitReady, Active };
     enum class SelectedOutput : uint8_t {
@@ -184,32 +186,21 @@ class ConnectionSession final {
         uint8_t size = 0U;
         bool pending = false;
     };
-    struct ReverseObjectOutput final {
-        std::array<uint8_t, REVERSE_OBJECT_PACKET_BYTES> bytes{};
-        uint16_t size = 0U;
-        uint32_t sequence = 0U;
-        uint32_t recoveryStartedAtMs = 0U;
-        uint8_t sendAttempts = 0U;
-        bool bulk = false;
-        bool pending = false;
-    };
-    struct StateOutput final {
-        std::array<uint8_t, INTERACTIVE_PACKET_BYTES> bytes{};
-        uint8_t size = 0U;
-        bool pending = false;
-    };
-    static_assert(sizeof(StateOutput) == 22U, "Retained State key RAM budget");
-    enum class StateSelection : uint8_t { Priority, Ordinary };
+    using ObjectReceiver = fxc::ObjectReceiver<OBJECT_PACKET_BYTES>;
+    using ObjectSender = fxc::ObjectSender<REVERSE_OBJECT_CAPACITY, REVERSE_OBJECT_PACKET_BYTES>;
+    using StateSender = fxc::RetainedState<STATE_CAPACITY, INTERACTIVE_PACKET_BYTES,
+                                           PRIORITY_STATE_BURST>;
+    static_assert(StateSender::SlotBytes == 22U, "Retained State key RAM budget");
 
     void ResetNegotiation();
     uint32_t AllocateToken();
     Result HandleControl(const connection_session_codec::PacketView& packet,
-                         fxe::ConstByteSpan encoded);
+                         fxc::ConstByteSpan encoded);
     Result HandleHello(const connection_session_codec::PacketView& packet,
-                       fxe::ConstByteSpan encoded);
+                       fxc::ConstByteSpan encoded);
     Result HandleReady(const connection_session_codec::PacketView& packet);
     Result HandleOpen(const connection_session_codec::PacketView& packet,
-                      fxe::ConstByteSpan encoded);
+                      fxc::ConstByteSpan encoded);
     Result HandleOpened(const connection_session_codec::PacketView& packet);
     Result HandleQuery(const connection_session_codec::PacketView& packet);
     Result HandleConfirm(const connection_session_codec::PacketView& packet);
@@ -219,16 +210,13 @@ class ConnectionSession final {
     bool QueueLifecycle(const connection_session_codec::PacketView& packet);
     bool QueueStateOpen();
     bool QueueReverseObjectOpen();
-    bool EncodeRetainedState(StateOutput& output, uint8_t code,
-                             uint32_t revision, const uint8_t* body,
-                             size_t size);
-    bool RebindRetainedStates();
-    StateOutput* FindState(uint8_t code);
-    StateOutput* FindEmptyState();
     bool SelectStateOutputWithinBurst();
-    bool SelectNextStateOutput(StateSelection selection);
     bool SelectNextReverseObjectOutput();
-    bool ReverseObjectOutputAllowed(uint8_t code) const;
+    auto ReverseAccess() const {
+        return [this](uint8_t code) {
+            return m_productAccess || code == PUBLIC_SUPPORT_OBJECT_OPCODE;
+        };
+    }
     bool StateOutputAllowed(uint8_t code) const;
     bool SetOutput(Output& output,
                    const connection_session_codec::PacketView& packet);
@@ -240,8 +228,6 @@ class ConnectionSession final {
                     size_t& outSize) const;
     bool CopyReverseObject(uint8_t* out, size_t capacity,
                            size_t& outSize) const;
-    bool CopyStateOutput(uint8_t* out, size_t capacity,
-                         size_t& outSize) const;
 
     State m_state = State::Inactive;
     uint32_t m_generation = 0U;
@@ -254,41 +240,19 @@ class ConnectionSession final {
     uint32_t m_connectionToken = 0U;
     uint32_t m_streamToken = 0U;
     uint16_t m_orderedMaximumBody = 0U;
-    uint32_t m_stateStreamToken = 0U;
-    uint8_t m_stateMaximumBody = 0U;
-    uint8_t m_stateCapacity = 0U;
-    uint32_t m_objectStreamToken = 0U;
+    ObjectReceiver m_objects{};
+    ObjectSender m_replies{};
     bool m_objectStreamBusy = false;
     bool m_productAccess = true;
     uint32_t m_lastClosedToken = 0U;
-    uint32_t m_objectAcceptedThrough = 0U;
-    uint32_t m_objectGrantThrough = 0U;
-    uint32_t m_objectPendingSequence = 0U;
-    uint32_t m_objectPendingOrdinal = 0U;
-    uint16_t m_requestedObjectReceipt = 0U;
-    uint8_t m_objectCapacity = 0U;
-    uint16_t m_objectMaximumBody = 0U;
-    uint16_t m_objectAcceptedSize = 0U;
-    uint16_t m_objectPendingSize = 0U;
-    uint8_t m_objectHeldCredits = 0U;
     uint32_t m_stateOpenSentAtMs = 0U;
     uint32_t m_reverseObjectOpenSentAtMs = 0U;
-    uint32_t m_reverseObjectStreamToken = 0U;
-    uint32_t m_reverseObjectConfirmedThrough = 0U;
-    uint32_t m_reverseObjectTerminalThrough = 0U;
-    uint32_t m_reverseObjectGrantThrough = 0U;
-    uint32_t m_reverseObjectNextSequence = 1U;
-    uint32_t m_successfulReverseObjectReplays = 0U;
-    uint16_t m_reverseObjectMaximumBody = 0U;
-    uint8_t m_reverseObjectCapacity = 0U;
     uint32_t m_lastOpenRequest = 0U;
     std::array<uint8_t, INTERACTIVE_PACKET_BYTES> m_hello{};
     std::array<uint8_t, INTERACTIVE_PACKET_BYTES> m_welcome{};
     std::array<uint8_t, INTERACTIVE_PACKET_BYTES> m_identity{};
     std::array<uint8_t, INTERACTIVE_PACKET_BYTES> m_lastOpen{};
     std::array<uint8_t, INTERACTIVE_PACKET_BYTES> m_lastOpened{};
-    std::array<uint8_t, OBJECT_PACKET_BYTES> m_objectAccepted{};
-    std::array<uint8_t, OBJECT_PACKET_BYTES> m_objectPending{};
     uint8_t m_lastOpenSize = 0U;
     uint8_t m_lastOpenedSize = 0U;
     Output m_lifecycle[2]{};
@@ -296,17 +260,9 @@ class ConnectionSession final {
     uint8_t m_lifecycleCount = 0U;
     Output m_progress{};
     Output m_objectProgress{};
-    std::array<ReverseObjectOutput, REVERSE_OBJECT_CAPACITY>
-        m_reverseObjectOutputs{};
-    uint8_t m_selectedReverseObjectOutput = REVERSE_OBJECT_CAPACITY;
     Output m_checkpoint{};
     Output m_outcome{};
-    std::array<StateOutput, STATE_CAPACITY> m_stateOutputs{};
-    uint8_t m_nextStateOutput = 0U;
-    uint8_t m_nextPriorityStateOutput = 0U;
-    uint8_t m_selectedStateOutput = STATE_CAPACITY;
-    uint8_t m_stateOutputBurst = 0U;
-    bool m_selectedStatePriority = false;
+    StateSender m_states{};
     SelectedOutput m_selectedOutput = SelectedOutput::None;
     Window m_orderedWindow{};
 };

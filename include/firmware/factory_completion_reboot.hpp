@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace firmware {
 
@@ -19,13 +19,13 @@ class FactoryCompletionReboot final {
     uint32_t AcknowledgedAtMs() const { return m_acknowledgedAtMs; }
     void NoteFrameAcknowledged(const bool completed) {
         if (m_pending && completed && !m_acknowledged) {
-            m_acknowledgedAtMs = fxe::Millis();
+            m_acknowledgedAtMs = fxc::Millis();
             m_acknowledged = true;
         }
     }
     bool IsReady(const bool operationBusy, const bool otaHealthy) const {
         return m_pending && m_acknowledged && !operationBusy && otaHealthy &&
-            static_cast<uint32_t>(fxe::Millis() - m_acknowledgedAtMs) >= ACKNOWLEDGED_RESULT_MS;
+            static_cast<uint32_t>(fxc::Millis() - m_acknowledgedAtMs) >= ACKNOWLEDGED_RESULT_MS;
     }
 
   private:

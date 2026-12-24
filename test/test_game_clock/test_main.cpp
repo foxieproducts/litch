@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "runtime/clock.hpp"
 #include "runtime/game_clock.hpp"
 
@@ -40,7 +40,7 @@ void CheckEqSide(const runtime::ClockSide a, const runtime::ClockSide b, const c
 int main() {
     std::puts("[GAME_CLOCK] start");
 
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
 
     // Preset mapping sanity.
     {

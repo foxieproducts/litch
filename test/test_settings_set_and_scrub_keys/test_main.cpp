@@ -4,15 +4,15 @@
 #include <ArduinoJson.h>
 
 #include "console.hpp"
-#include "foxie_embedded/test_support/console_test_helpers.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/console_test_helpers.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "modules/settings_store.hpp"
 
-namespace fxe {
+namespace fxc {
 struct SettingsScrubStats;
 bool ScrubBadPrintableStrings(JsonDocument& doc, SettingsScrubStats* outStats = nullptr,
                              SettingsRemovedKeys* removed = nullptr);
-} // namespace fxe
+} // namespace fxc
 
 namespace {
 
@@ -102,7 +102,7 @@ bool HasAnyInvalidPrintableStringValue(const JsonDocument& doc) {
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("SETTINGS_SET_AND_SCRUB_KEYS");
+    fxc::test_support::TestResults results("SETTINGS_SET_AND_SCRUB_KEYS");
     results.Start();
 
     // Scrub: must be safe and preserve valid documents.
@@ -115,7 +115,7 @@ int main() {
 
         results.Check(AreAllKeysValid(doc), "doc keys are valid before scrub");
 
-        const bool scrubbed = fxe::ScrubBadPrintableStrings(doc, nullptr);
+        const bool scrubbed = fxc::ScrubBadPrintableStrings(doc, nullptr);
         results.Check(!scrubbed, "scrub does not mutate valid docs");
         results.Check(doc.is<JsonObject>(), "scrub preserves object root");
         results.Check(doc.containsKey("P2_PIECE_WHEEL"), "scrub preserves valid keys");
@@ -129,19 +129,19 @@ int main() {
         results.Check(!deserializeJson(doc, json), "literal and actual NUL JSON fixture parses");
         results.Check(doc["ACTUAL"].as<JsonString>().size() == 11U,
                       "actual JSON NUL remains part of the decoded length");
-        results.Check(fxe::ScrubBadPrintableStrings(doc), "actual NUL is scrubbed");
+        results.Check(fxc::ScrubBadPrintableStrings(doc), "actual NUL is scrubbed");
         results.Check(!doc.containsKey("ACTUAL"), "actual NUL field removed");
         results.Check(std::strcmp(doc["LITERAL"] | "", "name\\u0000suffix") == 0,
                       "six printable escape-like bytes survive scrubbing");
         results.Check(std::strcmp(doc["SAFE"] | "", "keep") == 0,
                       "unrelated valid field remains intact");
-        results.Check(!fxe::ScrubBadPrintableStrings(doc), "valid survivor scrub is idempotent");
+        results.Check(!fxc::ScrubBadPrintableStrings(doc), "valid survivor scrub is idempotent");
 
         char encoded[512] = {};
         serializeJson(doc, encoded, sizeof(encoded));
         StaticJsonDocument<512> reloaded;
         results.Check(!deserializeJson(reloaded, encoded), "serialized printable spelling reloads");
-        results.Check(!fxe::ScrubBadPrintableStrings(reloaded), "reload never mistakes double escaping for corruption");
+        results.Check(!fxc::ScrubBadPrintableStrings(reloaded), "reload never mistakes double escaping for corruption");
         results.Check(std::strcmp(reloaded["LITERAL"] | "", "name\\u0000suffix") == 0,
                       "JSON round trip preserves literal spelling exactly");
     }
@@ -162,13 +162,13 @@ int main() {
         Console console(transport);
         console.SetSettingsStore(&settings);
 
-        fxe::test_support::RunCommand(console, transport, "set P2_PIECE_WHEEL 60");
+        fxc::test_support::RunCommand(console, transport, "set P2_PIECE_WHEEL 60");
         results.Check(settings.Doc().containsKey("P2_PIECE_WHEEL"), "doc contains P2_PIECE_WHEEL");
         results.Check(settings.ReadValue("P2_PIECE_WHEEL", static_cast<int32_t>(0)) == 60,
                       "doc value is 60");
 
         // Overwrite console's internal exec buffer to catch any accidental key aliasing.
-        fxe::test_support::RunCommand(console, transport, "help");
+        fxc::test_support::RunCommand(console, transport, "help");
 
         results.Check(settings.Doc().containsKey("P2_PIECE_WHEEL"), "doc still contains P2_PIECE_WHEEL after another command");
         results.Check(AreAllKeysValid(settings.Doc()), "doc keys remain valid");

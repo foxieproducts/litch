@@ -1,6 +1,6 @@
 #include "modules/support_runtime_stats.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #if defined(ARDUINO) && defined(ESP32)
 #include <esp_attr.h>
 #include <esp_system.h>
@@ -51,7 +51,7 @@ uint64_t SupportUptimeMs() {
 #if defined(ARDUINO) && defined(ESP32)
     return static_cast<uint64_t>(esp_timer_get_time()) / 1000U;
 #else
-    return fxe::Millis();
+    return fxc::Millis();
 #endif
 }
 

@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/settings_store.hpp"
@@ -194,7 +194,7 @@ void RunAtomicKingRelocationCase(const CastleCase& castle,
         (before & ~((1ULL << castle.kingFrom) | rookPickup)) |
         (1ULL << castle.kingTo);
     runtime::AppEvent kingEvent = runtime::AppEvent::MakeBoardObservation(
-        fxe::Millis(),
+        fxc::Millis(),
         kingChange,
         kingRelocated);
     kingEvent.seq = sequenceBase;
@@ -226,7 +226,7 @@ void RunAtomicKingRelocationCase(const CastleCase& castle,
         kingRelocated & ~(1ULL << castle.rookFrom);
     if (!rookAlreadyHeld) {
         runtime::AppEvent rookLiftEvent = runtime::AppEvent::MakeBoardObservation(
-            fxe::Millis(),
+            fxc::Millis(),
             1ULL << castle.rookFrom,
             rookLifted);
         rookLiftEvent.seq = sequenceBase + 1U;
@@ -234,7 +234,7 @@ void RunAtomicKingRelocationCase(const CastleCase& castle,
     }
 
     for (uint32_t elapsed = 0U; elapsed < 250U; elapsed += 10U) {
-        fxe::ManualMillis::AdvanceMs(10U);
+        fxc::ManualMillis::AdvanceMs(10U);
         stateMachine.Tick();
         coordinator.Update();
     }
@@ -243,12 +243,12 @@ void RunAtomicKingRelocationCase(const CastleCase& castle,
           "holding the castle rook cannot expose or apply an engine action");
     const uint64_t complete = rookLifted | (1ULL << castle.rookTo);
     runtime::AppEvent rookPlaceEvent = runtime::AppEvent::MakeBoardObservation(
-        fxe::Millis(),
+        fxc::Millis(),
         1ULL << castle.rookTo,
         complete);
     rookPlaceEvent.seq = sequenceBase + 2U;
     runtime::DispatchAppEventToStateMachine(stateMachine, rookPlaceEvent);
-    fxe::ManualMillis::AdvanceMs(stateConfig.settleDurationMs);
+    fxc::ManualMillis::AdvanceMs(stateConfig.settleDurationMs);
     stateMachine.Tick();
     coordinator.Update();
 
@@ -435,8 +435,8 @@ void RunDestinationOrderCase(const CastleCase& castle,
 
 int main() {
     std::puts("[CHESS_INTERACTION_CASTLE_MATRIX] start");
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     constexpr CastleCase CASES[] = {
         {"build/castle_matrix_wk.json",
          "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", 60, 62, 63, 61},

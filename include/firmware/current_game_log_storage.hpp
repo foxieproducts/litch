@@ -58,7 +58,7 @@ class CurrentGameLogStorage final {
     static void EndBatch(void* context);
     void CloseBatchRead();
     void CompleteBatchOperation();
-    void NoteIoFailure(fxe::SettingsStoreError error);
+    void NoteIoFailure(fxc::SettingsStoreError error);
 
     SettingsPersistenceWorker& m_worker;
     File m_batchReadFile;

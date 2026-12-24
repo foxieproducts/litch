@@ -11,9 +11,9 @@
 #include <thread>
 #include <vector>
 
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/checksum.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/checksum.hpp"
+#include "fxc/millis.hpp"
 #include "modules/connection_session.hpp"
 #include "modules/connection_session_codec.hpp"
 #include "modules/litchcraft_frame_store.hpp"
@@ -285,7 +285,7 @@ size_t RecordPayloadOffset(const Medium& medium, const uint16_t frameIndex) {
     size_t cursor = store::FrameStore::BodyOffset(0U);
     for (uint16_t index = 0U; index < frameIndex; ++index) {
         cursor += store::WIRE_RECORD_HEADER_BYTES +
-                  fxe::ReadU16LE(medium.bytes.data() + cursor);
+                  fxc::ReadU16LE(medium.bytes.data() + cursor);
     }
     return cursor + store::WIRE_RECORD_HEADER_BYTES;
 }
@@ -343,9 +343,9 @@ void TestDenseSequentialPlaybackUsesOneFlashLeasePerFrame() {
               frames.Commit(token) == store::Status::Ok,
           "dense playback fixture commits");
     const size_t body = store::FrameStore::BodyOffset(0U);
-    const uint16_t firstBytes = fxe::ReadU16LE(medium.bytes.data() + body);
+    const uint16_t firstBytes = fxc::ReadU16LE(medium.bytes.data() + body);
     const size_t second = body + store::WIRE_RECORD_HEADER_BYTES + firstBytes;
-    const uint16_t secondBytes = fxe::ReadU16LE(medium.bytes.data() + second);
+    const uint16_t secondBytes = fxc::ReadU16LE(medium.bytes.data() + second);
     Check(firstBytes > 512U && secondBytes > 512U,
           "dense playback fixture exceeds the old page budget");
 
@@ -1263,7 +1263,7 @@ void TestEditInvalidatesAnInterruptedPageRead() {
 void StartStorePlayback(modules::LitchcraftSession& session,
                         const uint32_t generation) {
     std::array<uint8_t, 6U> play{1U, 0U};
-    fxe::WriteU32LE(generation, play.data() + 2U);
+    fxc::WriteU32LE(generation, play.data() + 2U);
     Check(!session.IsAnimationPlaying() &&
               session.ApplyConnectionOrdered(2U, play.data(), play.size()) ==
                   modules::LitchcraftSession::Status::Ok,
@@ -1271,8 +1271,8 @@ void StartStorePlayback(modules::LitchcraftSession& session,
 }
 
 void TestSessionPresentsAndAdvancesFlashBackedFrames() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Seed(medium, frames);
@@ -1320,7 +1320,7 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
     Check(board[0].left.r == 10U && session.SelectedFrame() == 0U,
           "production session presents committed frame zero");
     StartStorePlayback(session, frames.Generation());
-    fxe::ManualMillis::SetNowMs(109U);
+    fxc::ManualMillis::SetNowMs(109U);
     session.CapturePresentation(inputs);
     candidate = renderer.Compose(inputs, presentationPort, board, status);
     Check(renderer.NotePresented(candidate, presentationPort) &&
@@ -1328,7 +1328,7 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
           "unchanged publication preserves the accepted playback origin");
     Check(board[0].left.r == 10U && session.SelectedFrame() == 0U,
           "frame zero remains visible for its complete duration");
-    fxe::ManualMillis::SetNowMs(110U);
+    fxc::ManualMillis::SetNowMs(110U);
     session.CapturePresentation(inputs);
     candidate = renderer.Compose(inputs, presentationPort, board, status);
     Check(board[0].left.r == 11U && pager.DisplayedIndex() == 0U &&
@@ -1365,7 +1365,7 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
               !pager.EndPresentationMutation(mutation + 1U) &&
               pager.EndPresentationMutation(mutation),
           "bounded main admission excludes preparation and stale release");
-    fxe::ManualMillis::SetNowMs(115U);
+    fxc::ManualMillis::SetNowMs(115U);
     session.CapturePresentation(inputs);
     candidate = renderer.Compose(inputs, presentationPort, board, status);
     Check(!pager.ConfirmPresented(denied.token) &&
@@ -1383,7 +1383,7 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
     Check(LoadOne(pager, frames) ==
               stream::FrameStream::ServiceResult::PrefetchedNext,
           "boundary wake prefetches frame two without a timer delay");
-    fxe::ManualMillis::SetNowMs(221U);
+    fxc::ManualMillis::SetNowMs(221U);
     session.CapturePresentation(inputs);
     candidate = renderer.Compose(inputs, presentationPort, board, status);
     Check(renderer.NotePresented(candidate, presentationPort) &&
@@ -1392,9 +1392,9 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
     Check(board[0].left.r == 12U && session.SelectedFrame() == 2U,
           "production playback continues through the flash-backed chain");
 
-    fxe::ManualMillis::SetNowMs(300U);
+    fxc::ManualMillis::SetNowMs(300U);
     std::array<uint8_t, 6U> rewind{2U, 0U};
-    fxe::WriteU32LE(frames.Generation(), rewind.data() + 2U);
+    fxc::WriteU32LE(frames.Generation(), rewind.data() + 2U);
     Check(session.ApplyConnectionOrdered(2U, rewind.data(), rewind.size()) ==
               modules::LitchcraftSession::Status::Ok,
           "cached rewind starts the next playback run at confirmed A");
@@ -1405,8 +1405,8 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
           "rewind confirms A before a multi-frame catch-up");
     constexpr uint32_t editEpoch = 62U;
     std::array<uint8_t, 8U> guard{};
-    fxe::WriteU32LE(frames.Generation(), guard.data());
-    fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+    fxc::WriteU32LE(frames.Generation(), guard.data());
+    fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
     const std::array<uint8_t, 9U> mark{0U, 77U, 0U, 3U, 15U, 21U, 22U, 23U, 63U};
     Check(session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), editEpoch) ==
               modules::LitchcraftSession::Status::Ok &&
@@ -1418,7 +1418,7 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
     Check(!pager.HasUnpersistedEdit(),
           "existing storage owner saves the history mark before playback resumes");
     StartStorePlayback(session, frames.Generation());
-    fxe::ManualMillis::SetNowMs(550U);
+    fxc::ManualMillis::SetNowMs(550U);
     session.CapturePresentation(inputs);
     candidate = renderer.Compose(inputs, presentationPort, board, status);
     Check(candidate.playback.selectedFrame == 2U &&
@@ -1426,7 +1426,7 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
               pager.DisplayedIndex() == 0U,
           "catch-up stages C after both authored predecessor dwells");
     renderer.Cancel(candidate, presentationPort);
-    fxe::ManualMillis::SetNowMs(560U);
+    fxc::ManualMillis::SetNowMs(560U);
     session.CapturePresentation(inputs);
     candidate = renderer.Compose(inputs, presentationPort, board, status);
     std::printf("[CONFIRMED_STORE_CATCHUP] denied_t=550 retry_t=560 candidate=%u start=%u awaiting=%u actual=%u\n",
@@ -1443,7 +1443,7 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
     const auto staleInputs = inputs;
     const uint32_t control = pager.TryBeginPresentationControl();
     std::array<uint8_t, 6U> select{2U, 3U};
-    fxe::WriteU32LE(frames.Generation(), select.data() + 2U);
+    fxc::WriteU32LE(frames.Generation(), select.data() + 2U);
     Check(control != 0U && session.ApplyConnectionOrdered(2U, select.data(), select.size()) ==
               modules::LitchcraftSession::Status::Ok,
           "bounded control admission accepts a cold explicit seek");
@@ -1478,12 +1478,12 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
               modules::LitchcraftSession::Status::Ok,
           "returning to the confirmed frame resolves the pending seek");
     session.ObserveOccupancy(0U);
-    session.ObserveButton({modules::UserButton::P1X, fxe::Button::Event::Press, modules::UiOwner::P1});
-    session.ObserveButton({modules::UserButton::P1X, fxe::Button::Event::Release, modules::UiOwner::P1});
+    session.ObserveButton({modules::UserButton::P1X, fxc::Button::Event::Press, modules::UiOwner::P1});
+    session.ObserveButton({modules::UserButton::P1X, fxc::Button::Event::Release, modules::UiOwner::P1});
     Check(session.SelectedFrame() == 0U && pager.DisplayedIndex() == 2U &&
               !session.CanMutatePresentedFrame() && session.UndoCount() == 1U,
           "physical X retains history until its frame is actually confirmed");
-    fxe::ManualMillis::AdvanceMs(5001U);
+    fxc::ManualMillis::AdvanceMs(5001U);
     session.Update();
     Check(session.SelectedFrame() == 2U && pager.RequestedIndex() == 2U &&
               session.UndoCount() == 1U && session.RedoCount() == 0U,
@@ -1518,7 +1518,7 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
     Check(renderer.NotePresented(candidate, presentationPort) && session.ApplyPresentationFeedback(candidate),
           "bulk journey starts from an actual confirmed frame");
     StartStorePlayback(session, frames.Generation());
-    fxe::ManualMillis::AdvanceMs(25U);
+    fxc::ManualMillis::AdvanceMs(25U);
     session.CapturePresentation(inputs);
     candidate = renderer.Compose(inputs, presentationPort, board, status);
     Check(renderer.NotePresented(candidate, presentationPort) && session.ApplyPresentationFeedback(candidate),
@@ -1530,7 +1530,7 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
     session.SetBulkTransferActive(true);
     Check(!session.ApplyPresentationFeedback(beforeTransfer),
           "pre-transfer renderer feedback cannot restore an older running clock");
-    fxe::ManualMillis::AdvanceMs(5000U);
+    fxc::ManualMillis::AdvanceMs(5000U);
     session.CapturePresentation(inputs);
     candidate = renderer.Compose(inputs, presentationPort, board, status);
     Check(renderer.NotePresented(candidate, presentationPort) && session.ApplyPresentationFeedback(candidate) &&
@@ -1544,7 +1544,7 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
     Check(!session.ApplyPresentationFeedback(suspendedFeedback) &&
               !session.ApplyPresentationFeedback(beforeTransfer),
           "neither suspended nor pre-transfer feedback can cross a complete hold generation");
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     session.CapturePresentation(inputs);
     candidate = renderer.Compose(inputs, presentationPort, board, status);
     Check(renderer.NotePresented(candidate, presentationPort) && session.ApplyPresentationFeedback(candidate) &&
@@ -1552,7 +1552,7 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
           "transfer exit resumes remaining phase without catching up paused wall time");
     session.SetBulkTransferActive(true);
     auto pause = std::array<uint8_t, 6U>{2U, 1U};
-    fxe::WriteU32LE(frames.Generation(), pause.data() + 2U);
+    fxc::WriteU32LE(frames.Generation(), pause.data() + 2U);
     Check(session.ApplyConnectionOrdered(2U, pause.data(), pause.size()) ==
               modules::LitchcraftSession::Status::Ok,
           "explicit frame selection remains available during suspension");
@@ -1562,7 +1562,7 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
               !session.IsAnimationPlaying() && session.SelectedFrame() == 1U,
           "paused selection presents its requested frame during a transfer");
     session.SetBulkTransferActive(false);
-    fxe::ManualMillis::AdvanceMs(5000U);
+    fxc::ManualMillis::AdvanceMs(5000U);
     session.CapturePresentation(inputs);
     candidate = renderer.Compose(inputs, presentationPort, board, status);
     Check(renderer.NotePresented(candidate, presentationPort) && session.ApplyPresentationFeedback(candidate) &&
@@ -1577,8 +1577,8 @@ void TestSessionPresentsAndAdvancesFlashBackedFrames() {
 }
 
 void TestConnectionTimelineControlsCommittedStoreWithoutReupload() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Seed(medium, frames);
@@ -1596,7 +1596,7 @@ void TestConnectionTimelineControlsCommittedStoreWithoutReupload() {
     const auto command = [generation](const uint8_t action,
                                       const uint8_t frame) {
         std::array<uint8_t, 6U> body{action, frame};
-        fxe::WriteU32LE(generation, body.data() + 2U);
+        fxc::WriteU32LE(generation, body.data() + 2U);
         return body;
     };
     auto select = command(2U, 3U);
@@ -1614,7 +1614,7 @@ void TestConnectionTimelineControlsCommittedStoreWithoutReupload() {
               modules::LitchcraftSession::Status::Ok &&
               session.IsAnimationPlaying(),
           "ordered Timeline resumes committed Store playback");
-    fxe::ManualMillis::SetNowMs(25U);
+    fxc::ManualMillis::SetNowMs(25U);
     session.Update();
     Check(session.SelectedFrame() == 3U &&
               session.AnimationFrameElapsedMs() == 25U,
@@ -1636,7 +1636,7 @@ void TestConnectionTimelineControlsCommittedStoreWithoutReupload() {
               !session.IsAnimationPlaying() &&
               session.ConnectionRevision() == playingLive,
           "ordered Timeline pauses without replacing the committed root");
-    fxe::ManualMillis::SetNowMs(75U);
+    fxc::ManualMillis::SetNowMs(75U);
     session.Update();
     Check(session.AnimationFrameElapsedMs() == 25U,
           "paused Store State retains the accepted frame-local time anchor");
@@ -1698,8 +1698,8 @@ uint32_t OpenStoreOrderedSession(modules::ConnectionSession& connection,
                            modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC),
           "Store checkpoint fixture begins the production connection owner");
     std::array<uint8_t, 10U> helloBody{};
-    fxe::WriteU64LE(UINT64_C(0x1122334455667788), helloBody.data());
-    fxe::WriteU16LE(20U, helloBody.data() + 8U);
+    fxc::WriteU64LE(UINT64_C(0x1122334455667788), helloBody.data());
+    fxc::WriteU16LE(20U, helloBody.data() + 8U);
     const auto hello = ingress(
         {{sessionWire::Kind::Control, uint8_t(sessionWire::Control::Hello), 0U, 0U},
          {helloBody.data(), helloBody.size()}});
@@ -1712,7 +1712,7 @@ uint32_t OpenStoreOrderedSession(modules::ConnectionSession& connection,
     std::copy(welcome.begin(), welcome.end(), transcript.begin() + 20U);
     std::copy(identity.begin(), identity.end(), transcript.begin() + 40U);
     std::array<uint8_t, 4U> readyBody{};
-    fxe::WriteU32LE(fxe::Crc32(transcript.data(), transcript.size()), readyBody.data());
+    fxc::WriteU32LE(fxc::Crc32(transcript.data(), transcript.size()), readyBody.data());
     (void)ingress(
         {{sessionWire::Kind::Control, uint8_t(sessionWire::Control::Ready),
           welcomed.header.token, 0U}, {readyBody.data(), readyBody.size()}});
@@ -1720,16 +1720,16 @@ uint32_t OpenStoreOrderedSession(modules::ConnectionSession& connection,
     (void)take(output); // Activated.
     (void)take(output); // Reverse State Open; this proof does not use State.
     std::array<uint8_t, 8U> openBody{};
-    fxe::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC,
+    fxc::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC,
                     openBody.data());
     openBody[3U] = modules::ConnectionSession::ORDERED_CAPACITY;
-    fxe::WriteU16LE(10U, openBody.data() + 4U);
+    fxc::WriteU16LE(10U, openBody.data() + 4U);
     (void)ingress(
         {{sessionWire::Kind::Control, uint8_t(sessionWire::Control::Open),
           welcomed.header.token, 1U}, {openBody.data(), openBody.size()}});
     const auto opened = take(output);
     if (opened.body.Size() != 10U) return 0U;
-    const auto token = fxe::ReadU32LE(opened.body.Data());
+    const auto token = fxc::ReadU32LE(opened.body.Data());
     Check(opened.header.code == uint8_t(sessionWire::Control::Opened) && token != 0U,
           "Store checkpoint fixture opens the authentic Ordered stream");
     (void)take(output); // Initial grant.
@@ -1738,7 +1738,7 @@ uint32_t OpenStoreOrderedSession(modules::ConnectionSession& connection,
 
 void TestStoreToolPreservesCoalescedLiveEditCheckpoint() {
     namespace sessionWire = modules::connection_session_codec;
-    using Window = fxe::OrderedReceiveWindow<
+    using Window = fxc::OrderedReceiveWindow<
         modules::ConnectionSession::ORDERED_CAPACITY,
         modules::ConnectionSession::INTERACTIVE_PACKET_BYTES>;
     for (const uint8_t opcode : {3U, 4U, 9U}) {
@@ -1795,8 +1795,8 @@ void TestStoreToolPreservesCoalescedLiveEditCheckpoint() {
                   "production ConnectionSession retains the terminal checkpoint");
         };
         std::array<uint8_t, 8U> guard{};
-        fxe::WriteU32LE(frames.Generation(), guard.data());
-        fxe::WriteU32LE(savedRevision, guard.data() + 4U);
+        fxc::WriteU32LE(frames.Generation(), guard.data());
+        fxc::WriteU32LE(savedRevision, guard.data() + 4U);
         dispatch(8U, guard.data(), guard.size());
         const std::array<uint8_t, 9U> paint{0U, 41U, 0U, 3U, 15U, 91U, 92U, 93U, 7U};
         const std::array<uint8_t, 9U> effect{0U, 1U, 0xf4U, 0x01U, 15U, 41U, 0U, 3U, 7U};
@@ -1820,17 +1820,17 @@ void TestStoreToolPreservesCoalescedLiveEditCheckpoint() {
                   sessionWire::Codec::Decode({checkpointBytes.data(), checkpointSize},
                       checkpoint, 20U) == sessionWire::Error::None,
               "delayed transport reads the real coalesced checkpoint");
-        const auto terminalRevision = fxe::ReadU32LE(checkpoint.body.Data());
+        const auto terminalRevision = fxc::ReadU32LE(checkpoint.body.Data());
         std::printf("[STORE_TOOL_CHECKPOINT] edit=%u savedG=%u savedR=%u liveR=%u through=%u receiptR=%u\n",
                     opcode, frames.Generation(), savedRevision, editRevision,
                     checkpoint.header.sequence, terminalRevision);
         Check(checkpoint.header.code == uint8_t(sessionWire::Control::Checkpoint) &&
                   checkpoint.header.sequence == sequence &&
-                  fxe::ReadU16LE(checkpoint.body.Data() + 8U) == 0U &&
+                  fxc::ReadU16LE(checkpoint.body.Data() + 8U) == 0U &&
                   terminalRevision == editRevision,
               "coalesced Guard/edit/Tool Applied receipt preserves the live edit revision");
         connection.AcceptOutput(epoch);
-        fxe::WriteU32LE(terminalRevision, guard.data() + 4U);
+        fxc::WriteU32LE(terminalRevision, guard.data() + 4U);
         Check(session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch) ==
                   modules::LitchcraftSession::Status::Ok,
               "coalesced Tool receipt remains a valid Guard for the next app edit");
@@ -1873,8 +1873,8 @@ void TestConnectionStoreToolDuringReservedReplacement() {
 }
 
 void TestOrderedStorePaintIsImmediateAndPersistsOffRenderPath() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Seed(medium, frames);
@@ -1914,8 +1914,8 @@ void TestOrderedStorePaintIsImmediateAndPersistsOffRenderPath() {
               modules::LitchcraftSession::Status::RevisionConflict,
           "Store Undo without a current-session guard cannot pop history");
     std::array<uint8_t, 8U> guard{};
-    fxe::WriteU32LE(originalGeneration, guard.data());
-    fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+    fxc::WriteU32LE(originalGeneration, guard.data());
+    fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
     Check(session.ApplyConnectionOrdered(
               8U, guard.data(), guard.size(), connectionEpoch) ==
               modules::LitchcraftSession::Status::Ok &&
@@ -1958,9 +1958,9 @@ void TestOrderedStorePaintIsImmediateAndPersistsOffRenderPath() {
     Check(session.PeekPhysicalStoreBatch(
               historyBatch.data(), historyBatch.size(), historyBatchSize) &&
               historyBatch[14U] != 0U && historyBatch[19U] == 0U &&
-              fxe::ReadU64LE(historyBatch.data() + 24U) ==
+              fxc::ReadU64LE(historyBatch.data() + 24U) ==
                   (UINT64_C(1) << 7U) &&
-              fxe::ReadU32LE(historyBatch.data() + historyBatchSize - 4U) ==
+              fxc::ReadU32LE(historyBatch.data() + historyBatchSize - 4U) ==
                   pager.LiveRevision(),
           "ordered Store Undo publishes the real inverse on the reverse stream");
     session.AcceptPhysicalStoreBatch();
@@ -1972,9 +1972,9 @@ void TestOrderedStorePaintIsImmediateAndPersistsOffRenderPath() {
               historyBatch.data(), historyBatch.size(), historyBatchSize) &&
               historyBatch[14U] == 1U && historyBatch[21U] == 0x2eU &&
               historyBatch[22U] == 0xffU && historyBatch[23U] == 0x00U &&
-              fxe::ReadU64LE(historyBatch.data() + 24U) ==
+              fxc::ReadU64LE(historyBatch.data() + 24U) ==
                   (UINT64_C(1) << 7U) &&
-              fxe::ReadU32LE(historyBatch.data() + 32U) == pager.LiveRevision(),
+              fxc::ReadU32LE(historyBatch.data() + 32U) == pager.LiveRevision(),
           "ordered Store Redo publishes the real forward patch on the reverse stream");
     session.AcceptPhysicalStoreBatch();
     Check(session.CopyPhysicalStoreEdit(physicalEdit),
@@ -2001,7 +2001,7 @@ void TestOrderedStorePaintIsImmediateAndPersistsOffRenderPath() {
           "paint survives a Store read after the render-path acceptance");
 
     std::array<uint8_t, 6U> pause{0U, 0U};
-    fxe::WriteU32LE(originalGeneration, pause.data() + 2U);
+    fxc::WriteU32LE(originalGeneration, pause.data() + 2U);
     Check(session.ApplyConnectionOrdered(2U, pause.data(), pause.size()) ==
               modules::LitchcraftSession::Status::Ok,
           "same-document runtime commands accept the pre-persistence generation");
@@ -2045,16 +2045,16 @@ void TestOrderedStorePaintIsImmediateAndPersistsOffRenderPath() {
               physicalBatch[0U] == 0x4dU && physicalBatch[1U] == 2U &&
               physicalBatch[2U] ==
                   modules::LitchcraftSession::PHYSICAL_STORE_BATCH_EVENT &&
-              fxe::ReadU32LE(physicalBatch.data() + 7U) == historyEditRevision + 2U &&
+              fxc::ReadU32LE(physicalBatch.data() + 7U) == historyEditRevision + 2U &&
               physicalBatch[13U] == 0U && physicalBatch[14U] == 2U &&
-              fxe::ReadU32LE(physicalBatch.data() + 15U) ==
+              fxc::ReadU32LE(physicalBatch.data() + 15U) ==
                   frames.Generation() &&
               physicalBatch[19U] == 0U &&
-              fxe::ReadU64LE(physicalBatch.data() + 24U) ==
+              fxc::ReadU64LE(physicalBatch.data() + 24U) ==
                   (UINT64_C(1) << 8U) &&
-              fxe::ReadU64LE(physicalBatch.data() + 45U) ==
+              fxc::ReadU64LE(physicalBatch.data() + 45U) ==
                   (UINT64_C(1) << 9U) &&
-              fxe::ReadU32LE(physicalBatch.data() + 53U) ==
+              fxc::ReadU32LE(physicalBatch.data() + 53U) ==
                   pager.LiveRevision(),
           "one reliable batch carries a distinct edit for each touched square");
     session.AcceptPhysicalStoreBatch();
@@ -2070,8 +2070,8 @@ void TestOrderedStorePaintIsImmediateAndPersistsOffRenderPath() {
               physicalBatchSize) &&
               physicalBatchSize == 225U &&
               physicalBatch[13U] == 1U && physicalBatch[14U] == 10U &&
-              fxe::ReadU32LE(physicalBatch.data() + 7U) == historyEditRevision + 13U &&
-              fxe::ReadU64LE(physicalBatch.data() + 24U) ==
+              fxc::ReadU32LE(physicalBatch.data() + 7U) == historyEditRevision + 13U &&
+              fxc::ReadU64LE(physicalBatch.data() + 24U) ==
                   (UINT64_C(1) << 11U),
           "bounded batch reports overflow and retains the newest complete footprints");
     session.AcceptPhysicalStoreBatch();
@@ -2080,7 +2080,7 @@ void TestOrderedStorePaintIsImmediateAndPersistsOffRenderPath() {
               physicalBatchSize) &&
               physicalBatchSize == 141U &&
               physicalBatch[13U] == 0U && physicalBatch[14U] == 6U &&
-              fxe::ReadU32LE(physicalBatch.data() + 7U) == historyEditRevision + 19U,
+              fxc::ReadU32LE(physicalBatch.data() + 7U) == historyEditRevision + 19U,
           "overflow marker clears only after its immutable repair batch is accepted");
     session.AcceptPhysicalStoreBatch();
     Check(pager.Service(frames, false) ==
@@ -2089,8 +2089,8 @@ void TestOrderedStorePaintIsImmediateAndPersistsOffRenderPath() {
 }
 
 void TestOrderedStoreCanvasIsOneAtomicHistoryMutation() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(100U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Seed(medium, frames);
@@ -2117,8 +2117,8 @@ void TestOrderedStoreCanvasIsOneAtomicHistoryMutation() {
     constexpr uint32_t epoch = 29U;
     std::array<uint8_t, 8U> guard{};
     const auto arm = [&]() {
-        fxe::WriteU32LE(frames.Generation(), guard.data());
-        fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+        fxc::WriteU32LE(frames.Generation(), guard.data());
+        fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
         return session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch);
     };
     const std::array<uint8_t, 6U> fill{0U, 5U, 91U, 92U, 93U, 0U};
@@ -2211,7 +2211,7 @@ void TestOrderedStoreCanvasIsOneAtomicHistoryMutation() {
               session.ApplyConnectionOrdered(7U, nullptr, 0U, epoch) ==
                   modules::LitchcraftSession::Status::Ok,
           "a no-op Canvas action after Undo preserves the existing Redo branch");
-    fxe::ManualMillis::SetNowMs(5100U);
+    fxc::ManualMillis::SetNowMs(5100U);
     const auto liveBeforeSave = pager.LiveRevision();
     Check(pager.Service(frames, false) == stream::FrameStream::ServiceResult::Idle &&
               !pager.HasUnpersistedEdit() && pager.LiveRevision() == liveBeforeSave,
@@ -2224,10 +2224,10 @@ void TestOrderedStoreCanvasIsOneAtomicHistoryMutation() {
 }
 
 void TestCanvasClosesRestingPhysicalStrokeOnlyAfterGuardAdmission() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
     constexpr uint32_t epoch = 41U;
     for (const uint8_t action : {0U, 1U}) {
-        fxe::ManualMillis::SetNowMs(100U);
+        fxc::ManualMillis::SetNowMs(100U);
         Medium medium;
         store::FrameStore frames(medium.Ops());
         Seed(medium, frames);
@@ -2252,8 +2252,8 @@ void TestCanvasClosesRestingPhysicalStrokeOnlyAfterGuardAdmission() {
                   session.UndoCount() == 0U,
               "a resting Hall piece paints immediately while its stroke remains open");
         std::array<uint8_t, 8U> guard{};
-        fxe::WriteU32LE(frames.Generation(), guard.data());
-        fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+        fxc::WriteU32LE(frames.Generation(), guard.data());
+        fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
         const uint32_t revision = pager.LiveRevision();
         const std::array<uint8_t, 6U> canvas{
             0U, 15U, static_cast<uint8_t>(action == 0U ? 91U : 0U),
@@ -2277,7 +2277,7 @@ void TestCanvasClosesRestingPhysicalStrokeOnlyAfterGuardAdmission() {
                   pager.CopyDisplayed(undone, index) && Same(undone, pristine),
               "second Undo independently restores the prior physical stroke preimage");
     }
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ManualMillis::SetNowMs(100U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Seed(medium, frames);
@@ -2294,8 +2294,8 @@ void TestCanvasClosesRestingPhysicalStrokeOnlyAfterGuardAdmission() {
     uint16_t index = 0U;
     Check(pager.CopyDisplayed(pristine, index), "stale fixture captures pre-brush artwork");
     std::array<uint8_t, 8U> guard{};
-    fxe::WriteU32LE(frames.Generation(), guard.data());
-    fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+    fxc::WriteU32LE(frames.Generation(), guard.data());
+    fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
     Check(session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch) ==
               modules::LitchcraftSession::Status::Ok, "stale fixture arms before Hall paint");
     session.ObserveOccupancy(UINT64_C(1) << 7U);
@@ -2308,9 +2308,9 @@ void TestCanvasClosesRestingPhysicalStrokeOnlyAfterGuardAdmission() {
               pager.LiveRevision() == revision && session.UndoCount() == 0U,
           "stale Canvas cannot mutate or prematurely close a resting physical journal");
     session.ObserveOccupancy(0U);
-    fxe::ManualMillis::SetNowMs(450U);
+    fxc::ManualMillis::SetNowMs(450U);
     session.Update();
-    fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+    fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
     Check(session.UndoCount() == 1U &&
               session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch) ==
                   modules::LitchcraftSession::Status::Ok &&
@@ -2338,8 +2338,8 @@ void TestStoreToolsNativeCausalAdmission() {
     constexpr uint32_t epoch = 93U;
     const auto arm = [&]() {
         std::array<uint8_t, 8U> guard{};
-        fxe::WriteU32LE(frames.Generation(), guard.data());
-        fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+        fxc::WriteU32LE(frames.Generation(), guard.data());
+        fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
         return session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch);
     };
     const std::array<uint8_t, 6U> rotate{0U, 15U, 0U, 0U, 0U, 2U};
@@ -2360,8 +2360,8 @@ void TestStoreToolsNativeCausalAdmission() {
 }
 
 void TestStoreToolsRotationDurationAndStructuralHistory() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(10U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(10U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Seed(medium, frames);
@@ -2384,8 +2384,8 @@ void TestStoreToolsRotationDurationAndStructuralHistory() {
     constexpr uint32_t epoch = 94U;
     const auto arm = [&]() {
         std::array<uint8_t, 8U> guard{};
-        fxe::WriteU32LE(pager.Generation(), guard.data());
-        fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+        fxc::WriteU32LE(pager.Generation(), guard.data());
+        fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
         return session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch);
     };
     const auto drain = [&](const uint8_t op, const uint8_t* body, const size_t size) {
@@ -2435,7 +2435,7 @@ void TestStoreToolsRotationDurationAndStructuralHistory() {
               drain(10U, duration.data(), duration.size()) == modules::LitchcraftSession::Status::Ok &&
               pager.LiveRevision() == beforeDuration + 1U && session.UndoCount() == 2U,
           "duration no-op retains RGB/effects and history/revision");
-    fxe::ManualMillis::AdvanceMs(300U);
+    fxc::ManualMillis::AdvanceMs(300U);
     modules::BoardLedFrame effectBefore{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> effectStatus{};
     session.Compose(effectBefore, effectStatus);
@@ -2496,7 +2496,7 @@ void TestStoreToolsRotationDurationAndStructuralHistory() {
 
 void TestStoreStructuralCancelDurableBoundary() {
     for (const bool afterCommit : {false, true}) {
-        fxe::ManualMillis::SetNowMs(100U);
+        fxc::ManualMillis::SetNowMs(100U);
         Medium medium;
         store::FrameStore frames(medium.Ops());
         Seed(medium, frames);
@@ -2523,8 +2523,8 @@ void TestStoreStructuralCancelDurableBoundary() {
         }, &boundary);
         constexpr uint32_t epoch = 95U;
         std::array<uint8_t, 8U> guard{};
-        fxe::WriteU32LE(frames.Generation(), guard.data());
-        fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+        fxc::WriteU32LE(frames.Generation(), guard.data());
+        fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
         const std::array<uint8_t, 5U> copy{0U, 0U, 1U, 0U, 0U};
         const auto generation = frames.Generation();
         Check(session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch) == modules::LitchcraftSession::Status::Ok &&
@@ -2570,8 +2570,8 @@ void TestStoreStructuralRefusalAndFaultRecovery() {
         session.AttachFrameStream(&pager); session.Update();
         constexpr uint32_t epoch = 96U;
         std::array<uint8_t, 8U> guard{};
-        fxe::WriteU32LE(frames.Generation(), guard.data());
-        fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+        fxc::WriteU32LE(frames.Generation(), guard.data());
+        fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
         const std::array<uint8_t, 5U> copy{0U, 0U, 1U, 0U, 0U};
         const auto generation = frames.Generation();
         const auto revision = pager.LiveRevision();
@@ -2596,8 +2596,8 @@ void TestStoreStructuralRefusalAndFaultRecovery() {
             receiver.BindLiveStream(pager);
             receiver.SetProjection({session.SessionId(), session.SelectedFrame(), pager.Topology(), true, false});
             std::array<uint8_t, 10U> inspect{0x4dU, 2U, 1U};
-            fxe::WriteU32LE(session.SessionId(), inspect.data() + 3U);
-            fxe::WriteU16LE(25U, inspect.data() + 7U);
+            fxc::WriteU32LE(session.SessionId(), inspect.data() + 3U);
+            fxc::WriteU16LE(25U, inspect.data() + 7U);
             inspect[9U] = store::RESIDENT_LISTING_PROBE;
             const auto reads = medium.reads;
             const auto writes = medium.writes;
@@ -2633,15 +2633,15 @@ void TestStoreStructuralRefusalAndFaultRecovery() {
         session.AttachFrameStream(&pager); session.Update();
         constexpr uint32_t epoch = 97U;
         std::array<uint8_t, 6U> select{2U, 3U};
-        fxe::WriteU32LE(pager.Generation(), select.data() + 2U);
+        fxc::WriteU32LE(pager.Generation(), select.data() + 2U);
         Check(session.ApplyConnectionOrdered(2U, select.data(), select.size()) == modules::LitchcraftSession::Status::Ok,
               "cold Delete source seeks through actual Timeline");
         for (uint8_t attempt = 0U; attempt < 8U && pager.DisplayedIndex() != 3U; ++attempt) {
             (void)LoadOne(pager, frames); session.Update();
         }
         std::array<uint8_t, 8U> guard{};
-        fxe::WriteU32LE(pager.Generation(), guard.data());
-        fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+        fxc::WriteU32LE(pager.Generation(), guard.data());
+        fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
         const std::array<uint8_t, 5U> remove{1U, 3U, 0U, 0U, 0U};
         Check(session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch) == modules::LitchcraftSession::Status::Ok &&
                   session.ApplyConnectionOrdered(10U, remove.data(), remove.size(), epoch) == modules::LitchcraftSession::Status::Busy,
@@ -2669,7 +2669,7 @@ void TestStoreToolsNoopBoundsAndLastFrameHistory() {
     constexpr uint32_t epoch = 98U;
     const auto arm = [&]() {
         std::array<uint8_t, 8U> guard{};
-        fxe::WriteU32LE(pager.Generation(), guard.data()); fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+        fxc::WriteU32LE(pager.Generation(), guard.data()); fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
         return session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch);
     };
     const auto drain = [&](uint8_t op, const uint8_t* body, size_t size) {
@@ -2680,7 +2680,7 @@ void TestStoreToolsNoopBoundsAndLastFrameHistory() {
         }
         return status;
     };
-    std::array<uint8_t, 6U> select{2U, 3U}; fxe::WriteU32LE(pager.Generation(), select.data() + 2U);
+    std::array<uint8_t, 6U> select{2U, 3U}; fxc::WriteU32LE(pager.Generation(), select.data() + 2U);
     Check(session.ApplyConnectionOrdered(2U, select.data(), select.size()) == modules::LitchcraftSession::Status::Ok,
           "last-frame source selected through actual Timeline");
     for (uint8_t i = 0U; i < 8U && pager.DisplayedIndex() != 3U; ++i) { (void)LoadOne(pager, frames); session.Update(); }
@@ -2722,7 +2722,7 @@ void TestStoreToolsNoopBoundsAndLastFrameHistory() {
 }
 
 void TestVirtualLitchStoreToolsJourney() {
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium; store::FrameStore frames(medium.Ops()); Seed(medium, frames);
     stream::FrameStream pager;
     Check(pager.Configure(frames.CurrentManifest(), frames.Generation()) &&
@@ -2734,8 +2734,8 @@ void TestVirtualLitchStoreToolsJourney() {
     Check(board.Advance(0U) == VIRTUAL_LITCH_OK && art.IsActive(), "tools journey enters saved Store on empty Hall board");
     constexpr uint32_t epoch = 99U;
     const auto arm = [&]() {
-        std::array<uint8_t, 8U> guard{}; fxe::WriteU32LE(pager.Generation(), guard.data());
-        fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+        std::array<uint8_t, 8U> guard{}; fxc::WriteU32LE(pager.Generation(), guard.data());
+        fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
         return art.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch);
     };
     const auto checkpoint = [&](const char* stage, const char* result, const char* next) {
@@ -2808,8 +2808,8 @@ void TestOrderedStoreCanvasRejectsStaleAndMalformedBeforeMutation() {
     const std::array<uint8_t, 6U> fill{0U, 15U, 71U, 72U, 73U, 0U};
     std::array<uint8_t, 8U> guard{};
     const auto arm = [&]() {
-        fxe::WriteU32LE(frames.Generation(), guard.data());
-        fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+        fxc::WriteU32LE(frames.Generation(), guard.data());
+        fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
         return session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch);
     };
     const auto pristine = pager.DisplayedFingerprint();
@@ -2908,8 +2908,8 @@ void TestStoreCanvasMinimumAttCheckerAndGenerationFence() {
     session.Update();
     constexpr uint32_t epoch = 37U;
     std::array<uint8_t, 8U> guard{};
-    fxe::WriteU32LE(frames.Generation(), guard.data());
-    fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+    fxc::WriteU32LE(frames.Generation(), guard.data());
+    fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
     Check(session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch) ==
               modules::LitchcraftSession::Status::Ok,
           "checker Canvas arms the Store guard");
@@ -2951,7 +2951,7 @@ void TestStoreCanvasMinimumAttCheckerAndGenerationFence() {
     Check(checkerCorrect && session.Color().r == tool.r && session.Target() == 15U,
           "checker honors parity/mask and leaves the physical tool unchanged");
     std::array<uint8_t, 6U> select{2U, 1U};
-    fxe::WriteU32LE(frames.Generation(), select.data() + 2U);
+    fxc::WriteU32LE(frames.Generation(), select.data() + 2U);
     Check(session.ApplyConnectionOrdered(2U, select.data(), select.size()) ==
               modules::LitchcraftSession::Status::Ok,
           "Timeline selection owns its requested frame before presentation");
@@ -2977,10 +2977,10 @@ void TestStoreCanvasMinimumAttCheckerAndGenerationFence() {
 }
 
 void TestColdPlaybackHallStrokePinsCanvasAndPreservesExplicitSeekFences() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
     constexpr uint32_t epoch = 43U;
     for (const uint8_t action : {0U, 1U}) {
-        fxe::ManualMillis::SetNowMs(0U);
+        fxc::ManualMillis::SetNowMs(0U);
         Medium medium;
         store::FrameStore frames(medium.Ops());
         Seed(medium, frames);
@@ -2994,7 +2994,7 @@ void TestColdPlaybackHallStrokePinsCanvasAndPreservesExplicitSeekFences() {
         session.AttachFrameStream(&pager);
         session.Update();
         StartStorePlayback(session, frames.Generation());
-        fxe::ManualMillis::SetNowMs(110U);
+        fxc::ManualMillis::SetNowMs(110U);
         session.Update();
         Check(pager.RequestedIndex() == 1U && pager.DisplayedIndex() == 0U &&
                   session.SelectedFrame() == 0U && session.IsAnimationPlaying(),
@@ -3009,8 +3009,8 @@ void TestColdPlaybackHallStrokePinsCanvasAndPreservesExplicitSeekFences() {
                   painted.emitters[28U].color.r == session.Color().r,
               "cold playback Hall input paints the latched visible frame");
         std::array<uint8_t, 8U> guard{};
-        fxe::WriteU32LE(frames.Generation(), guard.data());
-        fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+        fxc::WriteU32LE(frames.Generation(), guard.data());
+        fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
         const auto revision = pager.LiveRevision();
         const std::array<uint8_t, 6U> canvas{
             0U, 15U, static_cast<uint8_t>(action == 0U ? 91U : 0U),
@@ -3040,9 +3040,9 @@ void TestColdPlaybackHallStrokePinsCanvasAndPreservesExplicitSeekFences() {
         Check(session.AnimationFrameElapsedMs() == 109U &&
                   session.SelectedFrame() == 0U && pager.DisplayedIndex() == 0U,
               "released Hall stroke retains the expired displayed frame's frozen phase");
-        fxe::ManualMillis::SetNowMs(150U);
+        fxc::ManualMillis::SetNowMs(150U);
         std::array<uint8_t, 6U> play{1U, 0U};
-        fxe::WriteU32LE(frames.Generation(), play.data() + 2U);
+        fxc::WriteU32LE(frames.Generation(), play.data() + 2U);
         Check(session.ApplyConnectionOrdered(2U, play.data(), play.size()) ==
                   modules::LitchcraftSession::Status::Ok,
               "released Hall stroke resumes its unchanged painted frame");
@@ -3056,7 +3056,7 @@ void TestColdPlaybackHallStrokePinsCanvasAndPreservesExplicitSeekFences() {
                   session.AnimationFrameElapsedMs() == 109U &&
                   board[7U].left.r == painted.emitters[28U].color.r,
               "Hall cancellation consumes no new dwell and preserves paint while the successor loads");
-        fxe::ManualMillis::SetNowMs(175U);
+        fxc::ManualMillis::SetNowMs(175U);
         Check(LoadOne(pager, frames) ==
                   stream::FrameStream::ServiceResult::LoadedRequested,
               "resumed Hall stroke loads the exact next authored frame");
@@ -3065,13 +3065,13 @@ void TestColdPlaybackHallStrokePinsCanvasAndPreservesExplicitSeekFences() {
                   board[0].left.r == 11U &&
                   session.AnimationFrameElapsedMs() == 25U,
               "Hall-resumed frame uses the resumed boundary rather than its late completion time");
-        fxe::ManualMillis::SetNowMs(261U);
+        fxc::ManualMillis::SetNowMs(261U);
         session.Compose(board, status);
         Check(session.SelectedFrame() == 1U && pager.RequestedIndex() == 2U &&
                   session.AnimationFrameElapsedMs() == 110U,
               "Hall-resumed playback reaches the next authored boundary exactly");
     }
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Seed(medium, frames);
@@ -3085,7 +3085,7 @@ void TestColdPlaybackHallStrokePinsCanvasAndPreservesExplicitSeekFences() {
     session.AttachFrameStream(&pager);
     session.Update();
     std::array<uint8_t, 6U> select{2U, 1U};
-    fxe::WriteU32LE(frames.Generation(), select.data() + 2U);
+    fxc::WriteU32LE(frames.Generation(), select.data() + 2U);
     Check(session.ApplyConnectionOrdered(2U, select.data(), select.size()) ==
               modules::LitchcraftSession::Status::Ok,
           "explicit Timeline seek selects the cold frame before Hall input");
@@ -3106,9 +3106,9 @@ void TestColdPlaybackHallStrokePinsCanvasAndPreservesExplicitSeekFences() {
 }
 
 void TestShakeErasePinsDisplayedFrameAcrossPendingPlaybackRead() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
     for (const bool pausedBeforeShake : {false, true}) {
-        fxe::ManualMillis::SetNowMs(0U);
+        fxc::ManualMillis::SetNowMs(0U);
         Medium medium;
         store::FrameStore frames(medium.Ops());
         Seed(medium, frames);
@@ -3123,13 +3123,13 @@ void TestShakeErasePinsDisplayedFrameAcrossPendingPlaybackRead() {
         session.Update();
         session.ConfigureShakeErase(true);
         StartStorePlayback(session, frames.Generation());
-        fxe::ManualMillis::SetNowMs(110U);
+        fxc::ManualMillis::SetNowMs(110U);
         session.Update();
         Check(pager.RequestedIndex() == 1U && pager.DisplayedIndex() == 0U &&
                   session.SelectedFrame() == 0U && session.IsAnimationPlaying(),
               "physical erase arrives while the displayed frame awaits its successor");
         std::array<uint8_t, 6U> runtime{0U, 0U};
-        fxe::WriteU32LE(frames.Generation(), runtime.data() + 2U);
+        fxc::WriteU32LE(frames.Generation(), runtime.data() + 2U);
         if (pausedBeforeShake) {
             Check(session.ApplyConnectionOrdered(2U, runtime.data(), runtime.size()) ==
                       modules::LitchcraftSession::Status::Ok &&
@@ -3140,7 +3140,7 @@ void TestShakeErasePinsDisplayedFrameAcrossPendingPlaybackRead() {
         const auto revision = pager.LiveRevision();
         session.ObserveMotionSample(0, 0, 1000);
         for (uint8_t sample = 0U; sample < 27U; ++sample) {
-            fxe::ManualMillis::SetNowMs(110U + sample * 40U);
+            fxc::ManualMillis::SetNowMs(110U + sample * 40U);
             const int32_t direction = sample % 2U == 0U ? 700 : -700;
             session.ObserveMotionSample(direction, -direction / 2, 1000);
         }
@@ -3155,7 +3155,7 @@ void TestShakeErasePinsDisplayedFrameAcrossPendingPlaybackRead() {
         if (!pausedBeforeShake) continue;
         Check(session.AnimationFrameElapsedMs() == 109U,
               "Shake pin preserves the already-paused displayed elapsed value");
-        fxe::ManualMillis::SetNowMs(1750U);
+        fxc::ManualMillis::SetNowMs(1750U);
         runtime[0U] = 1U;
         Check(session.ApplyConnectionOrdered(2U, runtime.data(), runtime.size()) ==
                   modules::LitchcraftSession::Status::Ok,
@@ -3166,7 +3166,7 @@ void TestShakeErasePinsDisplayedFrameAcrossPendingPlaybackRead() {
         Check(session.SelectedFrame() == 0U && pager.RequestedIndex() == 1U &&
                   board[0].left.r == 0U && session.AnimationFrameElapsedMs() == 109U,
               "Shake-resumed playback preserves the cleared frame while its successor loads");
-        fxe::ManualMillis::SetNowMs(1775U);
+        fxc::ManualMillis::SetNowMs(1775U);
         Check(LoadOne(pager, frames) ==
                   stream::FrameStream::ServiceResult::LoadedRequested,
               "Shake-resumed playback loads its exact authored successor");
@@ -3184,12 +3184,12 @@ void TestShakeErasePinsDisplayedFrameAcrossPendingPlaybackRead() {
               "Shake-resumed successor inherits the resumed boundary rather than the motion or load time");
         Check(board[0].left.r == 0U,
               "resumed playback preserves the in-progress one-second physical erase cue");
-        fxe::ManualMillis::SetNowMs(1860U);
+        fxc::ManualMillis::SetNowMs(1860U);
         session.Compose(board, status);
         Check(pager.RequestedIndex() == 1U &&
                   session.AnimationFrameElapsedMs() == 110U,
               "Shake-resumed successor keeps its full remaining dwell before the boundary");
-        fxe::ManualMillis::SetNowMs(1861U);
+        fxc::ManualMillis::SetNowMs(1861U);
         session.Compose(board, status);
         Check(session.SelectedFrame() == 1U && pager.RequestedIndex() == 2U &&
                   session.AnimationFrameElapsedMs() == 110U,
@@ -3219,8 +3219,8 @@ void TestStoreTwoSquareStrokeKeepsExactGuardAndOneUndo() {
     constexpr uint32_t connectionEpoch = 19U;
     const uint32_t baseRevision = pager.LiveRevision();
     std::array<uint8_t, 8U> guard{};
-    fxe::WriteU32LE(frames.Generation(), guard.data());
-    fxe::WriteU32LE(baseRevision, guard.data() + 4U);
+    fxc::WriteU32LE(frames.Generation(), guard.data());
+    fxc::WriteU32LE(baseRevision, guard.data() + 4U);
     const std::array<uint8_t, 10U> paint{
         0U, 42U, 0U, 1U, 15U, 0x31U, 0x32U, 0x33U, 12U, 13U};
     const std::array<uint8_t, 10U> effect{
@@ -3265,7 +3265,7 @@ void TestStoreTwoSquareStrokeKeepsExactGuardAndOneUndo() {
               rejected.emitters[60U].color.r == before.emitters[60U].color.r,
           "stale packet leaves its target square unchanged");
 
-    fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+    fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
     Check(session.ApplyConnectionOrdered(
               8U, guard.data(), guard.size(), connectionEpoch) ==
               modules::LitchcraftSession::Status::Ok &&
@@ -3465,8 +3465,8 @@ void TestInitialClearDoesNotExhaustLiveRevision() {
 }
 
 void TestRestoredStoreFirstBrushAndHeldColorPick() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(100U);
     store::Manifest manifest{};
     manifest.active = true;
     store::Frame frame{};
@@ -3495,10 +3495,10 @@ void TestRestoredStoreFirstBrushAndHeldColorPick() {
     Check(pager.CopyDisplayedSquare(sourceSquare, shown, index, duration) &&
               shown[0].color.r == 255U && shown[0].color.g == 116U,
           "first post-restore C8 placement paints immediately");
-    Check(!pager.EditSaveReady(fxe::ManualMillis::NowMs()),
+    Check(!pager.EditSaveReady(fxc::ManualMillis::NowMs()),
           "a clean lifecycle request cannot make the next brush save immediately");
 
-    fxe::ManualMillis::AdvanceMs(
+    fxc::ManualMillis::AdvanceMs(
         modules::LitchcraftSession::PICK_ARM_MS +
         modules::LitchcraftSession::PICK_PROGRESS_MS);
     session.Update();
@@ -3524,7 +3524,7 @@ void TestRestoredStoreFirstBrushAndHeldColorPick() {
               shown[0].color.g == sampled.g &&
               shown[0].color.b == sampled.b,
           "next physical placement paints with the sampled color immediately");
-    const uint32_t lastEditAtMs = fxe::ManualMillis::NowMs();
+    const uint32_t lastEditAtMs = fxc::ManualMillis::NowMs();
     Check(!pager.EditSaveReady(lastEditAtMs +
                                    stream::FrameStream::EDIT_SAVE_QUIET_MS - 1U) &&
               pager.EditSaveReady(lastEditAtMs +
@@ -3536,8 +3536,8 @@ void TestRestoredStoreFirstBrushAndHeldColorPick() {
 }
 
 void TestStoreReplacementCancelsHeldColorPick() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(100U);
     store::Manifest manifest{};
     manifest.active = true;
     store::Frame original{};
@@ -3573,7 +3573,7 @@ void TestStoreReplacementCancelsHeldColorPick() {
     }
     Check(pager.StageFirstFrame(manifest, 10U, replacement),
           "new root replaces the held source before its pick completes");
-    fxe::ManualMillis::AdvanceMs(
+    fxc::ManualMillis::AdvanceMs(
         modules::LitchcraftSession::PICK_ARM_MS +
         modules::LitchcraftSession::PICK_PROGRESS_MS);
     session.Update();
@@ -3631,8 +3631,8 @@ void TestClearAdvancesDurableRetirementFence() {
 }
 
 void TestPlayingCanvasPinsAcceptedSourceAtClockBoundary() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Seed(medium, frames, 50U);
@@ -3653,8 +3653,8 @@ void TestPlayingCanvasPinsAcceptedSourceAtClockBoundary() {
     StartStorePlayback(session, frames.Generation());
     constexpr uint32_t epoch = 37U;
     std::array<uint8_t, 8U> guard{};
-    fxe::WriteU32LE(frames.Generation(), guard.data());
-    fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+    fxc::WriteU32LE(frames.Generation(), guard.data());
+    fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
     Check(session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch) ==
               modules::LitchcraftSession::Status::Ok,
           "playing Canvas guards its selected source before the boundary");
@@ -3663,13 +3663,13 @@ void TestPlayingCanvasPinsAcceptedSourceAtClockBoundary() {
     const size_t writes = medium.writes;
     const size_t reads = medium.reads;
     const std::array<uint8_t, 6U> rotate{0U, 15U, 0U, 0U, 0U, 2U};
-    fxe::ManualMillis::SetNowMs(49U);
+    fxc::ManualMillis::SetNowMs(49U);
     const auto accepted = [&]() {
         // Admission samples 49 ms; edit completion and any later sample see
         // 50 ms. The accepted guarded source must own the resulting pause.
-        fxe::ScopedMillisProviderOverride boundaryClock(+[]() -> uint32_t {
-            const auto sampled = fxe::ManualMillis::NowMs();
-            fxe::ManualMillis::SetNowMs(50U);
+        fxc::ScopedMillisProviderOverride boundaryClock(+[]() -> uint32_t {
+            const auto sampled = fxc::ManualMillis::NowMs();
+            fxc::ManualMillis::SetNowMs(50U);
             return sampled;
         });
         return session.ApplyConnectionOrdered(
@@ -3696,13 +3696,13 @@ void TestPlayingCanvasPinsAcceptedSourceAtClockBoundary() {
 }
 
 void TestPausedStoreEditPreservesPlaybackPhase() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
     enum class Edit { Rotate, Undo, Redo, PhysicalUndo };
     for (const auto edit : {Edit::Rotate, Edit::Undo, Edit::Redo, Edit::PhysicalUndo}) {
         for (const uint16_t phase : {0U, 25U}) {
             for (const uint32_t waitBeforeEdit : {0U, 1000U}) {
                 for (const uint32_t waitBeforePlay : {0U, 150U}) {
-                    fxe::ManualMillis::SetNowMs(0U);
+                    fxc::ManualMillis::SetNowMs(0U);
                     Medium medium;
                     store::FrameStore frames(medium.Ops());
                     Seed(medium, frames, 50U);
@@ -3721,8 +3721,8 @@ void TestPausedStoreEditPreservesPlaybackPhase() {
                     constexpr uint32_t epoch = 37U;
                     const auto arm = [&]() {
                         std::array<uint8_t, 8U> guard{};
-                        fxe::WriteU32LE(frames.Generation(), guard.data());
-                        fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+                        fxc::WriteU32LE(frames.Generation(), guard.data());
+                        fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
                         return session.ApplyConnectionOrdered(
                             8U, guard.data(), guard.size(), epoch);
                     };
@@ -3741,10 +3741,10 @@ void TestPausedStoreEditPreservesPlaybackPhase() {
                         }
                     }
                     std::array<uint8_t, 6U> runtime{1U, 0U};
-                    fxe::WriteU32LE(frames.Generation(), runtime.data() + 2U);
+                    fxc::WriteU32LE(frames.Generation(), runtime.data() + 2U);
                     if (phase != 0U) {
                         StartStorePlayback(session, frames.Generation());
-                        fxe::ManualMillis::SetNowMs(phase);
+                        fxc::ManualMillis::SetNowMs(phase);
                         session.Compose(board, status);
                         runtime[0U] = 0U;
                         Check(session.ApplyConnectionOrdered(
@@ -3758,7 +3758,7 @@ void TestPausedStoreEditPreservesPlaybackPhase() {
                     const size_t writesBeforeEdit = medium.writes;
                     const uint32_t revisionBeforeEdit = pager.LiveRevision();
                     const uint32_t editedAt = phase + waitBeforeEdit;
-                    fxe::ManualMillis::SetNowMs(editedAt);
+                    fxc::ManualMillis::SetNowMs(editedAt);
                     session.Compose(board, status);
                     Check(session.AnimationFrameElapsedMs() == frozenPhase &&
                               arm() == modules::LitchcraftSession::Status::Ok,
@@ -3767,10 +3767,10 @@ void TestPausedStoreEditPreservesPlaybackPhase() {
                     auto accepted = modules::LitchcraftSession::Status::NoHistory;
                     if (edit == Edit::PhysicalUndo) {
                         session.ObserveButton({modules::UserButton::P1X,
-                                               fxe::Button::Event::Press,
+                                               fxc::Button::Event::Press,
                                                modules::UiOwner::P1});
                         session.ObserveButton({modules::UserButton::P1X,
-                                               fxe::Button::Event::Release,
+                                               fxc::Button::Event::Release,
                                                modules::UiOwner::P1});
                         if (session.UndoCount() == 0U) {
                             accepted = modules::LitchcraftSession::Status::Ok;
@@ -3799,7 +3799,7 @@ void TestPausedStoreEditPreservesPlaybackPhase() {
                               session.AnimationFrameElapsedMs() == frozenPhase,
                           "accepted Rotate/Undo/Redo preserves the exact paused phase");
                     const uint32_t playedAt = editedAt + waitBeforePlay;
-                    fxe::ManualMillis::SetNowMs(playedAt);
+                    fxc::ManualMillis::SetNowMs(playedAt);
                     runtime[0U] = 0U;
                     Check(session.ApplyConnectionOrdered(
                               2U, runtime.data(), runtime.size()) ==
@@ -3821,13 +3821,13 @@ void TestPausedStoreEditPreservesPlaybackPhase() {
                                 session.SelectedFrame(), pager.RequestedIndex(),
                                 session.AnimationFrameElapsedMs());
                     const uint32_t boundary = playedAt + 50U - frozenPhase;
-                    fxe::ManualMillis::SetNowMs(boundary - 1U);
+                    fxc::ManualMillis::SetNowMs(boundary - 1U);
                     session.Compose(board, status);
                     Check(session.SelectedFrame() == 0U &&
                               pager.RequestedIndex() == 0U &&
                               session.AnimationFrameElapsedMs() == 49U,
                           "edit-to-Play reaches the final millisecond of its authored dwell");
-                    fxe::ManualMillis::SetNowMs(boundary);
+                    fxc::ManualMillis::SetNowMs(boundary);
                     session.Compose(board, status);
                     Check(session.SelectedFrame() == 0U && pager.RequestedIndex() == 1U &&
                               LoadOne(pager, frames) ==
@@ -3841,7 +3841,7 @@ void TestPausedStoreEditPreservesPlaybackPhase() {
                                 static_cast<unsigned>(edit), boundary,
                                 session.SelectedFrame(), pager.RequestedIndex(),
                                 session.AnimationFrameElapsedMs(), board[0].left.r);
-                    fxe::ManualMillis::SetNowMs(boundary + 10U);
+                    fxc::ManualMillis::SetNowMs(boundary + 10U);
                     runtime[0U] = 0U;
                     runtime[1U] = 1U;
                     Check(session.ApplyConnectionOrdered(
@@ -3849,7 +3849,7 @@ void TestPausedStoreEditPreservesPlaybackPhase() {
                               modules::LitchcraftSession::Status::Ok &&
                               session.AnimationFrameElapsedMs() == 10U,
                           "a newer Pause owns the newly displayed successor phase");
-                    fxe::ManualMillis::SetNowMs(boundary + 510U);
+                    fxc::ManualMillis::SetNowMs(boundary + 510U);
                     runtime[0U] = 2U;
                     runtime[1U] = 2U;
                     Check(session.ApplyConnectionOrdered(
@@ -3877,8 +3877,8 @@ void TestPausedStoreEditPreservesPlaybackPhase() {
 void RunColdReadPlaybackCadence(const uint16_t heldFrame,
                                 const uint8_t initialWarmFrames,
                                 const uint32_t throughMs) {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     store::Manifest manifest{};
@@ -3925,7 +3925,7 @@ void RunColdReadPlaybackCadence(const uint16_t heldFrame,
         bool held = false;
         bool playing = false;
         void Render(const uint32_t nowMs) {
-            fxe::ManualMillis::SetNowMs(nowMs);
+            fxc::ManualMillis::SetNowMs(nowMs);
             session.Compose(board, status);
             const uint16_t expected = static_cast<uint16_t>((nowMs / 50U) % 32U);
             const uint16_t displayed = pager.DisplayedIndex();
@@ -3962,14 +3962,14 @@ void RunColdReadPlaybackCadence(const uint16_t heldFrame,
         static void HoldRead(void* context) {
             auto& self = *static_cast<Cadence*>(context);
             self.held = true;
-            self.readStartedMs = fxe::Millis();
+            self.readStartedMs = fxc::Millis();
             self.readCompletedMs = self.readStartedMs + 70U;
             while (self.nextRenderMs <= self.readCompletedMs) {
                 const uint32_t sample = self.nextRenderMs;
                 self.nextRenderMs += 20U;
                 self.Render(sample);
             }
-            fxe::ManualMillis::SetNowMs(self.readCompletedMs);
+            fxc::ManualMillis::SetNowMs(self.readCompletedMs);
         }
     } cadence{session, pager};
     cadence.heldFrame = heldFrame;
@@ -4001,7 +4001,7 @@ void RunColdReadPlaybackCadence(const uint16_t heldFrame,
                 "retained_samples=%u final_ms=%u final_frame=%u requested=%u phase=%u\n",
                 heldFrame, initialWarmFrames, cadence.readStartedMs, cadence.readCompletedMs, cadence.misses,
                 cadence.firstMissMs, cadence.firstExpected, cadence.firstDisplayed,
-                cadence.retainedSamples, fxe::Millis(), pager.DisplayedIndex(),
+                cadence.retainedSamples, fxc::Millis(), pager.DisplayedIndex(),
                 pager.RequestedIndex(), session.AnimationFrameElapsedMs());
     Check(cadence.held && cadence.readCompletedMs - cadence.readStartedMs == 70U,
           "cold-part playback exercises exactly one bounded read hold");
@@ -4128,8 +4128,8 @@ void TestSeekDuringFarReadPreservesNewDemand() {
 }
 
 void TestLateFrameCatchesUpToAuthoredSchedule() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Seed(medium, frames);
@@ -4150,7 +4150,7 @@ void TestLateFrameCatchesUpToAuthoredSchedule() {
               session.AnimationFrameElapsedMs() == 0U,
           "initial paused Store presentation starts with a fresh frame-local anchor");
     StartStorePlayback(session, frames.Generation());
-    fxe::ManualMillis::SetNowMs(150U);
+    fxc::ManualMillis::SetNowMs(150U);
     session.Compose(board, status);
     Check(board[0].left.r == 10U,
           "late prefetch holds the last complete frame");
@@ -4160,11 +4160,11 @@ void TestLateFrameCatchesUpToAuthoredSchedule() {
     Check(LoadOne(pager, frames) ==
               stream::FrameStream::ServiceResult::LoadedRequested,
           "late requested frame finishes after its nominal boundary");
-    fxe::ManualMillis::SetNowMs(200U);
+    fxc::ManualMillis::SetNowMs(200U);
     session.Compose(board, status);
     Check(board[0].left.r == 11U,
           "late frame publishes when complete");
-    fxe::ManualMillis::SetNowMs(221U);
+    fxc::ManualMillis::SetNowMs(221U);
     session.Compose(board, status);
     Check(board[0].left.r == 11U && pager.RequestedIndex() == 2U,
           "late frame catches up at its authored boundary instead of adding permanent drift");
@@ -4172,13 +4172,13 @@ void TestLateFrameCatchesUpToAuthoredSchedule() {
     Check(session.AnimationFrameElapsedMs() == 110U,
           "late held frame one reports its own expired dwell");
     std::array<uint8_t, 6U> runtime{0U, 1U};
-    fxe::WriteU32LE(frames.Generation(), runtime.data() + 2U);
+    fxc::WriteU32LE(frames.Generation(), runtime.data() + 2U);
     Check(session.ApplyConnectionOrdered(2U, runtime.data(), runtime.size()) ==
               modules::LitchcraftSession::Status::Ok &&
               !session.IsAnimationPlaying() &&
               session.AnimationFrameElapsedMs() == 110U,
           "paused pending playback retains the displayed frame's elapsed anchor");
-    fxe::ManualMillis::SetNowMs(250U);
+    fxc::ManualMillis::SetNowMs(250U);
     session.Compose(board, status);
     Check(session.SelectedFrame() == 1U && pager.RequestedIndex() == 1U &&
               session.AnimationFrameElapsedMs() == 110U,
@@ -4198,7 +4198,7 @@ void TestLateFrameCatchesUpToAuthoredSchedule() {
               session.AnimationFrameElapsedMs() == 110U,
           "late successor completion cannot change the paused displayed frame or elapsed authority");
     const size_t readsAfterPausedLoad = medium.reads;
-    fxe::ManualMillis::SetNowMs(275U);
+    fxc::ManualMillis::SetNowMs(275U);
     runtime[0U] = 1U;
     Check(session.ApplyConnectionOrdered(2U, runtime.data(), runtime.size()) ==
               modules::LitchcraftSession::Status::Ok,
@@ -4209,12 +4209,12 @@ void TestLateFrameCatchesUpToAuthoredSchedule() {
               session.AnimationFrameElapsedMs() == 0U &&
               medium.reads == readsAfterPausedLoad,
           "resume presents the retained successor at the pause-shifted authored boundary without rereading");
-    fxe::ManualMillis::SetNowMs(300U);
+    fxc::ManualMillis::SetNowMs(300U);
     session.Compose(board, status);
     Check(session.SelectedFrame() == 2U &&
               session.AnimationFrameElapsedMs() == 25U,
           "resumed successor advances from its authored anchor rather than storage completion");
-    fxe::ManualMillis::SetNowMs(387U);
+    fxc::ManualMillis::SetNowMs(387U);
     session.Compose(board, status);
     Check(session.SelectedFrame() == 2U && pager.RequestedIndex() == 3U &&
               board[0].left.r == 12U &&
@@ -4234,12 +4234,12 @@ void TestLateFrameCatchesUpToAuthoredSchedule() {
     Check(session.SelectedFrame() == 1U && pager.RequestedIndex() == 1U &&
               session.AnimationFrameElapsedMs() == 0U,
           "explicit seek resets the displayed anchor and pending playback fence");
-    fxe::ManualMillis::SetNowMs(412U);
+    fxc::ManualMillis::SetNowMs(412U);
     runtime[0U] = 1U;
     Check(session.ApplyConnectionOrdered(2U, runtime.data(), runtime.size()) ==
               modules::LitchcraftSession::Status::Ok,
           "explicitly sought frame resumes through ordered playback");
-    fxe::ManualMillis::SetNowMs(437U);
+    fxc::ManualMillis::SetNowMs(437U);
     session.Compose(board, status);
     Check(session.SelectedFrame() == 1U &&
               session.AnimationFrameElapsedMs() == 25U,
@@ -4250,7 +4250,7 @@ void TestLateFrameCatchesUpToAuthoredSchedule() {
         {{370U, 370U, 370U, 370U}},
     }};
     for (size_t scenario = 0U; scenario < heldSamples.size(); ++scenario) {
-        fxe::ManualMillis::SetNowMs(0U);
+        fxc::ManualMillis::SetNowMs(0U);
         Medium delayedMedium;
         store::FrameStore delayedFrames(delayedMedium.Ops());
         Seed(delayedMedium, delayedFrames);
@@ -4271,7 +4271,7 @@ void TestLateFrameCatchesUpToAuthoredSchedule() {
         // real render ticks and repeated sampling at one instant must consume
         // the displayed frame's authored boundary exactly once.
         for (const uint32_t sample : heldSamples[scenario]) {
-            fxe::ManualMillis::SetNowMs(sample);
+            fxc::ManualMillis::SetNowMs(sample);
             delayedSession.Compose(board, status);
             Check(board[0].left.r == 10U &&
                       delayedPager.RequestedIndex() == 1U,
@@ -4313,7 +4313,7 @@ void TestLateFrameCatchesUpToAuthoredSchedule() {
     }
 
     for (const uint32_t initial : {0U, UINT32_MAX - 40U, UINT32_MAX - 74U}) {
-        fxe::ManualMillis::SetNowMs(initial);
+        fxc::ManualMillis::SetNowMs(initial);
         Medium clockMedium;
         store::FrameStore clockFrames(clockMedium.Ops());
         Seed(clockMedium, clockFrames);
@@ -4329,8 +4329,8 @@ void TestLateFrameCatchesUpToAuthoredSchedule() {
         clockSession.AttachFrameStream(&clockPager);
         clockSession.Compose(board, status);
         std::array<uint8_t, 6U> clockRuntime{1U, 0U};
-        fxe::WriteU32LE(clockFrames.Generation(), clockRuntime.data() + 2U);
-        fxe::ManualMillis::SetNowMs(initial + 50U);
+        fxc::WriteU32LE(clockFrames.Generation(), clockRuntime.data() + 2U);
+        fxc::ManualMillis::SetNowMs(initial + 50U);
         Check(clockSession.ApplyConnectionOrdered(
                   2U, clockRuntime.data(), clockRuntime.size()) ==
                   modules::LitchcraftSession::Status::Ok,
@@ -4339,7 +4339,7 @@ void TestLateFrameCatchesUpToAuthoredSchedule() {
         Check(clockSession.SelectedFrame() == 0U &&
                   clockSession.AnimationFrameElapsedMs() == 0U,
               "a valid initial pause at zero or across wrap preserves elapsed zero");
-        fxe::ManualMillis::SetNowMs(initial + 75U);
+        fxc::ManualMillis::SetNowMs(initial + 75U);
         clockSession.Compose(board, status);
         Check(clockSession.AnimationFrameElapsedMs() == 25U &&
                   clockSession.ApplyConnectionOrdered(
@@ -4352,7 +4352,7 @@ void TestLateFrameCatchesUpToAuthoredSchedule() {
                   2U, clockRuntime.data(), clockRuntime.size()) ==
                   modules::LitchcraftSession::Status::Ok,
               "zero/wrap fractional frame pauses through its ordinary owner");
-        fxe::ManualMillis::SetNowMs(initial + 100U);
+        fxc::ManualMillis::SetNowMs(initial + 100U);
         Check(clockSession.ApplyConnectionOrdered(
                   2U, clockRuntime.data(), clockRuntime.size()) ==
                   modules::LitchcraftSession::Status::Ok &&
@@ -4360,7 +4360,7 @@ void TestLateFrameCatchesUpToAuthoredSchedule() {
                   clockSession.SelectedFrame() == 0U &&
                   clockSession.AnimationFrameElapsedMs() == 25U,
               "duplicate Pause preserves its fractional displayed phase after wall time");
-        fxe::ManualMillis::SetNowMs(initial + 115U);
+        fxc::ManualMillis::SetNowMs(initial + 115U);
         clockSession.Compose(board, status);
         Check(clockSession.AnimationFrameElapsedMs() == 25U,
               "zero/wrap paused elapsed stays frozen during wall time");
@@ -4372,13 +4372,13 @@ void TestLateFrameCatchesUpToAuthoredSchedule() {
         clockSession.Compose(board, status);
         Check(clockSession.AnimationFrameElapsedMs() == 25U,
               "a valid fractional pause at millis zero resumes its exact phase");
-        fxe::ManualMillis::SetNowMs(initial + 199U);
+        fxc::ManualMillis::SetNowMs(initial + 199U);
         clockSession.Compose(board, status);
         Check(clockSession.SelectedFrame() == 0U &&
                   clockPager.RequestedIndex() == 0U &&
                   clockSession.AnimationFrameElapsedMs() == 109U,
               "zero/wrap resumed frame reaches the last millisecond without consuming the next boundary");
-        fxe::ManualMillis::SetNowMs(initial + 200U);
+        fxc::ManualMillis::SetNowMs(initial + 200U);
         clockSession.Compose(board, status);
         Check(clockSession.SelectedFrame() == 0U &&
                   clockPager.RequestedIndex() == 1U &&
@@ -4394,8 +4394,8 @@ void TestLateFrameCatchesUpToAuthoredSchedule() {
 }
 
 void TestSessionSignalsCorruptPlaybackFrame() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Seed(medium, frames);
@@ -4417,36 +4417,36 @@ void TestSessionSignalsCorruptPlaybackFrame() {
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> status{};
     session.Compose(board, status);
     StartStorePlayback(session, frames.Generation());
-    fxe::ManualMillis::SetNowMs(110U);
+    fxc::ManualMillis::SetNowMs(110U);
     session.Compose(board, status);
     Check(LoadOne(pager, frames) ==
               stream::FrameStream::ServiceResult::Corrupt,
           "prefetch detects the corrupted third frame");
-    fxe::ManualMillis::SetNowMs(221U);
+    fxc::ManualMillis::SetNowMs(221U);
     session.Compose(board, status);
     Check(board[0].left.r == 11U &&
               std::all_of(status.begin(), status.end(), [](const modules::Rgb led) {
                   return led.r == 48U && led.g == 42U && led.b == 0U;
               }),
           "corrupt frame retains the last complete image and shows yellow status");
-    fxe::ManualMillis::SetNowMs(332U);
+    fxc::ManualMillis::SetNowMs(332U);
     session.Compose(board, status);
     Check(LoadOne(pager, frames) ==
               stream::FrameStream::ServiceResult::LoadedRequested,
           "corrupt dwell skips to the next independently decodable frame");
-    fxe::ManualMillis::SetNowMs(400U);
+    fxc::ManualMillis::SetNowMs(400U);
     session.Compose(board, status);
     Check(board[0].left.r == 13U,
           "first valid frame after corruption publishes");
-    fxe::ManualMillis::SetNowMs(512U);
+    fxc::ManualMillis::SetNowMs(512U);
     session.Compose(board, status);
     Check(board[0].left.r == 13U,
           "recovered frame receives its complete duration from publication");
 }
 
 void TestInactiveGenerationRunsTheExitLifecycle() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Seed(medium, frames);
@@ -4544,7 +4544,7 @@ void TestOpenWireUploadKeepsCommittedPlaybackDecodeIndependent() {
                                firstRecordRead) == store::Status::Ok,
           "wire interleave fixture reads the current schema-4 first record");
     const size_t recordBytes = store::WIRE_RECORD_HEADER_BYTES +
-        fxe::ReadU16LE(firstRecord.data());
+        fxc::ReadU16LE(firstRecord.data());
     std::vector<uint8_t> replacement(
         firstRecord.begin(), firstRecord.begin() + recordBytes);
     store::Manifest manifest = frames.CurrentManifest();
@@ -4552,7 +4552,7 @@ void TestOpenWireUploadKeepsCommittedPlaybackDecodeIndependent() {
     store::TransactionToken token{};
     Check(frames.BeginWire(manifest, frames.Generation(), 9U,
                            static_cast<uint32_t>(replacement.size()),
-                           fxe::Crc32(replacement.data(), replacement.size()),
+                           fxc::Crc32(replacement.data(), replacement.size()),
                            token) == store::Status::Ok &&
               frames.WriteBodyChunk(token, 0U, replacement.data(), 10U) ==
                   store::Status::Ok,
@@ -4625,7 +4625,7 @@ void TestStoreHistoryRetainsSparseStrokesWithoutWholeFrames() {
 }
 
 void TestUnknownStoreHistoryGroupsCompleteFootprints() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
     enum class Shape : uint8_t { Uniform, MasksAndColors, Heterogeneous, Effect, Duration, PacketSplit };
     struct ExpectedRecord final {
         uint8_t mask;
@@ -4639,7 +4639,7 @@ void TestUnknownStoreHistoryGroupsCompleteFootprints() {
     constexpr modules::Rgb paintColor{71U, 72U, 73U};
     for (const auto shape : {Shape::Uniform, Shape::MasksAndColors,
                             Shape::Heterogeneous, Shape::Effect, Shape::Duration, Shape::PacketSplit}) {
-        fxe::ManualMillis::SetNowMs(100U);
+        fxc::ManualMillis::SetNowMs(100U);
         Medium medium;
         store::FrameStore frames(medium.Ops());
         Seed(medium, frames);
@@ -4661,8 +4661,8 @@ void TestUnknownStoreHistoryGroupsCompleteFootprints() {
         constexpr uint32_t epoch = 98U;
         const auto arm = [&]() {
             std::array<uint8_t, 8U> guard{};
-            fxe::WriteU32LE(capturedGeneration, guard.data());
-            fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+            fxc::WriteU32LE(capturedGeneration, guard.data());
+            fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
             Check(session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch) ==
                       modules::LitchcraftSession::Status::Ok,
                   "unknown history uses the authentic current-generation live Guard");
@@ -4694,11 +4694,11 @@ void TestUnknownStoreHistoryGroupsCompleteFootprints() {
             if (!pending || size < 36U) return;
             const uint8_t count = bytes[14U];
             std::printf("[STORE_HISTORY_FOOTPRINT] shape=%u action=%s t=%u savedG=%u liveR=%u records=%u overflow=%u bytes=%zu\n",
-                        static_cast<unsigned>(shape), action, fxe::Millis(),
+                        static_cast<unsigned>(shape), action, fxc::Millis(),
                         frames.Generation(), pager.LiveRevision(), count, bytes[13U], size);
             Check(bytes[0U] == 0x4dU && bytes[1U] == 2U &&
                       bytes[2U] == modules::LitchcraftSession::PHYSICAL_STORE_BATCH_EVENT &&
-                      fxe::ReadU32LE(bytes.data() + 3U) == session.SessionId() &&
+                      fxc::ReadU32LE(bytes.data() + 3U) == session.SessionId() &&
                       bytes[13U] == (overflow ? 1U : 0U) && count != 0U && count <= 10U &&
                       size == 15U + 21U * count,
                   "reverse history carries the exact session and truthful bounded repair status");
@@ -4710,12 +4710,12 @@ void TestUnknownStoreHistoryGroupsCompleteFootprints() {
                     for (uint8_t i = 0U; i < count && 15U + 21U * (i + 1U) <= size; ++i) {
                         const auto* payload = bytes.data() + 15U + 21U * i;
                         found = found ||
-                            (fxe::ReadU32LE(payload) == capturedGeneration && payload[4U] == 0U &&
+                            (fxc::ReadU32LE(payload) == capturedGeneration && payload[4U] == 0U &&
                              payload[5U] == (record.mask | (record.clearEffects ? 0x10U : 0U)) &&
                              payload[6U] == record.color.r && payload[7U] == record.color.g &&
                              payload[8U] == record.color.b &&
-                             fxe::ReadU64LE(payload + 9U) == record.footprint &&
-                             fxe::ReadU32LE(payload + 17U) == record.revision);
+                             fxc::ReadU64LE(payload + 9U) == record.footprint &&
+                             fxc::ReadU32LE(payload + 17U) == record.revision);
                     }
                     Check(found,
                           "grouped history keeps exact captured G/R/frame/mask/RGB/clear and footprint");
@@ -4723,8 +4723,8 @@ void TestUnknownStoreHistoryGroupsCompleteFootprints() {
             } else {
                 for (uint8_t i = 0U; i < count && 15U + 21U * (i + 1U) <= size; ++i) {
                     const auto* payload = bytes.data() + 15U + 21U * i;
-                    Check(fxe::ReadU32LE(payload) == capturedGeneration && payload[4U] == 0U &&
-                              fxe::ReadU32LE(payload + 17U) == pager.LiveRevision(),
+                    Check(fxc::ReadU32LE(payload) == capturedGeneration && payload[4U] == 0U &&
+                              fxc::ReadU32LE(payload + 17U) == pager.LiveRevision(),
                           "unrepresentable history repair still names the exact resulting authority");
                 }
             }
@@ -4766,7 +4766,7 @@ void TestUnknownStoreHistoryGroupsCompleteFootprints() {
         Check(session.UndoCount() == 1U && pager.CopyDisplayed(afterEdit, displayed) &&
                   !Same(before, afterEdit) && medium.writes == writesBefore,
               "the actual operation has one reversible boundary without saving or transfer");
-        fxe::ManualMillis::SetNowMs(200U);
+        fxc::ManualMillis::SetNowMs(200U);
         arm();
         const auto beforeUndoR = pager.LiveRevision();
         Check(session.ApplyConnectionOrdered(6U, nullptr, 0U, epoch) ==
@@ -4797,7 +4797,7 @@ void TestUnknownStoreHistoryGroupsCompleteFootprints() {
             batch("undo", false, {{15U, {}, UINT64_C(1) << 8U, true, undoR}});
         } else batch("undo_duration_repair", true, {});
         drain();
-        fxe::ManualMillis::SetNowMs(300U);
+        fxc::ManualMillis::SetNowMs(300U);
         arm();
         Check(session.ApplyConnectionOrdered(7U, nullptr, 0U, epoch) ==
                   modules::LitchcraftSession::Status::Ok &&
@@ -4836,13 +4836,13 @@ void TestUnknownStoreHistoryGroupsCompleteFootprints() {
         if (shape == Shape::Effect) {
             // Keep the existing repair-required effect record unaccepted. A
             // later representable history result must not erase its repair bit.
-            fxe::ManualMillis::SetNowMs(400U);
+            fxc::ManualMillis::SetNowMs(400U);
             arm();
             for (uint8_t i = 0U; i < 24U; ++i) {
                 paint(static_cast<uint8_t>(32U + i), 15U, paintColor,
                       static_cast<uint8_t>((i == 0U ? 1U : 0U) | (i == 23U ? 2U : 0U)), 52U);
             }
-            fxe::ManualMillis::SetNowMs(500U);
+            fxc::ManualMillis::SetNowMs(500U);
             arm();
             Check(session.ApplyConnectionOrdered(6U, nullptr, 0U, epoch) ==
                       modules::LitchcraftSession::Status::Ok &&
@@ -4856,12 +4856,12 @@ void TestUnknownStoreHistoryGroupsCompleteFootprints() {
         if (shape == Shape::PacketSplit) {
             // Nine complete inverses at distinct live revisions fit in one
             // Object. The next two-record inverse must not authorize a prefix.
-            fxe::ManualMillis::SetNowMs(400U);
+            fxc::ManualMillis::SetNowMs(400U);
             arm();
             paint(63U, 15U, paintColor, 3U, 52U);
             std::vector<ExpectedRecord> queued;
             for (uint8_t i = 0U; i < 9U; ++i) {
-                fxe::ManualMillis::SetNowMs(410U + i);
+                fxc::ManualMillis::SetNowMs(410U + i);
                 arm();
                 Check(session.ApplyConnectionOrdered(i % 2U == 0U ? 6U : 7U,
                           nullptr, 0U, epoch) == modules::LitchcraftSession::Status::Ok,
@@ -4870,11 +4870,11 @@ void TestUnknownStoreHistoryGroupsCompleteFootprints() {
                     UINT64_C(1) << 63U, true, pager.LiveRevision()});
             }
             batch("nine_complete_prior_inverses", false, queued);
-            fxe::ManualMillis::SetNowMs(450U);
+            fxc::ManualMillis::SetNowMs(450U);
             arm();
             paint(32U, 1U, paintColor, 1U, 53U);
             paint(33U, 2U, paintColor, 2U, 53U);
-            fxe::ManualMillis::SetNowMs(500U);
+            fxc::ManualMillis::SetNowMs(500U);
             arm();
             Check(session.ApplyConnectionOrdered(6U, nullptr, 0U, epoch) ==
                       modules::LitchcraftSession::Status::Ok &&
@@ -4889,12 +4889,12 @@ void TestUnknownStoreHistoryGroupsCompleteFootprints() {
 
             // A full ten-record Object ending at a whole inverse boundary is
             // complete even when the next inverse remains queued.
-            fxe::ManualMillis::SetNowMs(600U);
+            fxc::ManualMillis::SetNowMs(600U);
             arm();
             paint(63U, 15U, paintColor, 3U, 54U);
             queued.clear();
             for (uint8_t i = 0U; i < 11U; ++i) {
-                fxe::ManualMillis::SetNowMs(610U + i);
+                fxc::ManualMillis::SetNowMs(610U + i);
                 arm();
                 Check(session.ApplyConnectionOrdered(i % 2U == 0U ? 6U : 7U,
                           nullptr, 0U, epoch) == modules::LitchcraftSession::Status::Ok,
@@ -4912,23 +4912,23 @@ void TestUnknownStoreHistoryGroupsCompleteFootprints() {
                   "complete Object boundaries retain the exact final RAM artwork");
             drain();
         }
-        const auto lastEditAt = fxe::Millis();
+        const auto lastEditAt = fxc::Millis();
         const auto terminalR = pager.LiveRevision();
-        fxe::ManualMillis::SetNowMs(lastEditAt + stream::FrameStream::EDIT_SAVE_QUIET_MS - 1U);
+        fxc::ManualMillis::SetNowMs(lastEditAt + stream::FrameStream::EDIT_SAVE_QUIET_MS - 1U);
         // The production storage worker gates Service on EditSaveReady; calling
         // Service directly here would deliberately bypass its quiet period.
         store::Frame durable{};
-        Check(!pager.EditSaveReady(fxe::Millis()) &&
+        Check(!pager.EditSaveReady(fxc::Millis()) &&
                   frames.Generation() == capturedGeneration && pager.Generation() == capturedGeneration &&
                   pager.LiveRevision() == terminalR && medium.writes == writesBefore &&
                   pager.HasUnpersistedEdit() && frames.ReadFrame(0U, durable) == store::Status::Ok &&
                   Same(durable, before),
               "reverse repair and grouped records do not force persistence before the quiet period");
         std::printf("[STORE_HISTORY_DURABILITY] shape=%u phase=before_quiet t=%u savedG=%u liveR=%u writes=%zu dirty=%u\n",
-                    static_cast<unsigned>(shape), fxe::Millis(), frames.Generation(),
+                    static_cast<unsigned>(shape), fxc::Millis(), frames.Generation(),
                     pager.LiveRevision(), medium.writes - writesBefore, pager.HasUnpersistedEdit());
-        fxe::ManualMillis::AdvanceMs(1U);
-        Check(pager.EditSaveReady(fxe::Millis()),
+        fxc::ManualMillis::AdvanceMs(1U);
+        Check(pager.EditSaveReady(fxc::Millis()),
               "history becomes eligible for the actual worker at exactly five quiet seconds");
         (void)pager.Service(frames, false);
         Check(frames.Generation() == capturedGeneration + 1U &&
@@ -4938,14 +4938,14 @@ void TestUnknownStoreHistoryGroupsCompleteFootprints() {
                   Same(durable, afterEdit),
               "the worker's production Store service persists exact history without changing live R");
         std::printf("[STORE_HISTORY_DURABILITY] shape=%u phase=after_quiet t=%u savedG=%u liveR=%u writes=%zu dirty=%u\n",
-                    static_cast<unsigned>(shape), fxe::Millis(), frames.Generation(),
+                    static_cast<unsigned>(shape), fxc::Millis(), frames.Generation(),
                     pager.LiveRevision(), medium.writes - writesBefore, pager.HasUnpersistedEdit());
     }
 }
 
 void TestPhysicalStoreUndoPublishesReverseEdit() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Seed(medium, frames);
@@ -4966,7 +4966,7 @@ void TestPhysicalStoreUndoPublishesReverseEdit() {
     const uint64_t occupied = UINT64_C(1) << 7U;
     session.ObserveOccupancy(occupied);
     session.ObserveOccupancy(0U);
-    fxe::ManualMillis::SetNowMs(400U);
+    fxc::ManualMillis::SetNowMs(400U);
     session.Update();
     Check(session.UndoCount() == 1U,
           "physical paint completes one Store Undo boundary after lift");
@@ -4976,7 +4976,7 @@ void TestPhysicalStoreUndoPublishesReverseEdit() {
     Check(board[7U].left.r == session.Color().r,
           "physical paint is visible before Undo");
     std::array<uint8_t, 6U> selectFrameOne{2U, 1U};
-    fxe::WriteU32LE(frames.Generation(), selectFrameOne.data() + 2U);
+    fxc::WriteU32LE(frames.Generation(), selectFrameOne.data() + 2U);
     Check(session.ApplyConnectionOrdered(
               2U, selectFrameOne.data(), selectFrameOne.size()) ==
               modules::LitchcraftSession::Status::Ok,
@@ -4989,10 +4989,10 @@ void TestPhysicalStoreUndoPublishesReverseEdit() {
     Check(pager.DisplayedIndex() == 1U,
           "Store worker presents a different frame before physical Undo");
     session.ObserveButton({modules::UserButton::P1X,
-                           fxe::Button::Event::Press,
+                           fxc::Button::Event::Press,
                            modules::UiOwner::P1});
     session.ObserveButton({modules::UserButton::P1X,
-                           fxe::Button::Event::Release,
+                           fxc::Button::Event::Release,
                            modules::UiOwner::P1});
     session.Update();
     session.Compose(board, status);
@@ -5004,12 +5004,12 @@ void TestPhysicalStoreUndoPublishesReverseEdit() {
     size_t size = 0U;
     Check(session.PeekPhysicalStoreBatch(batch.data(), batch.size(), size) &&
               batch[14U] >= 2U &&
-              fxe::ReadU32LE(batch.data() + 7U) >= 2U,
+              fxc::ReadU32LE(batch.data() + 7U) >= 2U,
           "physical X publishes a reverse Store edit for the phone");
     session.ConfigureShakeErase(true);
     session.ObserveMotionSample(0, 0, 1000);
     for (uint8_t sample = 0U; sample < 27U; ++sample) {
-        fxe::ManualMillis::SetNowMs(440U + sample * 40U);
+        fxc::ManualMillis::SetNowMs(440U + sample * 40U);
         const int32_t direction = sample % 2U == 0U ? 700 : -700;
         session.ObserveMotionSample(direction, -direction / 2, 1000);
     }
@@ -5028,7 +5028,7 @@ void TestPhysicalStoreUndoPublishesReverseEdit() {
               !pager.HasUnpersistedEdit(),
           "cold Undo fixture persists the edited target before evicting it");
     selectFrameOne[1U] = 2U;
-    fxe::WriteU32LE(frames.Generation(), selectFrameOne.data() + 2U);
+    fxc::WriteU32LE(frames.Generation(), selectFrameOne.data() + 2U);
     Check(session.ApplyConnectionOrdered(
               2U, selectFrameOne.data(), selectFrameOne.size()) ==
               modules::LitchcraftSession::Status::Ok,
@@ -5041,7 +5041,7 @@ void TestPhysicalStoreUndoPublishesReverseEdit() {
     Check(pager.DisplayedIndex() == 2U,
           "first different frame presents before cold-page fixture");
     selectFrameOne[1U] = 3U;
-    fxe::WriteU32LE(frames.Generation(), selectFrameOne.data() + 2U);
+    fxc::WriteU32LE(frames.Generation(), selectFrameOne.data() + 2U);
     Check(session.ApplyConnectionOrdered(
               2U, selectFrameOne.data(), selectFrameOne.size()) ==
               modules::LitchcraftSession::Status::Ok,
@@ -5054,27 +5054,27 @@ void TestPhysicalStoreUndoPublishesReverseEdit() {
     Check(pager.DisplayedIndex() == 3U,
           "cold-page fixture presents frame three before physical X");
     session.ObserveButton({modules::UserButton::P1X,
-                           fxe::Button::Event::Press,
+                           fxc::Button::Event::Press,
                            modules::UiOwner::P1});
     session.ObserveButton({modules::UserButton::P1X,
-                           fxe::Button::Event::Release,
+                           fxc::Button::Event::Release,
                            modules::UiOwner::P1});
-    fxe::ManualMillis::SetNowMs(7000U);
+    fxc::ManualMillis::SetNowMs(7000U);
     session.Update();
     Check(session.UndoCount() == 1U && session.SelectedFrame() == 3U,
           "stalled cold frame read expires X without consuming Store history");
     session.ObserveButton({modules::UserButton::P1X,
-                           fxe::Button::Event::Press,
+                           fxc::Button::Event::Press,
                            modules::UiOwner::P1});
     session.ObserveButton({modules::UserButton::P1X,
-                           fxe::Button::Event::Release,
+                           fxc::Button::Event::Release,
                            modules::UiOwner::P1});
     session.SetMutationsPaused(true);
     session.SetMutationsPaused(false);
     session.Update();
     Check(session.UndoCount() == 1U,
           "pause and resume cancel a deferred physical Undo");
-    fxe::WriteU32LE(frames.Generation(), selectFrameOne.data() + 2U);
+    fxc::WriteU32LE(frames.Generation(), selectFrameOne.data() + 2U);
     Check(session.ApplyConnectionOrdered(
               2U, selectFrameOne.data(), selectFrameOne.size()) ==
               modules::LitchcraftSession::Status::Ok,
@@ -5085,10 +5085,10 @@ void TestPhysicalStoreUndoPublishesReverseEdit() {
         session.Update();
     }
     session.ObserveButton({modules::UserButton::P1X,
-                           fxe::Button::Event::Press,
+                           fxc::Button::Event::Press,
                            modules::UiOwner::P1});
     session.ObserveButton({modules::UserButton::P1X,
-                           fxe::Button::Event::Release,
+                           fxc::Button::Event::Release,
                            modules::UiOwner::P1});
     session.Exit();
     session.Update();
@@ -5097,8 +5097,8 @@ void TestPhysicalStoreUndoPublishesReverseEdit() {
 }
 
 void TestOrderedStoreHistoryPresentationAndCancellation() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Seed(medium, frames);
@@ -5113,14 +5113,14 @@ void TestOrderedStoreHistoryPresentationAndCancellation() {
     session.Update();
     session.ObserveOccupancy(UINT64_C(1) << 7U);
     session.ObserveOccupancy(0U);
-    fxe::ManualMillis::SetNowMs(400U);
+    fxc::ManualMillis::SetNowMs(400U);
     session.Update();
     pager.RequestImmediateSave();
     (void)pager.Service(frames, false);
     const auto evictTarget = [&]() {
         for (uint8_t frame : {1U, 2U, 3U}) {
             std::array<uint8_t, 6U> select{2U, frame};
-            fxe::WriteU32LE(frames.Generation(), select.data() + 2U);
+            fxc::WriteU32LE(frames.Generation(), select.data() + 2U);
             Check(session.ApplyConnectionOrdered(2U, select.data(), select.size()) ==
                       modules::LitchcraftSession::Status::Ok,
                   "cold ordered history selects another frame");
@@ -5133,8 +5133,8 @@ void TestOrderedStoreHistoryPresentationAndCancellation() {
     constexpr uint32_t epoch = 91U;
     const auto beginUndo = [&]() {
         std::array<uint8_t, 8U> guard{};
-        fxe::WriteU32LE(frames.Generation(), guard.data());
-        fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+        fxc::WriteU32LE(frames.Generation(), guard.data());
+        fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
         Check(session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch) ==
                   modules::LitchcraftSession::Status::Ok &&
                   session.ApplyConnectionOrdered(6U, nullptr, 0U, epoch) ==
@@ -5144,14 +5144,14 @@ void TestOrderedStoreHistoryPresentationAndCancellation() {
     };
     evictTarget();
     std::array<uint8_t, 6U> runtime{1U, 3U};
-    fxe::WriteU32LE(frames.Generation(), runtime.data() + 2U);
+    fxc::WriteU32LE(frames.Generation(), runtime.data() + 2U);
     Check(session.ApplyConnectionOrdered(2U, runtime.data(), runtime.size()) ==
               modules::LitchcraftSession::Status::Ok,
           "cold history lifecycle starts real playback on frame three");
-    fxe::ManualMillis::AdvanceMs(113U);
+    fxc::ManualMillis::AdvanceMs(113U);
     session.Update();
     std::printf("[LATE_FRAME_COLD_HISTORY_PENDING] at=%u selected=%u displayed=%u requested=%u elapsed=%u\n",
-                fxe::Millis(), session.SelectedFrame(), pager.DisplayedIndex(),
+                fxc::Millis(), session.SelectedFrame(), pager.DisplayedIndex(),
                 pager.RequestedIndex(), session.AnimationFrameElapsedMs());
     Check(session.SelectedFrame() == 3U && pager.DisplayedIndex() == 3U &&
               pager.RequestedIndex() == 0U &&
@@ -5171,7 +5171,7 @@ void TestOrderedStoreHistoryPresentationAndCancellation() {
         session.Update();
     }
     std::printf("[LATE_FRAME_COLD_HISTORY] at=%u selected=%u displayed=%u requested=%u elapsed=%u\n",
-                fxe::Millis(), session.SelectedFrame(), pager.DisplayedIndex(),
+                fxc::Millis(), session.SelectedFrame(), pager.DisplayedIndex(),
                 pager.RequestedIndex(), session.AnimationFrameElapsedMs());
     Check(session.SelectedFrame() == 0U && pager.DisplayedIndex() == 0U &&
               session.AnimationFrameElapsedMs() == 0U,
@@ -5185,7 +5185,7 @@ void TestOrderedStoreHistoryPresentationAndCancellation() {
     Check(session.ApplyConnectionOrdered(2U, runtime.data(), runtime.size()) ==
               modules::LitchcraftSession::Status::Ok,
           "history-selected frame resumes through the normal ordered owner");
-    fxe::ManualMillis::AdvanceMs(25U);
+    fxc::ManualMillis::AdvanceMs(25U);
     session.Update();
     Check(session.SelectedFrame() == 0U &&
               session.AnimationFrameElapsedMs() == 25U,
@@ -5221,7 +5221,7 @@ void TestOrderedStoreHistoryPresentationAndCancellation() {
     session.Update();
     evictTarget();
     beginUndo();
-    fxe::ManualMillis::AdvanceMs(5001U);
+    fxc::ManualMillis::AdvanceMs(5001U);
     Check(session.ApplyConnectionOrdered(6U, nullptr, 0U, epoch) ==
               modules::LitchcraftSession::Status::ResourceLimit &&
               !session.IsStoreHistoryPending() && session.UndoCount() == 1U &&
@@ -5237,9 +5237,9 @@ void TestOrderedStoreHistoryPresentationAndCancellation() {
               recovered.emitters[32U].color.g == session.Color().g,
           "a failed cold Undo keeps the displayed frame physically paintable");
     session.ObserveOccupancy(0U);
-    fxe::ManualMillis::AdvanceMs(400U);
+    fxc::ManualMillis::AdvanceMs(400U);
     session.Update();
-    fxe::ManualMillis::AdvanceMs(6000U);
+    fxc::ManualMillis::AdvanceMs(6000U);
     Check(pager.Service(frames, false) == stream::FrameStream::ServiceResult::Idle &&
               !pager.HasUnpersistedEdit() &&
               frames.ReadFrame(3U, recovered) == store::Status::Ok &&
@@ -5376,7 +5376,7 @@ void TestVirtualLitchDirtyFrameSeekJourney() {
     const auto paintedLed = board.SemanticFrame().board[7U][0U];
     const size_t writesBeforeSeek = medium.writes;
     std::array<uint8_t, 6U> select{2U, 1U};
-    fxe::WriteU32LE(frames.Generation(), select.data() + 2U);
+    fxc::WriteU32LE(frames.Generation(), select.data() + 2U);
     const auto seekStatus = art.ApplyConnectionOrdered(
         2U, select.data(), select.size());
     const auto pageStatus = LoadOne(pager, frames);
@@ -5444,7 +5444,7 @@ void TestVirtualLitchDirtyFrameSeekJourney() {
         priorFrameLed = nextFrameLed;
     }
     select[1U] = 0U;
-    fxe::WriteU32LE(frames.Generation(), select.data() + 2U);
+    fxc::WriteU32LE(frames.Generation(), select.data() + 2U);
     Check(art.ApplyConnectionOrdered(2U, select.data(), select.size()) ==
               modules::LitchcraftSession::Status::Ok &&
               board.Advance(20U) == VIRTUAL_LITCH_OK &&
@@ -5596,8 +5596,8 @@ void TestStructuralEditQueuedBehindInstantNew() {
 }
 
 void TestNewCanvasPhysicalStrokeAndDeparture() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Seed(medium, frames);
@@ -5612,16 +5612,16 @@ void TestNewCanvasPhysicalStrokeAndDeparture() {
     session.Update();
     session.ObserveOccupancy(UINT64_C(1) << 7U);
     std::array<uint8_t, 8U> intent{};
-    fxe::WriteU32LE(pager.Generation(), intent.data());
-    fxe::WriteU32LE(pager.LiveRevision(), intent.data() + 4U);
+    fxc::WriteU32LE(pager.Generation(), intent.data());
+    fxc::WriteU32LE(pager.LiveRevision(), intent.data() + 4U);
     const auto prior = pager.DisplayedFingerprint();
     Check(session.ApplyConnectionOrdered(11U, intent.data(), intent.size(), 202U) ==
               modules::LitchcraftSession::Status::Busy && pager.DisplayedFingerprint() == prior,
           "held physical brush refuses New without ending or clearing its current stroke");
     session.ObserveOccupancy(0U);
-    fxe::ManualMillis::SetNowMs(600U);
+    fxc::ManualMillis::SetNowMs(600U);
     session.Update();
-    fxe::WriteU32LE(pager.LiveRevision(), intent.data() + 4U);
+    fxc::WriteU32LE(pager.LiveRevision(), intent.data() + 4U);
     Check(session.ApplyConnectionOrdered(11U, intent.data(), intent.size(), 202U) ==
               modules::LitchcraftSession::Status::Ok && pager.HasPendingBlankDocument(),
           "released physical brush can accept New through the same Ordered owner");
@@ -5659,7 +5659,7 @@ void TestVirtualLitchInstantNewCanvasJourney() {
     Check(board.Advance(20U) == VIRTUAL_LITCH_OK && art.IsActive(),
           "New journey starts in active Litchcraft with no physical pieces");
     std::array<uint8_t, 6U> play{1U, 0U};
-    fxe::WriteU32LE(pager.Generation(), play.data() + 2U);
+    fxc::WriteU32LE(pager.Generation(), play.data() + 2U);
     Check(art.ApplyConnectionOrdered(2U, play.data(), play.size(), 201U) ==
               modules::LitchcraftSession::Status::Ok && art.IsAnimationPlaying(),
           "New journey begins with animation playing");
@@ -5669,12 +5669,12 @@ void TestVirtualLitchInstantNewCanvasJourney() {
     const size_t priorReads = medium.reads;
     const size_t priorWrites = medium.writes;
     std::array<uint8_t, 8U> intent{};
-    fxe::WriteU32LE(savedGeneration, intent.data());
-    fxe::WriteU32LE(priorRevision, intent.data() + 4U);
+    fxc::WriteU32LE(savedGeneration, intent.data());
+    fxc::WriteU32LE(priorRevision, intent.data() + 4U);
     constexpr uint32_t epoch = 201U;
     const uint32_t oldFingerprint = pager.DisplayedFingerprint();
     std::array<uint8_t, 8U> invalid = intent;
-    fxe::WriteU32LE(savedGeneration + 5U, invalid.data());
+    fxc::WriteU32LE(savedGeneration + 5U, invalid.data());
     Check(art.ApplyConnectionOrdered(11U, invalid.data(), invalid.size(), epoch) ==
               modules::LitchcraftSession::Status::RevisionConflict &&
               art.ApplyConnectionOrdered(11U, intent.data(), intent.size() - 1U, epoch) ==
@@ -5724,8 +5724,8 @@ void TestVirtualLitchInstantNewCanvasJourney() {
     receiver.BindLiveStream(pager);
     receiver.SetProjection({art.SessionId(), art.SelectedFrame(), pager.Topology(), true, false});
     std::array<uint8_t, 10U> inspect{0x4dU, 2U, 1U};
-    fxe::WriteU32LE(art.SessionId(), inspect.data() + 3U);
-    fxe::WriteU16LE(25U, inspect.data() + 7U);
+    fxc::WriteU32LE(art.SessionId(), inspect.data() + 3U);
+    fxc::WriteU16LE(25U, inspect.data() + 7U);
     inspect[9U] = store::RESIDENT_LISTING_PROBE;
     store::StoreIngressResult pending{};
     receiver.Handle(inspect.data(), inspect.size(), epoch, pending);
@@ -5739,11 +5739,11 @@ void TestVirtualLitchInstantNewCanvasJourney() {
               modules::LitchcraftSession::Status::Ok && pager.LiveRevision() == revision + 1U,
           "paint accepted before blank root publication belongs to the new frame");
     std::array<uint8_t, 23U> liveRead{0x4dU, 2U, store::STORE_SNAPSHOT};
-    fxe::WriteU32LE(art.SessionId(), liveRead.data() + 3U);
-    fxe::WriteU16LE(26U, liveRead.data() + 7U);
-    fxe::WriteU32LE(pager.Generation(), liveRead.data() + 9U);
-    fxe::WriteU16LE(0xfffeU, liveRead.data() + 17U);
-    fxe::WriteU32LE(pager.LiveRevision(), liveRead.data() + 19U);
+    fxc::WriteU32LE(art.SessionId(), liveRead.data() + 3U);
+    fxc::WriteU16LE(26U, liveRead.data() + 7U);
+    fxc::WriteU32LE(pager.Generation(), liveRead.data() + 9U);
+    fxc::WriteU16LE(0xfffeU, liveRead.data() + 17U);
+    fxc::WriteU32LE(pager.LiveRevision(), liveRead.data() + 19U);
     store::StoreIngressResult pendingRead{};
     receiver.Handle(liveRead.data(), liveRead.size(), epoch, pendingRead);
     Check(pendingRead.responseReady &&
@@ -5771,10 +5771,10 @@ void TestVirtualLitchInstantNewCanvasJourney() {
           "housekeeping retry and ordinary save retain exact painted new document without another live mutation");
     receiver.SetProjection({art.SessionId(), art.SelectedFrame(), pager.Topology(),
                             art.IsActive(), art.IsAnimationPlaying()});
-    fxe::WriteU32LE(art.SessionId(), liveRead.data() + 3U);
-    fxe::WriteU16LE(27U, liveRead.data() + 7U);
-    fxe::WriteU32LE(pager.Generation(), liveRead.data() + 9U);
-    fxe::WriteU32LE(pager.LiveRevision(), liveRead.data() + 19U);
+    fxc::WriteU32LE(art.SessionId(), liveRead.data() + 3U);
+    fxc::WriteU16LE(27U, liveRead.data() + 7U);
+    fxc::WriteU32LE(pager.Generation(), liveRead.data() + 9U);
+    fxc::WriteU32LE(pager.LiveRevision(), liveRead.data() + 19U);
     receiver.Handle(liveRead.data(), liveRead.size(), epoch, pendingRead);
     Check(pendingRead.responseReady &&
               pendingRead.response[13U] == static_cast<uint8_t>(store::WireStatus::Ok),
@@ -5793,8 +5793,8 @@ void TestVirtualLitchInstantNewCanvasJourney() {
 }
 
 void TestSameGenerationResidentReopenRetainsAcceptedFrame() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(100U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     Seed(medium, frames);
@@ -5817,8 +5817,8 @@ void TestSameGenerationResidentReopenRetainsAcceptedFrame() {
     session.Update();
     constexpr uint32_t connection = 121U;
     std::array<uint8_t, 8U> guard{};
-    fxe::WriteU32LE(pager.Generation(), guard.data());
-    fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+    fxc::WriteU32LE(pager.Generation(), guard.data());
+    fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
     const std::array<uint8_t, 5U> copy{0U, 0U, 1U, 0U, 0U};
     Check(session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), connection) ==
               modules::LitchcraftSession::Status::Ok &&
@@ -5836,8 +5836,8 @@ void TestSameGenerationResidentReopenRetainsAcceptedFrame() {
               session.SelectedFrame() == 1U && pager.RequestedIndex() == 1U &&
               pager.DisplayedIndex() == 1U,
           "Add save never discovers an old resident epoch and resets the accepted frame to zero");
-    fxe::WriteU32LE(pager.Generation(), guard.data());
-    fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+    fxc::WriteU32LE(pager.Generation(), guard.data());
+    fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
     const std::array<uint8_t, 5U> duration{3U, 1U, 0U, 137U, 0U};
     Check(session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), connection) ==
               modules::LitchcraftSession::Status::Ok &&
@@ -5869,7 +5869,7 @@ void TestStructuralLiveAcknowledgementPrecedesStorage() {
     session.Update();
     constexpr uint32_t epoch = 121U;
     std::array<uint8_t, 6U> select{2U, 1U};
-    fxe::WriteU32LE(pager.Generation(), select.data() + 2U);
+    fxc::WriteU32LE(pager.Generation(), select.data() + 2U);
     Check(session.ApplyConnectionOrdered(2U, select.data(), select.size()) ==
               modules::LitchcraftSession::Status::Ok,
           "RAM structural fixture seeks the middle frame through Timeline");
@@ -5878,8 +5878,8 @@ void TestStructuralLiveAcknowledgementPrecedesStorage() {
         session.Update();
     }
     std::array<uint8_t, 8U> guard{};
-    fxe::WriteU32LE(pager.Generation(), guard.data());
-    fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+    fxc::WriteU32LE(pager.Generation(), guard.data());
+    fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
     Check(session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch) ==
               modules::LitchcraftSession::Status::Ok,
           "RAM structural edit arms its actual shared-session guard");
@@ -5928,8 +5928,8 @@ void TestStructuralLiveAcknowledgementPrecedesStorage() {
     const auto inserted = saved;
     uint16_t selectIndex = 0U;
     const auto beforeDeleteWrites = medium.writes;
-    fxe::WriteU32LE(pager.Generation(), guard.data());
-    fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+    fxc::WriteU32LE(pager.Generation(), guard.data());
+    fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
     const std::array<uint8_t, 5U> remove{1U, 2U, 0U, 0U, 0U};
     Check(session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch) == modules::LitchcraftSession::Status::Ok &&
               session.ApplyConnectionOrdered(10U, remove.data(), remove.size(), epoch) == modules::LitchcraftSession::Status::Ok &&
@@ -5979,8 +5979,8 @@ void TestStructuralLiveBackpressureRetainsCopies() {
         const auto writesBefore = medium.writes;
         const auto append = [&]() {
             std::array<uint8_t, 8U> guard{};
-            fxe::WriteU32LE(pager.Generation(), guard.data());
-            fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+            fxc::WriteU32LE(pager.Generation(), guard.data());
+            fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
             Check(session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch) == modules::LitchcraftSession::Status::Ok,
                   "each real Add uses its current guarded live base");
             const auto source = static_cast<uint8_t>(session.SelectedFrame());
@@ -6061,12 +6061,12 @@ void TestStructuralDeleteMetadataWindow() {
     const auto removeTail = [&]() {
         const auto last = static_cast<uint8_t>(pager.FrameCount() - 1U);
         std::array<uint8_t, 6U> seek{2U, last};
-        fxe::WriteU32LE(pager.Generation(), seek.data() + 2U);
+        fxc::WriteU32LE(pager.Generation(), seek.data() + 2U);
         Check(session.ApplyConnectionOrdered(2U, seek.data(), seek.size(), epoch) == modules::LitchcraftSession::Status::Ok,
               "metadata pressure selects the actual tail through ordered runtime control");
         std::array<uint8_t, 8U> guard{};
-        fxe::WriteU32LE(pager.Generation(), guard.data());
-        fxe::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
+        fxc::WriteU32LE(pager.Generation(), guard.data());
+        fxc::WriteU32LE(pager.LiveRevision(), guard.data() + 4U);
         Check(session.ApplyConnectionOrdered(8U, guard.data(), guard.size(), epoch) == modules::LitchcraftSession::Status::Ok,
               "delete pressure guards current live revision");
         const uint8_t payload[] = {1U, last, 0U, 0U, 0U};

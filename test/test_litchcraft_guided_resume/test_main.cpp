@@ -1,6 +1,6 @@
 #include <algorithm>
 #include <cstdio>
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/litchcraft_session.hpp"
 
 namespace {
@@ -94,7 +94,7 @@ void MutationAndPhysicalInputAdmission() {
     Art art;
     art.Configure(3U, 222U);
     const modules::ButtonEvent press{modules::UserButton::P1X,
-        fxe::Button::Event::Press, modules::UiOwner::P1};
+        fxc::Button::Event::Press, modules::UiOwner::P1};
     Check(art.ObserveEntryButton(press, 50U, true) == Art::ModeChordResult::Pending,
           "standalone board gesture captured");
     Check(!art.SetGuidedMode(true, 3U) && !art.IsActive() && art.IsEntryHoldActive(),
@@ -158,8 +158,8 @@ void LateStoreRootAdoptsActualGameOccupancy() {
 } // namespace
 
 int main() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(100U);
     OccupiedGameEntersWithoutPainting();
     MutationAndPhysicalInputAdmission();
     RecoveredArtworkPreservesDocument();

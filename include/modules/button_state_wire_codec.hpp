@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 #include "modules/user_input.hpp"
 
 namespace modules::button_state_wire_codec {
@@ -39,7 +39,7 @@ inline std::array<uint8_t, BODY_BYTES> Encode(const ButtonEvent& event,
     body[1U] = static_cast<uint8_t>(event.button);
     body[2U] = static_cast<uint8_t>(ResolveButtonEventOwner(event));
     body[3U] = down ? 1U : 0U;
-    fxe::WriteU32LE(observedAtMs, body.data() + 4U);
+    fxc::WriteU32LE(observedAtMs, body.data() + 4U);
     return body;
 }
 

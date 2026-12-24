@@ -7,7 +7,7 @@
 #include <fstream>
 #include <ArduinoJson.h>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/animation_timing.hpp"
 #include "modules/orientation.hpp"
 #include "modules/led_power_envelope.hpp"
@@ -474,7 +474,7 @@ void Journey(const Position& p) {
         // A standalone executable's ambient clock can precede this simulated
         // king lift. The existing Home read must use its session's clock,
         // rather than wrapping the resignation timer and hiding legal moves.
-        fxe::ScopedMillisProviderOverride ambient(+[]() -> uint32_t { return 1U; });
+        fxc::ScopedMillisProviderOverride ambient(+[]() -> uint32_t { return 1U; });
         CheckHeldProjection(human, p.name, other, p.to, false);
         const auto snapshot = human.HomeStateSnapshot();
         const auto line = human.HomeStateLine();
@@ -483,7 +483,7 @@ void Journey(const Position& p) {
                   snapshot.assistance.legalDestinationMask == beforeHomeRead.valid_destination_mask &&
                   beforeHomeRead.valid_destination_mask != 0ULL,
               p.name, "earlier ambient clock cannot arm resignation or hide the actual held king's legal guide");
-        Check(fxe::Millis() == 1U &&
+        Check(fxc::Millis() == 1U &&
                   human.State().now_ms == beforeHomeRead.now_ms &&
                   human.State().frame_sequence == beforeHomeRead.frame_sequence &&
                   human.State().selected_square == beforeHomeRead.selected_square &&
@@ -491,7 +491,7 @@ void Journey(const Position& p) {
               p.name, "Home reads restore the ambient provider without advancing session time or interaction");
         std::printf("[HOME_CLOCK_JOURNEY] run=%s ambient_ms=%u virtual_ms=%u selected=%u "
                     "legal=%016llx home=%s next=choose-legal-target-or-return-king\n",
-                    p.name, fxe::Millis(), human.State().now_ms, human.State().selected_square,
+                    p.name, fxc::Millis(), human.State().now_ms, human.State().selected_square,
                     static_cast<unsigned long long>(human.State().valid_destination_mask), line.CStr());
     }
     Checkpoint(human, p.name, "other-piece-held", p.victim, "choose-legal-target-or-return-piece");

@@ -1,6 +1,6 @@
 #include "runtime/progress_watchdog.hpp"
 #include "runtime/crash_record.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include <atomic>
 #include <cstddef>
 #include <cstring>
@@ -163,7 +163,7 @@ void DelayDiagnosticSlice(const uint32_t milliseconds) {
 #endif
 }
 void NoteProgress(const uint8_t lane, const ProgressStage stage) {
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     Lock lock;
     if (!lock.IsAcquired()) return;
 #if defined(ARDUINO) && defined(LITCH_ESP32S3)

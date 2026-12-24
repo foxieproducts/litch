@@ -95,6 +95,8 @@ Activate Espressif’s ESP-IDF 6.1.1 environment with the Xtensa GCC 15.2.0 tool
 ./litch build s3
 ```
 
+Repeat `./litch build s3` after an edit to reuse verified build files. Use `./litch build s3 --clean` for a fresh build.
+
 Developer and release builds use the same pinned ESP-IDF sources, compiler, board configuration and Bluetooth address policy. See the [ESP-IDF build guide](tools/idf6/README.md) for setup and offline builds. The [contribution guide](CONTRIBUTING.md) covers board-free tests.
 
 For USB installation and recovery, see the [firmware guide](docs/release/ci_foundation.md). For Flutter prerequisites and platform builds, see the [app guide](app/README.md).

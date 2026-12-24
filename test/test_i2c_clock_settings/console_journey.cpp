@@ -9,7 +9,7 @@
 
 namespace i2c_console_fixture {
 struct FirmwareSystem {
-    fxe::SettingsStore settings{{}};
+    fxc::SettingsStore settings{{}};
     uint32_t i2cClockHz = 100000U;
     unsigned applied = 0U;
 };

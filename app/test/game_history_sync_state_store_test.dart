@@ -153,6 +153,26 @@ void main() {
     expect(cursor.durableAck, 0);
   });
 
+  test(
+    'an interrupted backup copy is never a receipt and clear removes it',
+    () async {
+      const board = 'paired-board-1';
+      const cursor = GameHistorySyncCursor(
+        journalId: '0102030405060708',
+        durableAck: 42,
+      );
+      await store.save(board, cursor);
+      final primary = File('${directory.path}/history-sync-$board.json');
+      final scratch = File('${primary.path}.previous.tmp');
+      await primary.rename(scratch.path);
+      expect((await store.load(board)).cursor, isNull);
+      expect(await scratch.exists(), isTrue);
+      await store.clear(board);
+      expect(await scratch.exists(), isFalse);
+      expect(await directory.list().isEmpty, isTrue);
+    },
+  );
+
   test('recovers the last validated cursor after current corruption', () async {
     await store.save(
       'paired-board-1',

@@ -84,9 +84,12 @@ _WROTE_SEGMENT_RE = re.compile(
 _S3_BOOTLOADER_COMMAND = b"reboot bootloader\n"
 _S3_BOOTLOADER_READY = "reboot bootloader ready: state saved; entering ROM"
 # Firmware owns up to 10 s persistence + 1 s electrical settle. The remaining
-# 2 s bounds console delivery and host reads; no timeout authorizes a reset.
+# 2 s bounds console delivery and host reads. A pending save never permits a reset.
 _S3_BOOTLOADER_ADMISSION_SECONDS = 13.0
 
+
+class S3ConsoleUnavailable(RuntimeVerificationError):
+    """The running app was silent or does not offer save-aware ROM entry."""
 
 
 class BuildTarget(Protocol):
@@ -121,18 +124,29 @@ def touch_s3_application_bootloader(port: str) -> S3RomEntryAdmission:
             response.extend(transport.read(min(512, 8192 - len(response))))
             lines = response.decode("utf-8", errors="replace").replace("\r", "\n").splitlines()
             for line in lines:
-                if line.startswith(("Unknown command", "unknown command", "ERR ", "error:", "Error:")):
-                    raise RuntimeVerificationError("save-aware entry unavailable: " + line)
                 if line.startswith(("reboot bootloader rejected:", "reboot bootloader aborted:")):
                     raise RuntimeVerificationError("S3 governed ROM entry refused: " + line)
+            # Only a complete legacy response (optionally echoed) permits a
+            # reset. An unrelated error or a pending save is not a fallback.
+            replies = [line for line in lines if line and line != "> reboot bootloader"]
+            if (len(replies) == 1 and response.endswith((b"\r", b"\n"))
+                    and replies[0].casefold() in {
+                        "unknown command", "unknown command: reboot", "err owner required",
+                    }):
+                raise S3ConsoleUnavailable("save-aware command unavailable")
+            for line in replies:
+                if line.startswith(("ERR ", "error:", "Error:")) and response.endswith((b"\r", b"\n")):
+                    raise RuntimeVerificationError("save-aware entry failed: " + line)
             if (_S3_BOOTLOADER_READY in lines and "> reboot bootloader" in lines):
                 print("S3 USB: " + _S3_BOOTLOADER_READY)
                 admitted = True
                 break
         if not admitted:
+            if not response.strip():
+                raise S3ConsoleUnavailable("no response to save-aware command")
             raise RuntimeVerificationError(
                 "S3 governed ROM entry has no durable terminal acknowledgement; "
-                "no reset or legacy CDC fallback was attempted. Response: "
+                "no reset was attempted. Response: "
                 + response.decode("utf-8", errors="replace")
             )
     except BaseException as error:
@@ -158,56 +172,57 @@ def enter_s3_rom_from_application(
     inventory: SerialUsbInventory,
     *,
     application: UsbParent,
+    bound: _BoundCaptureRunner,
+    esptool_argv: Sequence[str],
+    dialect: EsptoolDialect,
 ) -> UsbParent:
-    """Require one acknowledged request and this exact parent's ROM transition."""
+    """Save first. Only a silent or unsupported console permits esptool reset."""
 
     captured = wait_for_exact_usb_parent(
-        inventory,
-        identity=application.identity,
-        vid=ESPRESSIF_VID,
-        pid=LITCH_APP_PID,
-        stable_reads=1,
+        inventory, identity=application.identity, vid=ESPRESSIF_VID,
+        pid=LITCH_APP_PID, stable_reads=1,
     )
+    reset_error = None
     try:
         admission = touch_s3_application_bootloader(captured.port)
-        if isinstance(admission, S3RomEntryAdmission) and admission.teardown_error is not None:
+    except S3ConsoleUnavailable as error:
+        # The command may already have detached the application. Never send a
+        # second reset to a replacement board or to an already returned loader.
+        selected = admit_s3_usb_parent(inventory, serial=captured.identity.serial)
+        if selected.identity != captured.identity:
+            raise DeviceInventoryError("selected USB identity changed before bootloader entry")
+        if selected.pid == ESP32S3_ROM_PID:
+            return selected
+        print(f"S3 USB: {error}; trying esptool default reset", flush=True)
+        # A reset can remove the original port while esptool is synchronizing.
+        # Its exit code alone proves neither failure nor success. Only the
+        # returned ROM's separate MAC probe below can authorize a flash.
+        try:
+            result = _esptool_read_mac(bound, esptool_argv, dialect, selected,
+                                       reset=True, open_attempts=1)
+        except OSError as exc:
+            reset_error = str(exc)
+        else:
+            output = _esptool_output(result)
+            macs = _reported_s3_macs(output)
+            if macs and macs != {captured.identity.serial}:
+                raise DeviceInventoryError("esptool reset reported a different board MAC")
+            if result.returncode:
+                reset_error = f"exit {result.returncode}: {output}"
+    else:
+        if admission.teardown_error is not None:
             print("S3 USB: state saved; application USB detached during handoff", flush=True)
+
+    try:
         return wait_for_exact_usb_transition(
             inventory, identity=captured.identity, initial_source=captured,
             from_vid=ESPRESSIF_VID, from_pid=LITCH_APP_PID,
             to_vid=ESPRESSIF_VID, to_pid=ESP32S3_ROM_PID,
         )
-    except (RuntimeVerificationError, UsbTransitionTimeout, OSError) as error:
-        print(f"S3 USB: save-aware entry unavailable ({error}); trying standard USB bootloader entry", flush=True)
-    # Older/private firmware may not expose the console command. The standard
-    # Arduino 1200-baud touch needs no console permission or readiness proof.
-    selected = admit_s3_usb_parent(inventory, serial=captured.identity.serial)
-    if selected.identity != captured.identity:
-        raise DeviceInventoryError("selected USB identity changed before bootloader entry")
-    if selected.pid == ESP32S3_ROM_PID:
-        return selected
-    touch_error = None
-    try:
-        transport = PySerialFactory().open(selected.port, baudrate=1200,
-                                           read_timeout_seconds=0.1, dtr=True, rts=True)
-        try:
-            time.sleep(0.1)
-        finally:
-            close_serial_transport(transport)
-    except (RuntimeVerificationError, OSError) as error:
-        touch_error = error
-    try:
-        return wait_for_exact_usb_transition(
-            inventory, identity=captured.identity, initial_source=selected,
-            from_vid=ESPRESSIF_VID, from_pid=LITCH_APP_PID,
-            to_vid=ESPRESSIF_VID, to_pid=ESP32S3_ROM_PID,
-        )
     except UsbTransitionTimeout as error:
-        raise DeviceInventoryError(
-            f"Could not enter the bootloader for USB serial {captured.identity.serial}. "
-            "Hold P1-X while reconnecting USB, release it, then retry the same selected board. "
-            f"Cause: {touch_error or error}"
-        ) from error
+        if reset_error:
+            raise UsbTransitionTimeout(f"{error}. esptool reset: {reset_error}") from error
+        raise
 
 
 @dataclass(frozen=True)
@@ -776,31 +791,52 @@ def _esptool_argv() -> tuple[str, ...]:
     return argv
 
 
+def _esptool_read_mac(
+    bound: _BoundCaptureRunner,
+    esptool_argv: Sequence[str],
+    dialect: EsptoolDialect,
+    parent: UsbParent,
+    *,
+    reset: bool,
+    open_attempts: int,
+) -> CompletedCommand:
+    read_mac = "read_mac" if dialect.major == 4 else "read-mac"
+    return bound.run(
+        (*esptool_argv, "--chip", "esp32s3", "--port", parent.port,
+         "--before", dialect.default_reset if reset else dialect.no_reset,
+         "--after", dialect.no_reset, "--no-stub", read_mac),
+        timeout_seconds=30, open_port_attempts=open_attempts,
+    )
+
+
+def _esptool_output(result: CompletedCommand) -> str:
+    return _ANSI_CSI_RE.sub("", f"{result.stdout}\n{result.stderr}").strip()
+
+
+def _reported_s3_macs(output: str) -> set[str]:
+    # Connection summary and command reply must agree on the same chip.
+    return {normalize_usb_serial(mac) for mac in _S3_ROM_MAC_RE.findall(output)}
+
+
 def _probe_s3_rom_entry(
     bound: _BoundCaptureRunner,
     esptool_argv: Sequence[str],
     dialect: EsptoolDialect,
     rom: UsbParent,
+    *,
+    reset: bool,
 ) -> None:
-    # USB Serial/JTAG can enumerate before its port can open or the ROM
-    # loader can answer. Keep esptool's open retries on this read-only probe.
+    # Serial/JTAG can appear before the loader responds. Retry opening only
+    # this read-only probe. A just-transitioned board needs no second reset.
     if sys.platform == "darwin":
         print("S3 USB: allow the USB accessory if macOS prompts.", flush=True)
-    read_mac = "read_mac" if dialect.major == 4 else "read-mac"
-    result = bound.run(
-        (*esptool_argv, "--chip", "esp32s3", "--port", rom.port,
-         "--before", dialect.default_reset, "--after", dialect.no_reset,
-         "--no-stub", read_mac),
-        timeout_seconds=30, open_port_attempts=30,
-    )
-    output = _ANSI_CSI_RE.sub("", f"{result.stdout}\n{result.stderr}").strip()
+    result = _esptool_read_mac(bound, esptool_argv, dialect, rom,
+                               reset=reset, open_attempts=30)
+    output = _esptool_output(result)
     if result.returncode:
         detail = output or "no diagnostic"
         raise DeviceInventoryError(f"S3 ROM probe failed with exit code {result.returncode}: {detail}")
-    # esptool can print the base MAC both in its connection summary and
-    # in the command reply. Both must describe the same selected chip.
-    macs = {normalize_usb_serial(mac) for mac in _S3_ROM_MAC_RE.findall(output)}
-    if macs != {rom.identity.serial}:
+    if _reported_s3_macs(output) != {rom.identity.serial}:
         raise DeviceInventoryError("S3 ROM probe did not confirm the selected USB serial's MAC")
 
 
@@ -932,24 +968,31 @@ def flash_exact_device(
                                   "release P1-X and reconnect this same board. If needed, hold P1-X while reconnecting "
                                   f"USB, release it, then retry {retry}")
                 try:
-                    if admitted.pid == LITCH_APP_PID:
-                        with bound.phase("ROM entry"):
-                            rom = enter_s3_rom_from_application(inventory, application=admitted)
-                    else:
-                        with bound.phase("ROM entry"):
-                            # A blank chip can briefly disappear after admission.
-                            # One exact return lets the MAC probe enter its loader.
+                    with bound.phase("ROM entry"):
+                        from_app = admitted.pid == LITCH_APP_PID
+                        if from_app:
+                            rom = enter_s3_rom_from_application(
+                                inventory, application=admitted, bound=bound,
+                                esptool_argv=esptool_argv, dialect=dialect,
+                            )
+                        else:
+                            # Serial/JTAG can be present even outside the loader.
                             print(f"S3 USB: waiting for USB serial {admitted.identity.serial} at location "
                                   f"{admitted.identity.location}. Leave this board connected.", flush=True)
                             rom = wait_for_exact_usb_parent(
                                 inventory, identity=admitted.identity, vid=ESPRESSIF_VID,
                                 pid=ESP32S3_ROM_PID, timeout_seconds=5.0, stable_reads=1,
                             )
-                            _probe_s3_rom_entry(bound, esptool_argv, dialect, rom)
+                        _probe_s3_rom_entry(bound, esptool_argv, dialect, rom, reset=not from_app)
                 except KeyboardInterrupt:
                     print(f"litch: stopped before flashing. {entry_guidance}", file=sys.stderr, flush=True)
                     raise
-                except (DeviceInventoryError, RuntimeVerificationError, OSError) as error:
+                except RuntimeVerificationError as error:
+                    raise DeviceInventoryError(
+                        f"Bootloader entry stopped before erase or write. {error}. "
+                        f"Check that the board is idle and the game is saved before retrying {retry}"
+                    ) from error
+                except (DeviceInventoryError, OSError) as error:
                     raise DeviceInventoryError(
                         f"Bootloader entry failed before erase or write. {entry_guidance}. Cause: {error}"
                     ) from error

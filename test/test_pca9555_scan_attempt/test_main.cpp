@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/pca9555_input_scan.hpp"
 
 namespace {
@@ -25,8 +25,8 @@ struct ScanSource {
 
 int main() {
     std::puts("[PCA9555_SCAN_ATTEMPT] start");
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
 
     ScanSource source;
     source.occupiedMask = 1ULL << 17U;
@@ -92,11 +92,11 @@ int main() {
     Check(retried.rawOccupiedMask == scheduledSource.occupiedMask,
           "successful retry carries the new complete occupancy");
 
-    fxe::ManualMillis::AdvanceMs(49U);
+    fxc::ManualMillis::AdvanceMs(49U);
     const auto beforeReconciliation = scheduledScan.AttemptScan();
     Check(beforeReconciliation.status == modules::BoardScanAttemptStatus::NotDue,
           "periodic reconciliation waits for the complete interval");
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     const auto reconciliation = scheduledScan.AttemptScan();
     Check(reconciliation.status == modules::BoardScanAttemptStatus::Succeeded,
           "periodic reconciliation produces a fresh complete scan");

@@ -1,7 +1,7 @@
 #include "runtime/panic_diagnostic.hpp"
 #if defined(ARDUINO) && defined(LITCH_ESP32S3) && defined(LITCH_PANIC_DIAGNOSTIC)
 #include <string_view>
-#include "foxie_embedded/console.hpp"
+#include "fxc/console.hpp"
 #include "runtime/panic_capture_internal.hpp"
 #if defined(LITCH_NIMBLE_HOST_BUDGET_DIAGNOSTIC)
 #include <freertos/FreeRTOS.h>
@@ -14,7 +14,7 @@
 
 namespace runtime::panic_diagnostic {
 namespace {
-void PrintStackProbe(fxe::Console& console) {
+void PrintStackProbe(fxc::Console& console) {
     const auto& probe = g_stackProbe;
     if (!ProbeValid(probe)) {
         console.PrintLn("panic_probe: state=unavailable missing_or_partial=inconclusive");
@@ -98,7 +98,7 @@ constexpr TaskStackBudget TASK_STACKS[]{
 static_assert(configMAX_TASK_NAME_LEN == 16U, "verify SDK task names in the private stack census");
 #endif
 
-bool PrintTaskStackBudget(fxe::Console& console, const char* record, const TaskStackBudget& budget) {
+bool PrintTaskStackBudget(fxc::Console& console, const char* record, const TaskStackBudget& budget) {
     // The loop owns radio teardown. Read from its console after the workload.
     static_assert(sizeof(StackType_t) == 1U, "pinned ESP-IDF watermark units are bytes");
     const TaskHandle_t task = xTaskGetHandle(budget.name);
@@ -123,7 +123,7 @@ bool PrintTaskStackBudget(fxe::Console& console, const char* record, const TaskS
 }
 
 #if defined(LITCH_ESP32)
-void PrintTaskStackBudgets(fxe::Console& console) {
+void PrintTaskStackBudgets(fxc::Console& console) {
     // Name lookups cover tasks with stable handles on this loop. The two counts
     // bracket the read for reconciliation and may include transient tasks.
     const UBaseType_t before = uxTaskGetNumberOfTasks();
@@ -146,7 +146,7 @@ void PrintTaskStackBudgets(fxe::Console& console) {
 #endif
 #endif
 
-bool StackProbeCommand(fxe::Console& console, const fxe::Console::Args& args) {
+bool StackProbeCommand(fxc::Console& console, const fxc::Console::Args& args) {
     if (!args.Has(1U) || (args.Get(1U) == "status" && !args.Has(2U))) {
         PrintRetained(console);
         return true;
@@ -227,7 +227,7 @@ const char* StepName(const unsigned task, const uint32_t step) {
         default: return "none";
     }
 }
-void PrintObservation(fxe::Console& console, const char* source, const unsigned task,
+void PrintObservation(fxc::Console& console, const char* source, const unsigned task,
                       const volatile Observation& observation) {
     Observation copy{};
     const auto* words = reinterpret_cast<const volatile uint32_t*>(&observation);
@@ -249,17 +249,17 @@ void PrintObservation(fxe::Console& console, const char* source, const unsigned 
                     static_cast<unsigned long>(copy.watermarkBytes), static_cast<unsigned long>(copy.task));
 }
 }
-void RegisterStackProbeCommand(fxe::Console& console) {
+void RegisterStackProbeCommand(fxc::Console& console) {
     if (!console.RegisterCommand("panicprobe", "Private boot panic probe: status | "
 #if defined(LITCH_NIMBLE_HOST_BUDGET_DIAGNOSTIC) && defined(LITCH_ESP32)
             "tasks | "
 #endif
             "arm <increasing_token_hex> <current_pan_checksum_hex> <current_pan_pc_hex>",
-            [&console](const fxe::Console::Args& args) { return StackProbeCommand(console, args); })) {
+            [&console](const fxc::Console::Args& args) { return StackProbeCommand(console, args); })) {
         console.PrintLn("panic_probe: registration=failed");
     }
 }
-void PrintRetained(fxe::Console& console) {
+void PrintRetained(fxc::Console& console) {
 #if defined(LITCH_BOOT_ENTRY_DIAGNOSTIC)
     const auto& entry = litch_boot_entry_witness;
     console.PrintLn("boot_entry_diag: valid=%u token=%08lx inverse=%08lx stage=%lu stage_known=%u age=external_trial_required missing=inconclusive",

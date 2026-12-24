@@ -23,7 +23,7 @@ class CurrentGameSyncRuntime final {
         SettingsPersistenceWorker& worker,
         CurrentGameLogService& log,
         modules::current_game_log::StorageOps storage,
-        fxe::SettingsStore& settings);
+        fxc::SettingsStore& settings);
 
     bool Configure(const JsonDocument& initialDocument);
     bool IsConfigured() const {
@@ -74,7 +74,7 @@ class CurrentGameSyncRuntime final {
 
     SettingsPersistenceWorker& m_worker;
     CurrentGameLogService& m_log;
-    fxe::SettingsStore& m_settings;
+    fxc::SettingsStore& m_settings;
     modules::current_game_sync::CurrentGameSyncSource m_source;
     modules::current_game_sync::EmbeddedCurrentGameSyncTransfer m_transfer;
     std::array<uint8_t, modules::game_history::MIN_ATT_PAYLOAD_BYTES> m_input{};

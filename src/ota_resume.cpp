@@ -1,6 +1,6 @@
 #include "modules/ota_resume.hpp"
 #include "modules/ota_image_identity.hpp"
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/checksum.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -63,7 +63,7 @@ bool RebuildOtaResumePrefix(const OtaResumeOffer& offer, uint32_t size,
         }
         if (!reader.read(reader.context, offset + skip, block + skip, len - skip, false) ||
             !sha.Update(block, len) || !identity.Append(block, len)) return false;
-        crc = fxe::UpdateCrc32(crc, block, len);
+        crc = fxc::UpdateCrc32(crc, block, len);
         offset += static_cast<uint32_t>(len);
     }
     const auto digest = sha.Finish();

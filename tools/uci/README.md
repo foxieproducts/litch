@@ -55,8 +55,8 @@ in `-rust-mate-pie` and `-rust-mate-pie-30`.
 
 The 1.0.6 S3 build selects the scalar mate-threat profile in the ESP-IDF
 project. For historical runs, firmware commit
-`66345da54a612c0f3eb39464ac4554e7fb2e1aaa` contains the older `platformio.ini`
-target definitions. `litch-esp32s3-handcrafted` selects the handcrafted
+`66345da54a612c0f3eb39464ac4554e7fb2e1aaa` contains the historical
+firmware target definitions. `litch-esp32s3-handcrafted` selects the handcrafted
 evaluator, original search and Classic CPU settings. `litch-esp32s3-nnue-original`
 changes only the evaluator. The `-nnue` family keeps the C1 search and the
 `-rust` family keeps the unextended port. Use the firmware and engine commits

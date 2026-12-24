@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 
 namespace runtime {
 
@@ -102,7 +102,7 @@ class GameClock final {
     uint32_t m_incrementMs = 0;
 
     bool m_hasTickBaseline = false;
-    fxe::ElapsedTime m_tickElapsed;
+    fxc::ElapsedTime m_tickElapsed;
 };
 
 } // namespace runtime

@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 #include "bounded_hint_engine.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/ble_device_capabilities.hpp"
 #include "modules/litchcraft_session.hpp"
@@ -355,9 +355,9 @@ void PhysicalHistoryDuringSnapshot() {
               packet.bytes == nextChunk.bytes,
           "identical in-flight Snapshot retry preserves the unsent cursor");
     for (unsigned i = 0U; i < 3U; ++i) {
-        art.ObserveButton({modules::UserButton::P1X, fxe::Button::Event::Press,
+        art.ObserveButton({modules::UserButton::P1X, fxc::Button::Event::Press,
                            modules::UiOwner::P1});
-        art.ObserveButton({modules::UserButton::P1X, fxe::Button::Event::Release,
+        art.ObserveButton({modules::UserButton::P1X, fxc::Button::Event::Release,
                            modules::UiOwner::P1});
     }
     unsigned cells = 0U;
@@ -421,7 +421,7 @@ void DetailedHistoryAndColorPick() {
     }
     Check(sawPicking,
           "physical color-pick progress is published to the connected app");
-    fxe::ManualMillis::AdvanceMs(Art::PICK_ARM_MS + Art::PICK_PROGRESS_MS);
+    fxc::ManualMillis::AdvanceMs(Art::PICK_ARM_MS + Art::PICK_PROGRESS_MS);
     art.Update();
     bool sawPicked = false;
     while (art.PeekPacket(pickState)) {
@@ -501,7 +501,7 @@ void DetailedHistoryAndColorPick() {
 void ColorPickLiftTimingAndSourceBoundaries() {
     for (const uint32_t held : {999U, 1000U, 1001U, 1500U, 1999U, 2000U}) {
         // Cross uint32 wrap while the magnet is held, without an Update at lift.
-        fxe::ManualMillis::SetNowMs(UINT32_MAX - 1200U);
+        fxc::ManualMillis::SetNowMs(UINT32_MAX - 1200U);
         Art art;
         art.Configure(3U, 956U);
         art.BeginConnection();
@@ -512,7 +512,7 @@ void ColorPickLiftTimingAndSourceBoundaries() {
         const auto historyBefore = art.UndoCount();
         Drain(art);
         art.ObserveOccupancy(UINT64_C(1) << 9U);
-        fxe::ManualMillis::AdvanceMs(held);
+        fxc::ManualMillis::AdvanceMs(held);
         modules::BoardLedFrame board{};
         std::array<modules::Rgb, modules::EDGE_LED_COUNT> status{};
         art.Compose(board, status);
@@ -538,13 +538,13 @@ void ColorPickLiftTimingAndSourceBoundaries() {
               "next placement uses the frozen color and preserves the emitter mask");
     }
 
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ManualMillis::SetNowMs(100U);
     Art art;
     art.Configure(3U, 957U);
     art.BeginConnection();
     Send(art, Art::Op::Enter, 1U);
     art.ObserveOccupancy(UINT64_C(1) << 9U);
-    fxe::ManualMillis::AdvanceMs(1500U);
+    fxc::ManualMillis::AdvanceMs(1500U);
     Send(art, Art::Op::Tool, 2U, {0U, 4U, 31U, 63U, 95U});
     art.ObserveOccupancy(0U);
     Check(Color(art.Color(), 31U, 63U, 95U) && art.Target() == 4U,
@@ -649,7 +649,7 @@ void UnitJourney() {
           "the first piece after empty admission paints immediately");
     Drain(art);
     art.ObserveButton({modules::UserButton::Press,
-                       fxe::Button::Event::Press, modules::UiOwner::P1});
+                       fxc::Button::Event::Press, modules::UiOwner::P1});
     Art::Packet cancelledPick;
     bool sawCancelledPick = false;
     while (art.PeekPacket(cancelledPick)) {
@@ -661,7 +661,7 @@ void UnitJourney() {
     Check(!sawCancelledPick,
           "unused center cannot cancel an in-progress color pick");
     art.ObserveButton({modules::UserButton::Press,
-                       fxe::Button::Event::Release, modules::UiOwner::P1});
+                       fxc::Button::Event::Release, modules::UiOwner::P1});
     art.ObserveOccupancy(0U);
     art.ObserveOccupancy((UINT64_C(1) << 4U) | (UINT64_C(1) << 5U));
     Check(Color(art.Artwork()[16], 255, 116, 48) && Color(art.Artwork()[20], 255, 116, 48), "multi-sensor footprint deterministically paints every touched square");
@@ -671,11 +671,11 @@ void UnitJourney() {
     Send(art, Art::Op::Tool, 4, {1, 15, 20, 30, 40});
     Check(Color(art.Artwork()[16], 0, 0, 0), "eraser changes active brush footprint to explicit off");
     art.ObserveOccupancy(0U);
-    fxe::ManualMillis::SetNowMs(349U);
+    fxc::ManualMillis::SetNowMs(349U);
     art.Update();
     art.ObserveOccupancy(UINT64_C(1) << 6U);
     art.ObserveOccupancy(0U);
-    fxe::ManualMillis::SetNowMs(700U);
+    fxc::ManualMillis::SetNowMs(700U);
     art.Update();
     const auto before = art.UndoCount();
     Send(art, Art::Op::Undo, 5);
@@ -742,11 +742,11 @@ void PhysicalModeTransitionNotifications() {
     art.Configure(3U, 124U);
     art.BeginConnection();
     art.ObserveEntryButton({modules::UserButton::P1X,
-                            fxe::Button::Event::Press, modules::UiOwner::P1}, 0U, true);
+                            fxc::Button::Event::Press, modules::UiOwner::P1}, 0U, true);
     art.ObserveEntryButton({modules::UserButton::P1O,
-                            fxe::Button::Event::Press, modules::UiOwner::P1}, 30U, true);
+                            fxc::Button::Event::Press, modules::UiOwner::P1}, 30U, true);
     art.ObserveEntryButton({modules::UserButton::P1X,
-                            fxe::Button::Event::Release, modules::UiOwner::P1}, 1500U, true);
+                            fxc::Button::Event::Release, modules::UiOwner::P1}, 1500U, true);
 
     Art::Packet packet;
     Check(art.PeekPacket(packet) &&
@@ -762,13 +762,13 @@ void PhysicalModeTransitionNotifications() {
     art.AcceptPacket();
 
     art.ObserveButton({modules::UserButton::P1X,
-                       fxe::Button::Event::Press, modules::UiOwner::P1}, 2000U);
+                       fxc::Button::Event::Press, modules::UiOwner::P1}, 2000U);
     art.ObserveButton({modules::UserButton::P1O,
-                       fxe::Button::Event::Press, modules::UiOwner::P1}, 2020U);
+                       fxc::Button::Event::Press, modules::UiOwner::P1}, 2020U);
     Check(art.IsActive() && art.IsExitHoldActive(),
           "physical exit chord starts confirmation without exiting");
     art.ObserveButton({modules::UserButton::P1X,
-                       fxe::Button::Event::Release, modules::UiOwner::P1}, 3500U);
+                       fxc::Button::Event::Release, modules::UiOwner::P1}, 3500U);
     Check(art.PeekPacket(packet) &&
               packet.bytes[1] == uint8_t(Art::Event::State) &&
               packet.bytes[10] == 0U && packet.bytes[11] == 0U &&
@@ -779,14 +779,14 @@ void PhysicalModeTransitionNotifications() {
 void EntryChordUsesCapturedEventTime() {
     Art art;
     art.Configure(3U, 125U);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     Check(art.ObserveEntryButton(
-              {modules::UserButton::P1X, fxe::Button::Event::Press,
+              {modules::UserButton::P1X, fxc::Button::Event::Press,
                modules::UiOwner::P1},
               100U, true) == Art::ModeChordResult::Pending,
           "first batched edge starts entry arbitration at capture time");
     Check(art.ObserveEntryButton(
-              {modules::UserButton::P1O, fxe::Button::Event::Press,
+              {modules::UserButton::P1O, fxc::Button::Event::Press,
                modules::UiOwner::P1},
               100U + Art::MODE_CHORD_PRIORITY_MS + 1U, true) ==
                   Art::ModeChordResult::Replay &&
@@ -799,18 +799,18 @@ void EntryChordUsesCapturedEventTime() {
               replayTimeMs == 100U,
           "replay preserves the first edge capture timestamp");
 
-    fxe::ManualMillis::SetNowMs(2000U);
+    fxc::ManualMillis::SetNowMs(2000U);
     Check(art.ObserveEntryButton(
-              {modules::UserButton::P1X, fxe::Button::Event::Press,
+              {modules::UserButton::P1X, fxc::Button::Event::Press,
                modules::UiOwner::P1},
               500U, true) == Art::ModeChordResult::Pending &&
               art.ObserveEntryButton(
-                  {modules::UserButton::P1O, fxe::Button::Event::Press,
+                  {modules::UserButton::P1O, fxc::Button::Event::Press,
                    modules::UiOwner::P1},
                   500U + Art::MODE_CHORD_PRIORITY_MS, true) ==
                       Art::ModeChordResult::Pending &&
               art.ObserveEntryButton(
-                  {modules::UserButton::P1X, fxe::Button::Event::Release,
+                  {modules::UserButton::P1X, fxc::Button::Event::Release,
                    modules::UiOwner::P1},
                   2000U, true) == Art::ModeChordResult::Entered &&
               art.IsActive(),
@@ -822,13 +822,13 @@ void ActiveModeChordUsesCapturedEventTime() {
     late.Configure(3U, 126U);
     Send(late, Art::Op::Enter, 1U);
     Drain(late);
-    fxe::ManualMillis::SetNowMs(3000U);
+    fxc::ManualMillis::SetNowMs(3000U);
     late.ObserveButton(
-        {modules::UserButton::P1X, fxe::Button::Event::Press,
+        {modules::UserButton::P1X, fxc::Button::Event::Press,
          modules::UiOwner::P1},
         100U);
     late.ObserveButton(
-        {modules::UserButton::P1O, fxe::Button::Event::Press,
+        {modules::UserButton::P1O, fxc::Button::Event::Press,
          modules::UiOwner::P1},
         100U + Art::MODE_CHORD_PRIORITY_MS + 1U);
     Check(late.IsActive(),
@@ -838,19 +838,19 @@ void ActiveModeChordUsesCapturedEventTime() {
     boundary.Configure(3U, 127U);
     Send(boundary, Art::Op::Enter, 1U);
     Drain(boundary);
-    fxe::ManualMillis::SetNowMs(4000U);
+    fxc::ManualMillis::SetNowMs(4000U);
     boundary.ObserveButton(
-        {modules::UserButton::P1X, fxe::Button::Event::Press,
+        {modules::UserButton::P1X, fxc::Button::Event::Press,
          modules::UiOwner::P1},
         500U);
     boundary.ObserveButton(
-        {modules::UserButton::P1O, fxe::Button::Event::Press,
+        {modules::UserButton::P1O, fxc::Button::Event::Press,
          modules::UiOwner::P1},
         500U + Art::MODE_CHORD_PRIORITY_MS);
     Check(boundary.IsActive() && boundary.IsExitHoldActive(),
           "active exact-priority-window captured edges form an exit hold without exiting");
     boundary.ObserveButton(
-        {modules::UserButton::P1X, fxe::Button::Event::Release,
+        {modules::UserButton::P1X, fxc::Button::Event::Release,
          modules::UiOwner::P1},
         2000U);
     Check(!boundary.IsActive(),
@@ -858,7 +858,7 @@ void ActiveModeChordUsesCapturedEventTime() {
 }
 
 void PhysicalQuickPaletteJourney() {
-    fxe::ManualMillis::SetNowMs(20000U);
+    fxc::ManualMillis::SetNowMs(20000U);
     Art art;
     art.Configure(3U, 125U);
     art.BeginConnection();
@@ -868,7 +868,7 @@ void PhysicalQuickPaletteJourney() {
     const auto originalFavorites = art.RecentColors();
 
     art.ObserveButton({modules::UserButton::Left,
-                       fxe::Button::Event::Press, modules::UiOwner::P1});
+                       fxc::Button::Event::Press, modules::UiOwner::P1});
     modules::BoardLedFrame board{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> status{};
     art.Compose(board, status);
@@ -904,7 +904,7 @@ void PhysicalQuickPaletteJourney() {
 
     const auto beforeFineAdjust = art.Color();
     art.ObserveButton({modules::UserButton::Up,
-                       fxe::Button::Event::Press, modules::UiOwner::P1});
+                       fxc::Button::Event::Press, modules::UiOwner::P1});
     Check(art.IsQuickPaletteVisible() &&
               !Color(art.Color(), beforeFineAdjust.r, beforeFineAdjust.g,
                      beforeFineAdjust.b) &&
@@ -926,14 +926,14 @@ void PhysicalQuickPaletteJourney() {
                 art.Color().g, art.Color().b),
           "the next square paints with the sampled swatch without waiting for palette timeout");
     art.ObserveOccupancy(0U);
-    fxe::ManualMillis::SetNowMs(fxe::Millis() + Art::QUICK_PALETTE_FADE_MS);
+    fxc::ManualMillis::SetNowMs(fxc::Millis() + Art::QUICK_PALETTE_FADE_MS);
     art.Compose(board, status);
     Check(!art.IsQuickPaletteVisible() && Color(board[60].left, 0U, 0U, 0U),
           "lifting restores the underlying artwork instead of retaining a modal palette");
 
     art.ObserveOccupancy(0U);
     art.ObserveButton({modules::UserButton::Right,
-                       fxe::Button::Event::Press, modules::UiOwner::P2});
+                       fxc::Button::Event::Press, modules::UiOwner::P2});
     art.Compose(board, status);
     Check(art.IsQuickPaletteVisible() &&
               (!Color(board[0].left, 0U, 0U, 0U) ||
@@ -942,7 +942,7 @@ void PhysicalQuickPaletteJourney() {
     const auto beforeFullTurn = art.Color();
     for (uint8_t step = 0U; step < 32U; ++step) {
         art.ObserveButton({modules::UserButton::Right,
-                           fxe::Button::Event::Press, modules::UiOwner::P2});
+                           fxc::Button::Event::Press, modules::UiOwner::P2});
     }
     Check(Color(art.Color(), beforeFullTurn.r, beforeFullTurn.g,
                 beforeFullTurn.b) &&
@@ -1130,7 +1130,7 @@ void AdversarialProtocol() {
     Check(art.Revision() == retained, "delayed request beyond receipt cache cannot replay old mutation");
     Send(art, Art::Op::ReplaceBegin, request++);
     Send(art, Art::Op::ReplaceChunk, request++, {0, 0, 9, 8, 7});
-    fxe::ManualMillis::SetNowMs(12000U);
+    fxc::ManualMillis::SetNowMs(12000U);
     art.Update();
     Send(art, Art::Op::ReplaceCommit, request++);
     Check(art.Revision() == retained, "timed-out incomplete replacement preserves last coherent art");
@@ -1172,37 +1172,37 @@ void AdversarialProtocol() {
     art.ObserveOccupancy(UINT64_C(1) << 19U);
     Check(art.UndoCount() == strokeCount, "stable recovered brush stays one stroke");
     const auto beforeEraserRevision = art.Revision();
-    art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Press, modules::UiOwner::P1});
-    art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Repeat, modules::UiOwner::P1});
+    art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Press, modules::UiOwner::P1});
+    art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Repeat, modules::UiOwner::P1});
     Check(!art.IsErasing() && art.Revision() == beforeEraserRevision,
           "O press and held repeat wait for the established hold threshold before toggling Erase");
-    fxe::ManualMillis::SetNowMs(fxe::Millis() + 1000U);
+    fxc::ManualMillis::SetNowMs(fxc::Millis() + 1000U);
     art.Update();
-    art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Release, modules::UiOwner::P1});
+    art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Release, modules::UiOwner::P1});
     const auto eraserRevision = art.Revision();
-    art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Repeat, modules::UiOwner::P1});
+    art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Repeat, modules::UiOwner::P1});
     Check(art.IsErasing() && art.Revision() == eraserRevision,
           "long O toggles Erase once; release and stale repeat cannot restamp it");
-    art.ObserveButton({modules::UserButton::P1X, fxe::Button::Event::Press, modules::UiOwner::P1});
+    art.ObserveButton({modules::UserButton::P1X, fxc::Button::Event::Press, modules::UiOwner::P1});
     const auto undoRevision = art.Revision();
-    art.ObserveButton({modules::UserButton::P1X, fxe::Button::Event::Repeat, modules::UiOwner::P1});
+    art.ObserveButton({modules::UserButton::P1X, fxc::Button::Event::Repeat, modules::UiOwner::P1});
     Check(art.Revision() == undoRevision, "held X repeat cannot consume multiple undo operations");
-    art.ObserveButton({modules::UserButton::P1X, fxe::Button::Event::Release, modules::UiOwner::P1});
+    art.ObserveButton({modules::UserButton::P1X, fxc::Button::Event::Release, modules::UiOwner::P1});
     // Cross-owner face buttons cannot form the mode chord.
-    fxe::ManualMillis::SetNowMs(13000U);
-    art.ObserveButton({modules::UserButton::P1X, fxe::Button::Event::Press, modules::UiOwner::P1});
-    art.ObserveButton({modules::UserButton::P2O, fxe::Button::Event::Press, modules::UiOwner::P2});
+    fxc::ManualMillis::SetNowMs(13000U);
+    art.ObserveButton({modules::UserButton::P1X, fxc::Button::Event::Press, modules::UiOwner::P1});
+    art.ObserveButton({modules::UserButton::P2O, fxc::Button::Event::Press, modules::UiOwner::P2});
     Check(art.IsActive(), "cross-owner X+O cannot exit Litchcraft");
-    art.ObserveButton({modules::UserButton::P1X, fxe::Button::Event::Release, modules::UiOwner::P1});
-    art.ObserveButton({modules::UserButton::P2O, fxe::Button::Event::Release, modules::UiOwner::P2});
+    art.ObserveButton({modules::UserButton::P1X, fxc::Button::Event::Release, modules::UiOwner::P1});
+    art.ObserveButton({modules::UserButton::P2O, fxc::Button::Event::Release, modules::UiOwner::P2});
     art.ObserveOccupancy(0U);
-    art.ObserveButton({modules::UserButton::P1X, fxe::Button::Event::Press,
+    art.ObserveButton({modules::UserButton::P1X, fxc::Button::Event::Press,
                        modules::UiOwner::P1}, 14000U);
-    art.ObserveButton({modules::UserButton::P1O, fxe::Button::Event::Press,
+    art.ObserveButton({modules::UserButton::P1O, fxc::Button::Event::Press,
                        modules::UiOwner::P1}, 14020U);
     Check(art.IsActive() && art.IsExitHoldActive(),
           "same-owner X+O starts exit confirmation inside the priority window");
-    art.ObserveButton({modules::UserButton::P1X, fxe::Button::Event::Release,
+    art.ObserveButton({modules::UserButton::P1X, fxc::Button::Event::Release,
                        modules::UiOwner::P1}, 15500U);
     Check(!art.IsActive(),
           "same-owner X+O exits only on release after the complete hold");
@@ -2335,7 +2335,7 @@ void VirtualColorPickAndHistoryJourney(const uint8_t hardware, const bool rotate
     Send(erasePick, Art::Op::Tool, 2U, {0U, 15U, 40U, 90U, 180U});
     Drain(erasePick);
     erasePick.ObserveOccupancy(UINT64_C(1) << 4U);
-    fxe::ManualMillis::AdvanceMs(Art::PICK_ARM_MS + Art::PICK_PROGRESS_MS);
+    fxc::ManualMillis::AdvanceMs(Art::PICK_ARM_MS + Art::PICK_PROGRESS_MS);
     erasePick.Update();
     Check(erasePick.IsErasing() && Color(erasePick.Color(), 40U, 90U, 180U),
           "sampling an unlit emitter selects Erase while preserving the last paint color");
@@ -2775,8 +2775,8 @@ void VirtualIdentifyInLitchcraftJourney(const uint8_t hardware,
 }
 
 void ErasePickRolloverJourney() {
-    const uint32_t restoreMs = fxe::ManualMillis::NowMs();
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 1500U);
+    const uint32_t restoreMs = fxc::ManualMillis::NowMs();
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 1500U);
     Art art;
     art.Configure(3U, 953U);
     art.BeginConnection();
@@ -2784,7 +2784,7 @@ void ErasePickRolloverJourney() {
     Send(art, Art::Op::Tool, 2U, {0U, 15U, 40U, 90U, 180U});
     Drain(art);
     art.ObserveOccupancy(UINT64_C(1) << 4U);
-    fxe::ManualMillis::AdvanceMs(Art::PICK_ARM_MS + Art::PICK_PROGRESS_MS);
+    fxc::ManualMillis::AdvanceMs(Art::PICK_ARM_MS + Art::PICK_PROGRESS_MS);
     art.Update();
     modules::BoardLedFrame board{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> status{};
@@ -2793,7 +2793,7 @@ void ErasePickRolloverJourney() {
         status.begin(), status.end(), [](modules::Rgb color) {
             return color.r == 18U && color.g == 18U && color.b == 18U;
         });
-    fxe::ManualMillis::AdvanceMs(Art::ERASE_WIPE_MS);
+    fxc::ManualMillis::AdvanceMs(Art::ERASE_WIPE_MS);
     art.Compose(board, status);
     const auto atDeadline = std::count_if(
         status.begin(), status.end(), [](modules::Rgb color) {
@@ -2802,14 +2802,14 @@ void ErasePickRolloverJourney() {
     Check(art.IsErasing() && beforeDeadline == 8U && atDeadline == 4U,
           "black color-pick crosses millis rollover and immediately starts erase wipe then corner markers");
 
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 150U);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 150U);
     Art ordinaryErase;
     ordinaryErase.Configure(3U, 954U);
     ordinaryErase.BeginConnection();
     Send(ordinaryErase, Art::Op::Enter, 1U);
     Send(ordinaryErase, Art::Op::Tool,
          2U, {1U, 15U, 40U, 90U, 180U});
-    fxe::ManualMillis::AdvanceMs(Art::ERASE_WIPE_MS);
+    fxc::ManualMillis::AdvanceMs(Art::ERASE_WIPE_MS);
     ordinaryErase.Compose(board, status);
     const auto settledMarkers = std::count_if(
         status.begin(), status.end(), [](modules::Rgb color) {
@@ -2817,7 +2817,7 @@ void ErasePickRolloverJourney() {
         });
     Check(settledMarkers == 4U,
           "an ordinary Erase selection crosses millis rollover and completes its wipe on schedule");
-    fxe::ManualMillis::SetNowMs(restoreMs);
+    fxc::ManualMillis::SetNowMs(restoreMs);
 }
 } // namespace
 void SharedLitchcraftPaletteVectors() {
@@ -2866,8 +2866,8 @@ int main() {
     ModeReceiptsSurvivePublicationResync();
     ReplacementPresenceRetainsSparseEdgesAndConnectionOwnership();
     SharedLitchcraftPaletteVectors();
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     UnitJourney();
     PhysicalModeTransitionNotifications();
     EntryChordUsesCapturedEventTime();

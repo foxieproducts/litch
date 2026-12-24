@@ -9,6 +9,7 @@
 namespace runtime::virtual_litch_internal {
 
 void Session::ObserveMotionSample(const hardware::Lis2dw12Sample& sample) {
+    fxc::simulation::ScopedTime timeOverride(NowMs());
     if (!m_sleep.ShouldIgnoreActivity(firmware::SleepTransitionCause::ValidatedMotionOrTap) &&
         m_gamePersistence != nullptr &&
         hardware::HasFourLedSquares(HardwareProfile(m_config).revision)) {
@@ -21,6 +22,7 @@ void Session::ObserveMotionSample(const hardware::Lis2dw12Sample& sample) {
 }
 
 void Session::ObserveWaterAmbientSample(const float lux, const bool available) {
+    fxc::simulation::ScopedTime timeOverride(NowMs());
     m_waterAmbientLux = lux;
     m_waterAmbientAvailable = available;
     CaptureFrame();
@@ -40,16 +42,16 @@ void Session::CaptureWaterSlosh(
                  inputs.menuActive || inputs.menuIntent.menuActive ||
                  inputs.edgeCueIntent.kind != modules::EdgeLedCueKind::None,
              m_sleep.GetState() == firmware::SleepState::Awake,
-             m_settings.ReadValue("MINIMAL_ANIMATIONS", false)}), m_nowMs);
+             m_settings.ReadValue("MINIMAL_ANIMATIONS", false)}), NowMs());
     if (m_waterSamplePending) {
         modules::WaterSloshMotion motion;
         if (mapping.Transform(m_waterSample, motion)) {
-            m_waterSlosh.Observe(motion, m_nowMs);
+            m_waterSlosh.Observe(motion, NowMs());
         }
         m_waterSamplePending = false;
     }
     m_waterSlosh.SetAmbientLight(m_waterAmbientLux, m_waterAmbientAvailable);
-    m_waterSlosh.Update(m_nowMs);
+    m_waterSlosh.Update(NowMs());
 }
 
 } // namespace runtime::virtual_litch_internal

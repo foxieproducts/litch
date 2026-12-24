@@ -1,0 +1,27 @@
+{
+  "commit": "ef76fa825bcb8ef43f66ab5dabba3ccfc9e3b810",
+  "files": {
+    "LICENSE": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04",
+    "PROVENANCE.md": "7b9782748a7571aa0eaabffbe62c1d3a65e533b3cab49ca35b30b000a0ebdbc7",
+    "dart/lib/bluetooth_link.dart": "c6cd9a03964328422f62372de89219134703aa8acc0ef62b145e13b1b5ad8c8e",
+    "dart/lib/bluetooth_recovery.dart": "f1b73c7d762a317689d3a0c26d6813905dbf8f71af03d7c8c6851490946c6746",
+    "dart/lib/connection_session.dart": "b88fdb9039871898472fc93be54b431a66d4f820403731cdc8dfe4b7d5b9870d",
+    "dart/lib/connection_session_codec.dart": "d675a6586c8dc3b9c6b6804a805c9ff2a20328f641c3dd79962e6107ccd0c00f",
+    "dart/lib/diagnostics.dart": "83adbb3062810a878520d78357240ce0e93445ee43a48f1fd3f654865d890675",
+    "dart/lib/object_framing.dart": "b49c0f97f9b9e2152bfb6edf3e9c8636f623893254fe30f6b4e1ea806adeafc9",
+    "dart/lib/object_recovery.dart": "585535becf746258b6d36d852d3f74723b352b643fc2b88ca90ee4bb7c71d0bb",
+    "dart/lib/ota_framing.dart": "00b84cdd22bc26da81786a86823cdc55edb01fa3f5fe38a2b28c23b568122ebc",
+    "dart/lib/ota_update_diagnostics.dart": "e47215ea51b4933bd35352995470f02d0064a320fdacda8d87f7c9b4a5c2c86f",
+    "dart/lib/ota_upload.dart": "781ff45717685b25af79938aef5b40dc380485344a3eae3a45d9d464fd0b96bb",
+    "dart/lib/owner_pairing.dart": "253c7d9e0e61f6e24313e9fcccd2f6f72c3c7d730e685d0d03a045d03ad2f4bc",
+    "dart/lib/settings_sync.dart": "c0c9c0bc1750bb925d9749064a3da917478f826151d94e7959eeeddd29050a0d",
+    "dart/lib/storage.dart": "dc613ef4795b995c08b1e7b587fdf5161538e4c0b0403f7a1caa6bf88239ab7c",
+    "dart/lib/storage_io.dart": "d9ea3944080d853f06747fbffb5c2e56581ddb826bde434c61983fc137e78eaa",
+    "dart/lib/support_collection.dart": "162eeebbca155fd9a0fd75a8de72295674a368df1a13949fa991f28cb690fd28",
+    "dart/lib/support_snapshot.dart": "98bc654e972239d110df94cc93e50d98b66065a7ab1ba3acb48ae2f277d23e88",
+    "dart/lib/virtual_hardware.dart": "5d660a147084d8a5a0f746e9eaa0d51c6ed0eb2732ce10b56bbcb7237ee19b12",
+    "protocol/connection_session_v4.csv": "b1daaafaf3c8c5aa82e98857ee457d5ff7c4f02a77ad8b84cd68810929bbbf37"
+  },
+  "license": "MPL-2.0",
+  "repository": "https://github.com/foxieproducts/cortex"
+}

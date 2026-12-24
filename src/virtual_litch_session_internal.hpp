@@ -14,12 +14,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <vector>
+#include "fxc/virtual_hardware.hpp"
 
 #include "firmware/local_control_requests.hpp"
 #include "firmware/hardware_test_mode.hpp"
 #include "firmware/sleep_transition.hpp"
-#include "foxie_embedded/fixed_string.hpp"
+#include "fxc/fixed_string.hpp"
 #include "hardware/led_layout.hpp"
 #include "hardware/board_hardware_profile.hpp"
 #include "modules/beginner_mode_controller.hpp"
@@ -79,7 +79,7 @@ class CaptureLedRenderer final : public modules::ILedRenderer {
   public:
     CaptureLedRenderer(uint16_t ledCount, bool rgbw);
 
-    uint16_t GetLedCount() const override { return m_ledCount; }
+    uint16_t GetLedCount() const override { return static_cast<uint16_t>(m_pixels.Size()); }
     void Clear() override;
     void SetLedRgb(uint16_t ledIndex,
                    uint8_t r,
@@ -93,16 +93,14 @@ class CaptureLedRenderer final : public modules::ILedRenderer {
     const std::array<virtual_litch_color,
                      VIRTUAL_LITCH_MAX_PHYSICAL_LED_COUNT>&
     Pixels() const {
-        return m_pixels;
+        return m_pixels.Values();
     }
 
   private:
-    uint16_t m_ledCount = 0U;
     bool m_rgbw = false;
     uint16_t m_rgbwWhiteMixScale256 = 256U;
-    std::array<virtual_litch_color,
-               VIRTUAL_LITCH_MAX_PHYSICAL_LED_COUNT>
-        m_pixels{};
+    fxc::simulation::SignalBank<virtual_litch_color,
+                                VIRTUAL_LITCH_MAX_PHYSICAL_LED_COUNT> m_pixels;
 };
 
 class Session final {
@@ -169,7 +167,7 @@ class Session final {
     modules::LitchcraftPersistence& ArtPersistence() { return m_gamePersistence->ArtPersistence(); }
 
     uint64_t PhysicalOccupancyMask() const;
-    uint32_t NowMs() const { return m_nowMs; }
+    uint32_t NowMs() const { return m_hardware.NowMs(); }
     const virtual_litch_state& State() const { return m_current.state; }
     const virtual_litch_semantic_frame& SemanticFrame() const {
         return m_current.semantic;
@@ -178,7 +176,7 @@ class Session final {
         return m_current.physical;
     }
     uint64_t SidePrioritySquareMask() const { return m_sidePrioritySquareMask; }
-    size_t HistoryCount() const { return m_historyCount; }
+    size_t HistoryCount() const { return m_hardware.HistoryCount(); }
     bool TryGetHistory(size_t chronologicalIndex,
                        virtual_litch_history_frame& out) const;
     const virtual_litch_sleep_lifecycle& SleepLifecycle() const {
@@ -284,7 +282,7 @@ class Session final {
     }
     bool BoardOverlayActive() const;
     modules::EdgeLedCueIntent EdgeCueIntent() const {
-        return m_edgeCue.Current(m_nowMs);
+        return m_edgeCue.Current(NowMs());
     }
     bool QuickSettingsActive() const {
         return m_quickSettingsOverlayActive;
@@ -356,9 +354,10 @@ class Session final {
     void CaptureState();
     void CaptureRuntimeHealth();
     void CaptureSleepLifecycle();
-    void AppendHistory();
+    virtual_litch_result Tick(PollPhysicalButtons poll, void* context);
     void SyncBeginnerModePolicy();
     void ComposeControlFeedback(const modules::led_frame_composer::ComposeInputs& presentation);
+    void ObserveGameScan(uint64_t logicalMask);
     void UpdateProductionCoordinator();
     void RecordBoardControlOutcome(
         const modules::ControlMutationOutcome& outcome,
@@ -427,7 +426,7 @@ class Session final {
     uint32_t m_gameResetHoldDurationMs = modules::ResetHoldGestureControllerConfig::DEFAULT_HOLD_MS;
     modules::UiOwner m_gameResetHoldOwner = modules::UiOwner::None;
     bool m_quickSettingsOverlayActive = false;
-    fxe::ElapsedTime m_quickSettingsOverlayIdleElapsed;
+    fxc::ElapsedTime m_quickSettingsOverlayIdleElapsed;
     modules::UiOwner m_quickSettingsOverlayOwner = modules::UiOwner::None;
     uint8_t m_quickSettingsOverlayPhysicalEnd = 0U;
     uint8_t m_quickSettingsOverlaySelectedIndex =
@@ -435,7 +434,7 @@ class Session final {
     modules::MenuLevelOverlay m_menuOverlay;
     modules::BleIdentifyPresentation m_bleIdentify;
     bool m_identifyOverlayActive = false;
-    fxe::FixedString<8> m_displayLabel;
+    fxc::FixedString<8> m_displayLabel;
     modules::EdgeLedCueController m_edgeCue;
     modules::ControlMutationOutcome m_lastBoardControlOutcome{};
     bool m_lastBoardControlOutcomeValid = false;
@@ -454,11 +453,9 @@ class Session final {
     bool m_waterSamplePending = false;
     float m_waterAmbientLux = 0.0F;
     bool m_waterAmbientAvailable = false;
-    uint32_t m_nowMs = 0U;
     uint32_t m_boardObservationSequence = 0U;
     uint32_t m_setupPresentationObservationSequence = 0U;
     bool m_setupPresentationObservationValid = false;
-    uint32_t m_frameSequence = 0U;
     bool m_cpuThinkingVisible = false;
     uint64_t m_sidePrioritySquareMask = 0ULL;
     modules::status_led_frame_adapter::FixedPhysicalStatusOverlay
@@ -480,9 +477,7 @@ class Session final {
     virtual_litch_history_frame m_current{};
     virtual_litch_runtime_health m_runtimeHealthCapture{};
     virtual_litch_sleep_lifecycle m_sleepLifecycle{};
-    std::vector<virtual_litch_history_frame> m_history;
-    size_t m_historyCount = 0U;
-    size_t m_historyWriteIndex = 0U;
+    fxc::simulation::VirtualHardware<virtual_litch_history_frame> m_hardware;
 };
 
 bool IsValidConfig(const virtual_litch_config& config);

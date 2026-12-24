@@ -4,9 +4,9 @@
 #include <stdexcept>
 
 #include "sdk_boundary.hpp"
-#include "foxie_embedded/settings_store.hpp"
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/logger.hpp"
+#include "fxc/settings_store.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/logger.hpp"
 #include <esp32s3/ulp.h>
 
 // Use the pinned SDK's actual instruction encodings with fixture-owned RAM.
@@ -112,7 +112,7 @@ void RunUlpSample() {
 
 void AdvanceUlpTime(unsigned long milliseconds) {
     for (unsigned long index = 0U; index < milliseconds; ++index) {
-        fxe::ManualMillis::AdvanceMs(1U);
+        fxc::ManualMillis::AdvanceMs(1U);
         if (state.ulpPeriod == 0U) continue;
         ++state.ulpElapsedMs;
         if ((state.pulseP1DuringTeardown || state.holdP1ThroughEntry) && !state.deepEntered)
@@ -125,12 +125,12 @@ void AdvanceUlpTime(unsigned long milliseconds) {
 
 struct Journey {
     firmware::SleepController controller;
-    fxe::SettingsStore settings;
+    fxc::SettingsStore settings;
     bool motion = false;
 
     explicit Journey(bool enableMotion = false) : motion(enableMotion) {
         state = {};
-        fxe::ManualMillis::SetNowMs(0U);
+        fxc::ManualMillis::SetNowMs(0U);
         controller.ConfigureHardwareProfile(hardware::BoardHardwareProfileFor(
             hardware::BoardRevision::V3_3S3));
         settings.Doc()["P1_X_DEEP_WAKE_ENABLED"] = false;
@@ -174,16 +174,16 @@ struct Journey {
     void PrepareIdleTimeout() {
         settings.Doc()["SLEEP_TIMEOUT"] = "5m";
         controller.Begin();
-        fxe::ManualMillis::SetNowMs(300000U);
+        fxc::ManualMillis::SetNowMs(300000U);
         controller.Update(settings, 300000U, firmware::SleepSuppression::Allow);
         Check(controller.GetRequestOrigin() == firmware::SleepRequestOrigin::Idle &&
                   controller.GetState() == firmware::SleepState::Countdown,
               "actual five-minute inactivity owner requests Idle sleep");
-        fxe::ManualMillis::SetNowMs(303000U);
+        fxc::ManualMillis::SetNowMs(303000U);
         controller.Update(settings, 303000U, firmware::SleepSuppression::Allow);
         Check(controller.GetState() == firmware::SleepState::Fading,
               "idle timeout completes its real three-second count-up before fade");
-        fxe::ManualMillis::SetNowMs(303500U);
+        fxc::ManualMillis::SetNowMs(303500U);
         controller.Update(settings, 303500U, firmware::SleepSuppression::Allow);
         Check(firmware::RunSleepLifecycleStep(controller, Preparation(), Entry()) ==
                   firmware::SleepLifecycleResult::Pending,
@@ -438,8 +438,8 @@ extern "C" esp_err_t ulp_run(uint32_t entry) {
 extern "C" void ulp_timer_stop() { sleep_sdk::state.ulpRunning = false; }
 
 int main() {
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
-    fxe::SetMinLevel(fxe::Level::ERROR);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
+    fxc::SetMinLevel(fxc::Level::ERROR);
     sleep_sdk::SuccessfulAppSleep(false);
     sleep_sdk::SuccessfulAppSleep(true);
     sleep_sdk::CompareAppAndIdleEntry();

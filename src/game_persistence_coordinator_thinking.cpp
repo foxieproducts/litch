@@ -318,7 +318,7 @@ bool GamePersistenceCoordinator::QuiesceAllThinking() {
         // Reap only after the final publication and worker statistics are copied.
         CollectPonderResult();
     }
-    m_cpuRetryElapsed = fxe::ElapsedTime{};
+    m_cpuRetryElapsed = fxc::ElapsedTime{};
     m_cpuThinkingEstimate.Clear();
     m_stateMachine.SetCpuThinkingActive(false);
     if (m_vsCpuThinking) RetireThinkDiagnostics(ThinkRequestKind::Cpu);
@@ -359,7 +359,7 @@ void GamePersistenceCoordinator::RequestCancelCpuWork() {
     CancelPonder(true);
     StopBenchmark();
     RetireThinkDiagnostics(ThinkRequestKind::Cpu);
-    m_cpuRetryElapsed = fxe::ElapsedTime{};
+    m_cpuRetryElapsed = fxc::ElapsedTime{};
     m_cpuThinkingEstimate.Clear();
     m_stateMachine.SetCpuThinkingActive(false);
     ClearPendingCpuMoveSelection();
@@ -686,7 +686,7 @@ void GamePersistenceCoordinator::BeginHintSearch(ThinkConfig& config) {
     if (!IsCurrentHintAnalysisPosition()) {
         m_hintAnalysisFen = m_cachedFen;
         m_hintAnalysisDuckSquare = IsDuckGame() ? m_duckSquare : INVALID_DUCK_SQUARE;
-        m_hintInitialWindow = fxe::ElapsedTime{};
+        m_hintInitialWindow = fxc::ElapsedTime{};
         m_hintCompletedDifficulty = 0U;
         m_hintCalculatedMs = 0U;
         m_hintScannedNodes = 0U;
@@ -735,7 +735,7 @@ void GamePersistenceCoordinator::RequestCancelAllThinking() {
     StopBenchmark();
     RetireThinkDiagnostics(ThinkRequestKind::Cpu);
     RetireThinkDiagnostics(ThinkRequestKind::Hint);
-    m_cpuRetryElapsed = fxe::ElapsedTime{};
+    m_cpuRetryElapsed = fxc::ElapsedTime{};
     m_cpuThinkingEstimate.Clear();
     m_stateMachine.SetCpuThinkingActive(false);
     m_stateMachine.SetHintThinkingActive(false);
@@ -772,7 +772,7 @@ CpuThinkingPresentation GamePersistenceCoordinator::GetCpuThinkingPresentation()
     if (!m_vsCpuThinking) {
         if (!m_connectedRequestActive || m_connectedPurpose != 2U) return {};
         const char side = m_engineDerived.sideToMove == SideToMove::White ? 'w' : 'b';
-        return {side, static_cast<uint32_t>(fxe::Millis() - m_connectedRequestAtMs) / 500U, 0U};
+        return {side, static_cast<uint32_t>(fxc::Millis() - m_connectedRequestAtMs) / 500U, 0U};
     }
     CpuThinkingPresentation out = m_cpuThinkingEstimate.Snapshot();
     if (!UsesAsyncThinkWorker() || ThinkWorker().PublishedNodeCount() == 0U) {

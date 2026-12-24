@@ -3,7 +3,7 @@
 #include "modules/beginner_mode_controller.hpp"
 #include "modules/led_frame_composer.hpp"
 #include "modules/settle_animation_setting.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/vs_cpu_turn.hpp"
 #include "runtime/game_state_machine.hpp"
 
@@ -85,7 +85,7 @@ bool IsAutomaticHintHandoffActive(
     const SettingsStore& settings) {
     if (stateMachine.IsMoveSettlingActive()) return true;
     const auto& render = stateMachine.GetRenderState();
-    const auto outgoing = render.turnIndicator.SampleOther(fxe::Millis());
+    const auto outgoing = render.turnIndicator.SampleOther(fxc::Millis());
     if (outgoing.motion != 0U || outgoing.steady != 0U) return true;
 
     if (!render.acceptedPlacementHandoffActive ||

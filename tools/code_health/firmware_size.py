@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Deterministic firmware artifact size snapshots and comparisons.
 
-This module deliberately reports measurements; it does not define or enforce
-size thresholds.  Artifact byte size and linked ELF usage are kept separate
-because PlatformIO derives the latter from sections in ``firmware.elf`` while
-the former is the exact update image delivered to a device.
+Measure update image bytes separately from linked ELF usage reported by
+ESP-IDF. Thresholds are a product policy.
 """
 
 from __future__ import annotations
@@ -21,26 +19,8 @@ from typing import Any, Mapping
 
 SCHEMA_VERSION = 1
 _HASH_CHUNK_BYTES = 1024 * 1024
-_MAX_PLATFORMIO_LOG_BYTES = 16_000_000
 _MAX_NATIVE_SIZE_REPORT_BYTES = 4_000_000
 
-_ANSI_ESCAPE_RE = re.compile(
-    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))"
-)
-_PROCESSING_RE = re.compile(r"^\s*Processing\s+([A-Za-z0-9_.-]+)\s+\(")
-_SIZE_RE = re.compile(
-    r"\b(?P<kind>RAM|Flash)\s*:\s*.*?"
-    r"\bused\s+(?P<used>[0-9][0-9,]*)\s+bytes\s+from\s+"
-    r"(?P<capacity>[0-9][0-9,]*)\s+bytes\b",
-    flags=re.IGNORECASE,
-)
-_PLATFORM_METADATA_RE = re.compile(
-    r"^\s*PLATFORM:\s*(?P<name>.*?)\s+\((?P<version>[^)]+)\)(?:\s*>.*)?$",
-    flags=re.IGNORECASE,
-)
-_PACKAGE_RE = re.compile(
-    r"^\s*-\s+(?P<name>[A-Za-z0-9_.-]+)\s+@\s+(?P<version>.+?)\s*$"
-)
 _WINDOWS_ABSOLUTE_RE = re.compile(r"^[A-Za-z]:[\\/]")
 
 
@@ -49,8 +29,6 @@ _TARGET_CONFIGURATIONS: dict[str, dict[str, Any]] = {
         "environment": "litch-esp32c3",
         "chip": "esp32c3",
         "framework": "arduino",
-        "platform": "platformio/espressif32@6.12.0",
-        "platformio_section": "env:litch-esp32c3",
         "physical_flash_bytes": 4 * 1024 * 1024,
         "physical_flash_provenance": {
             "source": "boards/litch_esp32c3.json",
@@ -166,7 +144,7 @@ def _parse_capacity_bytes(value: Any) -> int | None:
 
 
 def canonical_target(target: str) -> str:
-    """Return the canonical PlatformIO environment name for a supported target."""
+    """Return the canonical identifier for a supported target."""
 
     normalized = target.strip().lower()
     canonical = _TARGET_ALIASES.get(normalized, normalized)
@@ -241,140 +219,16 @@ def _measured_usage(used: int, capacity: int) -> dict[str, int | str | None]:
     }
 
 
-def _clean_platformio_output(text: str) -> str:
-    return _ANSI_ESCAPE_RE.sub("", text).replace("\r", "\n")
-
-
-def parse_platformio_size_log(
-    text: str,
-    *,
-    target: str | None = None,
-) -> dict[str, Any]:
-    """Parse exact linked RAM/flash usage from PlatformIO console output.
-
-    A combined log may contain multiple ``Processing <environment>`` sections.
-    Passing ``target`` prevents a metric from another environment being
-    silently attributed to the requested firmware.
-    """
-
-    canonical = canonical_target(target) if target is not None else None
-    records: dict[str | None, dict[str, tuple[int, int]]] = {}
-    current_environment: str | None = None
-
-    for line in _clean_platformio_output(text).splitlines():
-        processing_match = _PROCESSING_RE.search(line)
-        if processing_match is not None:
-            current_environment = processing_match.group(1).lower()
-            records.setdefault(current_environment, {})
-            continue
-
-        size_match = _SIZE_RE.search(line)
-        if size_match is None:
-            continue
-        kind = size_match.group("kind").lower()
-        used = int(size_match.group("used").replace(",", ""))
-        capacity = int(size_match.group("capacity").replace(",", ""))
-        environment_records = records.setdefault(current_environment, {})
-        if kind in environment_records and environment_records[kind] != (used, capacity):
-            subject = current_environment or "unscoped output"
-            raise ValueError(
-                f"PlatformIO log contains conflicting {kind.upper()} summaries for {subject}"
-            )
-        environment_records[kind] = (used, capacity)
-
-    populated = {environment: values for environment, values in records.items() if values}
-    selected_environment: str | None
-    selected: dict[str, tuple[int, int]]
-    if canonical is not None and canonical in populated:
-        selected_environment = canonical
-        selected = populated[canonical]
-    elif canonical is not None and None in populated and len(populated) == 1:
-        selected_environment = None
-        selected = populated[None]
-    elif canonical is None and len(populated) == 1:
-        selected_environment, selected = next(iter(populated.items()))
-    elif canonical is None and len(populated) > 1:
-        raise ValueError("PlatformIO log contains multiple environments; target is required")
-    else:
-        selected_environment = canonical
-        selected = {}
-
-    subject = canonical or selected_environment or "requested target"
-    result: dict[str, Any] = {"environment": selected_environment}
-    for kind, display_name in (("ram", "RAM"), ("flash", "Flash")):
-        if kind in selected:
-            result[kind] = _measured_usage(*selected[kind])
-        else:
-            result[kind] = _unavailable_usage(
-                f"PlatformIO log did not contain a {display_name} summary for {subject}"
-            )
-    return result
-
-
-def parse_platformio_toolchain_log(
-    text: str,
-    *,
-    target: str,
-) -> dict[str, Any]:
-    """Extract target-scoped platform/framework/toolchain package versions."""
-
-    canonical = canonical_target(target)
-    records: dict[str, dict[str, Any]] = {}
-    current_environment: str | None = None
-    for line in _clean_platformio_output(text).splitlines():
-        processing_match = _PROCESSING_RE.search(line)
-        if processing_match is not None:
-            current_environment = processing_match.group(1).lower()
-            records.setdefault(current_environment, {"platform": None, "packages": {}})
-            continue
-        if current_environment is None:
-            continue
-        platform_match = _PLATFORM_METADATA_RE.match(line)
-        if platform_match is not None:
-            records[current_environment]["platform"] = {
-                "name": platform_match.group("name").strip(),
-                "version": platform_match.group("version").strip(),
-            }
-            continue
-        package_match = _PACKAGE_RE.match(line)
-        if package_match is not None:
-            records[current_environment]["packages"][package_match.group("name")] = (
-                package_match.group("version").strip()
-            )
-
-    selected = records.get(canonical)
-    if selected is None:
-        return {
-            "status": "unavailable",
-            "platform": None,
-            "framework_packages": [],
-            "toolchain_packages": [],
-            "packages": [],
-            "unavailable_reason": (
-                f"PlatformIO log did not contain toolchain metadata for {canonical}"
-            ),
-        }
-    packages = [
-        {"name": name, "version": version}
-        for name, version in sorted(selected["packages"].items())
-    ]
-    present = selected["platform"] is not None or bool(packages)
-    return {
-        "status": "measured" if present else "unavailable",
-        "platform": selected["platform"],
-        "framework_packages": [
-            item for item in packages if item["name"].startswith("framework-")
-        ],
-        "toolchain_packages": [
-            item for item in packages if item["name"].startswith("toolchain-")
-        ],
-        "packages": packages,
-        "unavailable_reason": (
-            None
-            if present
-            else f"PlatformIO log contained no toolchain metadata for {canonical}"
-        ),
-    }
+def read_size_report(path: Path) -> Mapping[str, Any]:
+    """Read a bounded ESP-IDF json2 report for an imported image."""
+    with path.open("rb") as source:
+        data = source.read(_MAX_NATIVE_SIZE_REPORT_BYTES + 1)
+    if len(data) > _MAX_NATIVE_SIZE_REPORT_BYTES:
+        raise ValueError("ESP-IDF size report exceeds byte limit")
+    report = json.loads(data)
+    if not isinstance(report, dict):
+        raise ValueError("expected an ESP-IDF size report object")
+    return report
 
 
 def _unavailable_toolchain(reason: str) -> dict[str, Any]:
@@ -506,8 +360,6 @@ def _linked_usage(
     *,
     target: str,
     configuration: Mapping[str, Any],
-    platformio_log_text: str | None,
-    platformio_log_path: str | Path | None,
     native_size_report: Mapping[str, Any] | None,
     native_toolchain: str | None,
     native_size_source_path: str | Path | None,
@@ -522,67 +374,19 @@ def _linked_usage(
             toolchain=native_toolchain,
             repository_root=repository_root,
         )
-    if platformio_log_text is not None and platformio_log_path is not None:
-        raise ValueError("provide PlatformIO log text or a log path, not both")
-
-    source_path: str | None = None
-    unavailable_reason: str | None = None
-    log_text = platformio_log_text
-    if platformio_log_path is not None:
-        source_path = scrub_path(platformio_log_path, repository_root=repository_root)
-        log_candidate = Path(platformio_log_path)
-        if not log_candidate.is_file():
-            unavailable_reason = "PlatformIO log not found"
-        else:
-            try:
-                if log_candidate.stat().st_size > _MAX_PLATFORMIO_LOG_BYTES:
-                    unavailable_reason = (
-                        f"PlatformIO log exceeds {_MAX_PLATFORMIO_LOG_BYTES} byte limit"
-                    )
-                else:
-                    log_text = log_candidate.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                unavailable_reason = "PlatformIO log could not be read"
-    elif platformio_log_text is not None:
-        source_path = None
-    else:
-        unavailable_reason = "PlatformIO log not supplied"
-
-    if log_text is None:
-        parsed = {
-            "environment": target,
-            "ram": _unavailable_usage(unavailable_reason or "PlatformIO log unavailable"),
-            "flash": _unavailable_usage(unavailable_reason or "PlatformIO log unavailable"),
+    reason = "ESP-IDF size report not supplied"
+    result = {
+        "source": {"kind": "unavailable", "path": None},
+        "environment": target,
+        "toolchain": _unavailable_toolchain(reason),
+    }
+    for kind, key in (("ram", "static_ram_bytes"), ("flash", "application_slot_bytes")):
+        result[kind] = {
+            **_unavailable_usage(reason),
+            "configured_capacity_bytes": configuration[key],
+            "capacity_matches_configuration": None,
         }
-        toolchain = _unavailable_toolchain(
-            unavailable_reason or "PlatformIO log unavailable"
-        )
-    else:
-        parsed = parse_platformio_size_log(log_text, target=target)
-        toolchain = parse_platformio_toolchain_log(log_text, target=target)
-
-    capacity_fields = {
-        "ram": int(configuration["static_ram_bytes"]),
-        "flash": int(configuration["application_slot_bytes"]),
-    }
-    for kind, configured_capacity in capacity_fields.items():
-        metric = parsed[kind]
-        metric["configured_capacity_bytes"] = configured_capacity
-        observed_capacity = metric["capacity_bytes"]
-        metric["capacity_matches_configuration"] = (
-            observed_capacity == configured_capacity if observed_capacity is not None else None
-        )
-
-    return {
-        "source": {
-            "kind": "platformio_log",
-            "path": source_path,
-        },
-        "environment": parsed["environment"],
-        "ram": parsed["ram"],
-        "flash": parsed["flash"],
-        "toolchain": toolchain,
-    }
+    return result
 
 
 def _native_linked_usage(
@@ -657,8 +461,6 @@ def create_firmware_size_snapshot(
     role: str,
     artifact_path: str | Path | None,
     repository_root: str | Path | None = None,
-    platformio_log_text: str | None = None,
-    platformio_log_path: str | Path | None = None,
     native_size_report: Mapping[str, Any] | None = None,
     native_size_source_path: str | Path | None = None,
     native_toolchain: str | None = None,
@@ -693,8 +495,6 @@ def create_firmware_size_snapshot(
     linked_usage = _linked_usage(
         target=canonical,
         configuration=configuration,
-        platformio_log_text=platformio_log_text,
-        platformio_log_path=platformio_log_path,
         native_size_report=native_size_report,
         native_toolchain=native_toolchain,
         native_size_source_path=native_size_source_path,

@@ -1,6 +1,6 @@
 #include "modules/board_owner_pairing_runtime.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/animation_timing.hpp"
 #include "modules/menu_level_overlay.hpp"
 
@@ -134,7 +134,7 @@ BoardOwnerPairingRuntime::PhysicalPresentation BoardOwnerPairingRuntime::Present
         out.cue = PhysicalCue::Clear;
         out.text = "X+O";
         out.nextAction = m_holdingClear ? "keep-holding-both" : "hold-both-2-seconds";
-        const uint32_t heldMs = m_holdingClear ? fxe::Millis() - m_holdStartedMs : 0U;
+        const uint32_t heldMs = m_holdingClear ? fxc::Millis() - m_holdStartedMs : 0U;
         out.progress256 = heldMs >= CLEAR_HOLD_MS ? 256U :
             static_cast<uint16_t>(heldMs * 256U / CLEAR_HOLD_MS);
     } else if (m_clearFeedbackActive) {
@@ -142,7 +142,7 @@ BoardOwnerPairingRuntime::PhysicalPresentation BoardOwnerPairingRuntime::Present
         out.cue = m_clearFeedbackSucceeded ? PhysicalCue::Cleared : PhysicalCue::Clearing;
         out.nextAction = m_clearFeedbackSucceeded ? "pair-from-app" : "wait";
     } else if (m_consentAcknowledgmentActive && m_custody.GetReason() == Reason::None &&
-               fxe::Millis() - m_consentAcknowledgmentStartedMs < CUE_FADE_MS) {
+               fxc::Millis() - m_consentAcknowledgmentStartedMs < CUE_FADE_MS) {
         out.active = true;
         out.cue = PhysicalCue::Confirmed;
         out.nextAction = m_custody.GetOperation() != Controller::Operation::None
@@ -162,13 +162,13 @@ void BoardOwnerPairingRuntime::UpdatePhysicalCue() {
     m_previousPhysicalCue = m_physicalCue;
     m_previousPhysicalCueStartedMs = m_physicalCueStartedMs;
     m_physicalCue = next;
-    m_physicalCueStartedMs = fxe::Millis();
+    m_physicalCueStartedMs = fxc::Millis();
 }
 
 BoardOwnerPairingRuntime::CueSnapshot BoardOwnerPairingRuntime::CaptureCue() const {
     const auto presentation = Presentation();
     return {presentation.cue, m_previousPhysicalCue,
-        presentation.cue == m_physicalCue ? m_physicalCueStartedMs : fxe::Millis(),
+        presentation.cue == m_physicalCue ? m_physicalCueStartedMs : fxc::Millis(),
         m_previousPhysicalCueStartedMs, m_clearFeedbackStartedMs, m_clearFeedbackSucceededMs,
         m_consentAcknowledgmentStartedMs, m_startedMs, m_holdStartedMs, m_end,
         presentation.active, m_holdingClear, PairPrompt()};
@@ -180,7 +180,7 @@ void BoardOwnerPairingRuntime::ComposePerimeterCue(
     const auto cue = input.cue;
     const bool holding = cue == PhysicalCue::Clear && input.holdingClear;
     if (!holding && !IsPerimeterCue(cue)) return;
-    const uint32_t now = fxe::Millis();
+    const uint32_t now = fxc::Millis();
     const uint32_t started = input.startedMs;
     const uint32_t age = now - (holding ? input.holdStartedMs :
         cue == PhysicalCue::Cleared ? input.clearSucceededMs : started);
@@ -216,13 +216,13 @@ void BoardOwnerPairingRuntime::ComposePhysicalCue(const CueSnapshot& captured,
     bool controlBanksSwapped) {
     auto input = captured;
     if (input.cue == PhysicalCue::Cleared &&
-        fxe::Millis() - input.clearSucceededMs >= CLEAR_FEEDBACK_MS) return;
+        fxc::Millis() - input.clearSucceededMs >= CLEAR_FEEDBACK_MS) return;
     if (input.cue == PhysicalCue::Confirmed &&
-        fxe::Millis() - input.consentStartedMs >= CUE_FADE_MS) return;
+        fxc::Millis() - input.consentStartedMs >= CUE_FADE_MS) return;
     ComposePerimeterCue(input, overlay);
     if (!input.active) return;
     if (input.cue == PhysicalCue::Confirmed) {
-        const uint32_t elapsed = fxe::Millis() - input.consentStartedMs;
+        const uint32_t elapsed = fxc::Millis() - input.consentStartedMs;
         overlay.controlAccentAlpha255 = FadeAlpha(
             elapsed < CUE_FADE_MS ? CUE_FADE_MS - elapsed : 0U);
         for (uint8_t bank = 0U; bank < 2U; ++bank) {
@@ -234,12 +234,12 @@ void BoardOwnerPairingRuntime::ComposePhysicalCue(const CueSnapshot& captured,
         return;
     }
     const bool clear = input.cue == PhysicalCue::Clear;
-    const uint32_t pulse = (fxe::Millis() - input.promptStartedMs) % CLEAR_PROMPT_PULSE_MS;
+    const uint32_t pulse = (fxc::Millis() - input.promptStartedMs) % CLEAR_PROMPT_PULSE_MS;
     const uint32_t triangle = pulse < CLEAR_PROMPT_PULSE_MS / 2U
         ? pulse : CLEAR_PROMPT_PULSE_MS - pulse;
     const uint16_t scale = static_cast<uint16_t>(128U + (input.holdingClear
-        ? (fxe::Millis() - input.holdStartedMs >= CLEAR_HOLD_MS ? 256U :
-              (fxe::Millis() - input.holdStartedMs) * 256U / CLEAR_HOLD_MS) * 128U / 256U
+        ? (fxc::Millis() - input.holdStartedMs >= CLEAR_HOLD_MS ? 256U :
+              (fxc::Millis() - input.holdStartedMs) * 256U / CLEAR_HOLD_MS) * 128U / 256U
         : 128U - triangle * 128U / (CLEAR_PROMPT_PULSE_MS / 2U)));
     const Rgb blue = ScaleRgbSaturatingBy256({0U, 96U, 255U}, clear ? scale : 256U);
     const uint8_t bank = static_cast<uint8_t>((input.end == 1U) != controlBanksSwapped);
@@ -258,7 +258,7 @@ void BoardOwnerPairingRuntime::ComposePhysicalCue(const CueSnapshot& captured,
     }
     Rgb o = blue;
     Rgb x = blue;
-    const bool firstHalf = (fxe::Millis() / 400U) % 2U == 0U;
+    const bool firstHalf = (fxc::Millis() / 400U) % 2U == 0U;
     if (input.cue == PhysicalCue::Restart) {
         o = RGB_BLACK;
         x = firstHalf ? RGB_RED : RGB_BLACK;
@@ -293,7 +293,7 @@ bool BoardOwnerPairingRuntime::SyncPhysicalMessage(const CueSnapshot& input,
         // The readable glyph is four columns wide. Overlapping two-letter
         // windows expose the whole restart abbreviation on the eight-column
         // board instead of silently clipping its third character.
-        const char* text = (fxe::Millis() / 800U) % 2U == 0U ? "RS" : "ST";
+        const char* text = (fxc::Millis() / 800U) % 2U == 0U ? "RS" : "ST";
         if (!wasVisible || !overlay.IsActive() || overlay.Text() != text) {
             overlay.SetOwner(p2 ? UiOwner::P2 : UiOwner::P1);
             overlay.ShowMessage(text, RGB_RED, background);

@@ -53,7 +53,7 @@ void WriteWhiteSquaresOn(modules::SettingsStore& settings, bool whiteSquaresOn);
 uint8_t ComputeMenuValue01_255ForQuickSettings(uint8_t optionIndex, int value);
 
 const char* UserButtonToString(modules::UserButton button);
-const char* ButtonEventToString(fxe::Button::Event event);
+const char* ButtonEventToString(fxc::Button::Event event);
 
 ToggleGate EvaluateFlipSidesToggleGate(const FirmwareSystem& sys);
 ToggleGate EvaluateFirstPlayerToggleGate(const FirmwareSystem& sys);

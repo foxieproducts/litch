@@ -236,11 +236,11 @@ class IncrementalHistoryTests(unittest.TestCase):
             scan_tracked_secrets.build_report(self.root, self.cache, digest)
 
     def test_ignored_build_dependency_attributes_without_history_allow_exact_cache_export(self) -> None:
-        (self.root / ".gitignore").write_text(".pio/\n")
+        (self.root / ".gitignore").write_text("build/\n")
         self.commit("ignore ordinary build dependencies")
         self.initial = self.git("rev-parse", "HEAD")
         digest = self.make_cache()
-        dependency = self.root / ".pio/libdeps/litch-esp32s3/NeoPixelBus"
+        dependency = self.root / "build/_deps/arduinojson-src"
         dependency.mkdir(parents=True)
         attributes = dependency / ".gitattributes"
         attributes.write_text("*.txt -diff\n")

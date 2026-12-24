@@ -11,7 +11,7 @@
 // boundary. The actual shipping task/admission/cancel/client code is below.
 #include "NimBLEDevice.h"
 #include "freertos/task.h"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/factory_radio_protocol.hpp"
 #include "nimble/nimble/include/nimble/nimble_npl.h"
 
@@ -304,8 +304,8 @@ int main() {
     using namespace factory_ble_fixture;
     int failures = 0;
     const auto check = [&](bool ok, const char* message) { if (!ok) { ++failures; std::printf("[FAIL] %s\n", message); } };
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     firmware::SettingsFactoryTaskStorage workerStorage;
     modules::FactoryTestBleService service;
     service.SetFactoryDutTaskStorage(workerStorage);
@@ -342,7 +342,7 @@ int main() {
           "GATT starts asynchronously without blocking local inputs");
     WaitFor([] { return readEntered; });
     check(service.HasFactoryBleCandidate(), "eligible discovery is visible separately from proof");
-    fxe::ManualMillis::SetNowMs(5000U);
+    fxc::ManualMillis::SetNowMs(5000U);
     pauseCancel = true;
     std::thread timeoutCaller([&] { service.PollFactoryBleDut(1U, 2U, false, proof); });
     WaitFor([] { return cancelEntered; });
@@ -364,7 +364,7 @@ int main() {
           "late proof cannot cross replacement nonce and quiescent SDK client/task are released once");
 
     blockRead = false; holdTail = true; tailEntered = false;
-    fxe::ManualMillis::SetNowMs(11000U);
+    fxc::ManualMillis::SetNowMs(11000U);
     check(service.PollFactoryBleDut(3U, 4U, false, proof) == modules::FactoryBleDutResult::Pending,
           "fresh session recreates only one dedicated client/task");
     WaitFor([] { return tailEntered; });

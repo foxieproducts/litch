@@ -38,8 +38,8 @@ virtual_litch_config BootDeliveryConfig() {
     return config;
 }
 void StoredArtworkComposeClockBoundary() {
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium; store::FrameStore frames(medium.Ops()); stream::FrameStream pager;
     SeedBootPages(frames,pager); Service(pager,frames);
     modules::LitchcraftSession art; art.AttachFrameStream(&pager);
@@ -48,14 +48,14 @@ void StoredArtworkComposeClockBoundary() {
     modules::BoardLedFrame semantic{};
     std::array<modules::Rgb,modules::EDGE_LED_COUNT> status{};
     for (uint16_t index=0U;index<3U;++index) {
-        fxe::ManualMillis::SetNowMs(index*100U);
+        fxc::ManualMillis::SetNowMs(index*100U);
         boot.UpdateArtwork(art,false); art.Compose(semantic,status);
         Check(art.IsBootArtworkPlaying() && art.SelectedFrame()==index,
               "clock-boundary journey samples each authored frame through the boot owner");
         boot.Presented();art.NoteBootArtworkPresented(); Service(pager,frames);
     }
-    fxe::ManualMillis::SetNowMs(299U);boot.UpdateArtwork(art,false);
-    fxe::ManualMillis::SetNowMs(300U);art.Compose(semantic,status);
+    fxc::ManualMillis::SetNowMs(299U);boot.UpdateArtwork(art,false);
+    fxc::ManualMillis::SetNowMs(300U);art.Compose(semantic,status);
     hardware::PhysicalLedFrame accepted{};
     boot.Apply(accepted,false,true,&semantic);
     Check(art.IsBootArtworkPlaying() && art.SelectedFrame()==2U &&
@@ -73,8 +73,8 @@ void StoredArtworkComposeClockBoundary() {
 }
 
 void StoredArtworkDelayedAndDenied() {
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     stream::FrameStream pager;
@@ -144,8 +144,8 @@ void StoredArtworkDelayedAndDenied() {
         "next=Play root=unchanged bypass=SDK/radio/electrical");
 }
 void StoredArtworkRequestedPageFailure(bool corrupt) {
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     stream::FrameStream pager;

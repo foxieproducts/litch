@@ -1,6 +1,6 @@
 #include "modules/board_owner_pairing_runtime.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace modules {
 
@@ -89,7 +89,7 @@ bool BoardOwnerPairingRuntime::Begin(const Command& command,
     m_attempt = command.attempt;
     m_end = command.physicalEnd;
     m_promptEnd = command.physicalEnd;
-    m_startedMs = fxe::Millis();
+    m_startedMs = fxc::Millis();
     m_clearFeedbackActive = false;
     m_consentAcknowledgmentActive = false;
     // Each button must have been released after any pre-existing hold before a
@@ -141,7 +141,7 @@ bool BoardOwnerPairingRuntime::ConfirmPendingConsent(const PendingConsent consen
         !m_custody.ConfirmPair(m_attempt, m_claim.handle, m_claim.epoch, consent.physicalEnd)) return false;
     m_end = consent.physicalEnd;
     m_consentAcknowledgmentActive = true;
-    m_consentAcknowledgmentStartedMs = fxe::Millis();
+    m_consentAcknowledgmentStartedMs = fxc::Millis();
     RetainHeldTail();
     return true;
 }
@@ -226,7 +226,7 @@ bool BoardOwnerPairingRuntime::SelectLocalClear(uint16_t attempt,
     m_localClearAlreadyAbsent = alreadyClear;
     m_attempt = attempt;
     m_end = physicalEnd;
-    m_startedMs = fxe::Millis();
+    m_startedMs = fxc::Millis();
     m_holdingClear = false;
     RetainHeldTail();
     return true;
@@ -243,7 +243,7 @@ bool BoardOwnerPairingRuntime::ConfirmClear(uint16_t attempt, uint8_t physicalEn
     m_holdingClear = false;
     m_clearFeedbackActive = true;
     m_clearFeedbackSucceeded = alreadyClear;
-    m_clearFeedbackStartedMs = fxe::Millis();
+    m_clearFeedbackStartedMs = fxc::Millis();
     m_clearFeedbackSucceededMs = alreadyClear ? m_clearFeedbackStartedMs : 0U;
     RetainHeldTail();
     return true;
@@ -315,7 +315,7 @@ void BoardOwnerPairingRuntime::Poll() {
           m_custody.GetPhase() == Controller::Phase::SavingOwner)) {
         m_custody.PollPersistence();
     }
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     if (m_localClearAlreadyAbsent && !AlreadyClear()) LeaveLocalClear();
     if (PairPrompt() && nowMs - m_startedMs >= CLAIM_WINDOW_MS) {
         (void)m_custody.CancelPair(m_attempt, m_claim.handle, m_claim.epoch,

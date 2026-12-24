@@ -30,7 +30,7 @@ bool GameStateMachine::IsPlacementTargetReady(uint64_t target) const {
 bool GameStateMachine::PlacementMatchIsSettled(const OccupancyDiff& diff) const {
     const auto& board = m_chessInteractionModel.board;
     return board.valid && !diff.IsMismatch() &&
-           fxe::ElapsedTime(board.stableSinceMs).HasElapsed(m_config.placementStableRequiredMs) &&
+           fxc::ElapsedTime(board.stableSinceMs).HasElapsed(m_config.placementStableRequiredMs) &&
            IsSensorsStableForPlacement();
 }
 
@@ -113,7 +113,7 @@ void GameStateMachine::ExitPlacementMode() {
         ChessInteractionPhase::Correction) {
         ReduceInteraction(
             ChessInteractionEvent::MakeBoardObservation(
-                fxe::Millis(),
+                fxc::Millis(),
                 m_chessInteractionModel.board.sequence + 1U,
                 0ULL,
                 m_chessInteractionModel.board.occupiedMask));

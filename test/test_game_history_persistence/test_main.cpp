@@ -4,7 +4,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/initial_fen.hpp"
@@ -166,8 +166,8 @@ bool GenerateIdentity(void* context, modules::game_history::GameId& id) {
 }
 
 void TestDamagedArchiveSurvivesCoordinatorSave(const size_t damageLength) {
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     modules::SettingsStoreConfig cfg;
     cfg.path = "build/test_history_auxiliary_recovery.json";
     std::remove(cfg.path);
@@ -226,8 +226,8 @@ void TestDamagedArchiveSurvivesCoordinatorSave(const size_t damageLength) {
 
 
 void TestLegacyMigrationWaitsForUserSaveWithoutDroppingUndo() {
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     modules::SettingsStoreConfig cfg;
     cfg.path = "build/test_history_identity_migration.json";
     std::remove(cfg.path);
@@ -271,13 +271,13 @@ void TestLegacyMigrationWaitsForUserSaveWithoutDroppingUndo() {
         ++saves;
         return true;
     });
-    fxe::ManualMillis::AdvanceMs(cfg.mustSaveDelayMs + cfg.deferredSaveDelayMs + 1U);
+    fxc::ManualMillis::AdvanceMs(cfg.mustSaveDelayMs + cfg.deferredSaveDelayMs + 1U);
     settings.Update();
     Check(saves == 0U && readSaved() == legacyBytes,
           "ordinary boot migration neither schedules a save nor rewrites the durable legacy primary");
     settings.Doc()["MINIMAL_ANIMATIONS"] = true;
     settings.MarkDirty();
-    fxe::ManualMillis::AdvanceMs(cfg.deferredSaveDelayMs + 1U);
+    fxc::ManualMillis::AdvanceMs(cfg.deferredSaveDelayMs + 1U);
     settings.Update();
     Check(saves == 1U,
           "next user setting save includes migrated identity and intact Undo");
@@ -295,8 +295,8 @@ void TestLegacyMigrationWaitsForUserSaveWithoutDroppingUndo() {
 }
 
 void TestCaptureExhaustionSurvivesReboot(const bool revisionLimit) {
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     modules::SettingsStoreConfig cfg;
     cfg.path = "build/test_history_exhaustion.json";
     std::remove(cfg.path);

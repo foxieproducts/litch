@@ -20,7 +20,6 @@ def build_bridge(engine, work, source=Path(__file__).with_suffix(".cpp")):
     bridge = work / (source.stem + ".so")
     subprocess.run(["c++", "-O2", "-std=c++17", "-shared", "-fPIC", "-I" + str(engine / "include"),
                     "-I" + str(engine / "vendor/mcu-max/src"),
-                    "-I" + str(engine / "third_party/foxie_embedded/include"),
                     str(source), str(work / "build/liblitch_max.a"),
                     "-o", str(bridge)], check=True)
     return bridge

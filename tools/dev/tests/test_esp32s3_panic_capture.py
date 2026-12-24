@@ -35,7 +35,7 @@ CONSOLE = r"""
 #include <functional>
 #include <initializer_list>
 #include <cstring>
-namespace fxe {
+namespace fxc {
 class Console {
  public:
   struct Args {
@@ -70,7 +70,7 @@ MAIN = r"""
 #include <thread>
 #include <type_traits>
 #include "sdk.hpp"
-#include "foxie_embedded/console.hpp"
+#include "fxc/console.hpp"
 #include "runtime/panic_capture_internal.hpp"
 #include "runtime/progress_watchdog.hpp"
 using namespace runtime::panic_diagnostic;
@@ -216,7 +216,7 @@ int main(int argc, char** argv) {
  CHECK(EntryWitnessValid(litch_boot_entry_witness));
  CHECK(EntryStageKnown(litch_boot_entry_witness));
  CHECK(EntryResetHintKnown(litch_boot_entry_witness));
- fxe::Console entryConsole; PrintRetained(entryConsole);
+ fxc::Console entryConsole; PrintRetained(entryConsole);
  CHECK(entryConsole.output.find("capture=app_entry_pre_sdk reset_state=0000030f reset_hint=80090009 brown_out=c4000000")!=std::string::npos);
  CHECK(entryConsole.output.find("cpu0_raw=15 cpu1_raw=12 hint_valid=1 hint_reason=9")!=std::string::npos);
  // The SDK ignores bit15 between the two 15-bit fields.
@@ -232,7 +232,7 @@ int main(int argc, char** argv) {
    litch_boot_entry_witness.resetHint = hint;
    litch_boot_entry_witness.inverseResetHint = ~hint;
    CHECK(EntryWitnessValid(litch_boot_entry_witness) && !EntryResetHintKnown(litch_boot_entry_witness));
-   fxe::Console watchdogConsole; PrintRetained(watchdogConsole);
+   fxc::Console watchdogConsole; PrintRetained(watchdogConsole);
    CHECK(watchdogConsole.output.find("cpu0_raw=9 cpu1_raw=0 hint_valid=0 hint_reason=unknown")!=std::string::npos);
  }
  for (unsigned index : {5U, 7U, 9U}) {
@@ -258,7 +258,7 @@ int main(int argc, char** argv) {
  runtime::RetainedProgress progress{};
  runtime::BeginProgressBoot(progress,6U);runtime::BeginProgressBoot(progress,1U);
  CHECK(Valid(g_capsule) && g_capsule.checksum==checksum);
- fxe::Console console;PrintRetained(console);
+ fxc::Console console;PrintRetained(console);
  CHECK(console.output.find("age=unknown elf=external_pin_required")!=std::string::npos);
  if(Is("legacy24")) CHECK(console.output.find("preservation=first_fault")!=std::string::npos);
  if(Is("name16")) CHECK(console.output.find("raw_inline_name_ascii=abcdefghijklmnop nul_terminated=0 task_identity=unknown")!=std::string::npos);
@@ -292,7 +292,7 @@ int RunProbe(const char* mode) {
  auto* tcb=reinterpret_cast<uint32_t*>(0x3fcf2000U);
  std::memset(tcb,0,80U);tcb[0]=sp+48U;tcb[13]=0x3fcf141cU;tcb[19]=0x3fcf1810U;tcb[18]=1U;
  pxCurrentTCB[1]=tcb;
- fxe::Console console;
+ fxc::Console console;
  if(Is("probe_registration")) console.registrationResult=false;
  RegisterStackProbeCommand(console);
  if(Is("probe_registration")) {
@@ -459,7 +459,7 @@ HOST_BUDGET_MAIN = r"""
 #include <cstring>
 #include <cstdint>
 #include "freertos/task.h"
-#include "foxie_embedded/console.hpp"
+#include "fxc/console.hpp"
 #include "runtime/panic_diagnostic.hpp"
 namespace runtime::panic_diagnostic { volatile Capsule g_capsule{}; volatile StackProbe g_stackProbe{}; }
 unsigned lookups = 0U, reads = 0U;
@@ -483,7 +483,7 @@ int main(int argc,char** argv) {
            std::strcmp(argv[1],"invalid")==0?8193U:
            std::strcmp(argv[1],"zero")==0?0U:6144U;
  CHECK(lookups==0U && reads==0U);
- fxe::Console console;
+ fxc::Console console;
  runtime::panic_diagnostic::PrintRetained(console);
  CHECK(lookups==1U && reads==(present?1U:0U));
  CHECK(runtime::panic_diagnostic::g_capsule.magic==0U);
@@ -507,7 +507,7 @@ class Esp32S3PanicCaptureTest(unittest.TestCase):
                 header = path / name
                 header.parent.mkdir(parents=True, exist_ok=True)
                 header.write_text('#include "sdk.hpp"\n')
-            console = path / "foxie_embedded/console.hpp"
+            console = path / "fxc/console.hpp"
             console.parent.mkdir(parents=True, exist_ok=True)
             console.write_text(CONSOLE)
             (path / "main.cpp").write_text(MAIN)
@@ -541,7 +541,7 @@ class Esp32S3PanicCaptureTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="litch-host-budget-") as tmp:
             path = Path(tmp)
             for name, body in {
-                "foxie_embedded/console.hpp": CONSOLE,
+                "fxc/console.hpp": CONSOLE,
                 "freertos/FreeRTOS.h": "#pragma once\n#include <cstdint>\nusing StackType_t=uint8_t; using UBaseType_t=unsigned; using TaskHandle_t=void*;\n",
                 "freertos/task.h": '#pragma once\n#include "freertos/FreeRTOS.h"\nTaskHandle_t xTaskGetHandle(const char*);\nUBaseType_t uxTaskGetStackHighWaterMark(TaskHandle_t);\n',
             }.items():

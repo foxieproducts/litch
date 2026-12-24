@@ -9,7 +9,7 @@
 #if defined(LITCH_ESP32S3)
 #include "firmware/ota_platform_adapter.hpp"
 #endif
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/rmt_flash_arbiter.hpp"
 #include "logger.hpp"
 #include "modules/ota_image_identity_esp32.hpp"
@@ -39,7 +39,7 @@ void FirmwareDigestTask(void* const context) {
 esp_err_t ReadEsp32FirmwareDigest(FirmwareDigestProvider& provider, uint8_t* const digest,
                                   const std::atomic<bool>* const urgentRequest) {
     const Esp32ImageReadWindow window{provider.StandaloneStartedMs(), urgentRequest};
-    while (fxe::Millis() < kEarliestDigestStartMs && !window.Expired()) {
+    while (fxc::Millis() < kEarliestDigestStartMs && !window.Expired()) {
         if (urgentRequest != nullptr && urgentRequest->load(std::memory_order_acquire))
             return ESP_ERR_NOT_FINISHED;
         vTaskDelay(pdMS_TO_TICKS(20U));
@@ -68,7 +68,7 @@ bool StartEsp32FirmwareDigest(FirmwareDigestProvider& provider) {
     if (state == FirmwareDigestState::Ready || state == FirmwareDigestState::Pending) {
         return true;
     }
-    if (!provider.TryBeginStandalone(fxe::Millis())) {
+    if (!provider.TryBeginStandalone(fxc::Millis())) {
         const auto joined = provider.State();
         return joined == FirmwareDigestState::Pending || joined == FirmwareDigestState::Ready;
     }

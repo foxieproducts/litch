@@ -1,7 +1,7 @@
 #include "bounded_hint_engine.hpp"
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -108,8 +108,8 @@ void RemoveSettingsFiles(const char* path, const char* backup, const char* temp)
 int main() {
     std::puts("[CASTLING_ATOMIC_OBSERVATIONS] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000);
 
     runtime::ManualClock clock(1000);
     runtime::GameStateMachineConfig smCfg;
@@ -354,7 +354,7 @@ int main() {
               "castle settle remains active immediately after action acknowledgement");
         constexpr uint8_t NEXT_CAPTURE_TARGET = 56U;
         clock.AdvanceMs(6U);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
         const uint64_t stagedCaptureOcc =
             expectedOcc & ~(1ULL << NEXT_CAPTURE_TARGET);
         DispatchBoardObservation(sm,
@@ -387,12 +387,12 @@ int main() {
               "completed target-first capture starts a fresh settle window");
 
         clock.AdvanceMs(5U);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
         sm.Tick();
         Check(sm.IsMoveSettlingActive(),
               "fresh capture settle does not inherit the castle timer elapsed time");
         clock.AdvanceMs(6U);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
         sm.Tick();
         runtime::PhysicalTransitionPlan captureAction;
         Check(sm.TryClaimPendingInteractionMove(captureAction),

@@ -1,6 +1,6 @@
 #include "modules/litchcraft_wire_codec.hpp"
 
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 
 namespace modules::litchcraft_wire_codec {
 namespace {
@@ -62,14 +62,14 @@ uint16_t PackedEffect(const litchcraft_frame_store::Emitter& emitter) {
 void DecodeEmitter(const uint8_t* const bytes,
                    litchcraft_frame_store::Emitter& emitter) {
     emitter.color = {bytes[0], bytes[1], bytes[2]};
-    const uint16_t packed = fxe::ReadU16LE(bytes + 3U);
+    const uint16_t packed = fxc::ReadU16LE(bytes + 3U);
     emitter.effect = static_cast<uint8_t>(packed & 0x0fU);
     emitter.effectDurationMs = static_cast<uint16_t>((packed >> 4U) * 100U);
 }
 
 void EncodeRaw(const litchcraft_frame_store::Frame& frame, uint8_t* output) {
     output[0] = RAW;
-    fxe::WriteU16LE(frame.durationMs, output + 1U);
+    fxc::WriteU16LE(frame.durationMs, output + 1U);
     size_t offset = HEADER_BYTES;
     for (const auto& emitter : frame.emitters) {
         output[offset++] = emitter.color.r;
@@ -94,7 +94,7 @@ void EncodeRaw(const litchcraft_frame_store::Frame& frame, uint8_t* output) {
 void EncodeRgbRaw(const litchcraft_frame_store::Frame& frame,
                   uint8_t* output) {
     output[0] = RGB_RAW;
-    fxe::WriteU16LE(frame.durationMs, output + 1U);
+    fxc::WriteU16LE(frame.durationMs, output + 1U);
     size_t offset = HEADER_BYTES;
     for (const auto& emitter : frame.emitters) {
         output[offset++] = emitter.color.r;
@@ -191,7 +191,7 @@ bool FrameCodec::Encode(const litchcraft_frame_store::Frame* const previous,
     }
     if (EqualEmitters(*previous, frame)) {
         output[0] = REPEAT;
-        fxe::WriteU16LE(frame.durationMs, output + 1U);
+        fxc::WriteU16LE(frame.durationMs, output + 1U);
         outputSize = HEADER_BYTES;
         return true;
     }
@@ -215,7 +215,7 @@ bool FrameCodec::Encode(const litchcraft_frame_store::Frame* const previous,
         if (rgbBitmapSize < legacySize && rgbBitmapSize < RGB_RAW_BYTES) {
             if (capacity < rgbBitmapSize) return false;
             output[0] = RGB_BITMAP;
-            fxe::WriteU16LE(frame.durationMs, output + 1U);
+            fxc::WriteU16LE(frame.durationMs, output + 1U);
             for (size_t index = 0U; index < CHANGE_BITMAP_BYTES; ++index) {
                 output[HEADER_BYTES + index] = 0U;
             }
@@ -242,7 +242,7 @@ bool FrameCodec::Encode(const litchcraft_frame_store::Frame* const previous,
     if (indexedRequired < required) {
         if (indexedRequired > capacity || changed > 255U) return false;
         output[0] = INDEXED;
-        fxe::WriteU16LE(frame.durationMs, output + 1U);
+        fxc::WriteU16LE(frame.durationMs, output + 1U);
         output[HEADER_BYTES] = static_cast<uint8_t>(changed);
         size_t offset = HEADER_BYTES + 1U;
         for (size_t index = 0U; index < frame.emitters.size(); ++index) {
@@ -252,7 +252,7 @@ bool FrameCodec::Encode(const litchcraft_frame_store::Frame* const previous,
             output[offset++] = emitter.color.r;
             output[offset++] = emitter.color.g;
             output[offset++] = emitter.color.b;
-            fxe::WriteU16LE(PackedEffect(emitter), output + offset);
+            fxc::WriteU16LE(PackedEffect(emitter), output + offset);
             offset += 2U;
         }
         outputSize = indexedRequired;
@@ -266,7 +266,7 @@ bool FrameCodec::Encode(const litchcraft_frame_store::Frame* const previous,
     }
     if (required > capacity) return false;
     output[0] = SPARSE;
-    fxe::WriteU16LE(frame.durationMs, output + 1U);
+    fxc::WriteU16LE(frame.durationMs, output + 1U);
     for (size_t index = 0U; index < CHANGE_BITMAP_BYTES; ++index) {
         output[HEADER_BYTES + index] = 0U;
     }
@@ -279,7 +279,7 @@ bool FrameCodec::Encode(const litchcraft_frame_store::Frame* const previous,
         output[offset++] = emitter.color.r;
         output[offset++] = emitter.color.g;
         output[offset++] = emitter.color.b;
-        fxe::WriteU16LE(PackedEffect(emitter), output + offset);
+        fxc::WriteU16LE(PackedEffect(emitter), output + offset);
         offset += 2U;
     }
     outputSize = required;
@@ -293,7 +293,7 @@ bool FrameCodec::Decode(const litchcraft_frame_store::Frame* const previous,
     if (bytes == nullptr || size < HEADER_BYTES) {
         return false;
     }
-    const uint16_t durationMs = fxe::ReadU16LE(bytes + 1U);
+    const uint16_t durationMs = fxc::ReadU16LE(bytes + 1U);
     if (!ValidDuration(durationMs)) return false;
     if (bytes[0] == REPEAT) {
         if (previous == nullptr || size != HEADER_BYTES) return false;

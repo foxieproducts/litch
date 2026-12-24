@@ -6,8 +6,8 @@
 #include "firmware/firmware_console_internal.hpp"
 #include "firmware/firmware_internal.hpp"
 #include "firmware/sleep_transition.hpp"
-#include "foxie_embedded/elapsed_time.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/elapsed_time.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "runtime/system_context.hpp"
@@ -38,7 +38,7 @@ modules::SettingsStoreConfig Config() {
 struct Worker {
     using SaveReceipt = uint32_t;
     enum class SaveOutcome { Unknown, Pending, Saved, Failed };
-    using Admission = fxe::SettingsStore::AsyncSaveAdmission;
+    using Admission = fxc::SettingsStore::AsyncSaveAdmission;
     bool started = true;
     Admission admission = Admission::Accepted;
     SaveOutcome outcome = SaveOutcome::Pending;
@@ -257,8 +257,8 @@ struct FirmwareSystem {
     bool rebootPersistenceStarted = false, litchcraftStorageRecovered = false;
     bool startupBoardSnapshotObserved = false;
     bool recoveryFrameInitialized = false;
-    fxe::ElapsedTime rebootPersistenceElapsed;
-    fxe::ElapsedTime sleepPersistenceElapsed;
+    fxc::ElapsedTime rebootPersistenceElapsed;
+    fxc::ElapsedTime sleepPersistenceElapsed;
     struct { bool commitFinished = true; } runtimeBootHealth;
 };
 FirmwareSystem* system = nullptr;
@@ -356,7 +356,7 @@ struct OwnerResetFixture {
         std::filesystem::create_directories("build");
         for (const char* suffix : {"", ".tmp", ".bak", ".retry"})
             std::remove((std::string(PATH) + suffix).c_str());
-        restarts = 0U; fxe::ManualMillis::SetNowMs(100U);
+        restarts = 0U; fxc::ManualMillis::SetNowMs(100U);
         system = &sys; context.console = &console;
         modules::BoardIdentity identity; identity.bytes.fill(0x42U);
         Check(modules::WriteBoardIdentity(sys.settings.Doc(), identity), "reset fixture identity");
@@ -408,7 +408,7 @@ void OwnerConsoleResetJourney() {
     const auto accepted = f.sys.settingsPersistence.enqueues;
     f.Ble("settings clear\n");
     Check(f.sys.settingsPersistence.enqueues == accepted, "duplicate clear cannot repeat destructive work");
-    fxe::ManualMillis::AdvanceMs(20000U); f.Poll();
+    fxc::ManualMillis::AdvanceMs(20000U); f.Poll();
     Check(restarts == 0U && f.sys.settingsClearPending,
           "slow storage cannot masquerade as completed reset or time out into reboot");
     f.FinishPairing();
@@ -546,7 +546,7 @@ struct Fixture {
         for (const char* suffix : {"", ".tmp", ".bak"}) {
             std::remove((std::string(PATH) + suffix).c_str());
         }
-        fxe::ManualMillis::SetNowMs(0U); restarts = 0U; bootloaderRestarts = 0U;
+        fxc::ManualMillis::SetNowMs(0U); restarts = 0U; bootloaderRestarts = 0U;
         rebootEvents.clear();
         Check(sys.settings.Load(), "initial settings load");
         Check(sys.gamePersistence.LoadOrInitialize(), "real GPC initializes game snapshot");
@@ -562,7 +562,7 @@ struct Fixture {
             return accepted;
         });
         Send(sys.gamePersistence.Litchcraft(), Art::Op::Enter, 1U);
-        fxe::ManualMillis::SetNowMs(200U);
+        fxc::ManualMillis::SetNowMs(200U);
         sys.gamePersistence.UpdateLitchcraft();
         sys.settingsPersistence.Complete(); sys.gamePersistence.UpdateLitchcraft();
         Send(sys.gamePersistence.Litchcraft(), Art::Op::Paint, 2U, {1, 0, 3, 0});
@@ -634,7 +634,7 @@ void BootloaderWaitsForExactDurableSave() {
     Check(f.accepted && f.sys.rebootPersistencePending && restarts == 0U &&
               bootloaderRestarts == 0U && f.sys.settingsPersistence.retained != 0U,
           "governed ROM request retains the existing exact save receipt");
-    fxe::ManualMillis::AdvanceMs(9000U); f.Poll();
+    fxc::ManualMillis::AdvanceMs(9000U); f.Poll();
     Check(restarts == 0U && bootloaderRestarts == 0U,
           "delayed accepted save cannot race ROM entry");
     f.sys.settingsPersistence.Complete(); f.Poll();
@@ -664,7 +664,7 @@ void NativeBootloaderRejectsBeforeChangingRuntime() {
         if (f.sys.settingsPersistence.retained != 0U) f.sys.settingsPersistence.Complete();
         f.Poll();
     }
-    fxe::ManualMillis::AdvanceMs(60000U);
+    fxc::ManualMillis::AdvanceMs(60000U);
     Check(!f.Poll(), "rejected native entry cannot block normal input and BLE lifecycle servicing");
     std::string after;
     serializeJson(f.sys.settings.Doc(), after);
@@ -705,7 +705,7 @@ void BootloaderFailureNeverCutsPowerOrResets() {
         Fixture f;
         f.Command("reboot bootloader"); f.Poll();
         if (mode == 0U) f.sys.settingsPersistence.Complete(false);
-        if (mode == 1U) fxe::ManualMillis::AdvanceMs(10000U);
+        if (mode == 1U) fxc::ManualMillis::AdvanceMs(10000U);
         if (mode == 2U) {
             f.sys.leds.complete = false;
             f.sys.settingsPersistence.Complete();
@@ -764,14 +764,14 @@ void RecoveryAndSessionOnlySleep() {
     callbacks.requestStorageReformat = &RequestBoardStorageRecovery;
     callbacks.pollStorageReformat = &PollBoardStorageRecovery;
     sys.controlMutation.Configure(sys.settings, callbacks);
-    using Status = fxe::Console::StorageReformatStatus;
+    using Status = fxc::Console::StorageReformatStatus;
     using State = Worker::StorageReformatState;
     Check(BoardStorageRecoveryStatus(sys) == Status::Unavailable &&
               ConfirmBoardStorageRecovery(sys) == Status::Unavailable &&
               sys.settingsPersistence.formats == 0U && !sys.settings.IsDisabled(),
           "healthy or merely unsaved state cannot authorize destructive recovery");
-    sys.settings.ReportAsyncSaveFailure(fxe::SettingsStoreError::VerifyFailed,
-        fxe::SettingsStore::StorageFailureEvidence::Confirmed);
+    sys.settings.ReportAsyncSaveFailure(fxc::SettingsStoreError::VerifyFailed,
+        fxc::SettingsStore::StorageFailureEvidence::Confirmed);
     Check(BoardStorageRecoveryStatus(sys) == Status::Idle, "recovery initially idle");
     sys.ble.ota = true;
     Check(ConfirmBoardStorageRecovery(sys) == Status::Busy && sys.settingsPersistence.formats == 0U,
@@ -789,7 +789,7 @@ void RecoveryAndSessionOnlySleep() {
     Check(BoardStorageRecoveryBlocksOta(&sys) &&
               ConfirmBoardStorageRecovery(sys) == Status::Running && sys.settingsPersistence.formats == 1U,
           "running recovery retains owner and cannot erase twice");
-    fxe::ManualMillis::AdvanceMs(10000U);
+    fxc::ManualMillis::AdvanceMs(10000U);
     Check(PollPersistenceBeforeSleep(&sys) == firmware::SleepPersistenceStatus::Failed,
           "bounded explicit sleep timeout cannot tear down active storage");
     sys.settingsPersistence.reformat = State::Failed;
@@ -835,10 +835,10 @@ void RecoveryAndSessionOnlySleep() {
               PollPersistenceBeforeSleep(&sys) == firmware::SleepPersistenceStatus::Succeeded &&
               sys.settingsPersistence.enqueues == 0U, "idle RAM-only sleep succeeds without fake saved receipt");
     firmware::SleepController controller;
-    Check(controller.RequestSleep(firmware::SleepRequestOrigin::Console, fxe::Millis(), false),
+    Check(controller.RequestSleep(firmware::SleepRequestOrigin::Console, fxc::Millis(), false),
           "real manual request enters RAM-only preparation");
-    fxe::ManualMillis::AdvanceMs(3500U);
-    controller.Update(sys.settings, fxe::Millis(), firmware::SleepSuppression::Allow);
+    fxc::ManualMillis::AdvanceMs(3500U);
+    controller.Update(sys.settings, fxc::Millis(), firmware::SleepSuppression::Allow);
     firmware::SleepPreparationHooks hooks{&sys, &BeginPersistenceBeforeSleep,
         &PollPersistenceBeforeSleep, [](void*) { return true; }, [](void*) { return true; }};
     Check(controller.GetState() == firmware::SleepState::Preparing &&
@@ -855,16 +855,16 @@ void EarlyBootSleepWaitsForHealthJourney() {
         Fixture f;
         f.sys.runtimeBootHealth.commitFinished = false;
         firmware::SleepController sleep;
-        const uint32_t requestedAt = fxe::Millis();
+        const uint32_t requestedAt = fxc::Millis();
         Check(sleep.RequestSleep(firmware::SleepRequestOrigin::Menu, requestedAt, false),
               "early Setup Sleep request is accepted once");
         const auto update = [&](const uint32_t elapsed) {
-            fxe::ManualMillis::SetNowMs(requestedAt + elapsed);
+            fxc::ManualMillis::SetNowMs(requestedAt + elapsed);
             const bool suppressed = firmware::IsSleepSuppressedByHigherPriority(
                 {.otaHealthConfirmationPending = !f.sys.runtimeBootHealth.commitFinished},
                 sleep.GetState() == firmware::SleepState::Awake ? firmware::SleepRequestOrigin::None
                                                                : sleep.GetRequestOrigin());
-            sleep.Update(f.sys.settings, fxe::Millis(), suppressed
+            sleep.Update(f.sys.settings, fxc::Millis(), suppressed
                 ? firmware::SleepSuppression::HigherPriority : firmware::SleepSuppression::Allow);
         };
         update(0U);
@@ -919,9 +919,9 @@ void RecoveryWaitsForVerifiedBootHealth() {
     callbacks.requestStorageReformat = &RequestBoardStorageRecovery;
     callbacks.pollStorageReformat = &PollBoardStorageRecovery;
     sys.controlMutation.Configure(sys.settings, callbacks);
-    using Status = fxe::Console::StorageReformatStatus;
-    sys.settings.ReportAsyncSaveFailure(fxe::SettingsStoreError::VerifyFailed,
-        fxe::SettingsStore::StorageFailureEvidence::Confirmed);
+    using Status = fxc::Console::StorageReformatStatus;
+    sys.settings.ReportAsyncSaveFailure(fxc::SettingsStoreError::VerifyFailed,
+        fxc::SettingsStore::StorageFailureEvidence::Confirmed);
     Check(BoardStorageRecoveryStatus(sys) == Status::Idle,
           "non-pending valid boot does not require a new acceptance flag");
     sys.otaBootAwaitingHealth = true;
@@ -959,7 +959,7 @@ void SessionOnlyReboot() {
     Check(f.sys.settings.SaveNowBlocking(), "RAM-only reboot fixture has verified baseline");
     const uint32_t saved = f.sys.settings.GetSaveCount();
     f.sys.settings.Doc()["UNSAVED_RAM_VALUE"] = 29U;
-    f.sys.settings.ReportAsyncSaveFailure(fxe::SettingsStoreError::PreparationFailed);
+    f.sys.settings.ReportAsyncSaveFailure(fxc::SettingsStoreError::PreparationFailed);
     Check(!f.sys.settings.HasConfirmedStorageFailure(),
           "session-only reboot retains unsaved consequences without invented flash evidence");
     f.sys.settings.DisablePersistenceForSession();
@@ -1003,14 +1003,14 @@ void FailureAndRetry() {
         Fixture f;
         if (mode == 1U) f.sys.settingsPersistence.admission = Worker::Admission::Rejected;
         f.Command();
-        if (mode == 2U) fxe::ManualMillis::SetNowMs(6200U);
+        if (mode == 2U) fxc::ManualMillis::SetNowMs(6200U);
         f.Poll();
         if (mode == 0U) { f.sys.settingsPersistence.Complete(false); f.Poll(); }
         if (mode == 2U) {
             Check(f.sys.rebootPersistencePending, "long console batch does not consume worker save deadline");
-            fxe::ManualMillis::SetNowMs(16199U); f.Poll();
+            fxc::ManualMillis::SetNowMs(16199U); f.Poll();
             Check(f.sys.rebootPersistencePending, "9999ms after first poll retains pending reboot");
-            fxe::ManualMillis::SetNowMs(16200U); f.Poll();
+            fxc::ManualMillis::SetNowMs(16200U); f.Poll();
         }
         Check(!f.sys.rebootPersistencePending && restarts == 0U && f.Owner().IsDirty() &&
                   f.output.find("reboot aborted") != std::string::npos &&
@@ -1046,7 +1046,7 @@ void FailedStoreEditAbortsReboot() {
     f.sys.settingsPersistence.storeSave.dirty = true;
     f.Command(); f.Poll();
     f.sys.settingsPersistence.Complete();
-    fxe::ManualMillis::SetNowMs(10200U); f.Poll();
+    fxc::ManualMillis::SetNowMs(10200U); f.Poll();
     Check(restarts == 0U && !f.sys.rebootPersistencePending &&
               f.output.find("reboot aborted") != std::string::npos,
           "uncommitted Store edit times out without discarding artwork");
@@ -1125,22 +1125,22 @@ void BypassAndRefusal() {
 }
 void CoordinatorDrainsCapturedChordBeforeWallClockUpdate() {
     Fixture f;
-    fxe::ManualMillis::SetNowMs(4000U);
+    fxc::ManualMillis::SetNowMs(4000U);
     f.sys.gamePersistence.ObserveLitchcraftButton(
-        {modules::UserButton::P1X, fxe::Button::Event::Press,
+        {modules::UserButton::P1X, fxc::Button::Event::Press,
          modules::UiOwner::P1},
         500U);
     Check(f.sys.gamePersistence.Litchcraft().IsActive(),
           "first delayed captured edge remains pending until its queue batch drains");
     f.sys.gamePersistence.ObserveLitchcraftButton(
-        {modules::UserButton::P1O, fxe::Button::Event::Press,
+        {modules::UserButton::P1O, fxc::Button::Event::Press,
          modules::UiOwner::P1},
         530U);
     Check(f.sys.gamePersistence.Litchcraft().IsCanvasVisible() &&
               f.sys.gamePersistence.Litchcraft().IsExitHoldActive(),
           "coordinator preserves an exact-30ms captured exit hold despite delayed dispatch");
     f.sys.gamePersistence.ObserveLitchcraftButton(
-        {modules::UserButton::P1X, fxe::Button::Event::Release,
+        {modules::UserButton::P1X, fxc::Button::Event::Release,
          modules::UiOwner::P1},
         2000U);
     Check(f.sys.gamePersistence.Litchcraft().IsCanvasVisible() &&
@@ -1158,7 +1158,7 @@ void CoordinatorDrainsCapturedChordBeforeWallClockUpdate() {
 }
 
 int main() {
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
     reboot_fixture::PartialRemoteLineCannotAuthorizeReplacementOwner();
     reboot_fixture::ResetFallbackCannotResurrectOldGame();
     reboot_fixture::OwnerConsoleResetJourney();

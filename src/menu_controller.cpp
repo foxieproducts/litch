@@ -13,18 +13,18 @@ void MenuController::Reset() {
 
 
     m_holdActive = false;
-    m_holdElapsed = fxe::ElapsedTime();
+    m_holdElapsed = fxc::ElapsedTime();
     m_holdAction = HoldAction::None;
     m_newGameRequested = false;
     m_sleepRequested = false;
 
     m_exitMenuRequested = false;
 
-    m_idleElapsed = fxe::ElapsedTime();
+    m_idleElapsed = fxc::ElapsedTime();
     m_holdFillAll = false;
 
     m_closeFadeActive = false;
-    m_closeFadeElapsed = fxe::ElapsedTime();
+    m_closeFadeElapsed = fxc::ElapsedTime();
     m_closeFadeOwner = UiOwner::None;
     m_closeFadeSelectedOptionIndex = m_config.minOptionIndex;
 }
@@ -76,7 +76,7 @@ void MenuController::Open(const UiOwner owner) {
     }
 
     m_holdActive = false;
-    m_holdElapsed = fxe::ElapsedTime();
+    m_holdElapsed = fxc::ElapsedTime();
     m_holdAction = HoldAction::None;
     m_holdFillAll = false;
 
@@ -85,7 +85,7 @@ void MenuController::Open(const UiOwner owner) {
 
     // Cancel any in-flight close fade when the menu is reopened.
     m_closeFadeActive = false;
-    m_closeFadeElapsed = fxe::ElapsedTime();
+    m_closeFadeElapsed = fxc::ElapsedTime();
     m_closeFadeOwner = UiOwner::None;
 
     m_idleElapsed.Reset();
@@ -100,20 +100,20 @@ void MenuController::Close() {
         m_closeFadeElapsed.Reset();
     } else {
         m_closeFadeActive = false;
-        m_closeFadeElapsed = fxe::ElapsedTime();
+        m_closeFadeElapsed = fxc::ElapsedTime();
     }
 
     m_active = false;
     m_owner = UiOwner::None;
 
     m_holdActive = false;
-    m_holdElapsed = fxe::ElapsedTime();
+    m_holdElapsed = fxc::ElapsedTime();
     m_holdAction = HoldAction::None;
     m_holdFillAll = false;
 
     m_exitMenuRequested = false;
 
-    m_idleElapsed = fxe::ElapsedTime();
+    m_idleElapsed = fxc::ElapsedTime();
 }
 
 void MenuController::OpenWithOverlay(const UiOwner owner,
@@ -135,7 +135,7 @@ void MenuController::OpenWithOverlay(const UiOwner owner,
                                    overlayCtx.fwVersion);
 }
 
-bool MenuController::HandleOChord(const UserButton button, const fxe::Button::Event event) {
+bool MenuController::HandleOChord(const UserButton button, const fxc::Button::Event event) {
     if (!m_config.bTapTogglesMenu) {
         return false;
     }
@@ -143,7 +143,7 @@ bool MenuController::HandleOChord(const UserButton button, const fxe::Button::Ev
     // Preferred model: explicit O button per player.
     const UiOwner oOwner = (button == UserButton::P1O) ? UiOwner::P1 : ((button == UserButton::P2O) ? UiOwner::P2 : UiOwner::None);
     if (oOwner != UiOwner::None) {
-        if (event != fxe::Button::Event::Press) {
+        if (event != fxc::Button::Event::Press) {
             return true;
         }
 
@@ -207,7 +207,7 @@ void MenuController::StepSelection(const int delta) {
 
     // Any selection change cancels in-flight hold.
     m_holdActive = false;
-    m_holdElapsed = fxe::ElapsedTime();
+    m_holdElapsed = fxc::ElapsedTime();
     m_holdAction = HoldAction::None;
 }
 
@@ -287,14 +287,14 @@ bool MenuController::ConsumeExitMenuRequested() {
 }
 
 bool MenuController::HandleButtonEvent(const UserButton button,
-                                       const fxe::Button::Event event,
+                                       const fxc::Button::Event event,
                                        SettingsStore& settings,
                                        MenuLevelOverlay& overlay,
                                        const MenuOverlayContext& overlayCtx,
                                        const std::array<Rgb, led_text_renderer::GRID_PIXELS>& currentGrid,
                                        ControlMutationService* const controlMutation) {
     const bool wasActive = m_active;
-    const bool pressLike = (event == fxe::Button::Event::Press) || (event == fxe::Button::Event::Repeat);
+    const bool pressLike = (event == fxc::Button::Event::Press) || (event == fxc::Button::Event::Repeat);
     const bool toggleOnAdjust = (m_selectedOptionIndex == menu_option_indices::FLIP_SIDES) ||
                                 (m_selectedOptionIndex == menu_option_indices::GAME_FIRST_PLAYER);
 
@@ -325,11 +325,11 @@ bool MenuController::HandleButtonEvent(const UserButton button,
     // Note: LongHold is emitted by the button manager (e.g. for hint UX) and must
     // not be treated as a release, otherwise it cancels hold-to-confirm actions.
     if (!pressLike) {
-        if (event == fxe::Button::Event::Release) {
+        if (event == fxc::Button::Event::Release) {
             // Cancel hold-to-confirm on O release.
             if (IsOButton(button) && m_holdActive) {
                 m_holdActive = false;
-                m_holdElapsed = fxe::ElapsedTime();
+                m_holdElapsed = fxc::ElapsedTime();
                 m_holdAction = HoldAction::None;
                 m_holdFillAll = false;
             }
@@ -370,7 +370,7 @@ bool MenuController::HandleButtonEvent(const UserButton button,
     if (button == UserButton::Up) {
         // For boolean-style options, ignore auto-repeat so we don't toggle back and forth
         // when the user holds the button slightly too long.
-        if (toggleOnAdjust && event == fxe::Button::Event::Repeat) {
+        if (toggleOnAdjust && event == fxc::Button::Event::Repeat) {
             return true;
         }
         (void)TryAdjustValue(+1, settings, overlay, overlayCtx, currentGrid,
@@ -379,7 +379,7 @@ bool MenuController::HandleButtonEvent(const UserButton button,
     }
 
     if (button == UserButton::Down) {
-        if (toggleOnAdjust && event == fxe::Button::Event::Repeat) {
+        if (toggleOnAdjust && event == fxc::Button::Event::Repeat) {
             return true;
         }
         (void)TryAdjustValue(-1, settings, overlay, overlayCtx, currentGrid,
@@ -392,7 +392,7 @@ bool MenuController::HandleButtonEvent(const UserButton button,
     if (IsOButton(button) &&
         (m_selectedOptionIndex == menu_option_indices::VS_CPU ||
          m_selectedOptionIndex == menu_option_indices::SLEEP)) {
-        if (event == fxe::Button::Event::Press) {
+        if (event == fxc::Button::Event::Press) {
             m_holdActive = true;
             m_holdElapsed.Reset();
             m_holdFillAll = true;

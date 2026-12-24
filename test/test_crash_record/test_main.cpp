@@ -47,6 +47,16 @@ int main() {
     check(!Valid(r, false, e.elf), "clean boot rejects stale record");
     uint8_t other[8]{};
     check(!Valid(r, true, other), "different image rejected");
+    Evidence consumed{};
+    check(Consume(r, true, e.elf, consumed) && consumed.pc == e.pc &&
+          !Consume(r, true, e.elf, consumed), "same-image panic consumed once");
+    Publish(r, e);
+    check(!Consume(r, false, e.elf, consumed) && !Intact(r),
+          "clean reset discards prior crash evidence");
+    Publish(r, e);
+    check(!Consume(r, true, other, consumed) && !Intact(r),
+          "changed image discards prior crash evidence");
+    Publish(r, e);
     r.evidence.pc ^= 1;
     check(!Valid(r, true, e.elf), "torn record rejected");
     Evidence empty{}; empty.core = 255; empty.category = 255;

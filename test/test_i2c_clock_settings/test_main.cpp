@@ -2,15 +2,15 @@
 #include <string>
 #include <string_view>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "hardware/i2c_clock_settings.hpp"
 
 int I2cConsoleJourney();
 
 namespace {
 
-using fxe::test_support::TestResults;
+using fxc::test_support::TestResults;
 namespace rates = hardware::i2c_clock_settings;
 constexpr const char* PATH = "test_i2c_clock_settings.json";
 
@@ -22,10 +22,10 @@ void Cleanup() {
 
 void CheckSelectionAndReboot(TestResults& results) {
     Cleanup();
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = PATH;
     config.allowSynchronousDeferredSaves = false;
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     results.Check(settings.Load(), "missing saved document starts normally");
     results.CheckEqU32(rates::Read(settings), 100000U,
                       "absent saved rate boots at 100 kHz");
@@ -58,7 +58,7 @@ void CheckSelectionAndReboot(TestResults& results) {
         results.Check(rates::TrySelect(settings, selection.token, runtimeHz),
                       "choose a rate before a normal save/reboot boundary");
         results.Check(settings.SaveNowBlocking(), "real settings file saves");
-        fxe::SettingsStore rebooted(config);
+        fxc::SettingsStore rebooted(config);
         results.Check(rebooted.Load(), "fresh settings owner reloads saved file");
         results.CheckEqU32(rates::Read(rebooted), selection.hz,
                           "production boot policy restores the saved rate");
@@ -67,7 +67,7 @@ void CheckSelectionAndReboot(TestResults& results) {
     settings.Doc()[rates::SETTING_KEY] = 400001U;
     settings.MarkDirty();
     results.Check(settings.SaveNowBlocking(), "invalid stored-rate fixture saves");
-    fxe::SettingsStore invalidReboot(config);
+    fxc::SettingsStore invalidReboot(config);
     results.Check(invalidReboot.Load(), "invalid rate does not invalidate the document");
     results.CheckEqU32(rates::Read(invalidReboot), 100000U,
                       "invalid saved rate boots at 100 kHz");
@@ -79,12 +79,12 @@ void CheckSelectionAndReboot(TestResults& results) {
 
 void CheckInvalidInputAndSaveFailure(TestResults& results) {
     Cleanup();
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
-    fxe::SettingsStoreConfig config;
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
+    fxc::SettingsStoreConfig config;
     config.path = PATH;
     config.allowSynchronousDeferredSaves = false;
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     uint32_t runtimeHz = 0U;
     results.Check(rates::TrySelect(settings, "400k", runtimeHz),
                   "start with a valid runtime/saved rate");
@@ -109,16 +109,16 @@ void CheckInvalidInputAndSaveFailure(TestResults& results) {
     const uint32_t errorsBeforeRejectedSave = settings.GetErrorCount();
     settings.SetAsyncSaveAdmissionCallback([&saveRequests](const JsonDocument&) {
         ++saveRequests;
-        return fxe::SettingsStore::AsyncSaveAdmission::Rejected;
+        return fxc::SettingsStore::AsyncSaveAdmission::Rejected;
     });
     results.Check(rates::TrySelect(settings, "1m", runtimeHz),
                   "valid command recovers after invalid input");
     settings.Update();
     results.CheckEqU32(saveRequests, 0U, "save waits for ordinary debounce");
-    fxe::ManualMillis::SetNowMs(2000U);
+    fxc::ManualMillis::SetNowMs(2000U);
     settings.Update();
     results.CheckEqU32(saveRequests, 1U, "ordinary save reaches async owner");
-    results.Check(settings.GetLastError() == fxe::SettingsStoreError::AdmissionRejected &&
+    results.Check(settings.GetLastError() == fxc::SettingsStoreError::AdmissionRejected &&
                       settings.GetErrorCount() == errorsBeforeRejectedSave + 1U &&
                       !settings.HasTerminalSaveFailure() && !settings.HasConfirmedStorageFailure() &&
                       !settings.IsDisabled(),
@@ -134,7 +134,7 @@ void CheckInvalidInputAndSaveFailure(TestResults& results) {
     results.CheckEqU32(rates::Read(settings), 100000U,
                       "session-only selection remains usable in RAM");
     results.Check(!settings.SaveNow(), "session-only state cannot claim a save");
-    fxe::SettingsStore rebooted(config);
+    fxc::SettingsStore rebooted(config);
     results.Check(rebooted.Load(), "saving failure preserves last verified file");
     results.CheckEqU32(rates::Read(rebooted), 400000U,
                       "failed/disabled saving leaves the old durable rate intact");

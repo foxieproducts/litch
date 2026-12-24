@@ -39,7 +39,7 @@ void Session::ShowQuickSettingsSelection() {
         .background = m_gridFrameBeforeMenuOverlay,
         .owner = m_quickSettingsOverlayOwner,
         .selectedIndex = m_quickSettingsOverlaySelectedIndex,
-        .nowMs = m_nowMs,
+        .nowMs = NowMs(),
         .settingsLoaded = true,
         .firmwareVersion = std::string_view{},
     });
@@ -108,7 +108,7 @@ void Session::HandleQuickSettingsAction(
                                                   .background = m_gridFrameBeforeMenuOverlay,
                                                   .owner = m_quickSettingsOverlayOwner,
                                                   .selectedIndex = m_quickSettingsOverlaySelectedIndex,
-                                                  .nowMs = m_nowMs,
+                                                  .nowMs = NowMs(),
                                                   .settingsLoaded = true,
                                                   .firmwareVersion = std::string_view{},
                                               },
@@ -140,7 +140,7 @@ void Session::HandleQuickSettingsAction(
                     m_edgeCue.Show(
                         feedback.edgeCue,
                         m_quickSettingsOverlayOwner,
-                        m_nowMs);
+                        NowMs());
                 }
             }
         }

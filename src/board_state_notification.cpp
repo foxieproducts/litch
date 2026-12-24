@@ -1,7 +1,7 @@
 #include "modules/board_state_notification.hpp"
 
 #include <ArduinoJson.h>
-#include "foxie_embedded/console.hpp"
+#include "fxc/console.hpp"
 
 #include "modules/ble_settings_value_codec.hpp"
 #include "modules/player_end_palette.hpp"
@@ -70,7 +70,7 @@ bool TryFormatBoardStateNotification(
     return ok;
 }
 
-void WriteBoardStatePublication(fxe::Console& console,
+void WriteBoardStatePublication(fxc::Console& console,
                                BoardHealthLine& lastHealth,
                                const BoardStatePublication& publication) {
     const bool publishHome = !publication.home.Empty();

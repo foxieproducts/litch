@@ -56,7 +56,7 @@ InteractionModelSnapshot BuildInteractionModelSnapshot(const InteractionModelSna
     const auto& stateMachine = *inputs.stateMachine;
     const auto& derived = *inputs.derived;
     const auto& renderState = stateMachine.GetRenderState();
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     snapshot.render.turnPresentationValid = renderState.turnIndicator.initialized;
     const auto turn = renderState.turnIndicator.Sample(nowMs);
     snapshot.render.turnScale256 = turn.motion;

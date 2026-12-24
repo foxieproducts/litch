@@ -21,7 +21,7 @@
 #endif
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include "modules/ble_service_internal.hpp"
 
@@ -231,7 +231,7 @@ void BleService::InitStack(const SettingsStore* settings) {
 
     m_settings = m_recoveryOnly ? nullptr : const_cast<SettingsStore*>(settings);
     m_deviceName = m_recoveryOnly
-        ? fxe::FixedString<32>(RECOVERY_DEVICE_NAME) : ReadDeviceNameSetting(*settings);
+        ? fxc::FixedString<32>(RECOVERY_DEVICE_NAME) : ReadDeviceNameSetting(*settings);
     m_enabled = m_recoveryOnly || ReadEnabledSetting(*settings);
 
     // Native restore can access NVS before host synchronization returns.

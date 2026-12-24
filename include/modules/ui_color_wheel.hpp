@@ -46,7 +46,7 @@ inline uint8_t ClampWheelValue01To255(const uint32_t raw) {
     return static_cast<uint8_t>((raw > 255U) ? 255U : raw);
 }
 
-inline uint8_t ReadWheelValue01To255(const fxe::SettingsStore& settings,
+inline uint8_t ReadWheelValue01To255(const fxc::SettingsStore& settings,
                                      const char* key,
                                      const uint8_t defaultValue) {
     const uint32_t raw = settings.ReadValue(key, static_cast<uint32_t>(defaultValue));

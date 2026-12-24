@@ -289,6 +289,86 @@ void main() {
     },
   );
 
+  for (final bool emptyLineFirst in <bool>[true, false]) {
+    testWidgets(
+      'board-origin fresh setup retires the old recent game before a successor line (${emptyLineFirst ? 'empty line first' : 'home state first'})',
+      (WidgetTester tester) async {
+        const String previousId = 'a1a2a3a4a5a6a7a8a9aaabacadaeaf00';
+        bleService.installLine(_ongoingClassic(previousId).take(2).toList());
+        await _emitAndDrain(tester, ingestion, bleService.emitConnect);
+        await tester.runAsync(repository.loadCatalog);
+        await tester.runAsync(() => repository.loadWindow(offset: 0, limit: 5));
+        await tester.runAsync(
+          () => tester.pumpWidget(_recentHarness(repository)),
+        );
+        await _settleRepositoryWidget(tester);
+        final mountedSection = tester.state(find.byType(RecentGamesSection));
+        try {
+          final previousCard = find.byKey(
+            const ValueKey<String>('recent-game-board-$previousId'),
+          );
+          expect(previousCard, findsOneWidget);
+          expect(
+            find.descendant(
+              of: previousCard,
+              matching: find.text('Game in progress'),
+            ),
+            findsOneWidget,
+          );
+
+          if (emptyLineFirst) {
+            await _emitAndDrainInRealZone(
+              tester,
+              ingestion,
+              bleService.clearLine,
+            );
+            await _emitAndDrainInRealZone(
+              tester,
+              ingestion,
+              bleService.emitBoardFreshSetupHomeState,
+            );
+          } else {
+            await _emitAndDrainInRealZone(
+              tester,
+              ingestion,
+              bleService.emitBoardFreshSetupHomeState,
+            );
+            await _emitAndDrainInRealZone(
+              tester,
+              ingestion,
+              bleService.clearLine,
+            );
+          }
+
+          await _settleRepositoryWidget(tester);
+          expect(
+            tester.state(find.byType(RecentGamesSection)),
+            same(mountedSection),
+          );
+          expect(
+            find.descendant(
+              of: previousCard,
+              matching: find.text('Unfinished game'),
+            ),
+            findsOneWidget,
+          );
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await _settleRepositoryWidget(tester);
+          await tester.runAsync(repository.close);
+        }
+        final durable = (await tester.runAsync(
+          () => GameLibraryStore(Directory('${root.path}/library')).load(),
+        ))!;
+        expect(durable.games, hasLength(1));
+        expect(durable.games.single.boardGameId, previousId);
+        expect(durable.games.single.status, GameArchiveStatus.unfinished);
+        expect(durable.games.single.currentPly, 1);
+        expect(durable.games.single.positions, hasLength(2));
+      },
+    );
+  }
+
   testWidgets(
     'deleted current game stays absent after reopen and automatic sync while a new game is captured',
     (tester) async {
@@ -871,12 +951,28 @@ Future<void> _emitAndDrain(
   await tester.runAsync(() => ingestion.idle);
 }
 
+Future<void> _emitAndDrainInRealZone(
+  WidgetTester tester,
+  PhysicalGameHistoryIngestion ingestion,
+  VoidCallback emit,
+) async {
+  await tester.runAsync(() async {
+    emit();
+    await ingestion.idle.timeout(
+      const Duration(seconds: 2),
+      onTimeout: () =>
+          throw StateError('physical game-history ingestion stalled'),
+    );
+  });
+  await tester.pump(const Duration(milliseconds: 1));
+}
+
 Future<void> _settleRepositoryWidget(WidgetTester tester) async {
   for (int pass = 0; pass < 12; pass += 1) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 20)),
     );
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
   }
 }
 
@@ -1235,6 +1331,18 @@ class _HistoryBleService extends LitchBleService {
       '"fen":"${fields.join(' ')}","occ":"0000000000000000",'
       '"g":"c","duck":"--","out":"n","win":"n",'
       '"rot":0,"white":1,"pm":0,"fs":0}',
+    )!;
+    _latestHome = state;
+    _home.add(state);
+  }
+
+  void emitBoardFreshSetupHomeState() {
+    final HomeStateNotification state = HomeStateNotification.tryParse(
+      '{"event":"home_state","v":1,"seq":${++_homeSequence},'
+      '"a":"idle","fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/'
+      'RNBQKBNR w KQkq - 0 1","occ":"ffff00000000ffff",'
+      '"g":"u","duck":"--","out":"n","win":"n",'
+      '"rot":0,"white":1,"pm":0,"fs":1}',
     )!;
     _latestHome = state;
     _home.add(state);

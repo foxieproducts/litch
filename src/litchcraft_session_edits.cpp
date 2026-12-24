@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/litchcraft_persistence.hpp"
 
 namespace modules {
@@ -157,7 +157,7 @@ void LitchcraftSession::RecordAdvancedMutation(const uint8_t beforeFrame,
         m_advancedCommandChanged = true;
         m_advancedCommandHasHistory = m_strokeChanged;
     }
-    owner.m_advancedChangedAtMs = fxe::Millis();
+    owner.m_advancedChangedAtMs = fxc::Millis();
     m_activity = true;
     SyncAdvancedCanvas();
 #endif
@@ -198,7 +198,7 @@ LitchcraftSession::Status LitchcraftSession::ApplyV2Edit(
         PauseAdvancedPlayback();
         if (payload[1] != m_advancedSelectedFrame) SelectAdvancedFrame(payload[1]);
     }
-    else { SetAnimationPlaying(true); m_advancedClock = fxe::Millis(); }
+    else { SetAnimationPlaying(true); m_advancedClock = fxc::Millis(); }
     return Status::Ok;
 }
 
@@ -219,7 +219,7 @@ LitchcraftSession::Status LitchcraftSession::ApplyStoreRuntime(
     m_pendingPhysicalHistoryFrame = UINT16_MAX;
     SampleStreamedPlayback();
     if (m_strokeSource != Source::None && action != 0U) return Status::Busy;
-    const uint32_t now = fxe::Millis();
+    const uint32_t now = fxc::Millis();
     if (action == 0U) {
         PinStreamedFrameForEdit();
         if (frame != m_advancedSelectedFrame) {
@@ -458,7 +458,7 @@ LitchcraftSession::Status LitchcraftSession::AdvancedUndoRedo(const bool redo) {
     else (void)m_advancedHistory.Undo(storage.staging, selected);
     if (!ValidatedDocument::TryAdoptBySwap(storage.staging, storage.document)) return Status::IntegrityFailure;
     ++owner.m_advancedGeneration;
-    owner.m_advancedChangedAtMs = fxe::Millis();
+    owner.m_advancedChangedAtMs = fxc::Millis();
     SelectAdvancedFrame(selected);
     m_activity = true;
     return Status::Ok;
@@ -495,7 +495,7 @@ void LitchcraftSession::CompleteAdvancedColorPick(const Rgb sample) {
     const bool black = sample.r == 0U && sample.g == 0U && sample.b == 0U;
     SelectTool(black, m_target, black ? m_color : sample, 0U);
     m_pickConfirmed = true;
-    m_pickConfirmedMs = fxe::Millis();
+    m_pickConfirmedMs = fxc::Millis();
     Ack(0U);
     PublishColorPickStatus();
 }

@@ -147,7 +147,7 @@ runtime::InteractionModelSnapshot MakeFreshSetupSnapshot() {
 }
 
 void Compose(
-    const fxe::SettingsStore& settings,
+    const fxc::SettingsStore& settings,
     const runtime::InteractionModelSnapshot& snapshot,
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT>& board,
     std::array<modules::Rgb, modules::EDGE_LED_COUNT>& status,
@@ -160,7 +160,7 @@ void Compose(
     modules::led_frame_composer::Compose(inputs, board, status, grid);
 }
 
-void CheckResetHomeColorGuidance(fxe::SettingsStore& settings) {
+void CheckResetHomeColorGuidance(fxc::SettingsStore& settings) {
     runtime::InteractionModelSnapshot reset;
     reset.game.variant = modules::GameVariant::Classic;
     reset.game.setupLifecycle = runtime::SetupLifecycle::Gameplay;

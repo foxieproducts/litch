@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 #include "modules/game_history_protocol.hpp"
 
 namespace modules::home_state_wire {
@@ -107,7 +107,7 @@ bool Encode(const HomeStateNotification& snapshot, Payload& out) {
         (validated.promotionRevealActive ? 1U << 5U : 0U) |
         (validated.promotionAutomatic ? 1U << 6U : 0U));
     std::copy(position.bytes.begin(), position.bytes.end(), encoded.begin() + 11U);
-    fxe::WriteU64LE(validated.occupiedMask, encoded.data() + 54U);
+    fxc::WriteU64LE(validated.occupiedMask, encoded.data() + 54U);
     encoded[62U] = validated.physicalMoveValid
         ? validated.physicalFromSquare : INVALID_SQUARE;
     encoded[63U] = validated.physicalMoveValid
@@ -127,13 +127,13 @@ bool Encode(const HomeStateNotification& snapshot, Payload& out) {
     encoded[70U] = validated.blackLastMoveValid
         ? validated.blackLastMoveToSquare : INVALID_SQUARE;
     // The submitted app ignores CPU timing whenever the thinking flag is clear.
-    fxe::WriteU32LE(validated.cpuThinking.side != '\0' ? validated.cpuThinking.elapsedHalfSeconds
+    fxc::WriteU32LE(validated.cpuThinking.side != '\0' ? validated.cpuThinking.elapsedHalfSeconds
                         : static_cast<uint8_t>(validated.classicResult), encoded.data() + 71U);
-    fxe::WriteU16LE(validated.cpuThinking.remainingSeconds,
+    fxc::WriteU16LE(validated.cpuThinking.remainingSeconds,
                     encoded.data() + 75U);
-    fxe::WriteU32LE(validated.clockWhiteRemainingSeconds,
+    fxc::WriteU32LE(validated.clockWhiteRemainingSeconds,
                     encoded.data() + 77U);
-    fxe::WriteU32LE(validated.clockBlackRemainingSeconds,
+    fxc::WriteU32LE(validated.clockBlackRemainingSeconds,
                     encoded.data() + 81U);
     encoded[85U] = static_cast<uint8_t>(validated.assistance.presentation);
     encoded[86U] = validated.assistance.fromSquare;
@@ -147,7 +147,7 @@ bool Encode(const HomeStateNotification& snapshot, Payload& out) {
         (validated.assistance.coachingForced ? 1U << 2U : 0U));
     // Correction uses the same otherwise idle mask field. Older v1 readers
     // ignore this field outside LegalGuide and retain generic correction.
-    fxe::WriteU64LE(validated.duckLandingRemovalMask != 0ULL
+    fxc::WriteU64LE(validated.duckLandingRemovalMask != 0ULL
                         ? validated.duckLandingRemovalMask
                         : validated.assistance.legalDestinationMask,
                     encoded.data() + 92U);

@@ -3,7 +3,7 @@
 #if defined(LITCH_BLE) && defined(LITCH_BLE_OTA)
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 
@@ -16,7 +16,7 @@ constexpr uint32_t OTA_PERSISTENCE_PREPARE_RETRY_MS = 100U;
 void BleService::UpdateOtaInactivityTimeout() {
     if (!m_otaTransaction.IsActive() || m_pendingOtaEnd.len != 0U) return;
     const uint32_t epoch = m_otaTransaction.SessionEpoch();
-    if (m_otaTransaction.CheckTimeout(fxe::Millis(), GetOtaTransactionOps()) == BleOtaTransactionResult::TimedOut) {
+    if (m_otaTransaction.CheckTimeout(fxc::Millis(), GetOtaTransactionOps()) == BleOtaTransactionResult::TimedOut) {
         logger::Error("ble: OTA inactivity timeout; aborting");
         LogOtaWriteMetrics("timeout");
         AbortOtaTransfer(true, true, epoch);
@@ -47,7 +47,7 @@ bool BleService::DeferOtaEndForPersistence(const char* data, const size_t len,
     m_pendingOtaEnd.len = static_cast<uint8_t>(len);
     m_pendingOtaEnd.sessionEpoch = sessionEpoch;
     m_pendingOtaEnd.connectionEpoch = connectionEpoch;
-    m_pendingOtaEndAtMs = fxe::Millis();
+    m_pendingOtaEndAtMs = fxc::Millis();
     m_nextOtaPersistencePrepareAtMs = m_pendingOtaEndAtMs;
     m_otaEndFlushRequested = false;
     if (m_otaStoreSavePending != nullptr) {
@@ -73,7 +73,7 @@ void BleService::PollOtaEndPersistence() {
     auto& persistence = m_litchcraftGame->ArtPersistence();
     if (m_otaEndFlushRequested ||
         persistence.FlushState() == LitchcraftPersistence::FlushStatus::Pending) persistence.Update();
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     using FlushStatus = LitchcraftPersistence::FlushStatus;
     const auto flush = persistence.FlushState();
     if (m_otaEndFlushRequested && flush == FlushStatus::Failed) {

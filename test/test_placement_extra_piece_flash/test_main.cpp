@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "modules/engine_derived_state.hpp"
 #include "modules/led_frame_composer.hpp"
@@ -41,7 +41,7 @@ void Check(const bool cond, const char* msg) {
 int main() {
     std::puts("[PLACEMENT_EXTRA_PIECE_FLASH] start");
 
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
 
     modules::SettingsStoreConfig settingsCfg;
     settingsCfg.path = "build/test_placement_extra_piece_flash.json";
@@ -91,12 +91,12 @@ int main() {
 
     // Strong-stage color/cadence fixtures. The production accidental-input
     // journey independently asserts quiet/gentle timing and immediate recovery.
-    fxe::ManualMillis::SetNowMs(1500);
+    fxc::ManualMillis::SetNowMs(1500);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledOn, edgeOn, gridOn);
 
     // Edge dark phase; board mismatch square should stay visibly animated.
-    fxe::ManualMillis::SetNowMs(1510);
+    fxc::ManualMillis::SetNowMs(1510);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledOff, edgeOff, gridOff);
 
@@ -104,7 +104,7 @@ int main() {
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> edgeRotate{};
     std::array<modules::Rgb, 64> gridRotate{};
 
-    fxe::ManualMillis::SetNowMs(1740);
+    fxc::ManualMillis::SetNowMs(1740);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledRotate, edgeRotate, gridRotate);
 
@@ -120,7 +120,7 @@ int main() {
     // Missing piece reuses the fault channel so rebooted mismatch recovery
     // matches live invalid feedback.
     runtime::GameStateMachine smMissing(smCfg);
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     smMissing.Reset();
 
     static constexpr uint8_t MISSING_SQUARE = 1;
@@ -144,11 +144,11 @@ int main() {
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> edgeMissingOff{};
     std::array<modules::Rgb, 64> gridMissingOff{};
 
-    fxe::ManualMillis::SetNowMs(1500);
+    fxc::ManualMillis::SetNowMs(1500);
     test_support::ComposeWithSnapshot(
         inMissing, smMissing, derived, &engine, ledMissingOn, edgeMissingOn, gridMissingOn);
 
-    fxe::ManualMillis::SetNowMs(1510);
+    fxc::ManualMillis::SetNowMs(1510);
     test_support::ComposeWithSnapshot(
         inMissing, smMissing, derived, &engine, ledMissingOff, edgeMissingOff, gridMissingOff);
 
@@ -156,7 +156,7 @@ int main() {
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> edgeMissingRotate{};
     std::array<modules::Rgb, 64> gridMissingRotate{};
 
-    fxe::ManualMillis::SetNowMs(1740);
+    fxc::ManualMillis::SetNowMs(1740);
     test_support::ComposeWithSnapshot(inMissing,
                                       smMissing,
                                       derived,
@@ -182,7 +182,7 @@ int main() {
     Check(AnyEdgeLit(edgeMissingOn), "missing: edge error pulse is active on-phase");
     Check(!AnyEdgeLit(edgeMissingOff), "missing: edge error pulse reaches dark phase");
 
-    fxe::ManualMillis::SetNowMs(300U);
+    fxc::ManualMillis::SetNowMs(300U);
     runtime::GameStateMachine smIdleMissing(smCfg);
     smIdleMissing.Reset();
     smIdleMissing.SetExpectedOccupancyMask(1ULL << MISSING_SQUARE);
@@ -209,7 +209,7 @@ int main() {
     Check(modules::led_frame_composer::internal::ComputeInvalidBoardState(idleMissingCtx).IsActive(),
           "idle missing: shared invalid-state helper activates immediately");
 
-    fxe::ManualMillis::SetNowMs(1800U);
+    fxc::ManualMillis::SetNowMs(1800U);
     test_support::ComposeWithSnapshot(inIdleMissing,
                                       smIdleMissing,
                                       derived,
@@ -218,7 +218,7 @@ int main() {
                                       edgeIdleMissingOn,
                                       gridIdleMissingOn);
 
-    fxe::ManualMillis::SetNowMs(1810U);
+    fxc::ManualMillis::SetNowMs(1810U);
     test_support::ComposeWithSnapshot(inIdleMissing,
                                       smIdleMissing,
                                       derived,
@@ -238,7 +238,7 @@ int main() {
     Check(AllEdgeRedDominant(edgeIdleMissingOn), "idle missing: edge error pulse uses the red fault state");
     Check(!AnyEdgeLit(edgeIdleMissingOff), "idle missing: edge error pulse reaches the dark phase");
 
-    fxe::ManualMillis::SetNowMs(400U);
+    fxc::ManualMillis::SetNowMs(400U);
     runtime::GameStateMachine smIdleExtra(smCfg);
     smIdleExtra.Reset();
     static constexpr uint8_t MATCHED_SQUARE = 9;
@@ -269,7 +269,7 @@ int main() {
     Check(modules::led_frame_composer::internal::ComputeInvalidBoardState(idleExtraCtx).IsActive(),
           "idle extra: shared invalid-state helper activates immediately");
 
-    fxe::ManualMillis::SetNowMs(1900U);
+    fxc::ManualMillis::SetNowMs(1900U);
     test_support::ComposeWithSnapshot(inIdleExtra,
                                       smIdleExtra,
                                       derived,
@@ -278,7 +278,7 @@ int main() {
                                       edgeIdleExtraOn,
                                       gridIdleExtraOn);
 
-    fxe::ManualMillis::SetNowMs(1910U);
+    fxc::ManualMillis::SetNowMs(1910U);
     test_support::ComposeWithSnapshot(inIdleExtra,
                                       smIdleExtra,
                                       derived,
@@ -310,7 +310,7 @@ int main() {
     occupiedPhysicalDelayed.fill(false);
     occupiedPhysicalDelayed[MISSING_SQUARE] = true;
 
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ManualMillis::SetNowMs(100U);
     smDelayed.HandleSensorChange(MISSING_SQUARE, false);
     occupiedPhysicalDelayed[MISSING_SQUARE] = false;
     Check(!smDelayed.IsPlacementModeActive(), "delayed: placement mode still gated off immediately after lift");
@@ -343,12 +343,12 @@ int main() {
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> edgeMismatchPickupOff{};
     std::array<modules::Rgb, 64> gridMismatchPickupOff{};
 
-    fxe::ManualMillis::SetNowMs(500U);
+    fxc::ManualMillis::SetNowMs(500U);
     smMismatchPickup.HandleSensorChange(PICKUP_FROM_MISMATCHED_BOARD, false);
     occupiedPhysicalMismatchPickup[PICKUP_FROM_MISMATCHED_BOARD] = false;
     smMismatchPickup.SetValidDestMask(1ULL << 17);
 
-    fxe::ManualMillis::SetNowMs(2000U);
+    fxc::ManualMillis::SetNowMs(2000U);
     test_support::ComposeWithSnapshot(inMismatchPickup,
                                       smMismatchPickup,
                                       derived,
@@ -357,7 +357,7 @@ int main() {
                                       edgeMismatchPickupStart,
                                       gridMismatchPickupStart);
 
-    fxe::ManualMillis::SetNowMs(2010U);
+    fxc::ManualMillis::SetNowMs(2010U);
     test_support::ComposeWithSnapshot(inMismatchPickup,
                                       smMismatchPickup,
                                       derived,
@@ -366,7 +366,7 @@ int main() {
                                       edgeMismatchPickupOff,
                                       gridMismatchPickupOff);
 
-    fxe::ManualMillis::SetNowMs(2240U);
+    fxc::ManualMillis::SetNowMs(2240U);
     test_support::ComposeWithSnapshot(inMismatchPickup,
                                       smMismatchPickup,
                                       derived,
@@ -394,7 +394,7 @@ int main() {
     smLate.Reset();
     smLate.SetExpectedOccupancyMask(0);
     smLate.ApplyPhysicalOccupancySnapshot(1ULL << 0);
-    fxe::ManualMillis::SetNowMs(10);
+    fxc::ManualMillis::SetNowMs(10);
     Check(smLate.ForceEnterPlacementMode(), "force enter placement mode at prior off-phase");
 
     modules::led_frame_composer::ComposeInputs inLate = in;
@@ -402,7 +402,7 @@ int main() {
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> ledLate{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> edgeLate{};
     std::array<modules::Rgb, 64> gridLate{};
-    fxe::ManualMillis::SetNowMs(1510U);
+    fxc::ManualMillis::SetNowMs(1510U);
     test_support::ComposeWithSnapshot(
         inLate, smLate, derived, &engine, ledLate, edgeLate, gridLate);
 
@@ -447,7 +447,7 @@ int main() {
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> edgePinnedPrompt{};
     std::array<modules::Rgb, 64> gridPinnedPrompt{};
 
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     test_support::ComposeWithSnapshot(inPinned,
                                       smPinned,
                                       pinnedDerived,

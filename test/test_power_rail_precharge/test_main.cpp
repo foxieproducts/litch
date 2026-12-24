@@ -6,7 +6,7 @@
 
 #include <Arduino.h>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace {
 
@@ -196,8 +196,8 @@ void CheckRevision(const hardware::BoardRevision revision,
 } // namespace
 
 int main() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     g_operations.reserve(30010U);
     // Expected timings are independent of the driver constants. Unknown revisions use V2 timings.
     CheckRevision(hardware::BoardRevision::V3_3S3, 5000U, 0U);

@@ -5,13 +5,15 @@ It records what the repository can currently support and keeps unresolved items 
 
 ## Original Litch software
 
-Foxie Products, LLC licenses its original app, firmware, tools and foxie_embedded under MPL 2.0. Third-party material retains its own terms. Hardware designs, artwork, branding, datasheets, general documentation and release notes have separate scope. [Canonical license and full scope](LICENSE)
+Foxie Products, LLC licenses its original app, firmware and tools under MPL 2.0. Third-party material retains its own terms. Hardware designs, artwork, branding, datasheets, general documentation and release notes have separate scope. [Canonical license and full scope](LICENSE)
 
 - Exact license SHA-256 `56960b346a7d727b846e9cd8e0234fbf18ab442c4e5432ced60f5d3517d5e348`
 
-Litch-Max's original software is covered by its separate [MPL 2.0 license and scope](https://github.com/foxieproducts/litch-max/blob/bdf184936c1db3cbae816e51872cf60cb6c40d36/LICENSE). Its mcu-max and micro-Max inputs retain their [license](https://github.com/foxieproducts/litch-max/blob/bdf184936c1db3cbae816e51872cf60cb6c40d36/vendor/mcu-max/LICENSE) and [reviewed attribution](https://github.com/foxieproducts/litch-max/blob/bdf184936c1db3cbae816e51872cf60cb6c40d36/docs/mcu_max_provenance.md#license-and-attribution).
+Foxie Cortex `ef76fa825bcb8ef43f66ab5dabba3ccfc9e3b810` is covered by [MPL 2.0](lib/cortex/LICENSE). This release includes the [firmware source](lib/cortex/), [Dart source](app/lib/src/cortex/) and [provenance](lib/cortex/PROVENANCE.md).
 
-Classic uses the trained ESP32 Rust Chess network and C++ ports from Jan Blaha’s engine. Its search and evaluation lineage includes Timmy6942025’s tinychess, derived from Folkert van Heusden’s Dog. [Network, code and original MIT notices](https://github.com/foxieproducts/litch-max/blob/bdf184936c1db3cbae816e51872cf60cb6c40d36/vendor/esp32-rust-chess/README.md)
+Litch-Max's original software is covered by its separate [MPL 2.0 license and scope](https://github.com/foxieproducts/litch-max/blob/6e62ec332c37b4cc27baa3d45bef63b6d0d0a403/LICENSE). Its mcu-max and micro-Max inputs retain their [license](https://github.com/foxieproducts/litch-max/blob/6e62ec332c37b4cc27baa3d45bef63b6d0d0a403/vendor/mcu-max/LICENSE) and [reviewed attribution](https://github.com/foxieproducts/litch-max/blob/6e62ec332c37b4cc27baa3d45bef63b6d0d0a403/docs/mcu_max_provenance.md#license-and-attribution).
+
+Classic uses the trained ESP32 Rust Chess network and C++ ports from Jan Blaha’s engine. Its search and evaluation lineage includes Timmy6942025’s tinychess, derived from Folkert van Heusden’s Dog. [Network, code and original MIT notices](https://github.com/foxieproducts/litch-max/blob/6e62ec332c37b4cc27baa3d45bef63b6d0d0a403/vendor/esp32-rust-chess/README.md)
 
 ## Original Litch hardware designs
 
@@ -3303,7 +3305,7 @@ Foxie Products, LLC licenses the original prose documentation and individually l
 
 - Ecosystem: `vendored-c`
 - Version: `1.0.7`
-- Source evidence: `lib/litch-max/vendor/mcu-max/library.properties, lib/litch-max/vendor/mcu-max/library.json, lib/litch-max/vendor/mcu-max/LICENSE, tools/vendor/sources.json, lib/litch-max/docs/mcu_max_provenance.md`
+- Source evidence: `lib/litch-max/vendor/mcu-max/library.properties, lib/litch-max/vendor/mcu-max/LICENSE, tools/vendor/sources.json, lib/litch-max/docs/mcu_max_provenance.md`
 - License status: `resolved-reviewed-transitive-terms`
 - Notice disposition: include the tracked MIT notice, H.G. Muller's original grant and mcu-max/micro-Max attribution
 - Tracked license expression/text status: `MIT AND LicenseRef-micro-Max-Public-Domain`

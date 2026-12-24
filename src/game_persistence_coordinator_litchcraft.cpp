@@ -1,6 +1,6 @@
 #include "modules/game_persistence_coordinator.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/edge_led_cue.hpp"
 #include "modules/first_player_migration.hpp"
 #include "modules/initial_fen.hpp"
@@ -103,12 +103,13 @@ bool GamePersistenceCoordinator::CanEnterLitchcraftFromBoardControls() const {
             m_guidedPhase == Phase::Setup || m_guidedPhase == Phase::Reconcile);
 }
 void GamePersistenceCoordinator::BeginPhysicalResetHold() {
+    m_rerack.Cancel();
     m_resetHoldOccupancy = m_stateMachine.GetPhysicalOccupancyMask();
     m_resetHoldHasSample = false;
 }
 bool GamePersistenceCoordinator::PhysicalResetHoldMatches() const {
     return m_runtimeHealthClocksAllowed && m_resetHoldOccupancy != 0U && m_resetHoldHasSample &&
-           fxe::Millis() - m_resetHoldSampleMs <= 500U &&
+           fxc::Millis() - m_resetHoldSampleMs <= 500U &&
            m_stateMachine.GetPhysicalOccupancyMask() == m_resetHoldOccupancy;
 }
 void GamePersistenceCoordinator::ObservePhysicalChordScan(uint64_t occupancy) {
@@ -117,17 +118,17 @@ void GamePersistenceCoordinator::ObservePhysicalChordScan(uint64_t occupancy) {
         if (m_resetHoldOccupancy != occupancy) EndPhysicalResetHold();
         else {
             m_resetHoldHasSample = true;
-            m_resetHoldSampleMs = fxe::Millis();
+            m_resetHoldSampleMs = fxc::Millis();
         }
     }
     if (!m_litchcraft.NeedsPhysicalModeScan()) return;
     if (occupancy != 0U || !m_runtimeHealthClocksAllowed) {
-        (void)m_litchcraft.TakePhysicalModeScan(occupancy, fxe::Millis());
+        (void)m_litchcraft.TakePhysicalModeScan(occupancy, fxc::Millis());
         return;
     }
     const bool outerLease = m_litchcraftPresentationLease != 0U;
     if (!TryBeginLitchcraftPresentation(LitchcraftSession::PresentationAccess::Control)) return;
-    if (m_litchcraft.TakePhysicalModeScan(occupancy, fxe::Millis())) {
+    if (m_litchcraft.TakePhysicalModeScan(occupancy, fxc::Millis())) {
         if (m_litchcraft.IsActive()) {
             m_litchcraft.Exit();
             UpdateLitchcraft();
@@ -235,7 +236,7 @@ void GamePersistenceCoordinator::UpdateLitchcraft() {
                 // original placement handoff. Brush changes never become moves.
                 m_stateMachine.HandleRecoveryBoardObservation(
                     occupancy ^ m_stateMachine.GetPhysicalOccupancyMask(), occupancy,
-                    fxe::Millis(), m_stateMachine.GetLastBoardObservationSequence() + 1U);
+                    fxc::Millis(), m_stateMachine.GetLastBoardObservationSequence() + 1U);
                 (void)m_stateMachine.ForceEnterPlacementMode();
             }
         }
@@ -249,7 +250,7 @@ void GamePersistenceCoordinator::PresentPendingOccupiedBoardFeedback(
     EdgeLedCueController& edgeCue) {
     if (!m_occupiedBoardFeedbackPending) return;
     m_occupiedBoardFeedbackPending = false;
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     // Local adapters may already have presented this same domain rejection.
     // A second request during the bounded warning must not pin or restart it.
     if (edgeCue.Current(nowMs).kind == EdgeLedCueKind::OccupiedBoardBlocked) return;
@@ -258,7 +259,7 @@ void GamePersistenceCoordinator::PresentPendingOccupiedBoardFeedback(
     edgeCue.Show(EdgeLedCueKind::OccupiedBoardBlocked, UiOwner::None, nowMs);
 }
 void GamePersistenceCoordinator::ObserveLitchcraftButton(const ButtonEvent& event) {
-    ObserveLitchcraftButton(event, fxe::Millis());
+    ObserveLitchcraftButton(event, fxc::Millis());
 }
 void GamePersistenceCoordinator::ObserveLitchcraftButton(
     const ButtonEvent& event, const uint32_t eventTimeMs) {

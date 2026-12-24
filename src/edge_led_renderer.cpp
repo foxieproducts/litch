@@ -2,7 +2,7 @@
 
 #include "modules/status_led_frame_adapter.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/animation_timing.hpp"
 #include "modules/edge_led_constants.hpp"
 #include "modules/edge_led_hint_feedback.hpp"
@@ -91,7 +91,7 @@ class EdgeLedRendererEngine {
     }
 
     uint32_t ResolveNowMs(const EdgeLedState& state) const {
-        return (!state.animationTimeExplicit && state.nowMs == 0U) ? fxe::Millis() : state.nowMs;
+        return (!state.animationTimeExplicit && state.nowMs == 0U) ? fxc::Millis() : state.nowMs;
     }
 
     uint32_t ResolveFaultElapsedMs(const EdgeLedState& state) const {

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import '../cortex/support_snapshot.dart' show CrashEvidence;
 import 'home_board_snapshot.dart';
 import 'runtime_health_snapshot.dart';
 
@@ -169,109 +170,35 @@ String persistenceLossMessage(
       };
 
 /// Previous-boot crash clues. The wire format contains no stack contents.
-class SupportCrashEvidence {
-  const SupportCrashEvidence._(
-    this.flags,
-    this.core,
-    this.category,
-    this.cause,
-    this.pc,
-    this.returnPc,
-    this.sampleMs,
-    this.freeHeap,
-    this.minHeap,
-    this.stackBytes,
-    this.otaReceived,
-    this.elfId,
-  );
-
-  final int flags, core, category, cause, pc, returnPc;
-  final int sampleMs, freeHeap, minHeap, stackBytes, otaReceived;
-  final String elfId;
-
-  bool has(int flag) => flags & flag != 0;
+final class SupportCrashEvidence extends CrashEvidence {
+  SupportCrashEvidence.decode(super.bytes)
+    : super.decode(executable: _executable, validPlatform: _validPlatform);
 
   static bool _executable(int pc) =>
       (pc >= 0x40000000 && pc < 0x40070000) ||
       (pc >= 0x40370000 && pc < 0x403e0000) ||
       (pc >= 0x42000000 && pc < 0x44000000);
 
-  static SupportCrashEvidence decode(Uint8List bytes) {
-    if (bytes.length != 44 ||
-        bytes[0] != 1 ||
-        !const <int>{0, 1, 255}.contains(bytes[2])) {
-      throw const FormatException('Invalid crash evidence');
-    }
-    final flags = bytes[1];
-    final data = ByteData.sublistView(bytes);
-    final words = <int>[
-      for (var i = 0; i < 8; i++) data.getUint32(4 + i * 4, Endian.little),
-    ];
-    final elf = bytes.sublist(36);
+  // ESP-IDF panic categories, core IDs and the S3 abort caller contract.
+  static bool _validPlatform(int core, int category, int flags, int reason) {
+    if (!const <int>{0, 1, 255}.contains(core)) return false;
     final classified = flags & 0x80 != 0;
     final abort = flags & 0x20 != 0;
-    final reason = words[0];
     final validClass =
         !classified ||
         (abort
-            ? bytes[3] == 3 && reason >= 0x100 && reason <= 0x104
+            ? category == 3 && reason >= 0x100 && reason <= 0x104
             : switch (reason) {
-                1 => bytes[3] == 0,
-                2 || 3 || 4 || 7 => bytes[3] == 4,
-                5 => bytes[3] == 1 && bytes[2] == 0,
-                6 => bytes[3] == 1 && bytes[2] == 1,
+                1 => category == 0,
+                2 || 3 || 4 || 7 => category == 4,
+                5 => category == 1 && core == 0,
+                6 => category == 1 && core == 1,
                 _ => false,
               });
-    if ((flags & 0x81 == 0 && words[0] != 0) ||
-        (classified && flags & 1 != 0) ||
-        (flags & 1 != 0 && bytes[3] != 4) ||
-        (abort && flags & 1 != 0) ||
-        (abort && flags & 6 != 0 && !classified) ||
-        (abort && flags & 4 != 0) ||
-        (abort && flags & 2 != 0 && reason != 0x100 && reason != 0x104) ||
-        (classified && !abort && flags & 6 != 0) ||
-        !validClass ||
-        (flags & 2 == 0 ? words[1] != 0 : !_executable(words[1])) ||
-        (flags & 4 == 0 ? words[2] != 0 : !_executable(words[2])) ||
-        (flags & 8 == 0 && words.sublist(3, 7).any((v) => v != 0)) ||
-        (flags & 16 == 0 && words[7] != 0) ||
-        (flags & 64 == 0 && elf.any((v) => v != 0))) {
-      throw const FormatException('Invalid crash evidence fields');
-    }
-    return SupportCrashEvidence._(
-      flags,
-      bytes[2],
-      bytes[3],
-      words[0],
-      words[1],
-      words[2],
-      words[3],
-      words[4],
-      words[5],
-      words[6],
-      words[7],
-      elf.map((v) => v.toRadixString(16).padLeft(2, '0')).join(),
-    );
+    return validClass &&
+        !(flags & 1 != 0 && category != 4) &&
+        !(abort && flags & 2 != 0 && reason != 0x100 && reason != 0x104);
   }
-
-  Map<String, Object> toJson() => <String, Object>{
-    'version': 1,
-    'flags': flags,
-    'core': core,
-    'category': category,
-    if (has(1) && !has(32)) 'cause': cause,
-    if (has(128)) 'classified_reason': cause,
-    if (has(2)) 'pc': pc,
-    if (has(4)) 'return_pc': returnPc,
-    if (has(8)) ...<String, Object>{
-      'sample_ms': sampleMs,
-      'free_internal_heap': freeHeap,
-      'min_internal_heap': minHeap,
-      'loop_stack_min_bytes': stackBytes,
-    },
-    if (has(16)) 'ota_received': otaReceived,
-    if (has(64)) 'elf_id': elfId,
-  };
 }
 
 class SupportIncident {

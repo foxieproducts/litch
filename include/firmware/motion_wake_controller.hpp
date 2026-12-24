@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/settings_store.hpp"
 #include "hardware/board_hardware_profile.hpp"
 #include "hardware/lis2dw12.hpp"
 
@@ -65,13 +65,18 @@ class MotionWakeController final {
     bool Begin(hardware::BoardRevision revision,
                const hardware::Lis2dw12Transport& transport,
                const MotionWakePlatform& platform,
-               const fxe::SettingsStore& settings);
-    bool Update(const fxe::SettingsStore& settings);
+               const fxc::SettingsStore& settings);
+    bool BeginDeferred(hardware::BoardRevision revision,
+                       const hardware::Lis2dw12Transport& transport,
+                       const MotionWakePlatform& platform,
+                       const fxc::SettingsStore& settings);
+    bool IsStarting() const { return m_sensor.IsStarting(); }
+    bool Update(const fxc::SettingsStore& settings);
     // Factory qualification requires a current checked identity independently
     // of IRQ level, together with the current runtime update result.
     bool CheckFactoryPresence(bool runtimeUpdateOk);
-    bool ApplyNow(const fxe::SettingsStore& settings);
-    bool PrepareForSleep(const fxe::SettingsStore& settings);
+    bool ApplyNow(const fxc::SettingsStore& settings);
+    bool PrepareForSleep(const fxc::SettingsStore& settings);
     bool PollEvent();
     bool SetInteractiveSampling(bool enabled);
     bool SetInteractiveSampling(InteractiveSamplingOwner owner, bool enabled);
@@ -89,7 +94,12 @@ class MotionWakeController final {
     }
 
   private:
-    bool ApplySettings(const fxe::SettingsStore& settings);
+    bool BeginImpl(hardware::BoardRevision revision,
+                   const hardware::Lis2dw12Transport& transport,
+                   const MotionWakePlatform& platform,
+                   const fxc::SettingsStore& settings, bool deferred);
+    bool FinishBegin();
+    bool ApplySettings(const fxc::SettingsStore& settings);
     void RecordError();
 
     hardware::Lis2dw12 m_sensor;

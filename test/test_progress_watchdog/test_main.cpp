@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 #include <ArduinoJson.h>
-#include "foxie_embedded/console.hpp"
+#include "fxc/console.hpp"
 #include "firmware/hybrid_console_transport.hpp"
 #include "firmware/firmware_console_logger_adapter.hpp"
 #include "runtime/progress_watchdog.hpp"
@@ -84,7 +84,7 @@ void TestDiagnosticProgress() {
     std::puts("[PLAYBACK] diagnostic: 50-second progressing run -> completion feeds; delay=65535 -> 66 bounded slices; delay=0 -> one scheduler yield; unfinished I/O -> zero feeds; unfinished delay -> no completion feed. SDK timeout remains HIL.");
 }
 }
-class RecordingTransport final : public fxe::IConsoleTransport {
+class RecordingTransport final : public fxc::IConsoleTransport {
  public:
     std::string bytes;
     bool TryReadChar(char&) override { return false; }
@@ -153,7 +153,7 @@ void TestBackpressuredSerialPreservesBleAndInput(
     RecordingBleEndpoint ble;
     ble.input = "p";
     firmware_internal::HybridConsoleTransport transport(serial, ble);
-    fxe::Console console(transport);
+    fxc::Console console(transport);
 
     modules::WriteSupportIncident(console, line);
     char input = '\0';
@@ -174,7 +174,7 @@ void TestBackpressuredSerialPreservesBleAndInput(
         serial.flushCalls, unsigned(ble.bytes == expected), input);
 }
 void TestSerialQueueBurstDrainOverflowAndDisconnect() {
-    const auto writeStartupSupportBurst = [](fxe::Console& console) {
+    const auto writeStartupSupportBurst = [](fxc::Console& console) {
         console.PrintWelcome();
         const std::string retainedLine(255U, 'l');
         for (size_t i = 0U; i < 16U; ++i) {
@@ -192,7 +192,7 @@ void TestSerialQueueBurstDrainOverflowAndDisconnect() {
     RecordingBleEndpoint referenceBle;
     firmware_internal::HybridConsoleTransport referenceTransport(
         referenceSerial, referenceBle);
-    fxe::Console referenceConsole(referenceTransport);
+    fxc::Console referenceConsole(referenceTransport);
     writeStartupSupportBurst(referenceConsole);
 
     RecordingSerialEndpoint serial;
@@ -201,7 +201,7 @@ void TestSerialQueueBurstDrainOverflowAndDisconnect() {
     serial.consumeWriteCapacity = true;
     RecordingBleEndpoint ble;
     firmware_internal::HybridConsoleTransport transport(serial, ble);
-    fxe::Console console(transport);
+    fxc::Console console(transport);
 
     writeStartupSupportBurst(console);
     const std::string maximumSupportPayload(1023U, 's');
@@ -264,7 +264,7 @@ void TestFirmwareLoggerAdapterKeepsBulkRecordsAtomic() {
     RecordingSerialEndpoint serial;
     RecordingBleEndpoint ble;
     firmware_internal::HybridConsoleTransport transport(serial, ble);
-    fxe::Console console(transport);
+    fxc::Console console(transport);
     firmware_internal::FirmwareConsoleLoggerAdapter loggerAdapter;
     const std::string supportPayload(1023U, 'j');
 
@@ -337,7 +337,7 @@ void TestSupportIncidentHybridTransport(const modules::SupportIncidentLine& line
     RecordingSerialEndpoint serial;
     RecordingBleEndpoint ble;
     firmware_internal::HybridConsoleTransport transport(serial, ble);
-    fxe::Console console(transport);
+    fxc::Console console(transport);
     modules::WriteSupportIncident(console, line);
     const std::string expected = std::string(line.CStr()) + "\n";
     const bool complete = ble.bytes == expected;
@@ -413,7 +413,7 @@ int main() {
     TestSupportIncidentHybridTransport(line);
     Check(!line.Empty() && std::strstr(line.CStr(),"\"prior_up\":23456"),"production report exposes prior uptime");
     RecordingTransport transport;
-    fxe::Console console(transport);
+    fxc::Console console(transport);
     modules::WriteSupportIncident(console,line);
     const std::string framed=std::string(line.CStr())+"\r\n";
     Check(line.Size()>256U && transport.bytes.find(framed)!=std::string::npos,

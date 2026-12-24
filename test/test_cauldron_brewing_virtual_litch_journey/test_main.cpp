@@ -16,9 +16,9 @@ void Edge(runtime::VirtualLitchSession& board,Button button,bool down) {
         board.Advance(30U)==VIRTUAL_LITCH_OK,"raw O traverses production debounce and authority");
 }
 void ReplayRefinementTuple() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     for(const uint32_t elapsed:{0U,60U,119U,120U,239U,240U,300U}) {
-        fxe::ManualMillis::SetNowMs(1000U);
+        fxc::ManualMillis::SetNowMs(1000U);
         runtime::GameStateMachine machine;
         machine.Reset();
         machine.SetHintThinkingActive(true);
@@ -29,17 +29,17 @@ void ReplayRefinementTuple() {
         // it does not manufacture a manual O request. Exercise that same owner
         // before a qualified result, then while a shown result is improving.
         machine.SetHintDisplayRequested(true);
-        fxe::ManualMillis::SetNowMs(1000U+elapsed);
+        fxc::ManualMillis::SetNowMs(1000U+elapsed);
         const auto& pending=machine.GetRenderState();
         Check(!machine.IsManualHintRequested() && machine.IsHintThinkingActive() &&
             pending.hintBrewing.Owner()==modules::UiOwner::P1 &&
             pending.hintBrewing.ElapsedMs()==elapsed &&
             (elapsed==0U ? pending.hintBrewing.Scale256()==0U : pending.hintBrewing.Scale256()>0U),
             "automatic Coaching owns its thinking cue during the first500ms without a manual O");
-        fxe::ManualMillis::SetNowMs(1500U);
+        fxc::ManualMillis::SetNowMs(1500U);
         machine.SetHintMoveSquares(12U,28U);
         machine.SetHintFeedbackPending(false);
-        fxe::ManualMillis::SetNowMs(1500U+elapsed);
+        fxc::ManualMillis::SetNowMs(1500U+elapsed);
         Check(machine.GetRenderState().hintMoveValid && machine.IsHintThinkingActive() &&
             !machine.IsManualHintRequested() &&
             machine.GetRenderState().hintBrewing.Owner()==modules::UiOwner::P1 &&
@@ -47,18 +47,18 @@ void ReplayRefinementTuple() {
             machine.GetRenderState().hintBrewing.ElapsedMs()==500U+elapsed,
             "a shown automatic Coaching Hint keeps the same thinking phase while its search refines");
         machine.SetHintThinkingActive(false);
-        fxe::ManualMillis::AdvanceMs(200U);
+        fxc::ManualMillis::AdvanceMs(200U);
         Check(machine.GetRenderState().hintBrewing.Scale256()==0U,
             "actual search termination retires automatic Coaching thinking through the existing200ms fade");
-        fxe::ManualMillis::SetNowMs(1000U);
+        fxc::ManualMillis::SetNowMs(1000U);
         runtime::GameStateMachineRenderState state;
         runtime::SetHintDisplayRequested(state,true);
         runtime::SetHintMoveSquares(state,1U,2U);
         runtime::SetHintDuckMoveSquares(state,3U,4U);
-        fxe::ManualMillis::SetNowMs(2000U);
+        fxc::ManualMillis::SetNowMs(2000U);
         runtime::SetHintMoveSquares(state,5U,6U);
         runtime::SetHintDuckMoveSquares(state,7U,8U);
-        fxe::ManualMillis::SetNowMs(2000U+elapsed);
+        fxc::ManualMillis::SetNowMs(2000U+elapsed);
         if(elapsed>=180U) {
             runtime::SetHintMoveSquares(state,9U,10U);
             runtime::SetHintDuckMoveSquares(state,11U,12U);
@@ -73,7 +73,7 @@ void ReplayRefinementTuple() {
         runtime::SetHintMoveSquares(state,21U,22U);runtime::SetHintDuckMoveSquares(state,23U,24U);
         Check(runtime::CurrentHintPresentation(state)==expected,
             "a newer root cannot replace the actual primary/Duck tuple during its finite replay acknowledgement");
-        fxe::ManualMillis::AdvanceMs(150U);
+        fxc::ManualMillis::AdvanceMs(150U);
         runtime::SetHintMoveSquares(state,21U,22U);runtime::SetHintDuckMoveSquares(state,23U,24U);
         Check(runtime::CurrentHintPresentation(state)==runtime::HintPresentationTuple{21U,22U,23U,24U},
             "the finite replay window releases normal refinements after150ms");

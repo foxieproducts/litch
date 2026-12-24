@@ -81,7 +81,7 @@ constexpr Reply REPLIES[] = {
 
 } // namespace
 
-bool ConsoleJokes::Handle(fxe::Console& console, const fxe::Console::Args& args) {
+bool ConsoleJokes::Handle(fxc::Console& console, const fxc::Console::Args& args) {
     const auto command = args.Get(0U);
     const char* reply = nullptr;
     if (command == "ls" || command == "dir") {

@@ -10,7 +10,7 @@
 
 #include "firmware/usb_boot_probe.hpp"
 #include "firmware/native_usb_reset_recovery.hpp"
-#include "foxie_embedded/console.hpp"
+#include "fxc/console.hpp"
 
 namespace {
 
@@ -119,7 +119,7 @@ extern "C" esp_err_t __wrap_esp_intr_alloc(
 
 namespace firmware {
 
-void PrintUsbIrqProbe(fxe::Console& console) {
+void PrintUsbIrqProbe(fxc::Console& console) {
     const auto ready = g_usbIrqFaultReady.load(std::memory_order_acquire);
     console.PrintLn("debug_usb_b5f1: irq=%lu/%lu/%lu/%lu/%u",
                     static_cast<unsigned long>(g_usbIrqEntered.load(std::memory_order_relaxed)),

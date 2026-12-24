@@ -4,9 +4,9 @@
 
 #include "firmware/hybrid_console_transport.hpp"
 #include "firmware/usb_cdc_console_endpoint.hpp"
-#include "foxie_embedded/console.hpp"
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/console.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/settings_store.hpp"
 
 namespace {
 int failures = 0;
@@ -77,10 +77,10 @@ void TestCommandRepliesAcrossLineStates() {
             BleEndpoint ble;
             firmware_internal::UsbCdcConsoleEndpoint endpoint(serial, usb);
             firmware_internal::HybridConsoleTransport transport(endpoint, ble);
-            fxe::SettingsStoreConfig config;
-            fxe::SettingsStore settings(config);
+            fxc::SettingsStoreConfig config;
+            fxc::SettingsStore settings(config);
             settings.Doc()["MOVE_CONFIRM"] = "usb-regression";
-            fxe::Console console(transport);
+            fxc::Console console(transport);
             console.SetSettingsStore(&settings);
             serial.input = std::string("settings get MOVE_CONFIRM") + ending;
             console.Update();
@@ -167,8 +167,8 @@ void TestCloseWithBufferedInputDropsPreviousSession() {
     }
 }
 void TestRetainedDiagnosticsDescribeStallAndHostRecovery() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 10U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 10U);
     UsbDevice usb;
     usb.lineState = 1U;
     usb.capacity = 0U;
@@ -180,7 +180,7 @@ void TestRetainedDiagnosticsDescribeStallAndHostRecovery() {
     char value = 0;
     Check(transport.TryReadChar(value) && value == 'v', "diagnostics leave RX behavior intact");
     transport.Write("reply\n", 6U);
-    fxe::ManualMillis::SetNowMs(9U);
+    fxc::ManualMillis::SetNowMs(9U);
     transport.Flush();
     auto stats = endpoint.GetDiagnostics();
     Check(stats.rxBytes == 1U && stats.rxQueuedMax == 1U && stats.txAcceptedBytes == 0U,
@@ -189,7 +189,7 @@ void TestRetainedDiagnosticsDescribeStallAndHostRecovery() {
           "TX wait is retained and clock rollover is safe");
     usb.ready = false;
     transport.Flush();
-    fxe::ManualMillis::SetNowMs(39U);
+    fxc::ManualMillis::SetNowMs(39U);
     transport.Flush();
     usb.ready = true;
     usb.capacity = 64U;

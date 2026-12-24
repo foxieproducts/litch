@@ -3,7 +3,7 @@
 #include <array>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace modules {
 namespace {
@@ -116,7 +116,7 @@ bool FormatOtaAttemptProof(OtaPlatformAdapter* adapter,
             static_cast<unsigned long>(request.bootNonce & UINT32_MAX),
             request.runtimeAccepted ? 1U : 0U,
             static_cast<unsigned long>(boot.sample),
-            static_cast<unsigned long>(fxe::Millis() - boot.capturedAtMs),
+            static_cast<unsigned long>(fxc::Millis() - boot.capturedAtMs),
             static_cast<unsigned>(SlotIndex(snapshot, snapshot.running)),
             static_cast<unsigned>(SlotIndex(snapshot, snapshot.selected)),
             static_cast<unsigned>(snapshot.selectedEntry),

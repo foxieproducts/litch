@@ -6,7 +6,7 @@
 
 #include "firmware/power_runtime_health.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include "modules/led_power_envelope.hpp"
 
@@ -156,7 +156,7 @@ void ApplyFullSourceSample(
     FirmwareSystem& sys,
     const hardware::UsbCcThresholds& thresholds,
     const hardware::UsbCcReadings& readings) {
-    const uint32_t sampleCompletedMs = fxe::Millis();
+    const uint32_t sampleCompletedMs = fxc::Millis();
     sys.lastUsbCc1 = readings.cc1;
     sys.lastUsbCc2 = readings.cc2;
     sys.lastUsbCcAdvertisedLevel = hardware::ClassifyUsbCcReadings(
@@ -245,7 +245,7 @@ void ResetUsbCcSourceAuthorization(FirmwareSystem& sys) {
     sys.ledSourceResetLimitMa = modules::S3_CONSERVATIVE_TOTAL_CURRENT_MA;
     ++sys.ledSourceResetEpoch;
     if (!sys.ledAnimation.IsStarted()) sys.sourceOutputLimit.Reset(
-        modules::S3_CONSERVATIVE_TOTAL_CURRENT_MA, fxe::Millis());
+        modules::S3_CONSERVATIVE_TOTAL_CURRENT_MA, fxc::Millis());
     sys.lastUsbCcMonitorSampleMs = 0U;
     sys.lastUsbCcMonitorRaw = 0U;
     sys.usbCcSampleValid = false;
@@ -288,7 +288,7 @@ void PollLedPowerSourceStatus(FirmwareSystem& sys, const uint32_t nowMs) {
 
     const UsbCcMonitorReading reading =
         ReadActiveUsbCcMonitorSample(sys);
-    const uint32_t sampleCompletedMs = fxe::Millis();
+    const uint32_t sampleCompletedMs = fxc::Millis();
     sys.lastUsbCcMonitorSampleMs = sampleCompletedMs;
     sys.lastUsbCcMonitorRaw = reading.raw;
     const modules::UsbCcSourcePolicyUpdate update =
@@ -329,7 +329,7 @@ void InitializeLedPowerBudgetAfterSettingsLoad(FirmwareSystem& sys) {
     sys.ledSourceResetLimitMa = modules::S3_CONSERVATIVE_TOTAL_CURRENT_MA;
     ++sys.ledSourceResetEpoch;
     if (!sys.ledAnimation.IsStarted()) sys.sourceOutputLimit.Reset(
-        modules::S3_CONSERVATIVE_TOTAL_CURRENT_MA, fxe::Millis());
+        modules::S3_CONSERVATIVE_TOTAL_CURRENT_MA, fxc::Millis());
     sys.usbCcThresholdPolicy = LoadUsbCcThresholds(sys.settings);
     sys.usbCcThresholdPolicyValid = true;
     sys.lastUsbCcAdvertisedLevel = hardware::UsbCcLevel::Unknown;
@@ -337,7 +337,7 @@ void InitializeLedPowerBudgetAfterSettingsLoad(FirmwareSystem& sys) {
     const runtime::BootGuard::Snapshot snapshot = sys.bootGuard.GetSnapshot();
     firmware::RestorePowerProtectionAfterBoot(
         snapshot.lastResetReason == static_cast<uint32_t>(ESP_RST_BROWNOUT),
-        IsLedBrownoutLimitLatched(sys.settings), fxe::Millis(),
+        IsLedBrownoutLimitLatched(sys.settings), fxc::Millis(),
         [&sys]() {
             (void)SetLedBrownoutLimitLatched(sys.settings, true);
             logger::Warn("ledpower: brownout reset detected; nominal 500mA protection budget latched");
@@ -373,7 +373,7 @@ bool ClearLedPowerProtectionLatch(FirmwareSystem& sys, const uint32_t nowMs) {
         },
         [&sys]() {
             runtime::RuntimeHealthFact fact;
-            fact.tMs = fxe::Millis();
+            fact.tMs = fxc::Millis();
             fact.kind =
                 runtime::RuntimeHealthFactKind::ResetLatchedProtection;
             (void)ApplyRuntimeHealthFactAndForward(sys, fact);

@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "foxie_embedded/test_support/manual_millis_guard.hpp"
+#include "fxc/test_support/manual_millis_guard.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/settings_store.hpp"
@@ -46,7 +46,7 @@ int RunSecondClockEvaluationTimeoutRegression() {
     constexpr const char* journey = "second-clock-evaluation-timeout-does-not-restart-hint";
     runtime::ManualClock clock(1000U);
     clock.SetNowMs(1000U);
-    fxe::test_support::ManualMillisGuard millisGuard;
+    fxc::test_support::ManualMillisGuard millisGuard;
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = "build/second_clock_timeout.json";
     (void)std::remove(settingsConfig.path);

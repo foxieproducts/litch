@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/ui_color_wheel.hpp"
 #include "modules/litchcraft_palette.hpp"
 
@@ -88,7 +88,7 @@ void LitchcraftSession::CloseQuickPalette() {
     if (!m_quickPaletteVisible) return;
     m_quickPaletteVisible = false;
     m_quickPaletteFading = true;
-    m_quickPaletteFadeAtMs = fxe::Millis();
+    m_quickPaletteFadeAtMs = fxc::Millis();
     // A piece left on the selection row must lift before becoming a brush.
     m_blockedOccupancy |= m_occupancy;
 }
@@ -106,7 +106,7 @@ void LitchcraftSession::CenterQuickPaletteWindow() {
 }
 
 void LitchcraftSession::OpenOrStepQuickPalette(const ButtonEvent& event) {
-    const uint32_t now = fxe::Millis();
+    const uint32_t now = fxc::Millis();
     m_quickPaletteFading = false;
     if (!m_quickPaletteVisible || m_quickPaletteOwner != event.owner) {
         EndStroke();
@@ -136,7 +136,7 @@ bool LitchcraftSession::SelectQuickPaletteFromOccupancy(const uint64_t occupancy
         m_quickPaletteIndex = slot;
         m_quickPaletteWheelIndex = static_cast<uint8_t>(
             (m_quickPaletteWindowStart + slot) % QUICK_PALETTE_COLOR_COUNT);
-        m_quickPaletteTouchedMs = fxe::Millis();
+        m_quickPaletteTouchedMs = fxc::Millis();
         ChangeTool(false, m_target, QuickPaletteColor(m_quickPaletteWheelIndex),
                    0U, false);
         return true;

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../cortex/settings_sync.dart';
+
 final class SettingsStateSnapshot {
   const SettingsStateSnapshot({
     required this.settingsRevision,
@@ -60,6 +62,7 @@ final class SettingsStateWireCodec {
   static const List<String> extensionKeys = <String>[
     ...assistanceKeys,
     'BOOT_DISPLAY',
+    'PIECE_WAKE_ENABLED',
   ];
   static const List<String> hintStyleValues = <String>[
     'foxie_sweep',
@@ -82,6 +85,7 @@ final class SettingsStateWireCodec {
   static const int mutationOpcode = 24;
   static const String noSettling = 'no_settling';
   static Uint8List get requestNoSettlingReadback => Uint8List.fromList([3, 6]);
+  static Uint8List get requestPieceWakeReadback => Uint8List.fromList([4, 48]);
   static const Set<int> retiredVisibleIndices = <int>{26, 27, 32, 33};
 
   static const List<String> _prefixKeys = <String>[
@@ -136,6 +140,7 @@ final class SettingsStateWireCodec {
     'PROMOTION_MODE',
     ...assistanceKeys,
     'BOOT_DISPLAY',
+    'PIECE_WAKE_ENABLED',
   ];
 
   static const Map<int, List<String>> _enumValues = <int, List<String>>{
@@ -190,6 +195,7 @@ final class SettingsStateWireCodec {
     44,
     45,
     46,
+    48,
   };
 
   static SettingsStateSnapshot? tryDecode(Uint8List bytes) {
@@ -253,165 +259,82 @@ final class SettingsStateWireCodec {
   }
 }
 
+/// Only the product understands the payload and which extensions may be
+/// absent on older boards. Cortex keeps the fragment and revision history.
 final class SettingsStateWireAssembler {
-  int? _revision;
-  final List<Uint8List?> _fragments = List<Uint8List?>.filled(
-    SettingsStateWireCodec.fragmentCount,
-    null,
-  );
-  int? _publishedRevision;
-  SettingsStateSnapshot? _base;
-  SettingsStateSnapshot? _assistance;
-  int? _publishedAssistanceIdentity;
-  SettingsStateSnapshot? _boot;
-  int? _publishedBootIdentity;
+  static const _assistance = SettingsStateWireCodec.assistanceStateCode;
+  static const _boot = SettingsStateWireCodec.bootDisplayStateCode;
+  static const _count = SettingsStateWireCodec.fragmentCount;
 
-  bool get isIncomplete =>
-      (_revision != null && _fragments.any((fragment) => fragment == null)) ||
-      (_base != null &&
-          _assistance != null &&
-          _base!.settingsRevision != _assistance!.settingsRevision) ||
-      (_base != null &&
-          _boot != null &&
-          _base!.settingsRevision != _boot!.settingsRevision);
+  final _sync = RevisionedStateAssembler<SettingsStateSnapshot>(
+    fragmentCodes: List.generate(_count, SettingsStateWireCodec.fragmentCode),
+    fragmentLengths: List.generate(
+      _count,
+      SettingsStateWireCodec.fragmentLength,
+    ),
+    decode: SettingsStateWireCodec.tryDecode,
+    revisionOf: (snapshot) => snapshot.settingsRevision,
+    extensions: {_assistance: _decodeAssistance, _boot: _decodeBoot},
+    join: _join,
+  );
+
+  bool get isIncomplete => _sync.isIncomplete;
+  void clear() => _sync.clear();
 
   SettingsStateSnapshot? accept({
     required int code,
     required int revision,
     required Uint8List body,
-  }) {
-    if (code == SettingsStateWireCodec.bootDisplayStateCode) {
-      if (revision <= 0 ||
-          body.length != 6 ||
-          body[0] != 1 ||
-          body[5] >= SettingsStateWireCodec.bootDisplayValues.length ||
-          revision == _publishedBootIdentity) {
-        return null;
-      }
-      final settingsRevision = ByteData.sublistView(
-        body,
-      ).getUint32(1, Endian.little);
-      final prior = _boot;
-      if (prior != null &&
-          settingsRevision != prior.settingsRevision &&
-          ((settingsRevision - prior.settingsRevision) & 0xffffffff) >=
-              0x80000000) {
-        return null;
-      }
-      _boot = SettingsStateSnapshot(
-        settingsRevision: settingsRevision,
-        values: <String, Object>{
-          'BOOT_DISPLAY': SettingsStateWireCodec.bootDisplayValues[body[5]],
-        },
-      );
-      _publishedBootIdentity = revision;
-      return _joined();
-    }
-    if (code == SettingsStateWireCodec.assistanceStateCode) {
-      if (revision <= 0 ||
-          body.length != 6 ||
-          body[0] != 1 ||
-          (body[5] & 0xc0) != 0 ||
-          revision == _publishedAssistanceIdentity) {
-        return null;
-      }
-      final settingsRevision = ByteData.sublistView(
-        body,
-      ).getUint32(1, Endian.little);
-      final prior = _assistance;
-      if (prior != null &&
-          settingsRevision != prior.settingsRevision &&
-          ((settingsRevision - prior.settingsRevision) & 0xffffffff) >=
-              0x80000000) {
-        return null;
-      }
-      _assistance = SettingsStateSnapshot(
-        settingsRevision: settingsRevision,
-        values: <String, Object>{
-          for (
-            var bit = 0;
-            bit < SettingsStateWireCodec.assistanceKeys.length;
-            bit++
-          )
-            SettingsStateWireCodec.assistanceKeys[bit]:
-                (body[5] & (1 << bit)) != 0,
-        },
-      );
-      _publishedAssistanceIdentity = revision;
-      return _joined();
-    }
-    final index = SettingsStateWireCodec.fragmentIndex(code);
-    if (index < 0 ||
-        index >= SettingsStateWireCodec.fragmentCount ||
-        revision <= 0 ||
-        body.length != SettingsStateWireCodec.fragmentLength(index) ||
-        (revision == _publishedRevision && _revision == null)) {
+  }) => _sync.accept(code: code, revision: revision, body: body);
+
+  static SettingsStateSnapshot? _decodeBoot(Uint8List body) {
+    const options = SettingsStateWireCodec.bootDisplayValues;
+    if ((body.length != 6 || body[0] != 1) &&
+        (body.length != 7 || body[0] != 2)) {
       return null;
     }
-    if (_revision != revision) {
-      _clearFragments();
-      _revision = revision;
-    }
-    _fragments[index] = Uint8List.fromList(body);
-    if (_fragments.any((fragment) => fragment == null)) return null;
-    final payload = Uint8List.fromList([
-      for (final fragment in _fragments) ...fragment!,
-    ]);
-    final decoded = SettingsStateWireCodec.tryDecode(payload);
-    if (decoded == null) {
-      _clearFragments();
-      // A rejected complete payload still needs an authoritative replacement.
-      _revision = revision;
+    final bool pieceWake = body.length == 7;
+    if (body[5] >= options.length || (pieceWake && body[6] > 1)) {
       return null;
     }
-    final prior = _base;
-    if (prior != null &&
-        decoded.settingsRevision != prior.settingsRevision &&
-        ((decoded.settingsRevision - prior.settingsRevision) & 0xffffffff) >=
-            0x80000000) {
-      _clearFragments();
-      return null;
-    }
-    final replay = _publishedRevision == revision;
-    _publishedRevision = revision;
-    _base = decoded;
-    _clearFragments();
-    return replay ? null : _joined() ?? decoded;
+    return SettingsStateSnapshot(
+      settingsRevision: ByteData.sublistView(body).getUint32(1, Endian.little),
+      values: {
+        'BOOT_DISPLAY': options[body[5]],
+        if (pieceWake) 'PIECE_WAKE_ENABLED': body[6] != 0,
+      },
+    );
   }
 
-  SettingsStateSnapshot? _joined() {
-    final base = _base;
-    final assistance = _assistance;
-    if (base == null ||
-        assistance == null ||
-        base.settingsRevision != assistance.settingsRevision ||
-        (_boot != null && base.settingsRevision != _boot!.settingsRevision)) {
+  static SettingsStateSnapshot? _decodeAssistance(Uint8List body) {
+    const keys = SettingsStateWireCodec.assistanceKeys;
+    if (body.length != 6 || body[0] != 1 || (body[5] & 0xc0) != 0) {
       return null;
     }
+    return SettingsStateSnapshot(
+      settingsRevision: ByteData.sublistView(body).getUint32(1, Endian.little),
+      values: {
+        for (final (bit, key) in keys.indexed) key: (body[5] & (1 << bit)) != 0,
+      },
+    );
+  }
+
+  static SettingsStateSnapshot? _join(
+    SettingsStateSnapshot base,
+    Map<int, SettingsStateSnapshot> extensions,
+  ) {
+    final assistance = extensions[_assistance];
+    final boot = extensions[_boot];
+    // Cortex calls the join only when all observed extensions match the
+    // base revision. Older boards can omit Boot Display or both extensions.
+    if (assistance == null) return null;
     return SettingsStateSnapshot(
       settingsRevision: base.settingsRevision,
       values: Map.unmodifiable(<String, Object>{
         ...base.values,
         ...assistance.values,
-        if (_boot != null) ..._boot!.values,
+        if (boot != null) ...boot.values,
       }),
     );
-  }
-
-  void clear() {
-    _publishedRevision = null;
-    _base = null;
-    _assistance = null;
-    _publishedAssistanceIdentity = null;
-    _boot = null;
-    _publishedBootIdentity = null;
-    _clearFragments();
-  }
-
-  void _clearFragments() {
-    _revision = null;
-    for (var index = 0; index < _fragments.length; index += 1) {
-      _fragments[index] = null;
-    }
   }
 }

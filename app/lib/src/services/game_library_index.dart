@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../cortex/storage_io.dart';
 import '../models/game_archive.dart';
 
 const String _indexFormat = 'foxie-litch-game-library-index';
@@ -241,20 +242,13 @@ class GameLibraryStorageIndex {
         (await directory.stat()).modified.microsecondsSinceEpoch;
     final String encoded =
         '${jsonEncode(<String, Object?>{'format': _indexFormat, 'schemaVersion': _indexSchema, 'directoryModifiedMicros': directoryModifiedMicros, 'entries': snapshot.entries.map((GameLibraryIndexEntry entry) => entry.toJson()).toList(growable: false), 'recoveredFiles': snapshot.recoveredFiles, 'rejectedFiles': snapshot.rejectedFiles})}\n';
-    final File temporary = _temporaryFile;
-    try {
-      await temporary.writeAsString(encoded, flush: true);
-      await temporary.rename(_file.path);
-      if (await _invalidatedFile.exists()) await _invalidatedFile.delete();
-    } finally {
-      if (await temporary.exists()) await temporary.delete();
-    }
+    await StagedFile(_file).replace(utf8.encode(encoded));
+    if (await _invalidatedFile.exists()) await _invalidatedFile.delete();
   }
 
   Directory get _indexDirectory =>
       Directory('${directory.path}/.game-library-index-v1');
   File get _file => File('${_indexDirectory.path}/catalog.json');
-  File get _temporaryFile => File('${_file.path}.tmp');
   File get _invalidatedFile => File('${_indexDirectory.path}/dirty');
 
   Future<bool> _isInvalidated() async {

@@ -1,10 +1,10 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/console.hpp"
-#include "foxie_embedded/console_transport_memory.hpp"
-#include "foxie_embedded/fixed_string.hpp"
-#include "foxie_embedded/test_support/console_test_helpers.hpp"
+#include "fxc/console.hpp"
+#include "fxc/console_transport_memory.hpp"
+#include "fxc/fixed_string.hpp"
+#include "fxc/test_support/console_test_helpers.hpp"
 
 namespace {
 
@@ -18,26 +18,26 @@ void Check(const bool condition, const char* message) {
     ++g_failures;
 }
 
-void Feed(fxe::Console& console,
-          fxe::MemoryConsoleTransport& transport,
+void Feed(fxc::Console& console,
+          fxc::MemoryConsoleTransport& transport,
           const char* text) {
-    fxe::test_support::FeedConsole(console, transport, text);
+    fxc::test_support::FeedConsole(console, transport, text);
 }
 
 } // namespace
 
 int main() {
     std::puts("[CONSOLE_HISTORY] start");
-    fxe::MemoryConsoleTransport transport;
-    fxe::Console::Config config;
+    fxc::MemoryConsoleTransport transport;
+    fxc::Console::Config config;
     config.installBuiltins = false;
-    fxe::Console console(transport, config);
-    fxe::FixedString<256> lastValue;
+    fxc::Console console(transport, config);
+    fxc::FixedString<256> lastValue;
     uint8_t executionCount = 0U;
     Check(console.RegisterCommand(
               "mark",
               "record a value",
-              [&](const fxe::Console::Args& args) {
+              [&](const fxc::Console::Args& args) {
                   ++executionCount;
                   return args.Has(1U) && lastValue.Assign(args.Get(1U));
               }),
@@ -73,7 +73,7 @@ int main() {
     Check(lastValue == "four",
           "consecutive duplicate execution does not evict older history");
 
-    char maximumLine[fxe::Console::INPUT_CAPACITY] = {};
+    char maximumLine[fxc::Console::INPUT_CAPACITY] = {};
     std::memcpy(maximumLine, "mark ", 5U);
     std::memset(maximumLine + 5U, 'x', 250U);
     maximumLine[255] = '\0';

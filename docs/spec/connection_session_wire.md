@@ -72,8 +72,9 @@ header sequence is zero. Reserved fields must be zero.
 Data sequences, Outcome sequences and Open request IDs start at one.
 `UINT32_MAX` is reserved and never accepted as a sequence, cursor or request ID.
 Confirm/Checkpoint may use zero. Query zero on an Ordered stream requests current
-Progress and Checkpoint; Query zero on the implemented State stream requests its
-exact retained latest value. Tokens and both nonces are nonzero except Hello's token.
+Progress and Checkpoint. Query zero on State re-arms the latest value of each
+authorized retained key without resetting its place in the sender rotation.
+Tokens and both nonces are nonzero except Hello's token.
 Heartbeat is admitted only for the active connection token, refreshes link
 activity at ingress, and deliberately creates no response or domain work.
 
@@ -374,6 +375,10 @@ The portable window's raw received bitmap is anchored at
 shifts it by `terminalThrough-confirmedThrough` before encoding received ahead;
 it must not copy those differently anchored masks unchanged.
 
+Cortex owns the [firmware windows](../../lib/cortex/include/fxc/object_transfer.hpp)
+and [app session](../../app/lib/src/cortex/connection_session.dart).
+Litch owns domain permission, queue handoff and durable evidence.
+
 The sequential Object ingress uses the same Progress shape with
 `confirmedThrough == terminalThrough == acceptedThrough` and `receivedAhead ==
 0`. The initial grant is the negotiated capacity. It advances monotonically
@@ -426,12 +431,15 @@ assemblies are discarded without exposing partial input. One 20-byte firmware
 slot admits a complete frame atomically to the existing settings worker, so
 Object Progress advances only after that owner accepts it.
 
-The reverse path uses the same fragment body on State code `30`. One retained
-20-byte output slot and transfer-owned delivery token keep the exact reply until
-the final fragment is accepted by BLE. Disconnect changes the connection epoch,
-drops partial fragments, and fences stale worker completions. This admission
-receipt is not a durable segment commit: the existing Current Game protocol's
-commit and archive-ack frames remain the durable authority.
+The reverse path uses the same fragment body on Object code `30`.
+[Current Game replies](../../src/ble_service_connection_session.cpp) can use
+up to [128 bytes](../../include/modules/current_game_sync_protocol.hpp)
+according to the negotiated body limit. The producer releases its delivery
+token when the reverse window accepts the final fragment. That window
+retains the exact envelopes through notification submission until confirmed.
+Disconnect changes the connection epoch, drops partial fragments and fences
+stale worker completions. The Current Game protocol's commit and archive-ack
+frames remain the durable authority.
 
 Checkpoint captures one coherent domain revision/digest at its terminal boundary.
 Exception bit `j` names `terminalThrough-j`. Zero means Applied; one requires
@@ -590,12 +598,12 @@ native peer identity. Common malformed/unsupported results retain their values.
 ESP32-S3 builds with `LITCH_OWNER_PAIRING=1` use Ordered opcode 27 and State
 keys 40, 41 and 42 (decimal). See the [pairing protocol](ble_owner_pairing.md#protocol).
 They use the existing epoch-4 streams; there is no pairing characteristic.
-Pairing shares the current 33-key reverse State capacity with the other domains.
-A Query
-for key 40 rearms status and both identity halves through the same retained
-State owner. Before verified ownership, State replay admits only those three
-keys and suppresses product reverse Objects, including an output retained after
-a failed notify. Ordered completion remains available for Begin/Cancel, with
+Pairing shares the 37-key reverse State capacity with the other domains.
+A Query for key 40 re-arms status and both identity halves. Before verified
+ownership the sender permits those three keys and runtime health key 2.
+It suppresses private reverse Objects even after a failed notification.
+Public support remains subject to its own allowlist. Ordered completion
+remains available for Begin/Cancel, with
 protected domain revision/digest fields zeroed in Checkpoints. Domain ingress
 admission remains with the BLE adapter, independently of generic envelope credit.
 

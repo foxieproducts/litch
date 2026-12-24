@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/move_confirm_setting.hpp"
@@ -48,7 +48,7 @@ void DispatchObservation(runtime::InteractionDispatcher& dispatcher,
                          const uint64_t before,
                          const uint64_t after) {
     dispatcher.DispatchBoardObservation(runtime::BoardObservationEvent{
-        fxe::Millis(), sequence++, before ^ after, after});
+        fxc::Millis(), sequence++, before ^ after, after});
 }
 
 void CommitQuietMove(runtime::GameStateMachine& stateMachine,
@@ -63,8 +63,8 @@ void CommitQuietMove(runtime::GameStateMachine& stateMachine,
     DispatchObservation(dispatcher, sequence, start, lifted);
     const uint64_t placed = lifted | (1ULL << to);
     DispatchObservation(dispatcher, sequence, lifted, placed);
-    fxe::ManualMillis::AdvanceMs(11U);
-    dispatcher.DispatchTick(fxe::Millis());
+    fxc::ManualMillis::AdvanceMs(11U);
+    dispatcher.DispatchTick(fxc::Millis());
     coordinator.Update();
 }
 
@@ -95,7 +95,7 @@ void TestDefaultGraceAcceptsInverseBeforeOneSecond() {
     Check(stateMachine.GetPhysicalOccupancyMask() == forward,
           "grace: physical board matches committed move");
 
-    fxe::ManualMillis::AdvanceMs(999U);
+    fxc::ManualMillis::AdvanceMs(999U);
     const uint64_t lifted = forward & ~(1ULL << 44U);
     DispatchObservation(dispatcher, sequence, forward, lifted);
 
@@ -132,7 +132,7 @@ void TestReseatingPlayedSquareCancelsAutomaticTakeback() {
                         const uint32_t delayAfterLiftMs = 0U,
                         const bool expectGraceAfterReseat = true) {
         (void)std::remove(path);
-        fxe::ManualMillis::SetNowMs(startMs);
+        fxc::ManualMillis::SetNowMs(startMs);
 
         modules::SettingsStoreConfig settingsConfig;
         settingsConfig.path = path;
@@ -151,7 +151,7 @@ void TestReseatingPlayedSquareCancelsAutomaticTakeback() {
             stateMachine.GetExpectedOccupancyMask());
         stateMachine.Tick();
         coordinator.Update();
-        fxe::ManualMillis::AdvanceMs(750U);
+        fxc::ManualMillis::AdvanceMs(750U);
         coordinator.Update();
         runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
         uint32_t sequence = 1U;
@@ -170,7 +170,7 @@ void TestReseatingPlayedSquareCancelsAutomaticTakeback() {
         Check(engine.GetFen(forwardFen, sizeof(forwardFen)),
               "reseat: capture committed FEN");
         const uint64_t forward = stateMachine.GetExpectedOccupancyMask();
-        fxe::ManualMillis::AdvanceMs(elapsedBeforeLiftMs);
+        fxc::ManualMillis::AdvanceMs(elapsedBeforeLiftMs);
         coordinator.Update();
         const uint32_t blackAfterThinking = clock.GetRemainingMs(
             runtime::ClockSide::Black);
@@ -192,7 +192,7 @@ void TestReseatingPlayedSquareCancelsAutomaticTakeback() {
                   "reseat: coordinator update acknowledges the inverse");
         }
         if (delayAfterLiftMs != 0U) {
-            fxe::ManualMillis::AdvanceMs(delayAfterLiftMs);
+            fxc::ManualMillis::AdvanceMs(delayAfterLiftMs);
         }
 
         const uint64_t reseated = lifted | (1ULL << 36U);
@@ -240,7 +240,7 @@ void TestExactDeadlineBelongsToOrdinaryMoveHandling() {
     constexpr const char* path =
         "build/test_post_settle_takeback_deadline.json";
     (void)std::remove(path);
-    fxe::ManualMillis::SetNowMs(10000U);
+    fxc::ManualMillis::SetNowMs(10000U);
 
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = path;
@@ -259,7 +259,7 @@ void TestExactDeadlineBelongsToOrdinaryMoveHandling() {
     CommitQuietMove(
         stateMachine, coordinator, dispatcher, sequence, 52U, 44U);
     const uint64_t forward = stateMachine.GetExpectedOccupancyMask();
-    fxe::ManualMillis::AdvanceMs(1000U);
+    fxc::ManualMillis::AdvanceMs(1000U);
     DispatchObservation(
         dispatcher, sequence, forward,
         forward & ~(1ULL << 44U));
@@ -275,7 +275,7 @@ void TestInverseAfterGraceWindowIsOrdinaryInput() {
     constexpr const char* path =
         "build/test_post_settle_takeback_after_deadline.json";
     (void)std::remove(path);
-    fxe::ManualMillis::SetNowMs(15000U);
+    fxc::ManualMillis::SetNowMs(15000U);
 
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = path;
@@ -294,7 +294,7 @@ void TestInverseAfterGraceWindowIsOrdinaryInput() {
     CommitQuietMove(
         stateMachine, coordinator, dispatcher, sequence, 52U, 44U);
     const uint64_t forward = stateMachine.GetExpectedOccupancyMask();
-    fxe::ManualMillis::AdvanceMs(1001U);
+    fxc::ManualMillis::AdvanceMs(1001U);
     DispatchObservation(
         dispatcher, sequence, forward,
         forward & ~(1ULL << 44U));
@@ -310,7 +310,7 @@ void TestZeroSecondsDisablesAutomaticTakeback() {
     constexpr const char* path =
         "build/test_post_settle_takeback_disabled.json";
     (void)std::remove(path);
-    fxe::ManualMillis::SetNowMs(20000U);
+    fxc::ManualMillis::SetNowMs(20000U);
 
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = path;
@@ -347,7 +347,7 @@ void TestTargetFirstCaptureWaitsForInverseEvidence() {
     constexpr const char* fen =
         "k7/8/8/8/3p4/8/4P3/7K w - - 0 1";
     (void)std::remove(path);
-    fxe::ManualMillis::SetNowMs(30000U);
+    fxc::ManualMillis::SetNowMs(30000U);
 
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = path;
@@ -400,7 +400,7 @@ void TestDoubleStepTakebackSurvivesReturnPathSamples() {
                         const uint32_t waitAfterLiftMs,
                         const bool expectsTakeback) {
         (void)std::remove(path);
-        fxe::ManualMillis::SetNowMs(split ? 35000U : 33000U);
+        fxc::ManualMillis::SetNowMs(split ? 35000U : 33000U);
 
         modules::SettingsStoreConfig settingsConfig;
         settingsConfig.path = path;
@@ -422,15 +422,15 @@ void TestDoubleStepTakebackSurvivesReturnPathSamples() {
         const uint64_t afterWhite = stateMachine.GetExpectedOccupancyMask();
         CommitQuietMove(
             stateMachine, coordinator, dispatcher, sequence, 11U, 27U);
-        const uint32_t blackMoveCommittedAt = fxe::Millis();
+        const uint32_t blackMoveCommittedAt = fxc::Millis();
         const uint64_t afterBlack = stateMachine.GetExpectedOccupancyMask();
         Check(coordinator.GetUndoHistoryMoveCount() == 2U,
               "double-step return: both forward plies committed");
 
         const uint32_t sinceCommit =
-            fxe::Millis() - blackMoveCommittedAt;
+            fxc::Millis() - blackMoveCommittedAt;
         if (sinceCommit < liftAtMs) {
-            fxe::ManualMillis::AdvanceMs(liftAtMs - sinceCommit);
+            fxc::ManualMillis::AdvanceMs(liftAtMs - sinceCommit);
         }
         // Black's d7-d5 is a legal target for the white e4 pawn. The sensed
         // return can report the d6 transit as its own placement before d7.
@@ -444,7 +444,7 @@ void TestDoubleStepTakebackSurvivesReturnPathSamples() {
                       coordinator.GetUndoHistoryMoveCount() == 2U,
                   "double-step return: target lift stays ambiguous");
             if (waitAfterLiftMs != 0U) {
-                fxe::ManualMillis::AdvanceMs(waitAfterLiftMs);
+                fxc::ManualMillis::AdvanceMs(waitAfterLiftMs);
                 coordinator.Update();
             }
             DispatchObservation(
@@ -504,7 +504,7 @@ void TestSliderTakebackSurvivesMultipleRaySamples() {
     constexpr const char* path =
         "build/test_post_settle_slider_takeback_ray.json";
     (void)std::remove(path);
-    fxe::ManualMillis::SetNowMs(37000U);
+    fxc::ManualMillis::SetNowMs(37000U);
 
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = path;
@@ -579,7 +579,7 @@ void TestWhiteDoubleStepTakebackSurvivesMidpoint() {
     constexpr const char* startFen =
         "7k/8/8/3p4/8/8/4P3/K7 w - - 0 1";
     (void)std::remove(path);
-    fxe::ManualMillis::SetNowMs(39000U);
+    fxc::ManualMillis::SetNowMs(39000U);
 
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = path;
@@ -641,7 +641,7 @@ void TestWhiteDoubleStepTakebackSurvivesMidpoint() {
 void TestTakebackCandidateRejectsOffPathAndExtraSquares() {
     const auto run = [](const char* const path, const bool extra) {
         (void)std::remove(path);
-        fxe::ManualMillis::SetNowMs(extra ? 41000U : 40000U);
+        fxc::ManualMillis::SetNowMs(extra ? 41000U : 40000U);
         modules::SettingsStoreConfig settingsConfig;
         settingsConfig.path = path;
         settingsConfig.deferredSaveDelayMs = 999999U;
@@ -705,7 +705,7 @@ void TestTargetFirstCaptureWinsWhenMoverIsLifted() {
     constexpr const char* fen =
         "k7/8/8/8/3p4/8/4P3/7K w - - 0 1";
     (void)std::remove(path);
-    fxe::ManualMillis::SetNowMs(40000U);
+    fxc::ManualMillis::SetNowMs(40000U);
 
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = path;
@@ -750,8 +750,8 @@ void TestTargetFirstCaptureWinsWhenMoverIsLifted() {
 
     const uint64_t placed = moverLifted | (1ULL << 44U);
     DispatchObservation(dispatcher, sequence, moverLifted, placed);
-    fxe::ManualMillis::AdvanceMs(11U);
-    dispatcher.DispatchTick(fxe::Millis());
+    fxc::ManualMillis::AdvanceMs(11U);
+    dispatcher.DispatchTick(fxc::Millis());
     coordinator.Update();
     Check(coordinator.GetUndoHistoryMoveCount() == 2U,
           "new capture: completed capture appends instead of rewinding");
@@ -763,7 +763,7 @@ void TestTargetFirstEnPassantRemainsOrdinaryCapture() {
     constexpr const char* fen =
         "k7/8/8/8/3p4/8/4P3/7K w - - 0 1";
     (void)std::remove(path);
-    fxe::ManualMillis::SetNowMs(45000U);
+    fxc::ManualMillis::SetNowMs(45000U);
 
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = path;
@@ -820,7 +820,7 @@ void TestCaptureTakebackGuidesCapturedPieceRestoration() {
     constexpr const char* fen =
         "k7/8/8/8/8/3p4/4P3/7K w - - 0 1";
     (void)std::remove(path);
-    fxe::ManualMillis::SetNowMs(50000U);
+    fxc::ManualMillis::SetNowMs(50000U);
 
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = path;
@@ -852,8 +852,8 @@ void TestCaptureTakebackGuidesCapturedPieceRestoration() {
     const uint64_t captured = bothLifted | (1ULL << 43U);
     DispatchObservation(
         dispatcher, sequence, bothLifted, captured);
-    fxe::ManualMillis::AdvanceMs(11U);
-    dispatcher.DispatchTick(fxe::Millis());
+    fxc::ManualMillis::AdvanceMs(11U);
+    dispatcher.DispatchTick(fxc::Millis());
     coordinator.Update();
     Check(coordinator.GetUndoHistoryMoveCount() == 1U,
           "capture: forward capture committed");
@@ -890,9 +890,9 @@ void TestCaptureTakebackGuidesCapturedPieceRestoration() {
 
 int main() {
     std::puts("[POST_SETTLE_TAKEBACK_GRACE] start");
-    fxe::ScopedMillisProviderOverride millisGuard(
-        &fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride millisGuard(
+        &fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
 
     TestDefaultGraceAcceptsInverseBeforeOneSecond();
     TestReseatingPlayedSquareCancelsAutomaticTakeback();

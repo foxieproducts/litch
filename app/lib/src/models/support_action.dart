@@ -1,3 +1,5 @@
+import '../cortex/diagnostics.dart' show ActionHistory;
+
 // Typed allowlist for the reviewable support draft. Never include free text,
 // artwork content/names/colors, setting values, exact squares or chess moves.
 enum SupportActionKind {
@@ -96,37 +98,33 @@ class SupportAction {
     SupportActionKind.editFrames => 'Edit frames',
   };
   String get outcomeLabel => switch (outcome) {
-    SupportActionOutcome.appliedOnPhone => 'applied in the app, board unconfirmed',
+    SupportActionOutcome.appliedOnPhone =>
+      'applied in the app, board unconfirmed',
     SupportActionOutcome.noChange => 'no change',
     _ => outcome.name,
   };
 }
 
 class SupportActionHistory {
-  SupportActionHistory(this.clock);
+  SupportActionHistory(this.clock)
+    : _history = ActionHistory(limit: capacity, clock: clock);
   static const capacity = 20;
   final int Function() clock;
-  final List<SupportAction> _actions = [];
-  int _sequence = 0, omitted = 0;
-  List<SupportAction> get actions => List.unmodifiable(_actions);
-  int begin(SupportActionKind kind, {int count = 0, int secondCount = 0}) {
-    if (_actions.length == capacity) {
-      _actions.removeAt(0);
-      omitted++;
-    }
-    final sequence = ++_sequence;
-    _actions.add(
-      SupportAction(
-        sequence: sequence,
-        uptimeMs: clock(),
-        kind: kind,
-        outcome: SupportActionOutcome.requested,
-        count: count,
-        secondCount: secondCount,
-      ),
-    );
-    return sequence;
-  }
+  final ActionHistory<SupportAction> _history;
+  int get omitted => _history.omitted;
+  List<SupportAction> get actions => _history.actions;
+
+  int begin(SupportActionKind kind, {int count = 0, int secondCount = 0}) =>
+      _history.begin(
+        (sequence, now) => SupportAction(
+          sequence: sequence,
+          uptimeMs: now,
+          kind: kind,
+          outcome: SupportActionOutcome.requested,
+          count: count,
+          secondCount: secondCount,
+        ),
+      );
 
   void finish(
     int sequence,
@@ -134,20 +132,14 @@ class SupportActionHistory {
     int count = 0,
     int secondCount = 0,
   }) {
-    final index = _actions.indexWhere((a) => a.sequence == sequence);
-    if (index < 0) return;
-    if (!{
-      SupportActionOutcome.requested,
-      SupportActionOutcome.accepted,
-      SupportActionOutcome.unconfirmed,
-    }.contains(_actions[index].outcome)) {
-      return;
-    }
-    _actions[index] = _actions[index].settled(
-      outcome,
-      clock(),
-      count,
-      secondCount,
+    _history.finish(
+      sequence,
+      (row) => const {
+        SupportActionOutcome.requested,
+        SupportActionOutcome.accepted,
+        SupportActionOutcome.unconfirmed,
+      }.contains(row.outcome),
+      (row, now) => row.settled(outcome, now, count, secondCount),
     );
   }
 }

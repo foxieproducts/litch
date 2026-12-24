@@ -54,7 +54,7 @@ runtime::InteractionModelSnapshot MakeSnapshot(const uint64_t expectedMask,
 }
 
 modules::led_frame_composer::ComposeInputs MakeInputs(
-    const fxe::SettingsStore& settings,
+    const fxc::SettingsStore& settings,
     const runtime::InteractionModelSnapshot& snapshot,
     const bool flipSides) {
     modules::led_frame_composer::ComposeInputs inputs;
@@ -82,7 +82,7 @@ modules::led_frame_composer::internal::InvalidBoardState InvalidBoardFor(
     return context.invalidBoard;
 }
 
-void CheckDuckYellowAtBothOrientations(const fxe::SettingsStore& settings) {
+void CheckDuckYellowAtBothOrientations(const fxc::SettingsStore& settings) {
     static constexpr uint8_t CHESS_SQUARE = 0U;
     static constexpr uint8_t DUCK_SQUARE = 18U; // c6 in logical coordinates.
     const uint64_t expectedMask = 1ULL << CHESS_SQUARE;
@@ -118,7 +118,7 @@ void CheckDuckYellowAtBothOrientations(const fxe::SettingsStore& settings) {
 }
 
 void CheckClassicAndUnclassifiedExtrasRemainFaults(
-    const fxe::SettingsStore& settings) {
+    const fxc::SettingsStore& settings) {
     static constexpr uint8_t MATCHED_SQUARE = 0U;
     static constexpr uint8_t RANK_4_EXTRA = 32U; // a4.
     static constexpr uint8_t RANK_3_EXTRA = 40U; // a3.
@@ -154,7 +154,7 @@ void CheckClassicAndUnclassifiedExtrasRemainFaults(
 }
 
 void CheckMissingExpectedDuckRemainsACorrection(
-    const fxe::SettingsStore& settings) {
+    const fxc::SettingsStore& settings) {
     static constexpr uint8_t CHESS_SQUARE = 0U;
     static constexpr uint8_t DUCK_SQUARE = 18U;
     const uint64_t chessMask = 1ULL << CHESS_SQUARE;
@@ -172,13 +172,13 @@ void CheckMissingExpectedDuckRemainsACorrection(
 }
 
 void CheckOrthodoxThreatIntentSuppressedForDuck(
-    const fxe::SettingsStore& settings) {
+    const fxc::SettingsStore& settings) {
     static constexpr uint8_t KING_SQUARE = 60U; // e1, a dark square.
     static constexpr uint64_t CHECKERS = (UINT64_C(1) << 4U) | (UINT64_C(1) << 33U);
     static constexpr uint64_t OCCUPIED = CHECKERS | (UINT64_C(1) << KING_SQUARE) | (UINT64_C(1) << 7U);
     static constexpr const char* FEN = "4r2k/8/8/8/1b6/8/8/4K3 w - - 0 1";
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     modules::LitchMaxEngine engine;
     Check(engine.SetFen(FEN), "real double-check position loads");
     modules::EngineDerivedState derived;
@@ -384,7 +384,7 @@ runtime::InteractionModelSnapshot MakePendingDuckTurnSnapshot(
     return snapshot;
 }
 
-void CheckPendingChessPieceRemainsLit(const fxe::SettingsStore& settings) {
+void CheckPendingChessPieceRemainsLit(const fxc::SettingsStore& settings) {
     static constexpr uint8_t MOVE_TO = 36U;
     static constexpr uint8_t WHITE_KING = 60U;
     runtime::InteractionModelSnapshot snapshot =
@@ -402,7 +402,7 @@ void CheckPendingChessPieceRemainsLit(const fxe::SettingsStore& settings) {
           "staged chess mover keeps its player's normal piece color");
 }
 
-void CheckDuckRelocationAttention(const fxe::SettingsStore& settings) {
+void CheckDuckRelocationAttention(const fxc::SettingsStore& settings) {
     static constexpr uint8_t DUCK = 18U;
     runtime::InteractionModelSnapshot pulseLow =
         MakePendingDuckTurnSnapshot(false, 0U);
@@ -477,7 +477,7 @@ void CheckDuckRelocationAttention(const fxe::SettingsStore& settings) {
           "fixed CPU Duck choreography visibly prompts its destination");
 }
 
-void CheckCompoundDuckHint(const fxe::SettingsStore& settings) {
+void CheckCompoundDuckHint(const fxc::SettingsStore& settings) {
     static constexpr uint8_t CHESS_FROM = 52U;
     static constexpr uint8_t CHESS_TO = 36U;
     static constexpr uint8_t DUCK_FROM = 24U;
@@ -572,7 +572,7 @@ void CheckCompoundDuckHint(const fxe::SettingsStore& settings) {
 }
 
 void CheckHumanAndCpuSettlePresentationMatches(
-    const fxe::SettingsStore& settings) {
+    const fxc::SettingsStore& settings) {
     static constexpr uint8_t FROM = 52U;
     static constexpr uint8_t TO = 36U;
     runtime::InteractionModelSnapshot human =

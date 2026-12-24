@@ -29,7 +29,7 @@ def main():
         for name in ('Arduino.h', 'Wire.h', 'esp_attr.h',
                      'esp_system.h', 'esp_err.h', 'esp_assert.h', 'tusb.h',
                      'esp_task_wdt.h', 'freertos/FreeRTOS.h', 'freertos/task.h', 'sdkconfig.h',
-                     'foxie_embedded/console.hpp',
+                     'fxc/console.hpp',
                      'driver/gpio.h', 'driver/rtc_io.h',
                      'hal/touch_sensor_types.h', 'soc/gpio_periph.h'):
             header = build / name
@@ -63,10 +63,10 @@ def main():
                      'sleep_controller_hardware', 'sleep_controller_enter_sleep', 'sleep_entry_orchestration'):
             source_defines.append('-DLITCH_SOURCE_' + name.upper() + '="' + str(root / 'src' / (name + '.cpp')) + '"')
         executable = build / 'sleep-wake'
-        sources = [fixture / 'fixture.cpp', root / 'lib/foxie_embedded/src/millis.cpp',
-                   root / 'lib/foxie_embedded/src/settings_store.cpp',
-                   root / 'lib/foxie_embedded/src/settings_store_internal.cpp',
-                   root / 'lib/foxie_embedded/src/logger.cpp',
+        sources = [fixture / 'fixture.cpp', root / 'lib/cortex/src/millis.cpp',
+                   root / 'lib/cortex/src/settings_store.cpp',
+                   root / 'lib/cortex/src/settings_store_internal.cpp',
+                   root / 'lib/cortex/src/logger.cpp',
                    root / 'src/progress_watchdog.cpp', root / 'src/runtime_health.cpp',
                    root / 'src/support_runtime_stats.cpp']
         dead_strip = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'
@@ -75,7 +75,7 @@ def main():
                         '-I' + str(build), '-I' + str(fixture),
                         *[flag for path in include_paths for flag in ('-I', str(path))],
                         '-I' + str(root / 'include'),
-                        '-I' + str(root / 'lib/foxie_embedded/include'),
+                        '-I' + str(root / 'lib/cortex/include'),
                         '-I' + str(json_include), *source_defines, *map(str, sources),
                         '-o', str(executable)], check=True)
         result = subprocess.run([str(executable)], check=False)

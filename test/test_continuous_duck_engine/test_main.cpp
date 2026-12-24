@@ -5,7 +5,7 @@
 #include "modules/litch_max_engine.hpp"
 #include "modules/async_think_worker.hpp"
 #include "modules/initial_fen.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 namespace { uint32_t ticks=0, publishes=0, observedNodes=0;
 uint32_t Clock() { return ++ticks; }
 void Candidate(void*, const modules::ThinkCandidate& c) {
@@ -59,8 +59,8 @@ bool SameCandidate(const modules::ThinkCandidate& lhs, const modules::ThinkCandi
 void CheckSamePositionRetryRetainsDeeperCompoundTurn() {
     constexpr char FEN[] = "3k4/8/5n2/3r4/8/8/8/3Q3K w - - 0 1";
     constexpr uint8_t DUCK = 32U;
-    fxe::ManualMillis::SetNowMs(1000U);
-    const fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
+    const fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     modules::LitchMaxEngine engine;
     engine.Reset();
     assert(engine.SetFen(FEN));
@@ -206,7 +206,7 @@ int main() {
     CheckSamePositionRetryRetainsDeeperCompoundTurn();
     for(bool cancel : {false,true}) {
         ticks=publishes=observedNodes=0U;
-        fxe::ScopedMillisProviderOverride clock(&Clock);
+        fxc::ScopedMillisProviderOverride clock(&Clock);
         modules::LitchMaxEngine engine;
         engine.Reset();
         Progress progress{&engine,cancel};

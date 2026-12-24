@@ -4,8 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "foxie_embedded/button.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/button.hpp"
+#include "fxc/millis.hpp"
 #include "modules/user_input.hpp"
 
 namespace hardware {
@@ -20,12 +20,12 @@ class ButtonManager final : public modules::IUserInput {
         m_initialized = true;
         m_applyingTimer = false;
         m_rawOrder = 0U;
-        m_lastPollMs = m_lastAdvanceMs = fxe::Millis();
+        m_lastPollMs = m_lastAdvanceMs = fxc::Millis();
     }
 
     void ConfigureButton(const size_t index, const modules::UserButton button,
-                         const modules::UiOwner owner, const fxe::Button::Config& cfg,
-                         const fxe::Button::DetectionFn& detectionFn, const bool seedRawDown) {
+                         const modules::UiOwner owner, const fxc::Button::Config& cfg,
+                         const fxc::Button::DetectionFn& detectionFn, const bool seedRawDown) {
         if (index >= BUTTON_COUNT) return;
         auto& state = m_buttons[index];
         state.button = button;
@@ -33,7 +33,7 @@ class ButtonManager final : public modules::IUserInput {
         state.pressOrder = state.releaseOrder = 0U;
         auto config = cfg;
         config.onEvent = {};
-        config.onTimedEvent = [this, index](const fxe::Button::Event event, const uint32_t atMs) {
+        config.onTimedEvent = [this, index](const fxc::Button::Event event, const uint32_t atMs) {
             Enqueue(m_buttons[index], event, atMs);
         };
         state.logic.SetConfig(config);
@@ -127,7 +127,7 @@ class ButtonManager final : public modules::IUserInput {
 
     bool TryReadButtonEvent(modules::ButtonEvent& outEvent) override {
         if (!m_initialized) return false;
-        const uint32_t nowMs = fxe::Millis();
+        const uint32_t nowMs = fxc::Millis();
         if (nowMs != m_lastPollMs && m_count == 0U) {
             Update();
             m_lastPollMs = m_lastAdvanceMs = nowMs;
@@ -139,7 +139,7 @@ class ButtonManager final : public modules::IUserInput {
     struct ButtonState {
         modules::UserButton button = modules::UserButton::None;
         modules::UiOwner owner = modules::UiOwner::None;
-        fxe::Button logic;
+        fxc::Button logic;
         uint32_t pressOrder = 0U;
         uint32_t releaseOrder = 0U;
     };
@@ -149,7 +149,7 @@ class ButtonManager final : public modules::IUserInput {
         uint32_t tMs;
         uint32_t order;
         modules::UserButton button;
-        fxe::Button::Event event;
+        fxc::Button::Event event;
         modules::UiOwner owner;
     };
 
@@ -167,13 +167,13 @@ class ButtonManager final : public modules::IUserInput {
 
     void Overflow() { m_count = 0U; m_overflow = true; m_initialized = false; }
 
-    void Enqueue(const ButtonState& button, const fxe::Button::Event event, const uint32_t atMs) {
+    void Enqueue(const ButtonState& button, const fxc::Button::Event event, const uint32_t atMs) {
         if (m_overflow) return;
         if (m_count == QUEUE_CAPACITY) { Overflow(); return; }
         const uint32_t order = !button.logic.GetConfig().immediatePress ||
-            (m_applyingTimer && event != fxe::Button::Event::Release) ? 0U :
-            event == fxe::Button::Event::Press ? button.pressOrder :
-            event == fxe::Button::Event::Release ? button.releaseOrder : 0U;
+            (m_applyingTimer && event != fxc::Button::Event::Release) ? 0U :
+            event == fxc::Button::Event::Press ? button.pressOrder :
+            event == fxc::Button::Event::Release ? button.releaseOrder : 0U;
         size_t slot = m_count;
         while (slot > 0U && Earlier(atMs, order, m_queue[slot - 1U].tMs, m_queue[slot - 1U].order)) {
             m_queue[slot] = m_queue[slot - 1U];

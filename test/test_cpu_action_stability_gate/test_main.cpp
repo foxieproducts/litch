@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -72,7 +72,7 @@ void TestDefaultStabilityDelaysCpuAction() {
                   runtime::ChessInteractionPhase::ExecutingPlan,
           "CPU plan remains queued and unclaimable during stability window");
 
-    fxe::ManualMillis::SetNowMs(1201U);
+    fxc::ManualMillis::SetNowMs(1201U);
     stateMachine.Tick();
     coordinator.Update();
     char appliedFen[128] = {};
@@ -287,7 +287,7 @@ void TestDurableCpuCaptureAfterPlacementStability() {
               machine.GetChessInteractionModel(), durable),
           "export CPU capture in post-placement stability window");
 
-    fxe::ManualMillis::SetNowMs(6000U);
+    fxc::ManualMillis::SetNowMs(6000U);
     runtime::GameStateMachine restored(config);
     restored.HandleInteractionPositionAcknowledged(
         BEFORE, 0ULL, 0ULL, 0ULL, BEFORE);
@@ -303,7 +303,7 @@ void TestDurableCpuCaptureAfterPlacementStability() {
     restored.Tick();
     Check(!restored.HasCommittedMovePending(),
           "restored CPU capture still waits for stability");
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     restored.Tick();
     runtime::PhysicalTransitionPlan action;
     Check(restored.TryClaimPendingInteractionMove(action) &&
@@ -315,8 +315,8 @@ void TestDurableCpuCaptureAfterPlacementStability() {
 
 int main() {
     std::puts("[CPU_ACTION_STABILITY_GATE] start");
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     TestDefaultStabilityDelaysCpuAction();
     TestCpuCaptureOrdering(true);
     TestCpuCaptureOrdering(false);

@@ -131,6 +131,14 @@ On V3.31, disabling the LED rail leaves the 3.3 V sensor supply on.
 
 ## Sleep And Leakage Rules
 
+V3 and V3.3/V3.31 enable piece wake by default. Ordinary sleep then uses
+light sleep with the digital GPIO and VDD_SPI domains powered. A saved Off
+choice selects deep sleep and reduces standby power. The four active-low
+expander interrupt lines used for piece wake keep their input
+pull-ups, so no periodic I2C scans are needed. A line already low prevents
+sleep entry. On wake the board restarts and rescans the sensors. Explicit
+timed diagnostic requests still use deep sleep.
+
 - Before sleep, the firmware attempts to release and, if needed, recover the I2C bus.
 - If the I2C bus does not return to idle-high, sleep is refused.
 - Wake buttons must be released and a hardware wake source must be configured

@@ -4557,39 +4557,40 @@
     {
       "ecosystem": "first-party-library",
       "evidence_paths": [
-        "lib/foxie_embedded/README.md",
-        "lib/foxie_embedded/version.md",
-        "LICENSE"
+        "lib/cortex/SOURCE.json",
+        "app/lib/src/cortex/SOURCE.json",
+        "lib/cortex/LICENSE",
+        "lib/cortex/PROVENANCE.md"
       ],
       "license_evidence": [
         {
-          "origin": "Foxie Products, LLC original-software scope and unmodified MPL 2.0",
-          "path": "LICENSE",
+          "origin": "MPL 2.0 for the pinned Cortex firmware and Dart companion",
+          "path": "lib/cortex/LICENSE",
           "role": "license-text",
-          "sha256": "56960b346a7d727b846e9cd8e0234fbf18ab442c4e5432ced60f5d3517d5e348"
+          "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04"
         }
       ],
       "license_expression": "MPL-2.0",
-      "license_status": "resolved-approved-root-license",
-      "lock_digest": null,
-      "lock_digest_algorithm": null,
-      "name": "foxie_embedded",
-      "notice_disposition": "The canonical original-software LICENSE explicitly covers foxie_embedded.",
+      "license_status": "resolved-pinned-source-license",
+      "lock_digest": "ef76fa825bcb8ef43f66ab5dabba3ccfc9e3b810",
+      "lock_digest_algorithm": "git-sha1",
+      "name": "Foxie Cortex",
+      "notice_disposition": "Provide the corresponding Cortex source and notices with each product release.",
       "notice_text": null,
-      "package_url": null,
+      "package_url": "pkg:github/foxieproducts/cortex@ef76fa825bcb8ef43f66ab5dabba3ccfc9e3b810",
       "provenance_notes": [
-        "Tracked files establish this as a project-owned reusable library."
+        "The firmware and Dart companion use the same reviewed Cortex revision."
       ],
       "relationship": "vendored-internal",
-      "source_reference": "lib/foxie_embedded",
+      "source_reference": "lib/cortex",
       "source_type": "checked-in-source",
-      "version": "0.1"
+      "version": "ef76fa825bcb8ef43f66ab5dabba3ccfc9e3b810"
     },
     {
       "ecosystem": "first-party-library",
       "evidence_paths": [
         ".gitmodules",
-        "lib/litch-max/library.json",
+        "lib/litch-max/CMakeLists.txt",
         "lib/litch-max/LICENSE",
         "lib/litch-max/README.md"
       ],
@@ -4603,18 +4604,17 @@
       ],
       "license_expression": "MPL-2.0",
       "license_status": "resolved-pinned-source-license",
-      "lock_digest": "bdf184936c1db3cbae816e51872cf60cb6c40d36",
+      "lock_digest": "6e62ec332c37b4cc27baa3d45bef63b6d0d0a403",
       "lock_digest_algorithm": "git-sha1",
       "name": "Litch-Max",
       "notice_disposition": "Preserve the Litch-Max MPL grant and source access. Its nested dependencies retain their separately recorded terms.",
       "notice_text": null,
-      "package_url": "pkg:github/foxieproducts/litch-max@bdf184936c1db3cbae816e51872cf60cb6c40d36",
+      "package_url": "pkg:github/foxieproducts/litch-max@6e62ec332c37b4cc27baa3d45bef63b6d0d0a403",
       "provenance_notes": [
-        "Every submodule file and mode matches the parent gitlink commit bdf184936c1db3cbae816e51872cf60cb6c40d36 and tree 0d9c7066f702ce552cf855ac12c60f6dc2f593ac.",
-        "The two bundled foxie_embedded headers are checked byte-for-byte against the parent project's corresponding MPL-covered headers."
+        "Every submodule file and mode matches the parent gitlink commit 6e62ec332c37b4cc27baa3d45bef63b6d0d0a403 and tree f42f320ea047e06083c19733822f50c3ff6391bf."
       ],
       "relationship": "submodule-internal",
-      "source_reference": "https://github.com/foxieproducts/litch-max/tree/bdf184936c1db3cbae816e51872cf60cb6c40d36",
+      "source_reference": "https://github.com/foxieproducts/litch-max/tree/6e62ec332c37b4cc27baa3d45bef63b6d0d0a403",
       "source_type": "git-submodule",
       "version": "1.1.0"
     },
@@ -9456,7 +9456,6 @@
       "ecosystem": "vendored-c",
       "evidence_paths": [
         "lib/litch-max/vendor/mcu-max/library.properties",
-        "lib/litch-max/vendor/mcu-max/library.json",
         "lib/litch-max/vendor/mcu-max/LICENSE",
         "tools/vendor/sources.json",
         "lib/litch-max/docs/mcu_max_provenance.md"
@@ -9675,7 +9674,7 @@
     "license_status": "resolved-approved-root-license"
   },
   "sbom_schema": "litch-release-sbom-v1",
-  "tool_version": "1.11.0",
+  "tool_version": "1.12.0",
   "unresolved_questions": [
     "PCA95x5 carries the pinned v0.1.3 MIT notice, but the exact historical import tag remains ambiguous because v0.1.2 has the same imported header."
   ]

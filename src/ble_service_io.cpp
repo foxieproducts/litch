@@ -8,7 +8,7 @@
 
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/ble_json_text.hpp"
 #include "modules/ble_service_internal.hpp"
 #include "modules/control_mutation_service.hpp"
@@ -22,7 +22,7 @@ void BleService::HandleConsoleInputEvent(
         return;
     }
 
-    m_lastClientActivityMs = fxe::Millis();
+    m_lastClientActivityMs = fxc::Millis();
     HandleConsoleInputPacket(event.input, event.len);
 }
 
@@ -129,7 +129,7 @@ void BleService::FlushConsoleOutputBuffer() {
         return;
     }
 
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     if ((nowMs - m_lastConsoleNotifyMs) < ble_internal::MIN_CONSOLE_NOTIFY_INTERVAL_MS) {
         return;
     }
@@ -148,7 +148,7 @@ void BleService::FlushConsoleOutputBuffer() {
     const bool submitted = m_consoleStreamCharacteristic->notify(
         reinterpret_cast<const uint8_t*>(m_consoleOutputBuffer), chunk, m_connectionHandle);
     // Pace the next attempt from completion, including a rejected submission.
-    m_lastConsoleNotifyMs = fxe::Millis();
+    m_lastConsoleNotifyMs = fxc::Millis();
     if (!submitted) return;
 
     if (chunk < m_consoleOutputLen) {

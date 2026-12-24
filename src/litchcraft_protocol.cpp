@@ -5,7 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace modules {
 namespace {
@@ -560,7 +560,7 @@ void LitchcraftSession::HandleBulkPacket(const uint8_t* bytes,
             bytes[source], bytes[source + 1U], bytes[source + 2U]};
     }
     m_bulkNextOffset = static_cast<uint16_t>(offset + count);
-    m_replaceAtMs = fxe::Millis();
+    m_replaceAtMs = fxc::Millis();
     if (final == 0U) {
         return;
     }

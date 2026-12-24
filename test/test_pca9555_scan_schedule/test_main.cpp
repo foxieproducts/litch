@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/pca9555_scan_schedule.hpp"
 
 namespace {
@@ -19,8 +19,8 @@ void Check(const bool condition, const char* message) {
 
 int main() {
     std::puts("[PCA9555_SCAN_SCHEDULE] start");
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
 
     hardware::Pca9555ScanSchedule schedule;
     Check(schedule.ShouldScan(), "boot requests a complete scan");
@@ -39,9 +39,9 @@ int main() {
     schedule.OnScanSucceeded(snapshot);
     Check(!schedule.ShouldScan(), "follow-up scan acknowledges later interrupt");
 
-    fxe::ManualMillis::AdvanceMs(49U);
+    fxc::ManualMillis::AdvanceMs(49U);
     Check(!schedule.ShouldScan(), "periodic reconciliation waits 50 ms");
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     Check(schedule.ShouldScan(), "periodic reconciliation runs after 50 ms");
 
     snapshot = schedule.CaptureInterrupts();

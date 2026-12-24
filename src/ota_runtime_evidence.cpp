@@ -17,7 +17,7 @@ bool CopyAdmission(modules::OtaAdmissionEvidence& out) { out = {}; return false;
 
 #include <atomic>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 #if defined(ARDUINO) && defined(LITCH_ESP32S3)
 #include <freertos/FreeRTOS.h>
@@ -58,7 +58,7 @@ bool CopyEsp32OtaBootEvidence(OtaBootEvidence& out) {
 namespace ota_evidence_internal {
 
 SnapshotStamp CaptureStamp() {
-    return {nextSample.fetch_add(1U, std::memory_order_relaxed) + 1U, fxe::Millis()};
+    return {nextSample.fetch_add(1U, std::memory_order_relaxed) + 1U, fxc::Millis()};
 }
 
 void RecordSnapshot(const modules::OtaPostBootSnapshot* const snapshot,

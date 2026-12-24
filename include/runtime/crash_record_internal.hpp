@@ -1,60 +1,38 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include "fxc/crash_record.hpp"
 
 namespace runtime::crash_record {
-enum Flag : uint8_t {
-    CauseValid = 1U, PcValid = 2U, ReturnValid = 4U, MemoryValid = 8U,
-    OtaActive = 16U, Aborted = 32U, ElfValid = 64U, ReasonValid = 128U
-};
-struct Evidence {
-    uint8_t flags, core, category;
-    uint32_t cause, pc, returnPc, uptimeMs;
-    uint32_t freeHeap, minHeap, stackBytes, otaReceived;
-    uint8_t elf[8];
-};
-static_assert(offsetof(Evidence, cause) == 4 && sizeof(Evidence) == 44, "evidence layout");
-constexpr uint32_t Magic = 0x43525331U;
-struct Retained { uint32_t magic, checksum; Evidence evidence; };
+// Cortex owns the retained layout and publication barrier. Address ranges
+// and parsing of IDF-specific panic strings belong to the S3 adapter.
+using fxc::crash_record::Flag;
+using fxc::crash_record::CauseValid;
+using fxc::crash_record::PcValid;
+using fxc::crash_record::ReturnValid;
+using fxc::crash_record::MemoryValid;
+using fxc::crash_record::OtaActive;
+using fxc::crash_record::Aborted;
+using fxc::crash_record::ElfValid;
+using fxc::crash_record::ReasonValid;
+using fxc::crash_record::Evidence;
+using fxc::crash_record::Magic;
+using fxc::crash_record::Retained;
+using fxc::crash_record::OptedIn;
+using fxc::crash_record::Checksum;
+using fxc::crash_record::Commit;
+using fxc::crash_record::Publish;
+using fxc::crash_record::Intact;
+using fxc::crash_record::Valid;
+using fxc::crash_record::Consume;
+using fxc::crash_record::Encode;
+using fxc::crash_record::AppendIncident;
+
 #define CRASH_INLINE inline __attribute__((always_inline))
-CRASH_INLINE bool OptedIn(uint32_t request) {
-    return (request & 0xff000000U) == 0xd1000000U && (request & 0x00ffffffU) != 0U;
-}
 CRASH_INLINE bool Executable(uint32_t pc) {
     return (pc >= 0x40000000U && pc < 0x40070000U) ||
            (pc >= 0x40370000U && pc < 0x403e0000U) ||
            (pc >= 0x42000000U && pc < 0x44000000U);
-}
-CRASH_INLINE uint32_t Checksum(const volatile Evidence& e) {
-    const auto* p = reinterpret_cast<const volatile uint8_t*>(&e);
-    uint32_t h = 2166136261U;
-    for (size_t i = 0; i < sizeof(Evidence); ++i) h = (h ^ p[i]) * 16777619U;
-    return h;
-}
-CRASH_INLINE void Commit(volatile Retained& r) {
-    r.checksum = Checksum(r.evidence);
-#if defined(__XTENSA__)
-    asm volatile("memw" : : : "memory");
-#else
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-#endif
-    r.magic = Magic;
-}
-CRASH_INLINE void Publish(volatile Retained& r, const Evidence& e) {
-    r.magic = 0U;
-    auto* dst = reinterpret_cast<volatile uint8_t*>(&r.evidence);
-    const auto* src = reinterpret_cast<const uint8_t*>(&e);
-    for (size_t i = 0; i < sizeof(Evidence); ++i) dst[i] = src[i];
-    Commit(r);
-}
-CRASH_INLINE bool Intact(const volatile Retained& r) {
-    return r.magic == Magic && r.checksum == Checksum(r.evidence);
-}
-CRASH_INLINE bool Valid(const volatile Retained& r, bool panic, const uint8_t* elf) {
-    if (!panic || !elf || !Intact(r) || !(r.evidence.flags & ElfValid) ||
-        ((r.evidence.flags & CauseValid) && (r.evidence.flags & ReasonValid))) return false;
-    for (unsigned i = 0; i < 8; ++i) if (r.evidence.elf[i] != elf[i]) return false;
-    return true;
 }
 // Prefix data is supplied from internal DRAM on the target. No string library
 // calls or flash-resident literals are needed by the panic parser.
@@ -169,22 +147,6 @@ CRASH_INLINE Reason ClassifyAbort(const Reader& read, const ReasonPrefixes& p) {
         }
     }
     return {};
-}
-inline void Encode(const Evidence& e, uint8_t* out) {
-    out[0] = 1; out[1] = e.flags; out[2] = e.core; out[3] = e.category;
-    const uint32_t words[] = {e.cause, e.pc, e.returnPc, e.uptimeMs, e.freeHeap,
-                              e.minHeap, e.stackBytes, e.otaReceived};
-    for (unsigned n = 0; n < 8; ++n)
-        for (unsigned b = 0; b < 4; ++b) out[4 + n * 4 + b] = uint8_t(words[n] >> (8 * b));
-    for (unsigned i = 0; i < 8; ++i) out[36 + i] = e.elf[i];
-}
-inline size_t AppendIncident(uint8_t* out, size_t capacity, size_t base, uint32_t request,
-                             const Evidence* evidence) {
-    if (!out || base != 136U || base > capacity) return 0U;
-    if (!evidence || !OptedIn(request)) return base;
-    if (capacity - base < 44U) return 0U;
-    Encode(*evidence, out + base);
-    return base + 44U;
 }
 #undef CRASH_INLINE
 }

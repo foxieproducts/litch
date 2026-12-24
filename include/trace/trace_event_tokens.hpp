@@ -59,21 +59,21 @@ inline bool TryParseTraceButtonId(const std::string_view id, modules::UserButton
     return false;
 }
 
-inline bool TryParseTraceButtonEvent(const std::string_view evt, fxe::Button::Event& outEvent) {
+inline bool TryParseTraceButtonEvent(const std::string_view evt, fxc::Button::Event& outEvent) {
     if (evt == "press" || evt == "pressed" || evt == "Press" || evt == "Pressed") {
-        outEvent = fxe::Button::Event::Press;
+        outEvent = fxc::Button::Event::Press;
         return true;
     }
     if (evt == "release" || evt == "released" || evt == "Release" || evt == "Released") {
-        outEvent = fxe::Button::Event::Release;
+        outEvent = fxc::Button::Event::Release;
         return true;
     }
     if (evt == "repeat" || evt == "Repeat") {
-        outEvent = fxe::Button::Event::Repeat;
+        outEvent = fxc::Button::Event::Repeat;
         return true;
     }
     if (evt == "long_hold" || evt == "LongHold" || evt == "longhold" || evt == "Long_Hold") {
-        outEvent = fxe::Button::Event::LongHold;
+        outEvent = fxc::Button::Event::LongHold;
         return true;
     }
     return false;

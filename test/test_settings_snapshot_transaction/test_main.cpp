@@ -1,6 +1,6 @@
 #include <cstdio>
-#include "foxie_embedded/test_support/test_assert.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
 #include "modules/control_mutation_service.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/duck_game_persistence.hpp"
@@ -12,12 +12,12 @@
 
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
-    fxe::test_support::TestResults results("SETTINGS_SNAPSHOT_TRANSACTION");
+    fxc::test_support::TestResults results("SETTINGS_SNAPSHOT_TRANSACTION");
     results.Start();
     int failures = 0;
     auto check = [&](bool ok, const char* what) { std::printf("%s %s\n", ok ? "PASS" : "FAIL", what); if (!ok) { ++failures; results.Check(false, what); } };
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     modules::SettingsStoreConfig cfg; cfg.path = "build/settings_snapshot_transaction.json";
     cfg.deferredSaveDelayMs = 2000U; cfg.mustSaveDelayMs = 100U; cfg.allowSynchronousDeferredSaves = false;
     modules::SettingsStore settings(cfg);
@@ -34,7 +34,7 @@ int main() {
     unsigned guardedCallbacks = 0U;
     settings.SetBeforePersistenceCallback([&]() { ++guardedCallbacks; });
     constexpr uint64_t INITIAL = 0xFFFF00000000FFFFULL, DUCK = 1ULL << 24U;
-    auto observe = [&](uint64_t mask) { sm.HandleBoardObservation(sm.GetPhysicalOccupancyMask() ^ mask, mask, fxe::Millis(), sm.GetLastBoardObservationSequence()+1U); coord.Update(); fxe::ManualMillis::AdvanceMs(200U); coord.Update(); };
+    auto observe = [&](uint64_t mask) { sm.HandleBoardObservation(sm.GetPhysicalOccupancyMask() ^ mask, mask, fxc::Millis(), sm.GetLastBoardObservationSequence()+1U); coord.Update(); fxc::ManualMillis::AdvanceMs(200U); coord.Update(); };
     for (unsigned i = 0U; i < 12U; ++i) {
         check(coord.ResetEngine(), "repeated explicit New Game accepted");
         check(coord.GetGameVariant() == modules::GameVariant::Undecided, "New Game resets variant authority");
@@ -44,32 +44,32 @@ int main() {
         check(coord.GetGameVariant() == modules::GameVariant::Undecided && coord.GetDuckSquare() == modules::INVALID_DUCK_SQUARE, "removal clears Duck authority");
     }
     settings.Update(); unsigned settled = queued;
-    for (unsigned i = 0U; i < 100U; ++i) { fxe::ManualMillis::AdvanceMs(100U); coord.Update(); settings.Update(); }
+    for (unsigned i = 0U; i < 100U; ++i) { fxc::ManualMillis::AdvanceMs(100U); coord.Update(); settings.Update(); }
     check(queued == settled, "idle ten seconds causes no further saves");
     modules::ControlMutationService controls; controls.Configure(settings, {});
     StaticJsonDocument<16> value; value.set(5U);
     auto first = controls.MutateSetting("BRIGHTNESS", value.as<JsonVariantConst>());
     value.set(6U); auto changed = controls.MutateSetting("BRIGHTNESS", value.as<JsonVariantConst>());
-    unsigned before = queued; fxe::ManualMillis::AdvanceMs(1999U); settings.Update();
+    unsigned before = queued; fxc::ManualMillis::AdvanceMs(1999U); settings.Update();
     check(queued == before && changed.status == modules::ControlMutationStatus::Applied, "brightness waits through 1999 ms");
-    fxe::ManualMillis::AdvanceMs(1U); settings.Update(); check(queued == before + 1U, "brightness queues exactly once at 2 seconds");
+    fxc::ManualMillis::AdvanceMs(1U); settings.Update(); check(queued == before + 1U, "brightness queues exactly once at 2 seconds");
     unsigned revision = settings.GetRevision(); auto noop = controls.MutateSetting("BRIGHTNESS", value.as<JsonVariantConst>());
     check(noop.status == modules::ControlMutationStatus::Noop && settings.GetRevision() == revision, "unchanged brightness does not dirty document");
-    fxe::ManualMillis::AdvanceMs(3000U); settings.Update(); check(queued == before + 1U, "unchanged brightness causes no later save");
+    fxc::ManualMillis::AdvanceMs(3000U); settings.Update(); check(queued == before + 1U, "unchanged brightness causes no later save");
     check(guardedCallbacks == 0U, "ordinary game/settings saves do not revoke power authorization");
     settings.ArmPersistenceGuard();
-    settings.SetAsyncSaveAdmissionCallback([](const JsonDocument&) { return fxe::SettingsStore::AsyncSaveAdmission::Deferred; });
+    settings.SetAsyncSaveAdmissionCallback([](const JsonDocument&) { return fxc::SettingsStore::AsyncSaveAdmission::Deferred; });
     check(!settings.SaveNow() && guardedCallbacks == 0U && settings.IsPersistenceGuardArmed(), "guarded Deferred admission retains intent without blocking-storage guard");
     settings.SetAsyncSaveRequestCallback([&](const JsonDocument&) { ++queued; return true; });
     check(settings.SaveNow() && guardedCallbacks == 0U && !settings.IsPersistenceGuardArmed(), "guarded accepted retry queues without restarting power confirmation");
     unsigned safeCallbacks = guardedCallbacks;
-    settings.MarkDirty(); fxe::ManualMillis::AdvanceMs(2000U); settings.Update();
+    settings.MarkDirty(); fxc::ManualMillis::AdvanceMs(2000U); settings.Update();
     check(guardedCallbacks == safeCallbacks, "unrelated save after accepted guarded save does not restart confirmation");
     check(coord.LoadExternalFen("4r1k1/8/8/8/8/8/8/4K3 w - - 0 1"), "Classic tactical position loads after twelve Duck cycles");
     check(coord.GetGameVariant() == modules::GameVariant::Classic && coord.GetEngineDerivedState().inCheck && coord.GetEngineDerivedState().threatenedKingSquareValid, "Classic check feedback restored after repeated Duck cycles");
     uint64_t legal = 0U; check(engine.GetLegalDestinationsMask(60U, legal) && (legal & (1ULL << 52U)) == 0ULL, "Classic engine excludes e1-e2 into attacked file after Duck cycles");
     unsigned delayedAttempts = 0U;
-    settings.SetAsyncSaveAdmissionCallback([&](const JsonDocument&) { ++delayedAttempts; return fxe::SettingsStore::AsyncSaveAdmission::Deferred; });
+    settings.SetAsyncSaveAdmissionCallback([&](const JsonDocument&) { ++delayedAttempts; return fxc::SettingsStore::AsyncSaveAdmission::Deferred; });
     check(coord.ResetEngine(), "delayed-admission New Game applies in RAM");
     observe(INITIAL | DUCK); value.set(7U); (void)controls.MutateSetting("BRIGHTNESS", value.as<JsonVariantConst>());
     check(!settings.SaveNow() && delayedAttempts == 1U && coord.GetGameVariant() == modules::GameVariant::Duck && settings.ReadValue("BRIGHTNESS", 0U) == 7U, "Deferred storage cannot delay live Duck/settings authority");
@@ -84,8 +84,8 @@ int main() {
     check(settings.GetSaveCount() == savesBeforeOldCompletion + 1U && settings.GetRevision() == latestRevision && settings.ReadValue("BRIGHTNESS", 0U) == 8U && coord.GetGameVariant() == modules::GameVariant::Undecided, "old async completion changes counters without rolling newer RAM settings/variant back");
     check(std::strcmp(settings.Doc()["GAME_VARIANT_V1"].as<const char*>(), newestRam["GAME_VARIANT_V1"].as<const char*>()) == 0, "old completion preserves latest coupled game document");
     settings.SetAsyncSaveRequestCallback([&](const JsonDocument& document) { ++queued; return document["BRIGHTNESS"].as<unsigned>() == 8U && std::strcmp(document["GAME_VARIANT_V1"].as<const char*>(), newestRam["GAME_VARIANT_V1"].as<const char*>()) == 0; });
-    auto beforeNewestQueued = queued; fxe::ManualMillis::AdvanceMs(100U); settings.Update();
-    check(queued == beforeNewestQueued + 1U && settings.GetLastError() == fxe::SettingsStoreError::None, "newer pending game/settings snapshot still queues after old completion");
+    auto beforeNewestQueued = queued; fxc::ManualMillis::AdvanceMs(100U); settings.Update();
+    check(queued == beforeNewestQueued + 1U && settings.GetLastError() == fxc::SettingsStoreError::None, "newer pending game/settings snapshot still queues after old completion");
     std::printf("DELAYED_RESULT attempts=%u old_completion_save_count=%u latest_revision=%u brightness=%u variant=%u newest_admissions=%u\n", delayedAttempts, settings.GetSaveCount(), settings.GetRevision(), settings.ReadValue("BRIGHTNESS", 0U), static_cast<unsigned>(coord.GetGameVariant()), queued-beforeNewestQueued);
     unsigned runtimeDirectAccesses = 0U; size_t maximumJsonMemory = settings.Doc().memoryUsage();
     settings.SetBeforeDirectStorageAccessCallback([&]() { ++runtimeDirectAccesses; std::printf("[SETTINGS_SNAPSHOT_CHECKPOINT] DIRECT_STORAGE_ACCESS count=%u mem=%zu overflow=%u brightness=%u\n", runtimeDirectAccesses, settings.Doc().memoryUsage(), settings.Doc().overflowed(), settings.ReadValue("BRIGHTNESS", 0U)); return true; });

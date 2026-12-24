@@ -2,8 +2,9 @@
 
 #include <algorithm>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/animation_timing.hpp"
+#include "modules/new_game_guidance.hpp"
 
 namespace modules {
 namespace {
@@ -49,12 +50,12 @@ void ControlLedFeedback::Trigger(const ControlFeedbackAction action,
     if (owner == UiOwner::None) return;
     ++m_eventRevision;
     if (action == ControlFeedbackAction::NewGameGuidancePulse) {
-        m_guidancePulseStartedMs = fxe::Millis();
+        m_guidancePulseStartedMs = fxc::Millis();
         m_guidancePulseActive = true;
         return;
     }
     m_events[owner == UiOwner::P2 ? 1U : 0U] =
-        {action, scene, role, color, fxe::Millis(), true};
+        {action, scene, role, color, fxc::Millis(), true};
 }
 void ControlLedFeedback::ApplyEvents(const ControlLedFeedbackEvents& events) {
     if (m_appliedResetRevision != events.resetRevision) {
@@ -67,9 +68,55 @@ void ControlLedFeedback::ApplyEvents(const ControlLedFeedbackEvents& events) {
     m_guidancePulseActive = events.guidancePulseActive;
     m_appliedEventRevision = events.revision;
 }
+void ControlLedFeedback::ComposeNewGameCue(const uint32_t elapsedMs, const bool minimal,
+    std::array<Rgb, EDGE_LED_COUNT>& perimeter,
+    status_led_frame_adapter::FixedPhysicalStatusOverlay& controls) {
+    using Sequence = NewGameRerackSequence;
+    constexpr uint32_t lap = Sequence::CUE_MS;
+    constexpr uint32_t fadeStart = lap + Sequence::CONFIRM_MS;
+    // Unsigned subtraction also puts frames before the initial hold outside
+    // this window, including a hold that crosses the millis rollover.
+    if (elapsedMs >= fadeStart + Sequence::FADE_MS) return;
+    const uint16_t opacity = elapsedMs <= fadeStart ? 256U :
+        256U - animation::EaseInOut256(elapsedMs - fadeStart, Sequence::FADE_MS);
+    // Once the fade rounds to zero, leave the live button masks and priority alone.
+    if (opacity == 0U) return;
+
+    // Ease two bright pulses on both ends, then hold the buttons at the
+    // confirmation brightness. The deeper middle dip separates the pulses.
+    uint8_t green = 160U;
+    if (!minimal && elapsedMs < lap) {
+        constexpr uint32_t half = lap / 2U;
+        constexpr uint32_t quarter = half / 2U;
+        const uint32_t phase = elapsedMs % half;
+        const uint32_t ramp = std::min(phase, half - phase);
+        const uint8_t low = elapsedMs < quarter || elapsedMs >= lap - quarter ? 160U : 24U;
+        green = low + ScaleU8By256(255U - low, animation::EaseInOut256(ramp, quarter));
+    }
+    for (uint8_t bank = 0; bank < 2U; ++bank) {
+        NormalizeBank(controls, bank);
+        for (const auto role : {ControlRole::X, ControlRole::O}) {
+            const auto index = bank * 6U + static_cast<uint8_t>(role);
+            Set(controls, bank, role, Blend(controls.controlPixels[index], {0U, green, 0U}, opacity));
+        }
+    }
+    controls.ordinaryStatus = false;
+
+    // Leave a solid arc behind a three-pixel soft leading edge. The last
+    // pixel reaches the same intensity as the first exactly at the lap end.
+    constexpr uint32_t width = 3U;
+    const uint32_t progress = elapsedMs * (EDGE_LED_COUNT + width - 1U);
+    for (uint32_t i = 0; i < EDGE_LED_COUNT; ++i) {
+        const uint32_t distance = progress > i * lap ? progress - i * lap : 0U;
+        const uint8_t level = minimal ? 64U :
+            ScaleU8By256(160U, animation::EaseInOut256(distance, width * lap));
+        perimeter[i] = Blend(perimeter[i], {0U, level, 0U}, opacity);
+    }
+}
+
 void ControlLedFeedback::Compose(const ControlLedFeedbackInputs& in,
     status_led_frame_adapter::FixedPhysicalStatusOverlay& out) {
-    const uint32_t now = fxe::Millis();
+    const uint32_t now = fxc::Millis();
     if (!m_config.enabled || in.scene == ControlFeedbackScene::Suppressed) {
         Reset();
         return;

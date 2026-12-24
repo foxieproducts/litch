@@ -20,7 +20,7 @@ enum class LitchcraftRecordStatus : uint8_t { Missing, Valid, Invalid, FutureVer
 using LitchcraftEncodedCanvas = std::array<char, 1025U>;
 using LitchcraftEncodedQuickPalette = std::array<char, 33U>;
 LitchcraftRecordStatus ReadLitchcraftRecord(const JsonDocument& document, LitchcraftRecord& out);
-bool ScrubLitchcraftRecord(JsonDocument& document, fxe::SettingsRemovedKeys* removed = nullptr);
+bool ScrubLitchcraftRecord(JsonDocument& document, fxc::SettingsRemovedKeys* removed = nullptr);
 // The document links this caller-owned buffer, which must remain alive and
 // unchanged until serialization. Reusing it avoids JSON-pool growth per save.
 bool WriteLitchcraftRecord(JsonDocument& document, const LitchcraftRecord& record,
@@ -82,7 +82,7 @@ class LitchcraftPersistence final {
     };
     struct Ops {
         void* context = nullptr;
-        fxe::SettingsStore::AsyncSaveAdmission (*enqueue)(void*, const JsonDocument&, uint32_t&) = nullptr;
+        fxc::SettingsStore::AsyncSaveAdmission (*enqueue)(void*, const JsonDocument&, uint32_t&) = nullptr;
         // Saved certifies the frozen submission was promoted and read back
         // byte-for-byte by the storage worker. Runtime polling must not do I/O.
         SaveOutcome (*poll)(void*, uint32_t) = nullptr;
@@ -90,11 +90,11 @@ class LitchcraftPersistence final {
         // Boot/recovery only; never called from the cooperative Update path.
         AdvancedReadOutcome (*readAdvanced)(void*, AdvancedSlot, uint8_t*, size_t,
                                             size_t&) = nullptr;
-        fxe::SettingsStore::AsyncSaveAdmission (*enqueueAdvanced)(
+        fxc::SettingsStore::AsyncSaveAdmission (*enqueueAdvanced)(
             void*, const uint8_t*, size_t, uint32_t&) = nullptr;
         // Firmware freezes the document before this nonblocking admission;
         // encoding and storage are completed by the persistence worker.
-        fxe::SettingsStore::AsyncSaveAdmission (*enqueueAdvancedDocument)(
+        fxc::SettingsStore::AsyncSaveAdmission (*enqueueAdvancedDocument)(
             void*, const litchcraft_animation::Document&, bool,
             AdvancedEnvelope&, uint32_t&) = nullptr;
     };
@@ -138,7 +138,7 @@ class LitchcraftPersistence final {
     enum class SubmittedKind : uint8_t { None, Static, Advanced };
     AdvancedRecordStatus ReadAdvancedSlot(AdvancedSlot slot);
     static void RefreshAdvancedEnvelopeChecksum(AdvancedEnvelope& envelope);
-    fxe::SettingsStore::AsyncSaveAdmission QueueAdvanced();
+    fxc::SettingsStore::AsyncSaveAdmission QueueAdvanced();
     void RestoreDurableDocument();
     SettingsStore& m_settings;
     LitchcraftSession& m_session;

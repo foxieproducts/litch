@@ -1,4 +1,4 @@
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "modules/game_reset_hold_policy.hpp"
 
 namespace {
@@ -10,7 +10,7 @@ modules::GameResetHoldContext MakeBaseContext() {
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("GAME_RESET_HOLD_POLICY");
+    fxc::test_support::TestResults results("GAME_RESET_HOLD_POLICY");
     results.Start();
 
     {

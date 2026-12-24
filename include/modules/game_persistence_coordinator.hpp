@@ -8,9 +8,9 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
-#include "foxie_embedded/fixed_string.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/elapsed_time.hpp"
+#include "fxc/fixed_string.hpp"
+#include "fxc/millis.hpp"
 #include "modules/async_think_worker.hpp"
 #include "modules/coach_insight.hpp"
 #include "modules/connected_hint_protocol.hpp"
@@ -23,6 +23,7 @@
 #include "modules/engine_derived_state.hpp"
 #include "modules/game_persistence.hpp"
 #include "modules/game_reset_hold_policy.hpp"
+#include "modules/new_game_guidance.hpp"
 #include "modules/game_variant.hpp"
 #include "modules/guided_resume.hpp"
 #include "modules/game_variant_state.hpp"
@@ -352,7 +353,8 @@ class GamePersistenceCoordinator final {
     bool PhysicalResetHoldMatches() const;
     void EndPhysicalResetHold() { m_resetHoldOccupancy = 0U; }
     bool PhysicalChordNeedsScan() const {
-        return m_litchcraft.NeedsPhysicalModeScan() || m_resetHoldOccupancy != 0U;
+        return m_litchcraft.NeedsPhysicalModeScan() || m_resetHoldOccupancy != 0U ||
+               m_rerack.NeedsScan();
     }
 
     bool IsRestoredClockResumeAuthorizationPending() const {
@@ -368,14 +370,23 @@ class GamePersistenceCoordinator final {
     uint8_t GetKingResignationSquare() const { return m_kingResignationSquare; }
     uint32_t GetKingResignationElapsedMs() const {
         return m_kingResignationOwner == UiOwner::None ? 0U
-            : static_cast<uint32_t>(fxe::Millis() - m_kingResignationStartedAtMs);
+            : static_cast<uint32_t>(fxc::Millis() - m_kingResignationStartedAtMs);
     }
     bool IsKingResignationArmed() const {
         return m_kingResignationOwner != UiOwner::None &&
                GetKingResignationElapsedMs() >= KING_RESIGNATION_HOLD_MS;
     }
     bool HandleKingResignationButton(const ButtonEvent& event, uint32_t eventTimeMs);
-    void ObserveFreshAcceptedBoardScan(uint64_t logicalMask);
+    void ObserveFreshAcceptedBoardScan(uint64_t logicalMask, bool allowNewGame = true,
+                                       bool bootDisplayComplete = true);
+    void SeedNewGameOccupancy(uint64_t mask) {
+        const bool savedGameMismatch =
+            m_gameHasAcceptedMove && mask != m_stateMachine.GetExpectedOccupancyMask();
+        m_rerack.Seed(mask, savedGameMismatch);
+    }
+    std::optional<uint32_t> NewGameCueStart() const {
+        return m_rerack.CueStart(fxc::Millis());
+    }
     void ResetKingResignationInput();
     bool HasResignationOutcome() const {
         return m_variantOutcome.reason == VariantOutcomeReason::Resigned;
@@ -786,7 +797,7 @@ class GamePersistenceCoordinator final {
 
     SettingsStore& m_settings;
     // Reused candidate keeps snapshot preparation off the loop stack and atomic.
-    StaticJsonDocument<fxe::SETTINGS_STORE_JSON_CAPACITY> m_snapshotDocument;
+    StaticJsonDocument<fxc::SETTINGS_STORE_JSON_CAPACITY> m_snapshotDocument;
     std::atomic<bool> m_snapshotScratchBusy{false};
     IEngine& m_engine;
     runtime::GameStateMachine& m_stateMachine;
@@ -840,7 +851,7 @@ class GamePersistenceCoordinator final {
     void ClearClockTerminalOutcome();
     bool RestoreClockTerminalPresentation(std::string_view move);
     bool SetClockTerminalPresentation(std::string_view move,
-                                      const FenString& afterFen);
+                                      std::string_view afterFen);
     bool ConsumePendingClockTimeout();
     void LatchClockTerminalOutcome(runtime::ClockSide losingSide);
     bool AbandonStagedWorkForTerminalOutcome();
@@ -884,7 +895,7 @@ class GamePersistenceCoordinator final {
     bool m_guidedAutomaticSetup = false;
     bool m_guidedAutoRetryPending = false;
     bool m_guidedSnapshotPending = false;
-    fxe::ElapsedTime m_guidedRetryElapsed;
+    fxc::ElapsedTime m_guidedRetryElapsed;
     std::atomic<uint32_t> m_guidedSaveGeneration{0};
     std::atomic<uint32_t> m_guidedDurableGeneration{0};
     guided_resume::Phase m_guidedSavedPhase = guided_resume::Phase::Idle;
@@ -906,6 +917,8 @@ class GamePersistenceCoordinator final {
     bool FreezeGuidedResume(bool physicalEmpty = false);
     guided_resume::Reason SuspendGameForCraft(uint32_t request, bool physicalEmpty);
     void ObservePhysicalChordScan(uint64_t occupancy);
+    void ObserveNewGameRerack(uint64_t logicalMask, bool bootDisplayComplete);
+    NewGameRerackSequence m_rerack;
     uint64_t m_resetHoldOccupancy = 0U;
     uint32_t m_resetHoldSampleMs = 0U;
     bool m_resetHoldHasSample = false;
@@ -924,7 +937,7 @@ class GamePersistenceCoordinator final {
     bool m_pregameClockGraceArmed = false;
     bool m_pregameClockProgressSeen = false;
     uint32_t m_pregameClockProgressStartedAtMs = 0U;
-    fxe::ElapsedTime m_pregameClockGraceElapsed;
+    fxc::ElapsedTime m_pregameClockGraceElapsed;
     bool m_restoredClockResumeAuthorizationPending = false;
     bool m_runtimeHealthClocksAllowed = true;
     bool m_boardSettingsActive = false;
@@ -944,8 +957,8 @@ class GamePersistenceCoordinator final {
     bool m_snapshotRetryPending = false;
     bool m_snapshotRetryClearUndo = false;
     uint8_t m_snapshotRetryFailures = 0;
-    fxe::ElapsedTime m_snapshotRetryTime;
-    fxe::FixedString<32> m_snapshotRetryReason;
+    fxc::ElapsedTime m_snapshotRetryTime;
+    fxc::FixedString<32> m_snapshotRetryReason;
 
     // Undo base snapshot (cleared on external mutations).
     FenString m_undoBaseFen;
@@ -1168,7 +1181,7 @@ class GamePersistenceCoordinator final {
 
     // VsCPU glue: coordinator owns engine think/poll and queues CpuMoving.
     bool m_vsCpuThinking = false;
-    fxe::ElapsedTime m_cpuRetryElapsed;
+    fxc::ElapsedTime m_cpuRetryElapsed;
     CpuThinkingEstimate m_cpuThinkingEstimate;
     // Existing cached FEN/variant owns correlation; this is never game authority.
     void* m_benchmarkControlsContext = nullptr;
@@ -1181,7 +1194,7 @@ class GamePersistenceCoordinator final {
     bool m_ponderCompleted = false;
     bool m_ponderCancelRequested = false;
     uint32_t m_ponderRequestId = 0U;
-    fxe::ElapsedTime m_ponderElapsed;
+    fxc::ElapsedTime m_ponderElapsed;
     ThinkCandidate m_ponderFloor{};
     ThinkConfig m_ponderConfig{};
     uint32_t m_ponderHistoryRevision = 0U;
@@ -1260,8 +1273,8 @@ class GamePersistenceCoordinator final {
     bool m_hintLastSideToMoveValid = false;
     SideToMove m_hintLastSideToMove = SideToMove::White;
 
-    fxe::ElapsedTime m_hintInitialWindow;
-    fxe::ElapsedTime m_hintSearchElapsed;
+    fxc::ElapsedTime m_hintInitialWindow;
+    fxc::ElapsedTime m_hintSearchElapsed;
     uint32_t m_hintCalculatedMs = 0U;
     uint32_t m_hintScannedNodes = 0U;
     uint8_t m_hintThinkDifficulty = 0;
@@ -1272,7 +1285,7 @@ class GamePersistenceCoordinator final {
     bool m_hintRetryDelayActive = false;
     uint8_t m_hintRetryFailureCount = 0;
     uint32_t m_hintRetryDelayMs = 0;
-    fxe::ElapsedTime m_hintRetryElapsed;
+    fxc::ElapsedTime m_hintRetryElapsed;
 
     bool m_lastHintThinkStatsValid = false;
     uint32_t m_lastHintThinkElapsedMs = 0;
@@ -1352,7 +1365,7 @@ class GamePersistenceCoordinator final {
     runtime::GameClock m_gameClock;
     GameWinner m_clockTerminalWinner = GameWinner::None;
     uint32_t m_clockTerminalStartMs = 0U;
-    fxe::FixedString<6> m_clockTerminalDuckChessMove;
+    fxc::FixedString<6> m_clockTerminalDuckChessMove;
     FenString m_clockTerminalFen;
     bool m_terminalAbandonPending = false;
 };

@@ -203,7 +203,7 @@ static unsigned mode=0;
 static hardware::RmtFlashArbiter *current=nullptr;
 TickType_t xTaskGetTickCount() { return ticks; }
 #define pdMS_TO_TICKS(ms) (ms)
-namespace fxe { uint32_t Millis() { return ticks; } }
+namespace fxc { uint32_t Millis() { return ticks; } }
 void vTaskDelay(TickType_t amount) {
     ticks+=amount;
     if(mode==1 && ticks==5) current->EndRender();
@@ -264,7 +264,7 @@ int main() {
         with tempfile.TemporaryDirectory(prefix='litch-nvs-arbiter-') as temporary:
             path=Path(temporary)/'port.cpp'; path.write_text(code); binary=path.with_suffix('')
             build=subprocess.run(['c++','-std=c++17','-DARDUINO','-DLITCH_ESP32S3',
-                                  '-I',str(repo/'include'),'-I',str(repo/'lib/foxie_embedded/include'),
+                                  '-I',str(repo/'include'),'-I',str(repo/'lib/cortex/include'),
                                   str(path),'-o',str(binary)],capture_output=True,text=True)
             self.assertEqual(build.returncode,0,build.stderr)
             run=subprocess.run([str(binary)],capture_output=True,text=True)

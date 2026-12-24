@@ -6,7 +6,7 @@
 namespace hardware::lis2dw12_settings {
 namespace {
 
-uint16_t ReadBounded(const fxe::SettingsStore& settings,
+uint16_t ReadBounded(const fxc::SettingsStore& settings,
                      const char* key,
                      const uint16_t defaultValue,
                      const uint16_t minimum,
@@ -29,7 +29,7 @@ Lis2dw12WakeMode ParseMode(const char* token) {
 
 } // namespace
 
-Lis2dw12Config Read(const fxe::SettingsStore& settings) {
+Lis2dw12Config Read(const fxc::SettingsStore& settings) {
     Lis2dw12Config config;
     config.enabled = settings.ReadValue(ENABLED_KEY, true);
     config.mode = ParseMode(settings.ReadValue(MODE_KEY, DEFAULT_MODE_TOKEN));

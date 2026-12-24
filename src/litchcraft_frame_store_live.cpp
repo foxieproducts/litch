@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <cstring>
 
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/checksum.hpp"
 #include "modules/litchcraft_frame_store_layout.hpp"
 #include "modules/litchcraft_frame_stream.hpp"
 #include "modules/litchcraft_wire_codec.hpp"
@@ -16,8 +16,8 @@ constexpr uint16_t LIVE_FRAME = 0xfffdU;
 constexpr size_t LIVE_ROW_BYTES = 6U;
 
 void EncodeSummary(const WireSummary& summary, uint8_t* out) {
-    fxe::WriteU16LE(summary.absoluteBytes, out);
-    fxe::WriteU32LE(summary.absoluteCrc32, out + 2U);
+    fxc::WriteU16LE(summary.absoluteBytes, out);
+    fxc::WriteU32LE(summary.absoluteCrc32, out + 2U);
 }
 } // namespace
 
@@ -26,8 +26,8 @@ Status FrameStore::EncodeLiveFrame() {
     if (!litchcraft_wire_codec::FrameCodec::Encode(nullptr, m_decodeCachedFrame,
             m_wireRecord.data() + WIRE_RECORD_HEADER_BYTES,
             WIRE_FRAME_MAX_BYTES, encoded)) return Status::Corrupt;
-    fxe::WriteU16LE(static_cast<uint16_t>(encoded), m_wireRecord.data());
-    fxe::WriteU32LE(fxe::Crc32(m_wireRecord.data() + WIRE_RECORD_HEADER_BYTES, encoded),
+    fxc::WriteU16LE(static_cast<uint16_t>(encoded), m_wireRecord.data());
+    fxc::WriteU32LE(fxc::Crc32(m_wireRecord.data() + WIRE_RECORD_HEADER_BYTES, encoded),
                     m_wireRecord.data() + 2U);
     m_wireRecordSize = WIRE_RECORD_HEADER_BYTES + encoded;
     return Status::Ok;
@@ -67,7 +67,7 @@ Status FrameStore::CaptureLiveRead(litchcraft_frame_stream::FrameStream& stream,
             if (encoded != Status::Ok) return encoded;
             overlays[slot].index = index;
             overlays[slot].summary.absoluteBytes = static_cast<uint16_t>(m_wireRecordSize);
-            overlays[slot].summary.absoluteCrc32 = fxe::Crc32(m_wireRecord.data(), m_wireRecordSize);
+            overlays[slot].summary.absoluteCrc32 = fxc::Crc32(m_wireRecord.data(), m_wireRecordSize);
         }
         static_assert(FRAME_COUNT * LIVE_ROW_BYTES <=
             WIRE_RECORD_HEADER_BYTES + 2U * WIRE_FRAME_MAX_BYTES);
@@ -88,7 +88,7 @@ Status FrameStore::CaptureLiveRead(litchcraft_frame_stream::FrameStream& stream,
             if (summary.absoluteBytes < WIRE_RECORD_HEADER_BYTES + 3U ||
                 summary.absoluteBytes > PageCacheBytes()) return Status::Corrupt;
             EncodeSummary(summary, row);
-            state = ~fxe::Crc32(row, sizeof(row), state);
+            state = ~fxc::Crc32(row, sizeof(row), state);
             for (size_t byte = 0U; byte < LIVE_ROW_BYTES; ++byte) {
                 const size_t position = size_t(index) * LIVE_ROW_BYTES + byte;
                 if (position < m_wireRecord.size()) m_wireRecord[position] = row[byte];
@@ -112,7 +112,7 @@ Status FrameStore::CaptureLiveRead(litchcraft_frame_stream::FrameStream& stream,
         const Status encoded = EncodeLiveFrame();
         if (encoded != Status::Ok) return encoded;
         read.bodyBytes = static_cast<uint32_t>(m_wireRecordSize);
-        read.bodyCrc32 = fxe::Crc32(m_wireRecord.data(), m_wireRecordSize);
+        read.bodyCrc32 = fxc::Crc32(m_wireRecord.data(), m_wireRecordSize);
     }
     if (!stream.MatchesLiveSnapshot(read.snapshot)) return Status::RevisionConflict;
     m_wireGeneration = read.snapshot.generation;

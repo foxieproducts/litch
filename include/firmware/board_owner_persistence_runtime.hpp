@@ -23,7 +23,7 @@ class BoardOwnerPersistenceRuntime final : public modules::BoardOwnerPersistence
         bool (*rollbackAndReconcile)(void*, const modules::BoardOwnerAddBaseline&) = nullptr;
     };
 
-    BoardOwnerPersistenceRuntime(fxe::SettingsStore& settings,
+    BoardOwnerPersistenceRuntime(fxc::SettingsStore& settings,
                                  SettingsPersistenceWorker& worker,
                                  modules::BoardIdentityPersistence& identity)
         : m_settings(settings), m_worker(worker), m_identity(identity) {}
@@ -65,7 +65,7 @@ class BoardOwnerPersistenceRuntime final : public modules::BoardOwnerPersistence
     bool RequestNativeJob(modules::BoardOwnerRecord expected, bool (*prerequisite)(void*));
     bool ReleaseCurrent();
 
-    fxe::SettingsStore& m_settings;
+    fxc::SettingsStore& m_settings;
     SettingsPersistenceWorker& m_worker;
     modules::BoardIdentityPersistence& m_identity;
     uint64_t m_identityRepairLease = 0U;

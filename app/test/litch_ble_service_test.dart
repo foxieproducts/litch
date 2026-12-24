@@ -11541,6 +11541,149 @@ void main() {
     },
   );
 
+  test(
+    'piece wake requires advertised extension, State 44 v2 and current ACK',
+    () async {
+      final peer = _RecoverySharedPeer();
+      addTearDown(peer.close);
+      await peer.open();
+      peer.settings(revision: 7);
+      final enumeration = <Map<String, Object?>>[
+        {
+          'i': 13,
+          'k': 'SLEEP_TIMEOUT',
+          't': 'enum',
+          'c': 'hardware',
+          'v': '30m',
+          'df': '30m',
+          'opts': ['5m', '30m', '60m', 'disabled'],
+          'extra': 'piece_wake',
+        },
+      ];
+      peer.native!.readResponses[BleProtocol.settingsEnumerateCharacteristic] =
+          utf8.encode(jsonEncode(enumeration));
+      peer.onOrdered = () {
+        final packet = peer.orderedPackets.last;
+        if (packet.code == 24 && listEquals(packet.body, [4, 48])) {
+          peer.state(43, [1, 7, 0, 0, 0, 0], revision: 70);
+          peer.state(44, [2, 7, 0, 0, 0, 1, 0], revision: 71);
+        }
+        peer.finish(revision: 7);
+      };
+      final settings = await peer.service.readSettings('board-1');
+      final pieceWake = settings.singleWhere(
+        (setting) => setting.key == 'PIECE_WAKE_ENABLED',
+      );
+      expect(pieceWake.value, isFalse);
+      expect(pieceWake.defaultValue, isTrue);
+      expect(pieceWake.category, 'hardware');
+      expect(_orderedPackets(peer.native!).map((packet) => packet.body), [
+        [4, 48],
+      ]);
+      expect(
+        await peer.service.writeSetting(
+          deviceId: 'board-1',
+          key: 'PIECE_WAKE_ENABLED',
+          value: true,
+        ),
+        isTrue,
+      );
+      expect(_orderedPackets(peer.native!).map((packet) => packet.body), [
+        [4, 48],
+        [2, 48, 1, 0],
+      ]);
+      expect(
+        await peer.service.writeSetting(
+          deviceId: 'board-1',
+          key: 'PIECE_WAKE_ENABLED',
+          value: false,
+        ),
+        isTrue,
+      );
+      expect(_orderedPackets(peer.native!).map((packet) => packet.body), [
+        [4, 48],
+        [2, 48, 1, 0],
+        [2, 48, 0, 0],
+      ]);
+      final capabilities = peer.service.deviceCapabilities('board-1');
+      final firstNative = peer.native!;
+      final firstOrderedCount = _orderedPackets(firstNative).length;
+      await peer.service.disconnect();
+      peer.service.debugSetConnectedDevice('board-1');
+      peer.service.debugSetDeviceCapabilities('board-1', capabilities);
+      await peer.open();
+      expect(peer.native, isNot(same(firstNative)));
+      expect(
+        await peer.service.writeSetting(
+          deviceId: 'board-1',
+          key: 'PIECE_WAKE_ENABLED',
+          value: true,
+        ),
+        isFalse,
+        reason: 'A replacement stream cannot reuse the previous readback ACK.',
+      );
+      expect(_orderedPackets(peer.native!), isEmpty);
+      expect(_orderedPackets(firstNative), hasLength(firstOrderedCount));
+      peer.settings(revision: 7);
+      peer.native!.readResponses[BleProtocol.settingsEnumerateCharacteristic] =
+          utf8.encode(jsonEncode(enumeration));
+      peer.onOrdered = peer.finish;
+      await peer.service.readSettings('board-1');
+      expect(
+        _orderedPackets(peer.native!).map((packet) => packet.body),
+        [
+          [4, 48],
+        ],
+        reason: 'A replacement Ordered stream must negotiate independently.',
+      );
+    },
+  );
+
+  test(
+    'piece wake extension marker and V3 hardware are both required',
+    () async {
+      for (final (revision, marker) in <(int, bool)>[(3, false), (2, true)]) {
+        final peer = _RecoverySharedPeer();
+        addTearDown(peer.close);
+        peer.service.debugSetDeviceCapabilities(
+          'board-1',
+          LitchDeviceCapabilities(
+            contractVersion: 3,
+            hardwareRevision: revision == 3
+                ? LitchHardwareRevision.v3
+                : LitchHardwareRevision.v2,
+            capabilityMask: LitchDeviceCapabilities.settingsBit,
+            explicitlyReported: true,
+          ),
+        );
+        await peer.open();
+        peer.settings(revision: 7);
+        peer.native!.readResponses[BleProtocol
+            .settingsEnumerateCharacteristic] = utf8.encode(
+          jsonEncode([
+            {
+              'i': 13,
+              'k': 'SLEEP_TIMEOUT',
+              't': 'enum',
+              'c': 'hardware',
+              'v': '30m',
+              'df': '30m',
+              'opts': ['5m', '30m', '60m', 'disabled'],
+              if (marker) 'extra': 'piece_wake',
+            },
+          ]),
+        );
+        await peer.service.readSettings('board-1');
+        expect(
+          _orderedPackets(peer.native!).where(
+            (packet) => packet.code == 24 && listEquals(packet.body, [4, 48]),
+          ),
+          isEmpty,
+        );
+      }
+    },
+  );
+
   test('exhausted settings enumeration is not authoritative', () async {
     final _ChunkedEnumerationBle fakeBle = _ChunkedEnumerationBle(
       alwaysFail: true,

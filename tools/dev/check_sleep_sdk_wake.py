@@ -36,10 +36,10 @@ def main():
             header.parent.mkdir(parents=True, exist_ok=True)
             header.write_text('#include "' + str(fixture / 'sdk_boundary.hpp') + '"\n')
         executable = build / 'sleep-wake'
-        sources = [fixture / 'fixture.cpp', root / 'lib/foxie_embedded/src/millis.cpp',
-                   root / 'lib/foxie_embedded/src/settings_store.cpp',
-                   root / 'lib/foxie_embedded/src/settings_store_internal.cpp',
-                   root / 'lib/foxie_embedded/src/logger.cpp',
+        sources = [fixture / 'fixture.cpp', root / 'lib/cortex/src/millis.cpp',
+                   root / 'lib/cortex/src/settings_store.cpp',
+                   root / 'lib/cortex/src/settings_store_internal.cpp',
+                   root / 'lib/cortex/src/logger.cpp',
                    root / 'src/support_runtime_stats.cpp']
         dead_strip = '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections'
         subprocess.run(['c++', '-std=c++17', '-Wno-c99-designator', '-Wno-c++11-narrowing',
@@ -47,7 +47,7 @@ def main():
                         '-I' + str(build), '-I' + str(fixture),
                         *[flag for path in include_paths for flag in ('-I', str(path))],
                         '-I' + str(root / 'include'),
-                        '-I' + str(root / 'lib/foxie_embedded/include'),
+                        '-I' + str(root / 'lib/cortex/include'),
                         '-I' + str(json_include), *map(str, sources),
                         '-o', str(executable)], check=True)
         return subprocess.run([str(executable)], check=False).returncode

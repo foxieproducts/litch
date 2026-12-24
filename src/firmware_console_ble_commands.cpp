@@ -11,7 +11,7 @@
 
 #include "firmware/firmware_internal.hpp"
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 
 #include "hardware/usb_cc_sense.hpp"
 
@@ -158,7 +158,7 @@ bool BleCommand(Console& console, const Console::Args& args) {
             Aggregate aggregate;
             aggregate.packetSize = candidateSize;
 
-            fxe::ElapsedTime elapsed = fxe::ElapsedTime::StartNow();
+            fxc::ElapsedTime elapsed = fxc::ElapsedTime::StartNow();
             const uint32_t targetMs = static_cast<uint32_t>(durationSeconds) * 1000U;
 
             while (elapsed.ElapsedMs() < targetMs) {

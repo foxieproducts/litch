@@ -233,6 +233,30 @@ def duck_case(case, oracle, mirror=False):
     return {"positions": 1, "legal_moves_compared": len(moves), "successor_transitions": len(moves)}
 
 
+def build_oracles(kinds, work, build_bridge, oracle_types, receipt):
+    """Link separate oracles against one incremental Release/PIC engine build."""
+    oracles = {}
+    kinds = sorted(set(kinds) & {"classic", "duck"})
+    if not kinds:
+        return oracles
+    target = work / "oracles"
+    target.mkdir()
+    for kind in kinds:
+        source = ROOT / "tools/qa" / (kind + "_move_oracle.cpp")
+        # The bridge builder uses target/build for the shared engine and writes
+        # a distinct source-stem library for each independently linked oracle.
+        saved_stdout = os.dup(1)
+        try:
+            os.dup2(2, 1)
+            library = build_bridge(ROOT / "lib/litch-max", target, source)
+        finally:
+            os.dup2(saved_stdout, 1)
+            os.close(saved_stdout)
+        oracles[kind] = oracle_types[kind](library)
+        receipt[kind + "_bridge_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()
+    return oracles
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--validate", action="store_true")
@@ -295,21 +319,8 @@ def main():
             receipt["native_build"] = {"command": command,
                 "cmake": receipt["host_build"]["cmake"], "cxx": receipt["host_build"]["cxx"],
                 "configuration": "Debug; C++17; tools/native/CMakeLists.txt"}
-        oracles = {}
-        for kind in {c["kind"] for c in selected} & {"classic", "duck"}:
-            target = work / kind
-            target.mkdir()
-            source = ROOT / "tools/qa" / (kind + "_move_oracle.cpp")
-            # Preserve machine-readable stdout by sending compiler output to stderr.
-            saved_stdout = os.dup(1)
-            try:
-                os.dup2(2, 1)
-                library = build_bridge(ROOT / "lib/litch-max", target, source)
-            finally:
-                os.dup2(saved_stdout, 1)
-                os.close(saved_stdout)
-            oracles[kind] = (Oracle if kind == "classic" else DuckOracle)(library)
-            receipt[kind + "_bridge_sha256"] = hashlib.sha256(library.read_bytes()).hexdigest()
+        oracles = build_oracles((c["kind"] for c in selected), work, build_bridge,
+                                {"classic": Oracle, "duck": DuckOracle}, receipt)
         for case in selected:
             transforms = (False, True) if case.get("color_reverse") else (False,)
             for mirrored in transforms:

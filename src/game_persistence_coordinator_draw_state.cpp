@@ -1,6 +1,6 @@
 #include "modules/game_persistence_coordinator.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/draw_rules.hpp"
 
 namespace modules {
@@ -45,7 +45,7 @@ uint8_t CountThreefoldFromFenHistory(const FenString& currentFen,
 } // namespace
 
 void GamePersistenceCoordinator::RefreshDrawStateFromTracking() {
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
 
     if (IsDuckGame()) {
         m_engineDerived.inCheck = false;

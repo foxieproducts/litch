@@ -11,32 +11,32 @@
 namespace firmware_internal {
 namespace {
 
-fxe::Console::SettingsSetResult SettingsSetResultFromMutationOutcome(
+fxc::Console::SettingsSetResult SettingsSetResultFromMutationOutcome(
     const modules::ControlMutationOutcome& outcome) {
     if (outcome.status == modules::ControlMutationStatus::Applied) {
-        return fxe::Console::SettingsSetResult::Applied;
+        return fxc::Console::SettingsSetResult::Applied;
     }
     if (outcome.status == modules::ControlMutationStatus::Noop) {
-        return fxe::Console::SettingsSetResult::Noop;
+        return fxc::Console::SettingsSetResult::Noop;
     }
 
     switch (outcome.reason) {
         case modules::ControlMutationReason::UnknownKey:
-            return fxe::Console::SettingsSetResult::UnknownKey;
+            return fxc::Console::SettingsSetResult::UnknownKey;
         case modules::ControlMutationReason::TypeMismatch:
-            return fxe::Console::SettingsSetResult::TypeMismatch;
+            return fxc::Console::SettingsSetResult::TypeMismatch;
         case modules::ControlMutationReason::OutOfRange:
-            return fxe::Console::SettingsSetResult::OutOfRange;
+            return fxc::Console::SettingsSetResult::OutOfRange;
         case modules::ControlMutationReason::InvalidEnumValue:
-            return fxe::Console::SettingsSetResult::InvalidEnumValue;
+            return fxc::Console::SettingsSetResult::InvalidEnumValue;
         case modules::ControlMutationReason::NotAtStart:
-            return fxe::Console::SettingsSetResult::NotAtStart;
+            return fxc::Console::SettingsSetResult::NotAtStart;
         case modules::ControlMutationReason::Busy:
-            return fxe::Console::SettingsSetResult::Busy;
+            return fxc::Console::SettingsSetResult::Busy;
         case modules::ControlMutationReason::StorageUnavailable:
-            return fxe::Console::SettingsSetResult::StorageUnavailable;
+            return fxc::Console::SettingsSetResult::StorageUnavailable;
         default:
-            return fxe::Console::SettingsSetResult::TypeMismatch;
+            return fxc::Console::SettingsSetResult::TypeMismatch;
     }
 }
 
@@ -60,9 +60,9 @@ size_t SettingsKeyEnumCallback(const char* prefix,
     size_t matchCount = 0;
 
     size_t descriptorCount = 0;
-    const fxe::SettingDescriptor* descriptors = modules::settings_registry::EnumerateAll(descriptorCount);
+    const fxc::SettingDescriptor* descriptors = modules::settings_registry::EnumerateAll(descriptorCount);
     for (size_t i = 0; i < descriptorCount; ++i) {
-        const fxe::SettingDescriptor& descriptor = descriptors[i];
+        const fxc::SettingDescriptor& descriptor = descriptors[i];
         if (!descriptor.key || descriptor.key[0] == '\0') {
             continue;
         }
@@ -98,7 +98,7 @@ bool SettingsWritePolicyCallback(const std::string_view key, bool* outForceSaveN
         return true;
     }
 
-    const fxe::SettingDescriptor* descriptor = SettingsDescriptorLookupCallback(key);
+    const fxc::SettingDescriptor* descriptor = SettingsDescriptorLookupCallback(key);
     if (!descriptor) {
         return false;
     }
@@ -118,7 +118,7 @@ void BeforeSettingsMutationCallback(const std::string_view key) {
         return;
     }
 
-    const fxe::SettingDescriptor* descriptor = SettingsDescriptorLookupCallback(key);
+    const fxc::SettingDescriptor* descriptor = SettingsDescriptorLookupCallback(key);
     if (!descriptor || !descriptor->key) {
         return;
     }
@@ -132,7 +132,7 @@ void BeforeSettingsMutationCallback(const std::string_view key) {
     }
 }
 
-const fxe::SettingDescriptor* SettingsDescriptorLookupCallback(const std::string_view key) {
+const fxc::SettingDescriptor* SettingsDescriptorLookupCallback(const std::string_view key) {
     if (key.empty() || key.size() >= 64) {
         return nullptr;
     }
@@ -143,7 +143,7 @@ const fxe::SettingDescriptor* SettingsDescriptorLookupCallback(const std::string
     }
     keyBuffer[key.size()] = '\0';
 
-    const fxe::SettingDescriptor* descriptor = modules::settings_registry::LookupByKey(keyBuffer);
+    const fxc::SettingDescriptor* descriptor = modules::settings_registry::LookupByKey(keyBuffer);
     if (descriptor != nullptr) {
         return descriptor;
     }
@@ -158,12 +158,12 @@ const fxe::SettingDescriptor* SettingsDescriptorLookupCallback(const std::string
     return modules::settings_registry::LookupByKey(keyBuffer);
 }
 
-fxe::Console::SettingsSetResult SettingsValidateAndSetCallback(fxe::SettingsStore& settings,
+fxc::Console::SettingsSetResult SettingsValidateAndSetCallback(fxc::SettingsStore& settings,
                                                                const std::string_view key,
                                                                const JsonVariantConst value) {
     char keyBuffer[64] = {};
     if (!CopySettingKey(key, keyBuffer)) {
-        return fxe::Console::SettingsSetResult::UnknownKey;
+        return fxc::Console::SettingsSetResult::UnknownKey;
     }
 
     auto& sys = GetSystem();
@@ -172,7 +172,7 @@ fxe::Console::SettingsSetResult SettingsValidateAndSetCallback(fxe::SettingsStor
         // gameplay mutation policy is configured. Preserve that diagnostic and
         // read-only surface, but never let a typed setting write bypass the
         // canonical service in a partially initialized or miswired process.
-        return fxe::Console::SettingsSetResult::StorageUnavailable;
+        return fxc::Console::SettingsSetResult::StorageUnavailable;
     }
 
     const modules::ControlMutationOutcome outcome =
@@ -180,17 +180,17 @@ fxe::Console::SettingsSetResult SettingsValidateAndSetCallback(fxe::SettingsStor
     return SettingsSetResultFromMutationOutcome(outcome);
 }
 
-fxe::Console::SettingsSetResult SettingsResetCallback(
-    fxe::SettingsStore& settings,
+fxc::Console::SettingsSetResult SettingsResetCallback(
+    fxc::SettingsStore& settings,
     const std::string_view key) {
     char keyBuffer[64] = {};
     if (!CopySettingKey(key, keyBuffer)) {
-        return fxe::Console::SettingsSetResult::UnknownKey;
+        return fxc::Console::SettingsSetResult::UnknownKey;
     }
 
     auto& sys = GetSystem();
     if (&settings != &sys.settings || !sys.controlMutation.IsConfigured()) {
-        return fxe::Console::SettingsSetResult::StorageUnavailable;
+        return fxc::Console::SettingsSetResult::StorageUnavailable;
     }
 
     return SettingsSetResultFromMutationOutcome(

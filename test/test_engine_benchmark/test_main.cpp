@@ -7,19 +7,19 @@
 #include <thread>
 #include <ArduinoJson.h>
 #include "console.hpp"
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/console_test_helpers.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/console_test_helpers.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "modules/classic_search_config.hpp"
 #include "modules/game_console_commands.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "runtime/interaction_dispatcher.hpp"
-void CheckBenchmarkCleanup(fxe::test_support::TestResults& results);
-void CheckBenchmarkJourney(fxe::test_support::TestResults& results);
-void CheckBenchmarkRawControls(fxe::test_support::TestResults& results);
+void CheckBenchmarkCleanup(fxc::test_support::TestResults& results);
+void CheckBenchmarkJourney(fxc::test_support::TestResults& results);
+void CheckBenchmarkRawControls(fxc::test_support::TestResults& results);
 #if defined(LITCH_S3_CALIBRATION) && LITCH_S3_CALIBRATION
-void CheckParkedCpuCalibration(fxe::test_support::TestResults& results);
+void CheckParkedCpuCalibration(fxc::test_support::TestResults& results);
 #endif
 namespace {
 std::string Document(const modules::SettingsStore& settings) {
@@ -38,7 +38,7 @@ bool WaitQuiescent(modules::GamePersistenceCoordinator& coordinator) {
 } // namespace
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    fxe::test_support::TestResults results("ENGINE_BENCHMARK");
+    fxc::test_support::TestResults results("ENGINE_BENCHMARK");
     results.Start();
     std::filesystem::create_directories("build");
     for (uint8_t id = 1U; id <= modules::ENGINE_BENCHMARK_CASE_COUNT; ++id) {
@@ -60,13 +60,13 @@ int main() {
             "all eleven CPU profiles retain full production limits without opening ramp");
     }
     {
-        fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
-        fxe::ManualMillis::SetNowMs(UINT32_MAX - 1U);
+        fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
+        fxc::ManualMillis::SetNowMs(UINT32_MAX - 1U);
         modules::LitchMaxEngine timed;
         auto config = modules::MakeThinkConfigForVsCpuLevel(1U, 5U);
         config.maxThinkMs = 2U;
         results.Check(timed.StartBenchmark(1U, config), "deadline benchmark admits before unsigned wrap");
-        fxe::ManualMillis::SetNowMs(2U);
+        fxc::ManualMillis::SetNowMs(2U);
         uint8_t progress = 0U;
         modules::UciMove best;
         (void)timed.PollThinkProgress(progress, best);
@@ -106,12 +106,12 @@ int main() {
     results.Check(!coordinator.StartBenchmark(1U, 1U), "mismatched starting occupancy rejects diagnostic");
     runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
     const uint64_t expected = stateMachine.GetExpectedOccupancyMask();
-    (void)dispatcher.DispatchBoardObservation({fxe::Millis(), 1U,
+    (void)dispatcher.DispatchBoardObservation({fxc::Millis(), 1U,
         stateMachine.GetPhysicalOccupancyMask() ^ expected, expected});
     coordinator.Update();
     MemoryConsoleTransport transport;
     Console console(transport);
-    fxe::test_support::ConsoleOutputCapture output;
+    fxc::test_support::ConsoleOutputCapture output;
     output.Attach(transport);
     modules::GameConsoleCommandContext context;
     modules::RegisterGameConsoleCommands(console, settings, coordinator, stateMachine, context);
@@ -120,7 +120,7 @@ int main() {
         "game bench start 1 1x", "game bench start 99999999999999999999 1",
         "game bench start 1 1 extra", "game bench status extra", "game bench stop extra"}) {
         output.Clear();
-        fxe::test_support::RunCommand(console, transport, command);
+        fxc::test_support::RunCommand(console, transport, command);
         results.Check(output.Str().find("usage:") != std::string::npos && !coordinator.IsEngineLaneActive(),
             "strict console bounds reject malformed command without work");
     }
@@ -130,7 +130,7 @@ int main() {
     const auto before = Document(settings);
     const auto global = mcumax;
     output.Clear();
-    fxe::test_support::RunCommand(console, transport, "game bench start 1 1");
+    fxc::test_support::RunCommand(console, transport, "game bench start 1 1");
     results.Check(output.Str().find("started compute-only") != std::string::npos,
         "named terminal107 -> console start -> production worker job admitted");
     results.Check(!coordinator.StartBenchmark(2U, 1U), "duplicate request rejects while job owned");
@@ -150,7 +150,7 @@ int main() {
     results.Check(!engine.GetLastClassicThinkResult(productResult), "benchmark never installs a live product result");
     results.Check(status.finalMoveValid && !status.finalMove.Empty(), "completed compute-only root exposes bounded final UCI for quality comparison");
     output.Clear();
-    fxe::test_support::RunCommand(console, transport, "game bench status");
+    fxc::test_support::RunCommand(console, transport, "game bench status");
     results.Check(output.Str().find("requested level=1") != std::string::npos &&
         output.Str().find("first_publication=1/") != std::string::npos &&
         output.Str().find("state=done") != std::string::npos && output.Str().find("units=ClassicPawn100") != std::string::npos,
@@ -161,23 +161,23 @@ int main() {
     results.Check(coordinator.TryGetBenchmarkStatus(status) && status.diagnostics.requestId != firstId &&
         !status.diagnostics.firstAcceptedHintValid, "new job resets per-request observations");
     const uint64_t lifted = expected & ~(UINT64_C(1) << 40U);
-    (void)dispatcher.DispatchBoardObservation({fxe::Millis(), 2U, expected ^ lifted, lifted});
+    (void)dispatcher.DispatchBoardObservation({fxc::Millis(), 2U, expected ^ lifted, lifted});
     coordinator.Update();
     results.Check(WaitQuiescent(coordinator) && coordinator.TryGetBenchmarkStatus(status) &&
         status.cancelRequested && status.diagnostics.state == modules::ThinkState::Canceled,
         "real queen lift cancels benchmark and waits for full cleanup before gameplay recovery");
     results.Check(Document(settings) == before && std::memcmp(&global, &mcumax, sizeof(global)) == 0,
         "input cancellation discards diagnostic output without engine/document mutation");
-    (void)dispatcher.DispatchBoardObservation({fxe::Millis(), 3U, expected ^ lifted, expected});
+    (void)dispatcher.DispatchBoardObservation({fxc::Millis(), 3U, expected ^ lifted, expected});
     coordinator.Update();
     coordinator.SetBoardSettingsActive(true);
     results.Check(!coordinator.StartBenchmark(1U, 1U), "board settings/menu blocks terminal benchmark");
     coordinator.SetBoardSettingsActive(false);
     output.Clear();
-    fxe::test_support::RunCommand(console, transport, "game bench stop");
+    fxc::test_support::RunCommand(console, transport, "game bench stop");
     results.Check(output.Str().find("no active benchmark") != std::string::npos, "idle stop reports no active benchmark");
     output.Clear();
-    fxe::test_support::RunCommand(console, transport, "game bench status");
+    fxc::test_support::RunCommand(console, transport, "game bench status");
     results.Check(output.Str().find("accepted_hint=omitted") != std::string::npos &&
         output.Str().find("stop=canceled") != std::string::npos,
         "status uses cached canceled record after engine lane is released");

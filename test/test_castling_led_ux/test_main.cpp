@@ -4,7 +4,7 @@
 #include <cstdio>
 
 #include "../support/led_frame_composer_snapshot_adapter.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/engine_derived_state.hpp"
@@ -72,8 +72,8 @@ void PrintRgb(const char* label, const modules::Rgb c) {
 } // namespace
 
 int main() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
 
     // Keep this test focused: it validates that piece colors and prompts remain
     // readable when engine and physical board diverge during castling.
@@ -151,7 +151,7 @@ int main() {
         Check(!RgbEq(castleDestinationEarly, ordinaryKingDestination),
               "castle destination is visually distinct from an ordinary king move");
 
-        fxe::ManualMillis::SetNowMs(1300U);
+        fxc::ManualMillis::SetNowMs(1300U);
         snapshot = test_support::BuildInteractionSnapshot(sm, derived, &engine);
         in.interactionSnapshot = &snapshot;
         modules::led_frame_composer::Compose(
@@ -161,7 +161,7 @@ int main() {
         Check(!RgbEq(rookSourceEarly, gridFrame[63U]),
               "castle rook answers the king destination in the paired cue");
 
-        fxe::ManualMillis::SetNowMs(1001U);
+        fxc::ManualMillis::SetNowMs(1001U);
         sm.HandleBoardObservation(1ULL << 62U, kingPlacedOcc, 1001U, 2U);
         derived.RefreshFromEngine(engine);
 
@@ -194,7 +194,7 @@ int main() {
         modules::led_frame_composer::Compose(in, ledFrame, edgeFrame, gridFrame);
         const modules::Rgb kingPromptEarly = PieceLedAtSquare(ledFrame, 62U);
         const modules::Rgb kingSettleEarly = SquareLedAtSquare(ledFrame, 62U);
-        fxe::ManualMillis::SetNowMs(1101U);
+        fxc::ManualMillis::SetNowMs(1101U);
         snapshot = test_support::BuildInteractionSnapshot(sm, derived, &engine);
         in.interactionSnapshot = &snapshot;
         Check(modules::led_frame_composer::internal::BuildComposeContext(in, ctx),
@@ -210,7 +210,7 @@ int main() {
         const uint32_t styleMs = modules::settle_animation_setting::DurationMs(
             modules::settle_animation_setting::Read(settings),
             settings.ReadValue("MINIMAL_ANIMATIONS", false));
-        fxe::ManualMillis::SetNowMs(1001U + styleMs);
+        fxc::ManualMillis::SetNowMs(1001U + styleMs);
         snapshot = test_support::BuildInteractionSnapshot(sm, derived, &engine);
         in.interactionSnapshot = &snapshot;
         modules::led_frame_composer::Compose(in, ledFrame, edgeFrame, gridFrame);
@@ -221,7 +221,7 @@ int main() {
         // Its later expiry cannot revive feedback or change the rook relocation.
         const uint32_t afterglowMs = modules::settle_animation_setting::DurationMs(
             modules::SettleAnimationStyle::RainbowOrbit, false);
-        fxe::ManualMillis::SetNowMs(1001U + afterglowMs);
+        fxc::ManualMillis::SetNowMs(1001U + afterglowMs);
         snapshot = test_support::BuildInteractionSnapshot(sm, derived, &engine);
         in.interactionSnapshot = &snapshot;
         modules::led_frame_composer::Compose(in, ledFrame, edgeFrame, gridFrame);
@@ -241,7 +241,7 @@ int main() {
                   modules::led_frame_composer::internal::BuildComposeContext(in, ctx) &&
                   !modules::led_frame_composer::internal::ComputeInvalidBoardState(ctx).IsActive(),
               "king feedback expiry leaves the same rook prompt authoritative");
-        fxe::ManualMillis::SetNowMs(1001U);
+        fxc::ManualMillis::SetNowMs(1001U);
 
         const uint64_t rookLiftedOcc = kingPlacedOcc & ~(1ULL << 63U);
         sm.HandleBoardObservation(1ULL << 63U, rookLiftedOcc, 1002U, 3U);
@@ -259,11 +259,11 @@ int main() {
 
         const uint64_t castleCompleteOcc = rookLiftedOcc | (1ULL << 61U);
         sm.HandleBoardObservation(1ULL << 61U, castleCompleteOcc, 1003U, 4U);
-        fxe::ManualMillis::SetNowMs(1020U);
+        fxc::ManualMillis::SetNowMs(1020U);
         sm.Tick();
         coordinator.Update();
 
-        fxe::ManualMillis::SetNowMs(1040U);
+        fxc::ManualMillis::SetNowMs(1040U);
         sm.Tick();
 
         Check(coordinator.RequestUndo(1U), "completed castle can enter undo");
@@ -376,7 +376,7 @@ int main() {
             (1ULL << 56) | (1ULL << 60) | (1ULL << 63);
         // Start the fixture's clock before producing its immutable plan. The
         // old backwards reset after the events underflowed its owner elapsed.
-        fxe::ManualMillis::SetNowMs(0U);
+        fxc::ManualMillis::SetNowMs(0U);
         sm.Reset();
         runtime::ChessPositionState expected;
         expected.occupiedMask = preCastleOcc64;
@@ -540,7 +540,7 @@ int main() {
         modules::led_frame_composer::ComposeInputs in;
         in.settings = &settings;
 
-        fxe::ManualMillis::SetNowMs(0);
+        fxc::ManualMillis::SetNowMs(0);
 
         runtime::InteractionModelSnapshot snapshot =
             test_support::BuildInteractionSnapshot(sm, derived, &engine);

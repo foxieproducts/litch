@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <new>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/litchcraft_persistence.hpp"
 
 namespace modules {
@@ -32,7 +32,7 @@ uint16_t LitchcraftSession::AnimationFrameElapsedMs() const {
             return static_cast<uint16_t>(duration - 1U);
         }
         const uint32_t at = m_advancedPlaying
-            ? (m_bulkTransferActive ? m_advancedClock : fxe::Millis()) : m_streamPausedAtMs;
+            ? (m_bulkTransferActive ? m_advancedClock : fxc::Millis()) : m_streamPausedAtMs;
         return static_cast<uint16_t>(std::min<uint32_t>(
             static_cast<uint32_t>(at - m_streamFrameStartedAtMs),
             duration - 1U));
@@ -130,7 +130,7 @@ void LitchcraftSession::ResetStreamedPlayback() {
         EndStroke();
         PublishColorPickStatus();
     }
-    const uint32_t now = fxe::Millis();
+    const uint32_t now = fxc::Millis();
     m_streamGeneration = m_frameStream->Generation();
     m_streamDocumentEpoch = m_frameStream->DocumentEpoch();
     m_advancedElapsed = 0U;
@@ -152,7 +152,7 @@ void LitchcraftSession::ResetStreamedPlayback() {
 void LitchcraftSession::PinStreamedFrameForEdit() {
     if (!HasStreamedDocument()) return;
     SampleStreamedPlayback();
-    const uint32_t now = fxe::Millis();
+    const uint32_t now = fxc::Millis();
     if (m_independentPresentation && m_presentationActual &&
         m_presentationActualContext.session == m_session &&
         m_presentationActualContext.modeGeneration == m_modeGeneration &&
@@ -226,7 +226,7 @@ void LitchcraftSession::SampleStreamedPlayback() {
                     playing, session, active);
         }, this, false};
     const auto transition = litchcraft_presentation::AdvanceStreamed(
-        playback, context, port, fxe::Millis());
+        playback, context, port, fxc::Millis());
     ApplyPresentationPlayback(playback);
     if (transition != litchcraft_presentation::BootTransition::None) {
         CancelBootArtwork();
@@ -251,7 +251,7 @@ void LitchcraftSession::InitializeAdvancedRuntime() {
 void LitchcraftSession::ResetAdvancedPlayback() {
     m_advancedElapsed = 0U;
     m_advancedEffectElapsed = 0U;
-    m_advancedClock = fxe::Millis();
+    m_advancedClock = fxc::Millis();
     m_advancedSelectedFrame = 0U;
     SetAnimationPlaying(false);
     SyncAdvancedCanvas();
@@ -260,7 +260,7 @@ void LitchcraftSession::ResetAdvancedPlayback() {
 void LitchcraftSession::SampleAdvancedPlayback() {
     if (!HasAdvancedDocument()) return;
     InitializeAdvancedRuntime();
-    const uint32_t now = fxe::Millis();
+    const uint32_t now = fxc::Millis();
     auto playback = CapturePresentationPlayback();
     litchcraft_presentation::AdvanceClock(playback, now, m_bulkTransferActive);
     ApplyPresentationPlayback(playback);
@@ -283,7 +283,7 @@ void LitchcraftSession::SelectAdvancedFrame(const uint8_t frame) {
     m_advancedSelectedFrame = frame;
     (void)litchcraft_animation::TryFrameStartElapsed(
         m_advancedPersistence->AdvancedDocument(), frame, m_advancedElapsed);
-    m_advancedClock = fxe::Millis();
+    m_advancedClock = fxc::Millis();
     SyncAdvancedCanvas();
 }
 

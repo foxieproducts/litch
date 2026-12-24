@@ -5,8 +5,8 @@
 #include <thread>
 #include <cstring>
 #include <vector>
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/millis.hpp"
 #include "modules/litchcraft_frame_store.hpp"
 #include "modules/litchcraft_frame_stream.hpp"
 
@@ -831,9 +831,9 @@ void Service(Stream& stream,store::FrameStore& frames,Fixture& fixture,unsigned 
     }
 }
 void Select(Fixture& f,Stream& stream,store::FrameStore& frames,uint8_t frame) {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(f.board.State().now_ms);
-    uint8_t payload[6]{2U,frame};fxe::WriteU32LE(stream.Generation(),payload+2U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(f.board.State().now_ms);
+    uint8_t payload[6]{2U,frame};fxc::WriteU32LE(stream.Generation(),payload+2U);
     Check(f.board.Litchcraft().ApplyConnectionOrdered(2U,payload,sizeof(payload))==
         modules::LitchcraftSession::Status::Ok,"existing generation-checked app frame selection applies");
     Service(stream,frames,f);

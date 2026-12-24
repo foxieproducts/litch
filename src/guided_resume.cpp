@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cstdlib>
 
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 namespace modules::guided_resume {
 
 namespace {
@@ -99,17 +99,17 @@ bool Decode(const uint8_t* b, size_t n, Request& out) {
     Request q;
     q.variant = static_cast<game_history::Variant>(b[1]);
     q.timer = b[2];
-    q.id = fxe::ReadU32LE(b + 3);
+    q.id = fxc::ReadU32LE(b + 3);
     std::copy_n(b + 7, 16, q.baseGame.bytes.begin());
     q.baseRevision = 0;
     for (unsigned i = 0; i < 8; ++i)
         q.baseRevision |= uint64_t(b[23 + i]) << (8 * i);
-    q.sourcePly = fxe::ReadU16LE(b + 31);
+    q.sourcePly = fxc::ReadU16LE(b + 31);
     std::copy_n(b + 33, 43, q.position.bytes.begin());
-    q.whiteMs = fxe::ReadU32LE(b + 76);
-    q.blackMs = fxe::ReadU32LE(b + 80);
+    q.whiteMs = fxc::ReadU32LE(b + 76);
+    q.blackMs = fxc::ReadU32LE(b + 80);
     q.balances = b[84] != 0;
-    fxe::FixedString<litch_max::FEN_BUFFER_CAPACITY> fen;
+    fxc::FixedString<litch_max::FEN_BUFFER_CAPACITY> fen;
     uint8_t duck = 255;
     if (!q.id || !game_history::IsValidGameId(q.baseGame) || !q.baseRevision ||
         q.baseRevision > game_history::MAX_LINE_REVISION || q.sourcePly > 4096 ||

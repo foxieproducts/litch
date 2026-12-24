@@ -66,6 +66,28 @@ void main() {
     },
   );
 
+  test(
+    'a blocked backup write leaves both validated versions intact',
+    () async {
+      await store.save(_game(updatedMinute: 1));
+      await store.save(_game(updatedMinute: 2));
+      final current = File('${directory.path}/game-local-1.json');
+      final backup = File('${current.path}.previous');
+      final blocked = await Directory('${backup.path}.tmp').create();
+      final oldBytes = await backup.readAsBytes();
+      await expectLater(
+        store.save(_game(updatedMinute: 3)),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await backup.readAsBytes(), oldBytes);
+      expect((await store.load()).games.single.updatedAt.minute, 2);
+      expect(await File('${current.path}.tmp').exists(), isFalse);
+      await blocked.delete();
+      await store.save(_game(updatedMinute: 3));
+      expect((await store.load()).games.single.updatedAt.minute, 3);
+    },
+  );
+
   test('quarantines a corrupt record without dropping healthy games', () async {
     await store.save(_game(updatedMinute: 1));
     final File corrupt = File('${directory.path}/game-corrupt.json');

@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/litchcraft_animation.hpp"
 #include "modules/litchcraft_persistence.hpp"
 
@@ -69,7 +69,7 @@ Rgb LitchcraftSession::ColorPickSample(const uint32_t nowMs) const {
 
 uint16_t LitchcraftSession::PlaybackStatusScale256() const {
     return litchcraft_presentation::PlaybackStatusScale256(m_advancedPlaying,
-        m_playbackStatusFrom256, fxe::Millis() - m_playbackStatusChangedAtMs);
+        m_playbackStatusFrom256, fxc::Millis() - m_playbackStatusChangedAtMs);
 }
 
 void LitchcraftSession::SetAnimationPlaying(const bool playing) {
@@ -77,7 +77,7 @@ void LitchcraftSession::SetAnimationPlaying(const bool playing) {
     // Retarget the existing fade from its current visible level. Rapid taps
     // cannot flash the corners or delay the authoritative playback edge.
     m_playbackStatusFrom256 = PlaybackStatusScale256();
-    m_playbackStatusChangedAtMs = fxe::Millis();
+    m_playbackStatusChangedAtMs = fxc::Millis();
     m_advancedPlaying = playing;
 }
 
@@ -103,6 +103,6 @@ void LitchcraftSession::ComposeEntryStatus(
     std::array<Rgb, EDGE_LED_COUNT>& status) const {
     const auto hold = CaptureEntryHoldPresentation();
     if (hold.active) litchcraft_presentation::ComposeEntryStatus(
-        m_hardware, fxe::Millis() - hold.startedAtMs, status);
+        m_hardware, fxc::Millis() - hold.startedAtMs, status);
 }
 } // namespace modules

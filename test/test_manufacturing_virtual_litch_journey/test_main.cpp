@@ -715,10 +715,10 @@ struct MotionTransport {
 
 struct FactoryMotion {
     MotionTransport bus;
-    fxe::SettingsStore settings;
+    fxc::SettingsStore settings;
     firmware::MotionWakeController controller;
     FactoryMotion() : settings([] {
-        fxe::SettingsStoreConfig c;
+        fxc::SettingsStoreConfig c;
         c.path = "build/test_factory_motion_currentness.json";
         return c;
     }()) {

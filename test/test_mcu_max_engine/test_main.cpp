@@ -6,7 +6,7 @@
 
 #include <litch_max/classic_repetition_history.hpp>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/engine.hpp"
 #include "modules/game_history_protocol.hpp"
 #include "modules/game_persistence.hpp"
@@ -262,7 +262,7 @@ void CheckClassicInterruptionRestoresPosition(const char* fixture,
                      (stop.legal[28U] & (UINT64_C(1) << 19U)) != 0ULL,
                  fixture, "both castles and en passant are genuinely available");
     std::memcpy(stop.rootBoard.data(), mcumax.board, stop.rootBoard.size());
-    const fxe::ScopedMillisProviderOverride clock(&ClassicInterruptionMillis);
+    const fxc::ScopedMillisProviderOverride clock(&ClassicInterruptionMillis);
     g_classicStopClock = &stop;
     modules::ThinkConfig config;
     config.maxNodes = 100000U;
@@ -584,11 +584,11 @@ int main() {
         cfg1.difficulty = 3;
         cfg1.maxNodes = 2500;
         cfg1.rngSeed = 123;
-        fxe::ManualMillis::SetNowMs(2000);
+        fxc::ManualMillis::SetNowMs(2000);
         Check(eng.StartThink(cfg1), "StartThink (determinism run 1)");
 
         uint8_t progress1 = 0;
-        fxe::ManualMillis::SetNowMs(2001);
+        fxc::ManualMillis::SetNowMs(2001);
         const modules::ThinkState st1 = eng.PollThinkProgress(progress1, best1);
         Check(st1 == modules::ThinkState::Done, "PollThinkProgress done (determinism run 1)");
         Check(progress1 == 100, "progress==100 (determinism run 1)");
@@ -607,11 +607,11 @@ int main() {
         cfg2.difficulty = 3;
         cfg2.maxNodes = 2500;
         cfg2.rngSeed = 123;
-        fxe::ManualMillis::SetNowMs(3000);
+        fxc::ManualMillis::SetNowMs(3000);
         Check(eng.StartThink(cfg2), "StartThink (determinism run 2)");
 
         uint8_t progress2 = 0;
-        fxe::ManualMillis::SetNowMs(3001);
+        fxc::ManualMillis::SetNowMs(3001);
         const modules::ThinkState st2 = eng.PollThinkProgress(progress2, best2);
         Check(st2 == modules::ThinkState::Done, "PollThinkProgress done (determinism run 2)");
         Check(progress2 == 100, "progress==100 (determinism run 2)");
@@ -625,14 +625,14 @@ int main() {
     Check(best1.View() == best2.View(), "best move stable for same seed");
 
     {
-        const fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+        const fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
         auto cfg = modules::MakeThinkConfigForVsCpuLevel(11U, 1U);
         Check(modules::ApplyBoardClassicLevel11Cap(cfg, 11U, true) &&
                   cfg.maxThinkMs == 10750U && cfg.maxNodes == 67759U,
               "board Classic level 11 applies the fixed time and node ceiling");
         cfg.cpuRequestAtMs = UINT32_MAX - 1000U;
         cfg.cpuRequestAtValid = true;
-        fxe::ManualMillis::SetNowMs(cfg.cpuRequestAtMs + cfg.maxThinkMs);
+        fxc::ManualMillis::SetNowMs(cfg.cpuRequestAtMs + cfg.maxThinkMs);
         eng.Reset();
         Check(eng.StartThink(cfg), "a delayed worker can still return an immediately legal decision");
         uint8_t progress = 0U;
@@ -648,7 +648,7 @@ int main() {
         auto terminalCfg = modules::MakeThinkConfigForVsCpuLevel(11U, 11U);
         Check(modules::ApplyBoardClassicLevel11Cap(terminalCfg, 11U, true),
               "natural-finish fixture receives the same board cap");
-        fxe::ManualMillis::SetNowMs(1234U);
+        fxc::ManualMillis::SetNowMs(1234U);
         eng.Reset();
         Check(eng.SetFen("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1") && eng.StartThink(terminalCfg),
               "terminal-position fixture starts with fixed timing");
@@ -657,7 +657,7 @@ int main() {
         modules::ThinkStats terminalStats;
         Check(terminalState == modules::ThinkState::Done && eng.GetLastThinkStats(terminalStats) &&
                   terminalStats.stopReason == modules::ThinkStopReason::Exhausted &&
-                  fxe::ManualMillis::NowMs() == 1234U,
+                  fxc::ManualMillis::NowMs() == 1234U,
               "a natural terminal result returns immediately without waiting for the cap");
     }
 
@@ -671,12 +671,12 @@ int main() {
         eng.Reset();
         Check(eng.SetFen(startFen), "SetFen start position (opening sanity)");
 
-        fxe::ManualMillis::SetNowMs(6000);
+        fxc::ManualMillis::SetNowMs(6000);
         Check(eng.StartThink(cfg), "StartThink (opening sanity)");
 
         uint8_t progressS = 0;
         modules::UciMove bestS;
-        fxe::ManualMillis::SetNowMs(6001);
+        fxc::ManualMillis::SetNowMs(6001);
         const modules::ThinkState stS = eng.PollThinkProgress(progressS, bestS);
         Check(stS == modules::ThinkState::Done, "PollThinkProgress done (opening sanity)");
         Check(progressS == 100, "progress==100 (opening sanity)");
@@ -705,7 +705,7 @@ int main() {
                       eng.PollThinkProgress(progress, best) == modules::ThinkState::Done && best.Equals("e7e6"),
                   "the original level-10 CPU profile retains the witnessed forced-mate move");
         }
-        const fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+        const fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
         auto coachCfg = modules::MakeThinkConfigForVsCpuLevel(11U, 1U);
         coachCfg.continuousAnalysis = true;
         coachCfg.minimumCalculationMs = 500U;
@@ -713,7 +713,7 @@ int main() {
         coachCfg.maxNodes = 150000U;  // Bound the native fixture's sustained search.
         coachCfg.maxDepth = 0U;
         coachCfg.progressObserver = {[](void*, const uint32_t nodes) {
-            if (nodes == 128U) fxe::ManualMillis::AdvanceMs(500U);
+            if (nodes == 128U) fxc::ManualMillis::AdvanceMs(500U);
         }, nullptr};
 
         eng.Reset();
@@ -878,7 +878,7 @@ int main() {
 
     modules::ThinkConfig cfg;
     cfg.difficulty = 0;
-    fxe::ManualMillis::SetNowMs(1234);
+    fxc::ManualMillis::SetNowMs(1234);
     Check(eng.StartThink(cfg), "StartThink");
     Check(!eng.StartThink(cfg), "StartThink while thinking returns false");
 
@@ -887,7 +887,7 @@ int main() {
 
     uint8_t progress = 0;
     modules::UciMove best;
-    fxe::ManualMillis::SetNowMs(1235);
+    fxc::ManualMillis::SetNowMs(1235);
     const modules::ThinkState st = eng.PollThinkProgress(progress, best);
 
     Check(st == modules::ThinkState::Canceled && progress == 0U && best.Empty(),
@@ -896,7 +896,7 @@ int main() {
     // Once not thinking, polling should be idle.
     progress = 123;
     best.Clear();
-    fxe::ManualMillis::SetNowMs(1236);
+    fxc::ManualMillis::SetNowMs(1236);
     const modules::ThinkState idle = eng.PollThinkProgress(progress, best);
     Check(idle == modules::ThinkState::Idle, "PollThinkProgress when not thinking returns Idle");
 

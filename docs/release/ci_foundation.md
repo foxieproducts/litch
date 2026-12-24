@@ -20,7 +20,7 @@ identifies the compressed archive for that firmware image.
 The bundle contains the Litch firmware and Litch-Max sources, library notices
 and instructions for rebuilding the image. ESP-IDF 6 releases use Arduino-ESP32
 4.0.0 and ESP-IDF’s RMT driver. Open `notices/NOTICE.md` in the matching bundle
-for its library attributions. Earlier PlatformIO bundles list their versions
+for its library attributions. Earlier firmware bundles list their versions
 of Arduino-ESP32 and NeoPixelBus.
 
 In a Git checkout, Litch-Max is the pinned `lib/litch-max` submodule. Use
@@ -35,7 +35,7 @@ the mobile app source and licenses.
 Follow the bundle's `README.md` to obtain the exact toolchain, reproduce the
 original firmware image or rebuild it with a modified library. See `INSTALL.md`
 in the same bundle for the ESP32-S3 ROM-loader procedure, partition layout
-and OTA selector. For PlatformIO releases, the
+and OTA selector. For legacy Arduino-ESP32 2.x releases, the
 [relink source manifest](../../tools/release/firmware_relink_sources.json) and
 [license manifest](../../tools/release/firmware_license_manifest.json)
 identify the sources and notices in that build.
@@ -335,4 +335,6 @@ Use the app for normal firmware updates. To install your own ESP32-S3 build over
 ./litch flash s3 --device <usb-serial>
 ```
 
-Choose the serial reported for that board. If it cannot enter the bootloader automatically, hold P1-X while reconnecting USB, release it, then retry. Factory erase clears saved data. The [factory programming guide](factory_programming.md) covers blank-board setup and the built-in functional test.
+Choose the serial reported for that board. The tool asks Litch to save the game and enter the bootloader. If the console is silent or lacks that command, esptool tries its standard reset. That fallback cannot confirm a save. If the board reports that it is busy or saving failed, resolve that first and retry. The tool checks the returning board’s USB identity and reads its chip MAC before writing.
+
+If automatic entry fails, hold P1-X while reconnecting USB, release it, then retry. Factory erase clears saved data. The [factory programming guide](factory_programming.md) covers blank-board setup and the built-in functional test.

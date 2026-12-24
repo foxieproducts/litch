@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "runtime/clock.hpp"
 #include "runtime/game_state_machine.hpp"
 
@@ -51,8 +51,8 @@ void TestEnPassantConfirmation(const bool instant, const bool cpu = false) {
               !stateMachine.HasCommittedMovePending(),
           "Circle en passant still waits for O after capture removal");
     stateMachine.HandleButtonEvent(
-        modules::UserButton::P1O, fxe::Button::Event::Press);
-    fxe::ManualMillis::AdvanceMs(1000U);
+        modules::UserButton::P1O, fxc::Button::Event::Press);
+    fxc::ManualMillis::AdvanceMs(1000U);
     stateMachine.Tick();
     Check(stateMachine.HasCommittedMovePending(),
           "Circle en passant exposes its move after O and one second");
@@ -98,14 +98,14 @@ void TestCircleConfirmationDuringCorrection(const bool confirmBeforeError) {
     stateMachine.HandleSensorChange(36U, true);
     if (confirmBeforeError) {
         stateMachine.HandleButtonEvent(
-            modules::UserButton::P1O, fxe::Button::Event::Press);
+            modules::UserButton::P1O, fxc::Button::Event::Press);
     }
     stateMachine.HandleSensorChange(51U, false);
     if (!confirmBeforeError) {
         stateMachine.HandleButtonEvent(
-            modules::UserButton::P1O, fxe::Button::Event::Press);
+            modules::UserButton::P1O, fxc::Button::Event::Press);
     }
-    fxe::ManualMillis::AdvanceMs(1000U);
+    fxc::ManualMillis::AdvanceMs(1000U);
     stateMachine.Tick();
     Check(!stateMachine.HasCommittedMovePending(),
           "Circle cannot commit while the board still needs correction");
@@ -115,8 +115,8 @@ void TestCircleConfirmationDuringCorrection(const bool confirmBeforeError) {
           "correction preserves only confirmation accepted on a valid board");
     if (!confirmBeforeError) {
         stateMachine.HandleButtonEvent(
-            modules::UserButton::P1O, fxe::Button::Event::Press);
-        fxe::ManualMillis::AdvanceMs(1000U);
+            modules::UserButton::P1O, fxc::Button::Event::Press);
+        fxc::ManualMillis::AdvanceMs(1000U);
         stateMachine.Tick();
         Check(stateMachine.HasCommittedMovePending(),
               "a fresh O confirms the corrected pending move");
@@ -149,25 +149,25 @@ void TestLiveConfirmationPolicyChanges() {
         stateMachine.HandleSensorChange(52U, false);
         stateMachine.SetValidDestMask(1ULL << 36U);
         stateMachine.HandleSensorChange(36U, true);
-        fxe::ManualMillis::AdvanceMs(750U);
+        fxc::ManualMillis::AdvanceMs(750U);
         stateMachine.SetMoveConfirmPolicy(
             change.toDurationMs, change.toRequiresO);
         if (change.toRequiresO) {
-            fxe::ManualMillis::AdvanceMs(10000U);
+            fxc::ManualMillis::AdvanceMs(10000U);
             stateMachine.Tick();
             Check(!stateMachine.HasCommittedMovePending(),
                   "changing timed confirmation to Circle stops auto-confirmation");
             stateMachine.HandleButtonEvent(
-                modules::UserButton::P1O, fxe::Button::Event::Press);
-            fxe::ManualMillis::AdvanceMs(1000U);
+                modules::UserButton::P1O, fxc::Button::Event::Press);
+            fxc::ManualMillis::AdvanceMs(1000U);
         } else {
-            fxe::ManualMillis::AdvanceMs(change.toDurationMs - 1U);
+            fxc::ManualMillis::AdvanceMs(change.toDurationMs - 1U);
             stateMachine.Tick();
             Check(!stateMachine.HasCommittedMovePending(),
                   "new timed confirmation waits its full interval from the change");
             // Production reapplies the same setting on every sensor cycle.
             stateMachine.SetMoveConfirmPolicy(change.toDurationMs, false);
-            fxe::ManualMillis::AdvanceMs(1U);
+            fxc::ManualMillis::AdvanceMs(1U);
         }
         stateMachine.Tick();
         Check(stateMachine.HasCommittedMovePending(),
@@ -184,14 +184,14 @@ void TestLiveConfirmationPolicyChanges() {
     stateMachine.SetValidDestMask(1ULL << 36U);
     stateMachine.HandleSensorChange(36U, true);
     stateMachine.HandleButtonEvent(
-        modules::UserButton::P1O, fxe::Button::Event::Press);
-    fxe::ManualMillis::AdvanceMs(400U);
+        modules::UserButton::P1O, fxc::Button::Event::Press);
+    fxc::ManualMillis::AdvanceMs(400U);
     stateMachine.SetMoveConfirmPolicy(5000U, false);
-    fxe::ManualMillis::AdvanceMs(599U);
+    fxc::ManualMillis::AdvanceMs(599U);
     stateMachine.Tick();
     Check(!stateMachine.HasCommittedMovePending(),
           "policy change cannot shorten already accepted Circle confirmation");
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     stateMachine.Tick();
     Check(stateMachine.HasCommittedMovePending(),
           "policy change preserves the accepted Circle one-second deadline");
@@ -225,17 +225,17 @@ void TestCircleCastleSettle(const bool confirmAfterAcknowledgement) {
         BEFORE, 1ULL << 60U, 1ULL << 63U, BEFORE, 0ULL);
     stateMachine.DebugSetPhysicalOccupancyMask(BEFORE);
     stateMachine.HandleBoardObservation(
-        BEFORE, 0ULL, fxe::Millis(),
+        BEFORE, 0ULL, fxc::Millis(),
         stateMachine.GetLastBoardObservationSequence() + 1U);
     stateMachine.HandleBoardObservation(
-        AFTER, AFTER, fxe::Millis(),
+        AFTER, AFTER, fxc::Millis(),
         stateMachine.GetLastBoardObservationSequence() + 1U);
     runtime::PhysicalTransitionPlan move;
     Check(stateMachine.TryClaimPendingInteractionMove(move),
           "Circle castle still exposes its composite action immediately");
     if (!confirmAfterAcknowledgement) {
         stateMachine.HandleButtonEvent(
-            modules::UserButton::P1O, fxe::Button::Event::Press);
+            modules::UserButton::P1O, fxc::Button::Event::Press);
     }
     stateMachine.HandleInteractionActionResult(
         stateMachine.GetChessInteractionModel().phase.pendingActionToken, true);
@@ -243,9 +243,9 @@ void TestCircleCastleSettle(const bool confirmAfterAcknowledgement) {
         AFTER, 1ULL << 62U, 1ULL << 61U, 0ULL, AFTER);
     if (confirmAfterAcknowledgement) {
         stateMachine.HandleButtonEvent(
-            modules::UserButton::P1O, fxe::Button::Event::Press);
+            modules::UserButton::P1O, fxc::Button::Event::Press);
     }
-    fxe::ManualMillis::AdvanceMs(1000U);
+    fxc::ManualMillis::AdvanceMs(1000U);
     stateMachine.Tick();
     Check(!stateMachine.IsMoveSettlingActive() &&
               !stateMachine.HasCommittedMovePending(),
@@ -258,12 +258,12 @@ int main() {
     std::puts("[GAME_STATE_MACHINE_PLACING] start");
 
     runtime::ManualClock clock(1000);
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
 
     const auto advanceTime = [&](const uint32_t deltaMs) {
         clock.AdvanceMs(deltaMs);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
     };
 
     runtime::GameStateMachineConfig cfg;
@@ -286,7 +286,7 @@ int main() {
     TestLiveConfirmationPolicyChanges();
     TestCircleCastleSettle(false);
     TestCircleCastleSettle(true);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
 
     // A normal pickup is represented directly by the tagged PieceLifted phase;
     // placement correction is an orthogonal modal and no longer aliases this
@@ -517,7 +517,7 @@ int main() {
     sm.SetValidDestMask(1ULL << 12);
     sm.HandleSensorChange(12, true);
 
-    sm.HandleButtonEvent(modules::UserButton::P1O, fxe::Button::Event::Press);
+    sm.HandleButtonEvent(modules::UserButton::P1O, fxc::Button::Event::Press);
     Check(sm.IsMoveSettlingActive(),
           "press_circle_to_confirm: O press starts quick finalize settle");
 

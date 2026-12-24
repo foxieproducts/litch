@@ -2,8 +2,8 @@
 #include <cstdio>
 #include <cstdlib>
 
-#include "foxie_embedded/test_support/manual_millis_guard.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/manual_millis_guard.hpp"
+#include "fxc/test_support/test_assert.hpp"
 
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -16,8 +16,8 @@ namespace {
 
 struct Harness {
     runtime::ManualClock clock;
-    fxe::test_support::ManualMillisGuard millisGuard;
-    fxe::test_support::TestResults& results;
+    fxc::test_support::ManualMillisGuard millisGuard;
+    fxc::test_support::TestResults& results;
     runtime::GameStateMachine sm;
     modules::SettingsStore settings;
     test_support::BoundedHintEngine engine;
@@ -27,7 +27,7 @@ struct Harness {
                      const uint32_t startMs,
                      const uint32_t timerSetting,
                      const runtime::GameStateMachineConfig& smCfg,
-                     fxe::test_support::TestResults& resultsRef)
+                     fxc::test_support::TestResults& resultsRef)
         : clock(),
           millisGuard(),
           results(resultsRef),
@@ -77,7 +77,7 @@ bool CommitFirstE2E3(Harness& h) {
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("CLOCK_CORE");
+    fxc::test_support::TestResults results("CLOCK_CORE");
     results.Start();
 
     runtime::GameStateMachineConfig smCfg;

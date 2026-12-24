@@ -113,7 +113,7 @@ void PrintBufferedLoggerLine(const char* line) {
     }
 }
 
-void DrainQueuedLoggerLines(fxe::Console& console) {
+void DrainQueuedLoggerLines(fxc::Console& console) {
     (void)g_consoleLogger.DrainTo(console);
 }
 
@@ -189,7 +189,7 @@ void EnsureConsoleInitialized() {
         return action == Console::StorageReformatAction::Confirm
             ? ConfirmBoardStorageRecovery(GetSystem())
             : BoardStorageRecoveryStatus(GetSystem());
-    });
+    }, "Formatting erases board settings, games and artwork. Phone libraries are unchanged.");
     console.SetSettingsKeyEnumCallback(&SettingsKeyEnumCallback);
     console.SetSettingsWritePolicyCallback(&SettingsWritePolicyCallback);
     console.SetSettingsDiagnosticAccessCallback([](std::string_view key) {
@@ -410,14 +410,14 @@ void EnsureConsoleInitialized() {
             static_cast<unsigned long>(io.flashAccesses),
             static_cast<unsigned long>(io.stackFreeBytes));
         if (io.settingsOperationsAvailable) {
-            const auto printOperation = [&](const char* label, const fxe::SettingsSaveOperation& operation) {
+            const auto printOperation = [&](const char* label, const fxc::SettingsSaveOperation& operation) {
                 consolePtr->PrintLn(
                     "settings_op: sample=%s worker=%lu save=%lu kind=%s path=%s to=%s bytes=%lu op_ms=%lu ok=%u errno=%d",
                     label, static_cast<unsigned long>(io.settingsOperationWorkerGeneration),
                     static_cast<unsigned long>(operation.saveGeneration),
-                    fxe::SettingsSaveOperationKindToString(operation.kind),
-                    fxe::SettingsSavePathRoleToString(operation.path),
-                    fxe::SettingsSavePathRoleToString(operation.destination),
+                    fxc::SettingsSaveOperationKindToString(operation.kind),
+                    fxc::SettingsSavePathRoleToString(operation.path),
+                    fxc::SettingsSavePathRoleToString(operation.destination),
                     static_cast<unsigned long>(operation.requestedBytes),
                     static_cast<unsigned long>(operation.durationMs),
                     static_cast<unsigned>(operation.succeeded), operation.operationError);
@@ -425,7 +425,7 @@ void EnsureConsoleInitialized() {
             printOperation("last", io.settingsLastOperation);
             printOperation("worst", io.settingsWorstOperation);
 #if defined(LITCH_ESP32S3)
-            const auto printPhysical = [&](const char* label, const fxe::SettingsSaveOperation& operation,
+            const auto printPhysical = [&](const char* label, const fxc::SettingsSaveOperation& operation,
                                            const firmware::SettingsPhysicalAccessSample& sample) {
                 const auto& read = sample.access[0U];
                 const auto& write = sample.access[1U];

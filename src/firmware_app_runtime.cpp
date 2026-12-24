@@ -17,6 +17,7 @@
 #include "logger.hpp"
 #include "modules/move_confirm_setting.hpp"
 #include "modules/ota_runtime_acceptance.hpp"
+#include "modules/settings_registry.hpp"
 #include "modules/volatile_persistence_session.hpp"
 #include "runtime/interaction_dispatcher.hpp"
 #include "runtime/progress_watchdog.hpp"
@@ -26,12 +27,39 @@
 namespace firmware_internal {
 namespace {
 
+// Advance one peripheral at a time, on the same Wire owner as the Hall
+// sensors. A deliberately dark presentation must also release startup.
+// Return true when the motion driver can use this tick.
+bool AdvanceSensorStartup(FirmwareSystem& sys) {
+    auto& light = sys.ambientLights;
+    const bool startLight = sys.runtimeHardware.resolved.hasLightSensors && !light.IsInitialized();
+    if (!startLight && !sys.motionWake.IsStarting()) return true;
+    if (sys.ledAnimation.IsStarted() && !sys.bootFirstNonzeroRenderLogged &&
+        !StartupPresentationComplete(sys)) return false;
+    if (sys.amptest.IsActive() || sys.amptestVerify.IsActive() || sys.comptest.IsActive())
+        return false;
+    if (startLight) {
+        if (!light.IsStarting()) light.BeginDeferred(Wire);
+        else (void)light.PollBegin();
+        return false;
+    }
+    return true;
+}
+
 bool WakeButtonsReleasedBeforeSleep(void* context) {
     return static_cast<FirmwareSystem*>(context)->sleep.CanBeginSleepTeardown();
 }
 
 bool PrepareWakeSourceBeforeSleep(void* context) {
-    return static_cast<FirmwareSystem*>(context)->sleep.PrepareWakeSourceForSleep();
+    auto& sys = *static_cast<FirmwareSystem*>(context);
+    if (sys.ambientLights.IsStarting()) return false;
+    const bool ready = sys.sleep.PrepareWakeSourceForSleep(
+        modules::settings_registry::PieceWakeEnabled(sys.settings));
+    if (!ready) {
+        // Reconcile any Hall changes while the falling-edge handlers were masked.
+        sys.boardInput.RequestFreshScan();
+    }
+    return ready;
 }
 
 bool ClearLedsBeforeSleep(void* context) {
@@ -120,14 +148,14 @@ const char* SleepPreparationFailureName(
         // frame completes. Keep those frames live while reboot owns input.
         runtime::NoteProgress(0U, runtime::ProgressStage::Render);
         const auto result = RenderLeds();
-        sys.ledRuntimeAdmission.NoteRenderOutcome(result, fxe::Millis());
+        sys.ledRuntimeAdmission.NoteRenderOutcome(result, fxc::Millis());
         runtime::FeedProgressWatchdog();
         delay(result == firmware::LedRenderAttemptResult::Denied ? 1U : 20U);
         return;
     }
 
     static uint32_t lastIncidentContextMs = 0U;
-    const uint32_t contextNowMs = fxe::Millis();
+    const uint32_t contextNowMs = fxc::Millis();
     if (contextNowMs - lastIncidentContextMs >= 250U) {
         runtime::IncidentContext context{};
         context.uptimeMs = contextNowMs;
@@ -147,7 +175,7 @@ const char* SleepPreparationFailureName(
 
     const bool otaHealthCommitFinished = PollRuntimeBootHealth(sys);
 
-    PollLedPowerSourceStatus(sys, fxe::Millis());
+    PollLedPowerSourceStatus(sys, fxc::Millis());
 
     static PeriodicTaskCadence ioCadence;
     static PeriodicTaskCadence engineCadence;
@@ -204,10 +232,10 @@ const char* SleepPreparationFailureName(
     sys.controlMutation.Update();
     sys.currentGameSync.ServiceMain();
     DrainTrackedLocalControlCompletions(sys);
-    UpdateHardwareTestRadio(sys, fxe::Millis());
+    UpdateHardwareTestRadio(sys, fxc::Millis());
     // BLE settings writes are applied while draining. Re-evaluate CC policy
     // before the settings cadence can persist a changed threshold triple.
-    PollLedPowerSourceStatus(sys, fxe::Millis());
+    PollLedPowerSourceStatus(sys, fxc::Millis());
 
     if (ioCadence.IsDue()) {
         MaybeEnableConsoleOutput();
@@ -216,7 +244,7 @@ const char* SleepPreparationFailureName(
         if (sys.rebootPersistencePending) return;
         // Console settings operations can change CC thresholds. Re-evaluate
         // only after the operation has completed and the new values are live.
-        PollLedPowerSourceStatus(sys, fxe::Millis());
+        PollLedPowerSourceStatus(sys, fxc::Millis());
         ioCadence.RescheduleFromNow();
     }
 
@@ -277,10 +305,16 @@ const char* SleepPreparationFailureName(
     if (sensorCadence.IsDue()) {
         runtime::NoteProgress(0U, runtime::ProgressStage::Sensors);
         static bool motionUpdateFailed = false;
-        if (sys.motionWake.IsSupported()) {
+        if (AdvanceSensorStartup(sys) && sys.motionWake.IsSupported()) {
+            const bool wasStarting = sys.motionWake.IsStarting();
             const uint32_t motionEventCountBefore =
                 sys.motionWake.GetDiagnostics().eventCount;
             const bool motionUpdateOk = sys.motionWake.Update(sys.settings);
+            if (wasStarting && !sys.motionWake.IsStarting()) {
+                sys.gamePersistence.Litchcraft().ConfigureShakeErase(
+                    hardware::HasFourLedSquares(sys.runtimeHardware.resolved.revision) &&
+                    sys.motionWake.IsAvailable());
+            }
             if (!motionUpdateOk && !motionUpdateFailed) {
                 logger::Warn("motion: runtime update failed");
             } else if (motionUpdateOk && motionUpdateFailed) {
@@ -303,7 +337,7 @@ const char* SleepPreparationFailureName(
         (void)sys.motionWake.SetInteractiveSampling(
             firmware::InteractiveSamplingOwner::Litchcraft,
             sampleLitchcraftShake);
-        const uint32_t motionNowMs = fxe::Millis();
+        const uint32_t motionNowMs = fxc::Millis();
         if (sampleLitchcraftShake &&
             motionNowMs - sys.litchcraftShakeSampleMs >=
                 modules::LitchcraftShakeDetector::SAMPLE_PERIOD_MS) {
@@ -325,7 +359,7 @@ const char* SleepPreparationFailureName(
         }
         LogExpanderInterruptsIfAny();
         if (sys.hardwareTest.IsActive()) {
-            const uint32_t hardwareTestNowMs = fxe::Millis();
+            const uint32_t hardwareTestNowMs = fxc::Millis();
             if (!sys.hardwareTestMotionInitialized ||
                 sys.hardwareTestMotionRunId !=
                     sys.hardwareTest.GetRunId()) {
@@ -395,7 +429,7 @@ const char* SleepPreparationFailureName(
                 sys.stateMachine,
                 sys.gamePersistence,
                 sys.appEventQueue);
-            interactionDispatcher.DispatchTick(fxe::Millis());
+            interactionDispatcher.DispatchTick(fxc::Millis());
             logIfStateChanged(preFromSq, preToSq, preCapValid, preCapSq);
 
             PollButtonsAndDispatch();
@@ -411,7 +445,7 @@ const char* SleepPreparationFailureName(
                 [&]() {
                     const auto result = RenderLeds(true);
                     sys.ledRuntimeAdmission.NoteRenderOutcome(
-                        result, fxe::Millis());
+                        result, fxc::Millis());
                     ledCadence.RescheduleFromNow();
                     return result ==
                            firmware::LedRenderAttemptResult::Completed;
@@ -478,7 +512,7 @@ const char* SleepPreparationFailureName(
 #endif
     ledCadence.periodMs = modules::RuntimeLedRefreshMs(otaPresentation,
         bulkTransferActive, LED_CADENCE_NORMAL_MS, otaInProgress);
-    const uint32_t renderNowMs = fxe::Millis();
+    const uint32_t renderNowMs = fxc::Millis();
     if (sys.ledRuntimeAdmission.Update(otaPresentation.active,
                                        ledCadence.IsDue(),
                                        renderNowMs)) {
@@ -486,7 +520,7 @@ const char* SleepPreparationFailureName(
         // Include synchronous rendering in the period; overruns remain due.
         ledCadence.RescheduleFromNow();
         const auto renderResult = RenderLeds();
-        sys.ledRuntimeAdmission.NoteRenderOutcome(renderResult, fxe::Millis());
+        sys.ledRuntimeAdmission.NoteRenderOutcome(renderResult, fxc::Millis());
     }
     PublishHomeStateIfNeeded(sys);
 #ifdef LITCH_TRACE
@@ -528,7 +562,7 @@ const char* SleepPreparationFailureName(
                 ? firmware::SleepRequestOrigin::None : sys.sleep.GetRequestOrigin());
     sys.sleep.Update(
         sys.settings,
-        fxe::Millis(),
+        fxc::Millis(),
         sleepSuppressed ? firmware::SleepSuppression::HigherPriority
                         : firmware::SleepSuppression::Allow);
 
@@ -595,7 +629,7 @@ void LoopApp() {
     auto& ctx = GetSystemContext();
 
     auto& sys = GetSystem();
-    sys.stateMachine.RetireExpiredAllPiecesFlash(fxe::Millis());
+    sys.stateMachine.RetireExpiredAllPiecesFlash(fxc::Millis());
     ConsumeLedPresentation(sys);
     if (sys.safeModeActive) {
         // Recovery must not enter uninitialized gameplay/persistence owners.

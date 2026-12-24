@@ -45,6 +45,14 @@ COMMAND_TIMEOUT_SECONDS = {
 }
 
 
+def _fast_local_defaults() -> bool:
+    """Keep CI and explicit reference runs on the qualification paths."""
+    setting = os.environ.get("LITCH_DEV_FAST", "1")
+    if setting not in ("0", "1"):
+        raise DevError("LITCH_DEV_FAST must be 0 or 1", exit_code=2)
+    return setting == "1" and not os.environ.get("CI")
+
+
 def _numbered_choice(title: str, options: Sequence[str], *, default: int = 1) -> int:
     """Read one calm numbered menu choice from an interactive terminal."""
 
@@ -224,6 +232,9 @@ def _parser() -> argparse.ArgumentParser:
     native_scope.add_argument("--filter", action="append", dest="filters", metavar="SUITE")
     native_scope.add_argument("--all", action="store_true", help="explicitly run the native aggregate")
 
+    native.add_argument("--suite-jobs", type=int, choices=range(1, 9),
+                        help="workers for --all (normally 3 locally, use 1 for serial)")
+
     build = subparsers.add_parser("build", help="build firmware without touching a device")
     build.add_argument(
         "target",
@@ -238,6 +249,9 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="compile and verify firmware artifacts without running behavioral checks",
     )
+
+    build.add_argument("--clean", action="store_true",
+                       help="build in a fresh directory without reusing local S3 objects")
 
     binary = subparsers.add_parser("bin", help="print a built firmware.bin path")
     binary.add_argument(
@@ -257,8 +271,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     flutter_test = flutter_subparsers.add_parser("test", help="run Flutter tests")
     flutter_test.add_argument("--all", action="store_true",
-                              help="qualify the full suite (supports --reporter and --concurrency "
-                                   "after --), or run a file, name or tag selection")
+                              help="run all app tests with local parallelism by default. "
+                                   "Use LITCH_DEV_FAST=0 for the unfiltered qualification run")
     flutter_test.add_argument(
         "flutter_args", nargs=argparse.REMAINDER, help="arguments after -- are passed through"
     )
@@ -417,27 +431,38 @@ def _bootstrap(workspace: Workspace, scope: str, runner: Runner, lock_timeout: f
             )
 
 
-def _native_test(workspace: Workspace, filters: Sequence[str] | None, runner: Runner, lock_timeout: float) -> None:
+def _native_test(workspace: Workspace, filters: Sequence[str] | None, runner: Runner,
+                 lock_timeout: float, *, suite_jobs: int | None = None) -> None:
     argv = [sys.executable, str(workspace.root / "tools/native/run.py")]
     for suite in filters or ():
         argv.extend(("-f", suite))
     if not filters:
         argv.append("--all")
+    if suite_jobs is not None:
+        if filters and suite_jobs > 1:
+            raise DevError("--suite-jobs requires --all", exit_code=2)
+        argv.extend(("--suite-jobs", str(suite_jobs)))
     with LockManager(workspace, argv=sys.argv).lane("native", timeout=lock_timeout):
         runner.run(argv, cwd=workspace.root, timeout_seconds=COMMAND_TIMEOUT_SECONDS["native"])
 
 
-def _build_one(root: Path, target: str, runner: Runner, *, compile_only: bool = False) -> None:
+def _build_one(root: Path, target: str, runner: Runner, *, compile_only: bool = False,
+               incremental: bool = False) -> None:
     if target != "s3":
         raise DevError("only the native ESP32-S3 firmware target is supported", exit_code=2)
-    run_native_firmware(root, runner)
+    if incremental:
+        run_native_firmware(root, runner, incremental=True)
+    else:
+        run_native_firmware(root, runner)
 
 
 def _build(
-    workspace: Workspace, target: str, runner: Runner, lock_timeout: float, *, compile_only: bool = False,
+    workspace: Workspace, target: str, runner: Runner, lock_timeout: float, *,
+    compile_only: bool = False, clean: bool = False,
 ) -> None:
     with LockManager(workspace, argv=sys.argv).lane("firmware", timeout=lock_timeout):
-        _build_one(workspace.root, target, runner, compile_only=compile_only)
+        _build_one(workspace.root, target, runner, compile_only=compile_only,
+                   incremental=not clean and _fast_local_defaults())
 
 
 def _build_target(workspace: Workspace, requested: str | None) -> tuple[str, bool]:
@@ -706,7 +731,9 @@ def _flutter(workspace: Workspace, args: argparse.Namespace, runner: Runner, loc
                                              for path in paths)
         if aggregate and not (filtered or selected_paths):
             cwd = workspace.root
-            argv = [sys.executable, str(cwd / "tools/qa/interactive_sync.py"), "--profile", "full"]
+            # Preserve explicit reporter, concurrency and discovery arguments.
+            profile = "local-parallel" if not passthrough and _fast_local_defaults() else "full"
+            argv = [sys.executable, str(cwd / "tools/qa/interactive_sync.py"), "--profile", profile]
             if test_root in paths and all(path.is_relative_to(test_root) and path.exists()
                                           for path in paths):
                 # Explicitly selecting the whole test directory is the same full run.
@@ -979,11 +1006,12 @@ def run(args: argparse.Namespace, *, runner: Runner | None = None) -> int:
     elif args.command == "bootstrap":
         _bootstrap(workspace, args.scope, command_runner, args.lock_timeout)
     elif args.command == "test":
-        _native_test(workspace, args.filters, command_runner, args.lock_timeout)
+        _native_test(workspace, args.filters, command_runner, args.lock_timeout, suite_jobs=args.suite_jobs)
     elif args.command == "build":
         target, remembered = _build_target(workspace, args.target)
         print(f"litch: building {target.upper()} firmware", flush=True)
-        _build(workspace, target, command_runner, args.lock_timeout, compile_only=args.compile_only)
+        _build(workspace, target, command_runner, args.lock_timeout,
+               compile_only=args.compile_only, clean=args.clean)
         remember_local_state(
             workspace.root / ".cache" / "dev-local-state.json",
             "last_build",

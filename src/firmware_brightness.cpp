@@ -3,7 +3,7 @@
 #include "firmware/firmware_internal.hpp"
 
 #include "firmware/ambient_runtime_health.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/brightness_scale_policy.hpp"
 
 namespace firmware_internal {
@@ -29,7 +29,7 @@ uint16_t ComputeEffectiveBrightnessScale256(const modules::SettingsStore& settin
     // Keep the smoothing clock anchored to the dark fallback before the first
     // usable sample so ambient acquisition cannot cause a whole-board step.
     const float smoothedAmbient =
-        sys.ambientLux.ComputeSmoothedAmbientFactor01(fxe::Millis());
+        sys.ambientLux.ComputeSmoothedAmbientFactor01(fxc::Millis());
     if (useAmbientBrightness) ambientFactor01 = smoothedAmbient;
     return modules::brightness_scale_policy::ComputeEffectiveScale256(
         level0To8,

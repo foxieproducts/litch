@@ -4,7 +4,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include <litch_max/duck_chess_rules.hpp>
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/initial_fen.hpp"
@@ -187,7 +187,7 @@ inline void Observe(runtime::GameStateMachine& stateMachine,
                     const uint64_t changed,
                     const uint64_t occupied) {
     stateMachine.HandleBoardObservation(
-        changed, occupied, fxe::Millis(),
+        changed, occupied, fxc::Millis(),
         stateMachine.GetLastBoardObservationSequence() + 1U);
     // These coordinator fixtures observe completed Duck turns. Exercise the
     // real timer (normally shortened to 10 ms here), rather than treating a
@@ -201,7 +201,7 @@ inline void Observe(runtime::GameStateMachine& stateMachine,
         uint32_t elapsed = 0U;
         uint32_t duration = 0U;
         if (stateMachine.TryGetSettleElapsedAndDurationMs(elapsed, duration)) {
-            fxe::ManualMillis::AdvanceMs(duration - elapsed);
+            fxc::ManualMillis::AdvanceMs(duration - elapsed);
             stateMachine.Tick();
         }
     }

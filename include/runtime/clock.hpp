@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace runtime {
 
@@ -15,12 +15,12 @@ class ManualClock final {
 
     void SetNowMs(const uint32_t nowMs) {
         m_nowMs = nowMs;
-        fxe::ManualMillis::SetNowMs(nowMs);
+        fxc::ManualMillis::SetNowMs(nowMs);
     }
 
     void AdvanceMs(const uint32_t deltaMs) {
         m_nowMs += deltaMs;
-        fxe::ManualMillis::AdvanceMs(deltaMs);
+        fxc::ManualMillis::AdvanceMs(deltaMs);
     }
 
   private:

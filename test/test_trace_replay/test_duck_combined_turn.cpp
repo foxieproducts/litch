@@ -5,8 +5,8 @@
 #include <cstring>
 #include <string>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/manual_millis_guard.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/manual_millis_guard.hpp"
 #include "logger.hpp"
 #include "modules/duck_game_persistence.hpp"
 #include "modules/game_persistence.hpp"
@@ -147,7 +147,7 @@ void RecordObservation(Harness& harness,
                        const uint64_t occupiedMask) {
     const uint32_t sequence = harness.dispatcher.DispatchBoardObservation(
         runtime::BoardObservationEvent{
-            .tMs = fxe::Millis(),
+            .tMs = fxc::Millis(),
             .sequence = 0U,
             .changedMask = changedMask,
             .occupiedMask = occupiedMask,
@@ -173,7 +173,7 @@ void RecordCheckpoint(Harness& harness,
 void RecordTick(Harness& harness,
                 trace::TraceRecorder& recorder) {
     recorder.RecordTick();
-    harness.dispatcher.DispatchTick(fxe::Millis());
+    harness.dispatcher.DispatchTick(fxc::Millis());
     harness.coordinator.Update();
 }
 
@@ -192,8 +192,8 @@ int RunDuckCombinedTurnTraceReplayTest() {
         }
     };
 
-    fxe::test_support::ManualMillisGuard millisGuard;
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::test_support::ManualMillisGuard millisGuard;
+    fxc::ManualMillis::SetNowMs(0U);
 
     Harness source("build/test_trace_replay_duck_source.json");
     Check(source.LoadPersistedDuck(), "Duck trace source initializes");
@@ -228,9 +228,9 @@ int RunDuckCombinedTurnTraceReplayTest() {
     physical |= 1ULL << E4;
     RecordObservation(source, recorder, 1ULL << E4, physical);
 
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     recorder.RecordTick();
-    source.dispatcher.DispatchTick(fxe::Millis());
+    source.dispatcher.DispatchTick(fxc::Millis());
     source.coordinator.Update();
 
     physical &= ~(1ULL << DUCK_FROM);
@@ -240,11 +240,11 @@ int RunDuckCombinedTurnTraceReplayTest() {
     Check(source.coordinator.GetUndoHistoryMoveCount() == 0U &&
               source.coordinator.GetDuckSquare() == DUCK_FROM,
           "recorded human Duck placement remains uncommitted before settling");
-    fxe::ManualMillis::AdvanceMs(9U);
+    fxc::ManualMillis::AdvanceMs(9U);
     RecordTick(source, recorder);
     Check(source.coordinator.GetUndoHistoryMoveCount() == 0U,
           "recorded Duck turn remains pending one millisecond before its fixture deadline");
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     RecordTick(source, recorder);
     Check(source.coordinator.GetUndoHistoryMoveCount() == 1U &&
               source.coordinator.GetDuckSquare() == DUCK_TO,
@@ -258,12 +258,12 @@ int RunDuckCombinedTurnTraceReplayTest() {
     physical |= 1ULL << DUCK_FROM;
     RecordObservation(source, recorder, 1ULL << DUCK_FROM, physical);
 
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     RecordTick(source, recorder);
 
     Check(source.coordinator.RequestUndo(1U),
           "recorded cancel-undo begins Duck redo");
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     RecordTick(source, recorder);
     RecordCheckpoint(source, recorder);
     physical &= ~(1ULL << DUCK_FROM);
@@ -291,7 +291,7 @@ int RunDuckCombinedTurnTraceReplayTest() {
               source.coordinator.GetUndoHistoryMoveCount() == 1U,
           "recording source restores one complete Duck turn after undo/redo");
 
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     Harness replay("build/test_trace_replay_duck_target.json");
     Check(replay.LoadPersistedDuck(), "Duck trace replay target initializes");
     const char* replayLines[MAX_TRACE_LINES] = {};

@@ -29,7 +29,7 @@ void RunLateSaveAfterSessionFallback() {
     fixture::changed.notify_all();
     fixture::Wait([&] { return worker.GetCompletedSaveCount() == 1U && fixture::workerAtWait.load(); });
     Check(board.Advance(0U) == VIRTUAL_LITCH_OK && source.IsDisabled() &&
-              source.GetLastError() == fxe::SettingsStoreError::None &&
+              source.GetLastError() == fxc::SettingsStoreError::None &&
               std::strstr(board.HomeStateLine().CStr(), "\"ps\"") == nullptr &&
               std::strstr(board.BoardHealthStateLine().CStr(), "\"ps\":\"n\"") != nullptr &&
               std::strstr(board.BoardHealthStateLine().CStr(), "\"sd\":1") != nullptr &&
@@ -181,7 +181,7 @@ void RunRuntimeStorageNewGameJourney(const bool unavailableWorker) {
             worker.GetFailureCount(), worker.GetCompletedSaveCount(),
             unsigned(log.LastResult()), unsigned(worker.GetLastError()));
         Check(readbackFault.corruptions.load() != 0U &&
-                  worker.GetLastError() == fxe::SettingsStoreError::VerifyFailed &&
+                  worker.GetLastError() == fxc::SettingsStoreError::VerifyFailed &&
                   settings.HasConfirmedStorageFailure() && settings.HasTerminalSaveFailure(),
               "actual failed readback establishes confirmed terminal storage evidence");
         readbackFault.armed.store(false);

@@ -16,8 +16,8 @@
 #include <thread>
 #include <vector>
 #include "firmware/native_usb_reset_recovery.hpp"
-#include "foxie_embedded/console.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/console.hpp"
+#include "fxc/millis.hpp"
 extern "C" BaseType_t __wrap_xQueueGenericSend(QueueHandle_t, const void*, TickType_t, BaseType_t);
 extern "C" BaseType_t __wrap_xQueueGenericSendFromISR(QueueHandle_t, const void*, BaseType_t*, BaseType_t);
 extern "C" void __wrap_dcd_event_handler(const dcd_event_t*, bool);
@@ -361,7 +361,7 @@ unsigned ObservedResetReason() {
 #undef esp_reset_reason
 #include LITCH_USB_IRQ_SOURCE
 #include LITCH_USB_EVENT_SOURCE
-void fxe::Console::PrintLn(const char*, ...) {}
+void fxc::Console::PrintLn(const char*, ...) {}
 void Drain() {
     while (tud_task_event_ready())
         tud_task_ext(0, false);
@@ -406,7 +406,7 @@ void Barrier(void*) {
     ++barrierAcks;
 }
 int main() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     Queue semaphore{1, 0, {}};
     xQueueGenericSend(&semaphore, nullptr, 37, 0);
     Check(lastQueueWait == 37, "unrelated null semaphore send retains caller wait");
@@ -423,7 +423,7 @@ int main() {
     driverCleanup = true;
     allocatedIrq(nullptr);
     Check(!irqEnabled, "paired cleanup masks captured existing handle");
-    fxe::ManualMillis::SetNowMs(1000);
+    fxc::ManualMillis::SetNowMs(1000);
     firmware_internal::PollNativeUsbResetRecovery();
     Check(!connected && irqEnabled, "detach resumes only quarantined original drain");
     USB0.gintsts = USB_RXFLVI_M;
@@ -473,10 +473,10 @@ int main() {
     eager = true;
     firmware_internal::PollNativeUsbResetRecovery();
     eager = false;
-    fxe::ManualMillis::SetNowMs(1499);
+    fxc::ManualMillis::SetNowMs(1499);
     firmware_internal::PollNativeUsbResetRecovery();
     Check(attaches == priorAttach, "acknowledged cleanup still preserves dwell");
-    fxe::ManualMillis::SetNowMs(1500);
+    fxc::ManualMillis::SetNowMs(1500);
     injectRawAtConnect = true;
     firmware_internal::PollNativeUsbResetRecovery();
     injectRawAtConnect = false;
@@ -523,7 +523,7 @@ int main() {
     allocatedIrq(nullptr);
     Drain();
     Check(!irqEnabled, "configured genuine reset takes documented extra detach");
-    fxe::ManualMillis::SetNowMs(2000);
+    fxc::ManualMillis::SetNowMs(2000);
     firmware_internal::PollNativeUsbResetRecovery();
     failDisable = true;
     firmware_internal::PollNativeUsbResetRecovery();
@@ -542,7 +542,7 @@ int main() {
         Check(blockedCondition.wait_for(lock, std::chrono::seconds(1), [] { return stopEntered; }), "actual SDK reaches blocked Arduino STOPPED callback");
     }
     firstBarrier(firstParameter);
-    fxe::ManualMillis::SetNowMs(2500);
+    fxc::ManualMillis::SetNowMs(2500);
     const auto beforeSecond = attaches;
     firmware_internal::PollNativeUsbResetRecovery();
     Check(attaches == beforeSecond, "stale acknowledgement and blocked STOPPED cannot reconnect");

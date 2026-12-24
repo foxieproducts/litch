@@ -1,8 +1,8 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/test_assert.hpp"
 
 #include "modules/draw_rules.hpp"
 #include "modules/game_persistence.hpp"
@@ -317,7 +317,7 @@ void AddUndoMove(JsonArray& undo,
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("VS_CPU_ILLEGAL_ENGINE_MOVE_FALLBACK");
+    fxc::test_support::TestResults results("VS_CPU_ILLEGAL_ENGINE_MOVE_FALLBACK");
     results.Start();
 
     struct FailureCase { uint32_t level; uint8_t failure; };
@@ -327,9 +327,9 @@ int main() {
     for (const auto& item : CASES) {
         const uint32_t level = item.level;
         const uint8_t failure = item.failure;
-        fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+        fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
         // Every recovery path crosses the uint32 clock boundary.
-        fxe::ManualMillis::SetNowMs(UINT32_MAX - 500U);
+        fxc::ManualMillis::SetNowMs(UINT32_MAX - 500U);
         modules::SettingsStoreConfig cfg;
         cfg.path = "build/test_vs_cpu_illegal_engine_move_fallback.json";
         (void)std::remove(cfg.path);
@@ -356,7 +356,7 @@ int main() {
         tick(); tick(); tick();
         results.Check(engine.starts == 1U && sm.HasQueuedCpuMove(),
                       "search failure retains and queues the current legal seed");
-        fxe::ManualMillis::AdvanceMs(1000U);
+        fxc::ManualMillis::AdvanceMs(1000U);
         tick(); tick();
         results.Check(engine.starts == 1U && sm.HasQueuedCpuMove(),
                       "retained seed prevents repeat search across clock wrap");
@@ -382,7 +382,7 @@ int main() {
                           from == 4U && to == 12U,
                       "recovery delivers the searched move");
         for (uint8_t i = 0U; i < 10U; ++i) {
-            fxe::ManualMillis::AdvanceMs(200U);
+            fxc::ManualMillis::AdvanceMs(200U);
             tick();
         }
         results.Check(engine.starts == 3U, "recovered result queues exactly once");
@@ -391,8 +391,8 @@ int main() {
     }
 
     {
-        fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-        fxe::ManualMillis::SetNowMs(2000);
+        fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+        fxc::ManualMillis::SetNowMs(2000);
 
         modules::SettingsStoreConfig cfg;
         cfg.path = "build/test_vs_cpu_legal_repeating_engine_move.json";
@@ -460,7 +460,7 @@ int main() {
 
         // Trigger think start.
         clock.SetNowMs(2001);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
         sm.Tick();
         coord.Update();
         const uint32_t revisionBeforeResult = settings.GetRevision();

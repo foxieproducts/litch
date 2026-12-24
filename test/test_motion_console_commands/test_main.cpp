@@ -5,8 +5,8 @@
 
 #include "console.hpp"
 #include "firmware/motion_wake_controller.hpp"
-#include "foxie_embedded/test_support/console_test_helpers.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/console_test_helpers.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "modules/motion_console_commands.hpp"
 #include "modules/settings_store.hpp"
 
@@ -92,7 +92,7 @@ bool Contains(const std::string& text, const char* expected) {
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("MOTION_CONSOLE_COMMANDS");
+    fxc::test_support::TestResults results("MOTION_CONSOLE_COMMANDS");
     results.Start();
 
     modules::SettingsStoreConfig config;
@@ -111,7 +111,7 @@ int main() {
 
     MemoryConsoleTransport transport;
     Console console(transport);
-    fxe::test_support::ConsoleOutputCapture output;
+    fxc::test_support::ConsoleOutputCapture output;
     output.Attach(transport);
 
     modules::MotionConsoleCommandContext context;
@@ -119,7 +119,7 @@ int main() {
     modules::RegisterMotionConsoleCommands(
         console, settings, controller, context);
 
-    fxe::test_support::RunCommand(console, transport, "motion status");
+    fxc::test_support::RunCommand(console, transport, "motion status");
     results.Check(Contains(output.Str(), "supported=1 available=1"),
                   "status reports V3 availability");
     results.Check(Contains(output.Str(), "pin=21 id=0x44"),
@@ -130,7 +130,7 @@ int main() {
 
     output.Clear();
     bus.SetSample(1600, -800, 400);
-    fxe::test_support::RunCommand(console, transport, "motion sample");
+    fxc::test_support::RunCommand(console, transport, "motion sample");
     results.Check(Contains(output.Str(), "raw=1600,-800,400"),
                   "sample prints raw axes");
     results.Check(Contains(output.Str(), "mg="),
@@ -140,7 +140,7 @@ int main() {
     platform.interruptHigh = false;
     bus.registers[hardware::lis2dw12_register::WAKE_UP_SRC] = 0x0CU;
     bus.registers[hardware::lis2dw12_register::ALL_INT_SRC] = 0x20U;
-    fxe::test_support::RunCommand(console, transport, "motion events");
+    fxc::test_support::RunCommand(console, transport, "motion events");
     results.Check(Contains(output.Str(), "wake=1"),
                   "event command decodes wake source");
     results.Check(Contains(output.Str(), "events=1"),
@@ -149,33 +149,33 @@ int main() {
 
     output.Clear();
     settings.Doc()["MOTION_WAKE_MODE"] = "motion";
-    fxe::test_support::RunCommand(console, transport, "motion status");
+    fxc::test_support::RunCommand(console, transport, "motion status");
     results.Check(Contains(output.Str(), "motion: requested enabled=1 mode=motion ") &&
                       Contains(output.Str(), "motion: applied enabled=1 mode=tap "),
                   "explicit Motion selection is requested before the sensor is reapplied");
     output.Clear();
     const uint32_t writesBeforeApply = bus.writeCount;
-    fxe::test_support::RunCommand(console, transport, "motion apply");
+    fxc::test_support::RunCommand(console, transport, "motion apply");
     results.Check(bus.writeCount > writesBeforeApply,
                   "apply forces current runtime settings into sensor");
     results.Check(Contains(output.Str(), "OK"),
                   "apply reports success");
     output.Clear();
-    fxe::test_support::RunCommand(console, transport, "motion status");
+    fxc::test_support::RunCommand(console, transport, "motion status");
     results.Check(Contains(output.Str(), "motion: requested enabled=1 mode=motion ") &&
                       Contains(output.Str(), "motion: applied enabled=1 mode=motion "),
                   "apply installs the explicitly requested Motion configuration");
 
     output.Clear();
     bus.SetSample(0, 0, 0);
-    fxe::test_support::RunCommand(console, transport, "motion calibrate 4");
+    fxc::test_support::RunCommand(console, transport, "motion calibrate 4");
     results.Check(Contains(output.Str(), "samples=4"),
                   "calibration honors bounded sample count");
     results.Check(Contains(output.Str(), "recommended_threshold_mg=125"),
                   "calibration prints conservative recommendation");
 
     output.Clear();
-    fxe::test_support::FeedConsole(console, transport, "motion s");
+    fxc::test_support::FeedConsole(console, transport, "motion s");
     transport.PushChar('\t');
     console.Update();
     results.Check(Contains(output.Str(), "status\r\n") &&

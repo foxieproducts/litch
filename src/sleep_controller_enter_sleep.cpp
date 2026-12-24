@@ -30,7 +30,14 @@ bool IsButtonWakeCause(const esp_sleep_wakeup_cause_t cause) {
            (cause == ESP_SLEEP_WAKEUP_EXT1) || (cause == ESP_SLEEP_WAKEUP_ULP);
 }
 
-RTC_DATA_ATTR uint32_t g_lightSleepRestartCookie = 0;
+// Light sleep returns here and deliberately restarts. Only consume the
+// retained marker on that software reset, never on power-up.
+struct LightSleepReceipt {
+    uint32_t cookie;
+    uint8_t cause;
+    uint8_t expanderLowMask;
+};
+RTC_NOINIT_ATTR LightSleepReceipt g_lightSleepReceipt;
 static constexpr uint32_t LIGHT_SLEEP_RESTART_COOKIE_VALUE = 0x4C495443U;
 
 void ConfigureWakeInputs(const SleepWakePinSet& pins) {
@@ -109,6 +116,30 @@ bool ConfigureLightSleepWakeSources(const SleepWakePinSet& pins) {
     return true;
 }
 
+bool ConfigurePieceWakeSources(const SleepWakePinSet& pins) {
+#if defined(LITCH_ESP32S3) && !CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
+#if SOC_PM_SUPPORT_VDDSDIO_PD
+    // GPIO34 belongs to the VDD_SPI domain.
+    if (esp_sleep_pd_config(ESP_PD_DOMAIN_VDDSDIO, ESP_PD_OPTION_ON) != ESP_OK) {
+        return false;
+    }
+#endif
+    for (uint8_t index = 0U; index < pins.count; ++index) {
+        // Keep the runtime input pull-up. Mask the normal ISR before the
+        // wake driver changes its edge trigger to an active-low level.
+        const gpio_num_t gpio = static_cast<gpio_num_t>(pins.pins[index]);
+        if (gpio_intr_disable(gpio) != ESP_OK || gpio_sleep_sel_dis(gpio) != ESP_OK) {
+            return false;
+        }
+    }
+    return ConfigureLightSleepWakeSources(pins);
+#else
+    (void)pins;
+    logger::Error("sleep: digital expander wake unavailable");
+    return false;
+#endif
+}
+
 } // namespace
 
 void SleepController::Begin() {
@@ -118,16 +149,16 @@ void SleepController::Begin() {
     m_wokeFromTimer = m_hardwareProfile.isS3 &&
         resetReason == ESP_RST_DEEPSLEEP && cause == ESP_SLEEP_WAKEUP_TIMER;
 
+    const bool cookieWake = resetReason == ESP_RST_SW &&
+        g_lightSleepReceipt.cookie == LIGHT_SLEEP_RESTART_COOKIE_VALUE;
+    m_lightWakeCause = cookieWake ? g_lightSleepReceipt.cause : 0U;
+    m_expanderLowMask = cookieWake ? g_lightSleepReceipt.expanderLowMask : 0U;
+    g_lightSleepReceipt = {};
     if (ShouldRestoreRtcWakePinsForRuntime(
-            resetReason == ESP_RST_DEEPSLEEP,
+            resetReason == ESP_RST_DEEPSLEEP || cookieWake,
             cause == ESP_SLEEP_WAKEUP_EXT1 ||
                 cause == ESP_SLEEP_WAKEUP_ULP)) {
         RestoreWakeButtonsForRuntimeOrRestart();
-    }
-
-    const bool cookieWake = (g_lightSleepRestartCookie == LIGHT_SLEEP_RESTART_COOKIE_VALUE);
-    if (cookieWake) {
-        g_lightSleepRestartCookie = 0;
     }
 
     m_bootKind = (cookieWake || IsButtonWakeCause(cause) || m_wokeFromTimer)
@@ -152,15 +183,15 @@ void SleepController::Begin() {
     }
 
     m_ignoreButtonsActive = (m_bootKind == BootKind::DeepSleepWake);
-    m_allReleasedElapsed = fxe::ElapsedTime();
-    m_idleActivityElapsed = fxe::ElapsedTime::StartNow();
+    m_allReleasedElapsed = fxc::ElapsedTime();
+    m_idleActivityElapsed = fxc::ElapsedTime::StartNow();
 }
 
 void SleepController::MarkWokeFromSleep() {
     m_bootKind = BootKind::DeepSleepWake;
     m_ignoreButtonsActive = true;
-    m_allReleasedElapsed = fxe::ElapsedTime();
-    m_idleActivityElapsed = fxe::ElapsedTime::StartNow();
+    m_allReleasedElapsed = fxc::ElapsedTime();
+    m_idleActivityElapsed = fxc::ElapsedTime::StartNow();
 }
 
 bool SleepController::AnyWakeButtonsDown() const {
@@ -179,6 +210,11 @@ bool SleepController::AnyActiveWakeSourcesDown() const {
             return true;
         }
     }
+    for (uint8_t index = 0U; index < m_pieceWakePins.count; ++index) {
+        if (digitalRead(m_pieceWakePins.pins[index]) == LOW) {
+            return true;
+        }
+    }
     return false;
 }
 
@@ -187,8 +223,9 @@ bool SleepController::CanBeginSleepTeardown() {
     return !AnyWakeButtonsDown();
 }
 
-bool SleepController::PrepareWakeSourceForSleep() {
+bool SleepController::PrepareWakeSourceForSleep(const bool pieceWakeEnabled) {
     m_wakeSourcePrepared = false;
+    m_pieceWakePins = BuildPieceWakePinSet(m_hardwareProfile, pieceWakeEnabled, m_wakeAfterMs);
     m_activeWakePins = m_buttonWakePins;
     if (!CanBeginSleepTeardown()) {
         return false;
@@ -243,6 +280,12 @@ bool SleepController::PrepareWakeSourceForSleep() {
     bool configured = m_preparedForDeepSleep
                                 ? ConfigureWakeOnButtons()
                                 : ConfigureLightSleepWakeSources(m_activeWakePins);
+    if (configured && m_pieceWakePins.count != 0U) {
+        // Keep EXT1 for the normal controls and motion, and ULP for P1-X.
+        // Add the non-RTC expander pins only to the digital light-sleep path.
+        configured = ConfigurePieceWakeSources(m_pieceWakePins);
+        m_preparedForDeepSleep = false;
+    }
     if (configured && m_wakeAfterMs != 0U) {
         const esp_err_t timerErr = esp_sleep_enable_timer_wakeup(
             static_cast<uint64_t>(m_wakeAfterMs) * 1000ULL);
@@ -267,7 +310,7 @@ void SleepController::UpdateIgnoreGate() {
     }
 
     if (AnyWakeButtonsDown()) {
-        m_allReleasedElapsed = fxe::ElapsedTime();
+        m_allReleasedElapsed = fxc::ElapsedTime();
         return;
     }
 
@@ -320,6 +363,11 @@ bool SleepController::EnterSleepNow() {
     }
 
     SleepWakePinSet preservedInputPins = m_activeWakePins;
+    for (uint8_t index = 0U; index < m_pieceWakePins.count; ++index) {
+        if (!preservedInputPins.Add(m_pieceWakePins.pins[index])) {
+            return false;
+        }
+    }
     if (IsP1XDeepWakeEnabled() &&
         !preservedInputPins.Add(m_hardwareProfile.p1.x)) {
         logger::Error("sleep: could not preserve P1-X for ULP sampling");
@@ -362,6 +410,7 @@ bool SleepController::EnterSleepNow() {
 
     delay(20);
 
+    LightSleepReceipt receipt{};
     while (true) {
         modules::SupportRuntimeStats::ArmSleepConfirmation(kind);
         const esp_err_t sleepErr = esp_light_sleep_start();
@@ -372,7 +421,15 @@ bool SleepController::EnterSleepNow() {
         }
 
         const esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
-        if (cause == ESP_SLEEP_WAKEUP_GPIO || AnyActiveWakeSourcesDown()) {
+        if (IsButtonWakeCause(cause) || AnyActiveWakeSourcesDown()) {
+            // Capture levels before the boot scan acknowledges the expanders.
+            // This sample is separate from the wake cause reported by the S3.
+            receipt.cause = static_cast<uint8_t>(cause);
+            for (uint8_t index = 0U; index < m_pieceWakePins.count; ++index) {
+                if (digitalRead(m_pieceWakePins.pins[index]) == LOW) {
+                    receipt.expanderLowMask |= static_cast<uint8_t>(1U << index);
+                }
+            }
             break;
         }
     }
@@ -381,9 +438,10 @@ bool SleepController::EnterSleepNow() {
         (void)esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
     }
 
+    p1x_deep_wake::ConfigureWakeStub(false);
     modules::SupportRuntimeStats::ConfirmLightSleep();
-    g_lightSleepRestartCookie = LIGHT_SLEEP_RESTART_COOKIE_VALUE;
-    delay(20);
+    receipt.cookie = LIGHT_SLEEP_RESTART_COOKIE_VALUE;
+    g_lightSleepReceipt = receipt;
     using HardwareTransition = void (*)();
     HardwareTransition volatile restart = &esp_restart;
     restart();
@@ -408,7 +466,7 @@ bool SleepController::CanBeginSleepTeardown() {
     return true;
 }
 
-bool SleepController::PrepareWakeSourceForSleep() {
+bool SleepController::PrepareWakeSourceForSleep(bool) {
     return false;
 }
 

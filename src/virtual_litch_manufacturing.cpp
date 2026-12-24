@@ -4,8 +4,8 @@
 #include <algorithm>
 
 #include "firmware/manufacturing_test_led_frame.hpp"
-#include "foxie_embedded/frame_hash.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/frame_hash.hpp"
+#include "fxc/millis.hpp"
 #include "modules/led_render_policy.hpp"
 
 namespace runtime::virtual_litch_internal {
@@ -27,9 +27,8 @@ class ManufacturingBoardObservation final : public modules::IBoardInput {
 
 void Session::RunManufacturingIngress(
     void (*callback)(void*, firmware::HardwareTestMode&, uint32_t), void* context) {
-    fxe::ScopedMillisProviderOverride timeOverride(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(m_nowMs);
-    if (callback != nullptr) { callback(context, m_hardwareTest, m_nowMs); }
+    fxc::simulation::ScopedTime timeOverride(NowMs());
+    if (callback != nullptr) { callback(context, m_hardwareTest, NowMs()); }
     if (m_hardwareTest.IsActive()) {
         ObserveManufacturingBoard(m_manufacturingOccupancy);
     }
@@ -39,7 +38,7 @@ void Session::RunManufacturingIngress(
 void Session::ObserveManufacturingBoard(uint64_t occupiedMask) {
     m_manufacturingOccupancy = occupiedMask;
     ManufacturingBoardObservation input(m_manufacturingHallValid, occupiedMask);
-    m_hardwareTest.UpdateSensors(input, m_nowMs);
+    m_hardwareTest.UpdateSensors(input, NowMs());
 }
 
 void Session::SetManufacturingHallSnapshot(bool valid, uint64_t occupiedMask) {
@@ -51,16 +50,16 @@ void Session::CaptureManufacturingFrame() {
     firmware::ManufacturingTestFrameInputs inputs;
     inputs.revision = m_hardwareTest.GetRevision();
     inputs.step = m_hardwareTest.GetStep();
-    inputs.stepElapsedMs = m_hardwareTest.GetStepElapsedMs(m_nowMs);
-    inputs.runElapsedMs = m_hardwareTest.GetRunElapsedMs(m_nowMs);
+    inputs.stepElapsedMs = m_hardwareTest.GetStepElapsedMs(NowMs());
+    inputs.runElapsedMs = m_hardwareTest.GetRunElapsedMs(NowMs());
     inputs.ledChannel = m_hardwareTest.GetLedChannel();
-    inputs.ledScanElapsedMs = m_hardwareTest.GetLedScanElapsedMs(m_nowMs);
+    inputs.ledScanElapsedMs = m_hardwareTest.GetLedScanElapsedMs(NowMs());
     inputs.automaticVerifier = m_hardwareTest.IsAutomaticVerifier();
     inputs.operatorHoldProgress = m_hardwareTest.GetOperatorHoldProgress();
     inputs.occupiedMask = m_manufacturingOccupancy;
     inputs.progress = m_hardwareTest.GetProgress();
     inputs.verifierFeedback = m_hardwareTest.GetVerifierFeedback();
-    inputs.verifierFeedbackElapsedMs = m_hardwareTest.GetVerifierFeedbackElapsedMs(m_nowMs);
+    inputs.verifierFeedbackElapsedMs = m_hardwareTest.GetVerifierFeedbackElapsedMs(NowMs());
     const auto topology = hardware::BoardLedTopologyFor(inputs.revision);
     const uint16_t count = topology.physicalBoardLedCount + topology.physicalStatusLedCount;
     const auto frame = firmware::ComposeManufacturingTestLedFrame(inputs);
@@ -80,14 +79,14 @@ void Session::CaptureManufacturingFrame() {
     pipeline.RenderFrame(frame.data(), count,
         firmware::ManufacturingTestOutputAccent());
     const auto stats = pipeline.GetLastStats();
-    ++m_frameSequence;
+    m_hardware.BeginFrame();
     m_current.semantic = {};
-    m_current.semantic.now_ms = m_nowMs;
-    m_current.semantic.frame_sequence = m_frameSequence;
+    m_current.semantic.now_ms = NowMs();
+    m_current.semantic.frame_sequence = m_hardware.Sequence();
     auto& out = m_current.physical;
     out = {};
-    out.now_ms = m_nowMs;
-    out.frame_sequence = m_frameSequence;
+    out.now_ms = NowMs();
+    out.frame_sequence = m_hardware.Sequence();
     out.led_count = count;
     out.channels_per_led = rgbw ? 4U : 3U;
     out.estimated_led_current_ma = stats.estimatedLedCurrentMa;
@@ -96,16 +95,16 @@ void Session::CaptureManufacturingFrame() {
         stats.appliedAccentScale256 / 256.0f * 65535.0f);
     out.power_limited = stats.powerLimited;
     std::copy_n(renderer.Pixels().begin(), count, out.pixels);
-    uint64_t hash = fxe::Fnv1a64Update(fxe::FNV1A64_OFFSET_BASIS, &out.channels_per_led, 1U);
+    uint64_t hash = fxc::Fnv1a64Update(fxc::FNV1A64_OFFSET_BASIS, &out.channels_per_led, 1U);
     for (uint16_t index = 0U; index < count; ++index) {
         const auto& pixel = out.pixels[index];
         const uint8_t channels[] = {pixel.r, pixel.g, pixel.b, pixel.w};
-        hash = fxe::Fnv1a64Update(hash, channels, 4U);
+        hash = fxc::Fnv1a64Update(hash, channels, 4U);
     }
     out.frame_hash = hash;
     CaptureState();
     m_current.state.physical_occupied_mask = m_manufacturingOccupancy;
-    AppendHistory();
+    m_hardware.Record(m_current);
 }
 
 } // namespace runtime::virtual_litch_internal

@@ -3,24 +3,24 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "foxie_embedded/setting_descriptor.hpp"
+#include "fxc/setting_descriptor.hpp"
 
 namespace modules::settings_registry::schema {
 
 inline constexpr uint32_t FLAGS_VISIBLE_PERSISTED =
-    static_cast<uint32_t>(fxe::VISIBLE_TO_APP | fxe::PERSISTED);
+    static_cast<uint32_t>(fxc::VISIBLE_TO_APP | fxc::PERSISTED);
 inline constexpr uint32_t FLAGS_VISIBLE_MUST_SAVE =
-    static_cast<uint32_t>(fxe::VISIBLE_TO_APP | fxe::PERSISTED |
-                          fxe::FORCE_SAVE);
-inline constexpr uint32_t FLAGS_PERSISTED = static_cast<uint32_t>(fxe::PERSISTED);
+    static_cast<uint32_t>(fxc::VISIBLE_TO_APP | fxc::PERSISTED |
+                          fxc::FORCE_SAVE);
+inline constexpr uint32_t FLAGS_PERSISTED = static_cast<uint32_t>(fxc::PERSISTED);
 inline constexpr uint32_t FLAGS_INTERNAL_PERSISTED =
-    static_cast<uint32_t>(fxe::INTERNAL | fxe::PERSISTED);
+    static_cast<uint32_t>(fxc::INTERNAL | fxc::PERSISTED);
 
 inline constexpr size_t LEGACY_SNAPSHOT_CAPACITY = 64U;
 inline constexpr size_t LEGACY_SNAPSHOT_TEXT_BYTES = 32U;
 
-constexpr bool UsesTextCell(fxe::SettingType type) {
-    return type == fxe::SettingType::String || type == fxe::SettingType::Enum;
+constexpr bool UsesTextCell(fxc::SettingType type) {
+    return type == fxc::SettingType::String || type == fxc::SettingType::Enum;
 }
 
 struct SnapshotLayout {
@@ -39,9 +39,9 @@ constexpr size_t VisitSnapshot(const Descriptor* descriptors, size_t count, Visi
     size_t visible = 0U;
     for (size_t i = 0U; i < count; ++i) {
         const auto& descriptor = descriptors[i];
-        if (!(descriptor.flags & fxe::VISIBLE_TO_APP) || (descriptor.flags & fxe::INTERNAL)) continue;
+        if (!(descriptor.flags & fxc::VISIBLE_TO_APP) || (descriptor.flags & fxc::INTERNAL)) continue;
         const size_t index = visible++;
-        if ((descriptor.flags & fxe::RETIRED) || index >= LEGACY_SNAPSHOT_CAPACITY) continue;
+        if ((descriptor.flags & fxc::RETIRED) || index >= LEGACY_SNAPSHOT_CAPACITY) continue;
         visit(descriptor, index);
     }
     return visible;
@@ -60,7 +60,7 @@ constexpr SnapshotLayout MeasureSnapshot(const Descriptor (&descriptors)[Count])
 constexpr SnapshotLayout RegisteredSnapshot() {
     // Only these two fields are expanded here. The keys, descriptions, option
     // arrays and full runtime descriptors are defined just in the registry TU.
-    struct Field { fxe::SettingType type; uint32_t flags; };
+    struct Field { fxc::SettingType type; uint32_t flags; };
     constexpr Field fields[] = {
 #define LITCH_REGISTER_SETTING(key, type, category, defUint, defStr, min, max, options, count, description, flags) {type, flags}
 #include "modules/detail/settings_catalog.inc"

@@ -105,7 +105,7 @@ void HardwareTestMode::OnButtonEvent(const modules::ButtonEvent& event,
                                      const uint32_t nowMs) {
     m_lastNowMs = nowMs;
     if (!m_active) { return; }
-    if (event.event == fxe::Button::Event::Release) {
+    if (event.event == fxc::Button::Event::Release) {
         UpdateOverrideGesture(nowMs);
         if (!m_active) return;
     }
@@ -113,13 +113,13 @@ void HardwareTestMode::OnButtonEvent(const modules::ButtonEvent& event,
     // review before this release can combine with newly arrived radio proof.
     const uint8_t radioBackBit = event.button == modules::UserButton::P1X ? 1U
         : event.button == modules::UserButton::P2X ? 4U : 0U;
-    if (m_step == Step::Radio && event.event == fxe::Button::Event::Release &&
+    if (m_step == Step::Radio && event.event == fxc::Button::Event::Release &&
         (m_operatorEligibleMask & radioBackBit) != 0U) {
         m_session.InvalidateOperatorReview();
         m_explicitReviewPending = true;
     }
-    if (m_step == Step::Buttons && (event.event == fxe::Button::Event::Press ||
-                                  event.event == fxe::Button::Event::Release)) {
+    if (m_step == Step::Buttons && (event.event == fxc::Button::Event::Press ||
+                                  event.event == fxc::Button::Event::Release)) {
         // Button LEDs change on both edges. Their light cannot serve as the
         // before-and-after evidence for an uncovered physical sensor.
         m_session.ResetPendingLightResponses();
@@ -128,9 +128,9 @@ void HardwareTestMode::OnButtonEvent(const modules::ButtonEvent& event,
     // never navigate; a same-bank chord consumes both releases until fully up.
     m_session.ObserveButton(event, nowMs);
     const uint8_t index = static_cast<uint8_t>(event.button);
-    if (index < 16U && event.event == fxe::Button::Event::Press)
+    if (index < 16U && event.event == fxc::Button::Event::Press)
         m_pressedMask |= static_cast<uint16_t>(1U << index);
-    if (index < 16U && event.event == fxe::Button::Event::Release)
+    if (index < 16U && event.event == fxc::Button::Event::Release)
         m_pressedMask &= static_cast<uint16_t>(~(1U << index));
     if (m_step == Step::Buttons) {
         const auto candidate = m_buttonExitReadyMask == 1U
@@ -139,7 +139,7 @@ void HardwareTestMode::OnButtonEvent(const modules::ButtonEvent& event,
             m_buttonExitReadyMask = 0U;
         // Any overlapping control cancels an in-flight X cycle. Its release
         // cannot later become the first or second deliberate complete cycle.
-        if (event.event == fxe::Button::Event::Press &&
+        if (event.event == fxc::Button::Event::Press &&
             (m_pressedMask & static_cast<uint16_t>(m_pressedMask - 1U)) != 0U) {
             m_buttonExitReadyMask = 0U;
             m_operatorEligibleMask &= static_cast<uint8_t>(~0x05U);
@@ -163,11 +163,11 @@ void HardwareTestMode::OnButtonEvent(const modules::ButtonEvent& event,
             m_buttonExitReadyMask = 0U;
             m_operatorEligibleMask &= static_cast<uint8_t>(~(3U << (bank * 2U)));
         }
-        if (event.event == fxe::Button::Event::Press && !(m_chordBlockedMask & (1U << bank)) &&
+        if (event.event == fxc::Button::Event::Press && !(m_chordBlockedMask & (1U << bank)) &&
             (m_step != Step::Buttons || (control % 2) != 0 ||
              m_pressedMask == static_cast<uint16_t>(1U << index)))
             m_operatorEligibleMask |= bit;
-        if (event.event == fxe::Button::Event::Release) {
+        if (event.event == fxc::Button::Event::Release) {
             bool navigate = (m_operatorEligibleMask & bit) != 0U;
             m_operatorEligibleMask &= static_cast<uint8_t>(~bit);
             if (navigate && (control % 2) == 0 && m_step == Step::Buttons) {

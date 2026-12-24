@@ -76,8 +76,7 @@ class CodeHealthCliTests(unittest.TestCase):
             "revision": "base123",
             "s3_artifact": str(FIXTURES / "size_baseline.bin"),
             "c3_artifact": str(FIXTURES / "size_baseline.bin"),
-            "s3_log": None,
-            "c3_log": None,
+            "s3_size_report": None,
             "legacy_c3": True,
             "label": "main-before-feature",
             "profile_label": "repository-default",
@@ -116,8 +115,7 @@ class CodeHealthCliTests(unittest.TestCase):
                     revision=None,
                     s3_artifact=None,
                     c3_artifact=None,
-                    s3_log=None,
-                    c3_log=None,
+                    s3_size_report=None,
                 ),
                 repository,
             )
@@ -129,8 +127,7 @@ class CodeHealthCliTests(unittest.TestCase):
                     revision="other",
                     s3_artifact=None,
                     c3_artifact=None,
-                    s3_log=None,
-                    c3_log=None,
+                    s3_size_report=None,
                     legacy_c3=False,
                 ),
                 repository,
@@ -201,10 +198,16 @@ class CodeHealthCliTests(unittest.TestCase):
             self.assertEqual(report["build_configuration"]["mode"], "native_esp_idf_6_s3")
             self.assertEqual(report["build_configuration"]["generated_sdkconfig"]["status"],
                              "measured")
-            self.assertNotIn("platformio", report["tools"])
             self.assertTrue(any("tools/idf6/build.py" in command[1] for command in calls))
-            self.assertFalse(any(command[0] == "pio" for command in calls))
             self.assertFalse((repo / ".cache/firmware/s3").exists())
+
+    def test_imported_s3_size_report_is_distinct_from_a_build(self) -> None:
+        args = code_health._parser().parse_args([
+            "size-snapshot", "--role", "current", "--s3-size-report", "size.json",
+            "--s3-artifact", "litch_esp32s3.bin",
+        ])
+        self.assertEqual(args.s3_size_report, "size.json")
+        self.assertFalse(args.build)
 
     def test_bundle_role_must_match_target_roles(self) -> None:
         payload = {
@@ -273,7 +276,7 @@ class CodeHealthCliTests(unittest.TestCase):
                 code_health._size_snapshot_identity(
                     self._snapshot_args(
                         build=True, role="current", revision=None,
-                        s3_artifact=None, c3_artifact=None, s3_log=None, c3_log=None,
+                        s3_artifact=None, c3_artifact=None, s3_size_report=None,
                         legacy_c3=True,
                     ),
                     {"revision": "head123", "dirty": False},
@@ -341,7 +344,6 @@ class CodeHealthCliTests(unittest.TestCase):
             (repo / "tools/native").mkdir(parents=True)
             (repo / "tools/native/CMakeLists.txt").write_text("", encoding="utf-8")
             (repo / "app").mkdir(parents=True)
-            (repo / "platformio.ini").write_text("[platformio]\n", encoding="utf-8")
             repository = {
                 "revision": "a" * 40,
                 "dirty": True,
@@ -375,7 +377,6 @@ class CodeHealthCliTests(unittest.TestCase):
             (repo / "tools/native").mkdir(parents=True)
             (repo / "tools/native/CMakeLists.txt").write_text("", encoding="utf-8")
             (repo / "app").mkdir(parents=True)
-            (repo / "platformio.ini").write_text("[platformio]\n", encoding="utf-8")
             output = repo / "build/code_health/runtime-race"
             first = {
                 "revision": "a" * 40,
@@ -568,7 +569,6 @@ class CodeHealthCliTests(unittest.TestCase):
                 "reporting_checkout_not_verified_artifact_build",
             )
             self.assertEqual(report["tools"]["esp_idf_size"]["status"], "not_run")
-            self.assertNotIn("platformio", report["tools"])
 
     def test_current_build_snapshot_rejects_measured_capacity_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -599,7 +599,7 @@ class CodeHealthCliTests(unittest.TestCase):
                 revision=None,
                 s3_artifact=None,
                 c3_artifact=None,
-                s3_log=None, c3_log=None,
+                s3_size_report=None,
                 repo_root=str(repo),
                 output_dir=str(output),
                 legacy_c3=False,

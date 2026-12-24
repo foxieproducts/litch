@@ -55,7 +55,7 @@ size_t CompleteChoices(const size_t expectedArgIndex,
     return matchCount;
 }
 
-size_t TraceComplete(const fxe::Console::Args& args,
+size_t TraceComplete(const fxc::Console::Args& args,
                      const size_t argIndex,
                      const char* prefix,
                      const char** outMatches,
@@ -78,7 +78,7 @@ size_t TraceComplete(const fxe::Console::Args& args,
     return 0;
 }
 
-trace::TraceSettingsSnapshot MakeTraceSettingsSnapshot(const fxe::SettingsStore& settings) {
+trace::TraceSettingsSnapshot MakeTraceSettingsSnapshot(const fxc::SettingsStore& settings) {
     trace::TraceSettingsSnapshot s;
 
     s.brightness = settings.ReadValue("BRIGHTNESS", s.brightness);
@@ -108,7 +108,7 @@ trace::TraceSettingsSnapshot MakeTraceSettingsSnapshot(const fxe::SettingsStore&
 
 } // namespace
 
-bool TraceCommand(TraceConsoleCommandContext& ctx, const fxe::Console::Args& args) {
+bool TraceCommand(TraceConsoleCommandContext& ctx, const fxc::Console::Args& args) {
     if (!ctx.console || !ctx.settings || !ctx.stateMachine) {
         return false;
     }
@@ -212,8 +212,8 @@ bool TraceCommand(TraceConsoleCommandContext& ctx, const fxe::Console::Args& arg
     return false;
 }
 
-void RegisterTraceConsoleCommands(fxe::Console& console,
-                                  fxe::SettingsStore& settings,
+void RegisterTraceConsoleCommands(fxc::Console& console,
+                                  fxc::SettingsStore& settings,
                                   runtime::GameStateMachine& stateMachine,
                                   GamePersistenceCoordinator* gamePersistence,
                                   trace::TraceRecorder* recorder,
@@ -241,8 +241,8 @@ void RegisterTraceConsoleCommands(fxe::Console& console,
     console.RegisterCommand(
         "trace",
         "Trace: record|replay",
-        [&ctx](const fxe::Console::Args& args) { return TraceCommand(ctx, args); },
-        [](const fxe::Console::Args& args,
+        [&ctx](const fxc::Console::Args& args) { return TraceCommand(ctx, args); },
+        [](const fxc::Console::Args& args,
            const size_t argIndex,
            const char* prefix,
            const char** outMatches,

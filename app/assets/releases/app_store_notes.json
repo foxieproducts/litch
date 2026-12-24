@@ -2,6 +2,17 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.0.8",
+      "build_number": "58",
+      "locale": "en-US",
+      "notes": "Choose whether lifting a piece or moving the board wakes your Litch. Recent Games now marks your previous game as unfinished when you start a new one on a connected board.",
+      "source": {
+        "kind": "draft_app_release_text",
+        "status": "pending_owner_review",
+        "intended_stores": ["app_store", "google_play"]
+      }
+    },
+    {
       "version": "1.0.7",
       "build_number": "57",
       "locale": "en-US",

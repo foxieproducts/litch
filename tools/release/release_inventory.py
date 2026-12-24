@@ -14,7 +14,7 @@ from urllib.parse import quote
 from xml.etree import ElementTree
 
 
-TOOL_VERSION = "1.11.0"
+TOOL_VERSION = "1.12.0"
 INVENTORY_SCHEMA = "litch-release-inventory-v1"
 SBOM_SCHEMA = "litch-release-sbom-v1"
 DEPENDENCY_EVIDENCE_SCHEMA = "litch-dependency-license-evidence-v1"
@@ -617,9 +617,10 @@ def apply_dependency_license_evidence(
     }
     # Older published releases reference these immutable files. Keep their hash
     # bindings, without adding their toolchains or libraries to the current SBOM.
+    active_ecosystems = {component.ecosystem for component in components}
     for old in payload.get("historical_records", []):
-        if not old["ecosystem"].startswith("platformio-"):
-            raise ValueError("Unknown historical dependency ecosystem")
+        if old["ecosystem"] in active_ecosystems:
+            raise ValueError("Historical evidence overlaps an active dependency ecosystem")
         for file in old["evidence_files"]:
             path = _contained_license_evidence_path(repo_root, file["path"])
             if (path.relative_to(evidence_root).parts[0] != old["ecosystem"] or
@@ -874,8 +875,24 @@ def collect_classic_nnue_components(repo_root: Path, files: dict) -> list[Compon
     return components
 
 
+def _litch_max_version(cmake: str) -> str:
+    """Read the pinned project's literal declarations without executing CMake."""
+    projects = re.findall(r"(?im)^[ \t]*project\s*\(([^)]*)\)", cmake)
+    licenses = re.findall(
+        r"(?im)^[ \t]*set\s*\(\s*LITCH_MAX_LICENSE_EXPRESSION\s+([^)]*)\)", cmake
+    )
+    project = projects[0].split() if len(projects) == 1 else []
+    if (len(project) != 6 or project[:2] != ["litch_max", "VERSION"]
+            or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", project[2])
+            or project[3:] != ["LANGUAGES", "C", "CXX"]
+            or len(licenses) != 1
+            or licenses[0].strip() != '"MPL-2.0 AND MIT AND LicenseRef-micro-Max-Public-Domain"'):
+        raise ValueError("Litch-Max CMake identity or license scope differs from reviewed metadata")
+    return project[2]
+
+
 def collect_litch_max_components(repo_root: Path) -> list[Component]:
-    package_path = repo_root / LITCH_MAX_RELATIVE / "library.json"
+    package_path = repo_root / LITCH_MAX_RELATIVE / "CMakeLists.txt"
     modules_path = repo_root / ".gitmodules"
     if (not package_path.exists() and not package_path.is_symlink()
             and not modules_path.exists() and not modules_path.is_symlink()
@@ -888,10 +905,7 @@ def collect_litch_max_components(repo_root: Path) -> list[Component]:
     verifier = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(verifier)
     snapshot = verifier.verify_snapshot(repo_root)
-    package = json.loads(package_path.read_text(encoding="utf-8"))
-    if (package.get("name") != "litch-max" or not isinstance(package.get("version"), str)
-            or package.get("license") != "MPL-2.0 AND MIT AND LicenseRef-micro-Max-Public-Domain"):
-        raise ValueError("Litch-Max package identity or license scope differs from reviewed metadata")
+    version = _litch_max_version(package_path.read_text(encoding="utf-8"))
     source = snapshot["repository"].removesuffix(".git") + "/tree/" + snapshot["commit"]
     license_path = LITCH_MAX_RELATIVE / "LICENSE"
     license_evidence = _read_approved_license(
@@ -901,12 +915,12 @@ def collect_litch_max_components(repo_root: Path) -> list[Component]:
     if license_evidence is None:
         raise ValueError("The pinned Litch-Max license is missing")
     component = Component(
-        ecosystem="first-party-library", name="Litch-Max", version=package["version"],
+        ecosystem="first-party-library", name="Litch-Max", version=version,
         relationship="submodule-internal", source_type="git-submodule",
         source_reference=source,
         evidence_paths=_tracked_evidence(
             repo_root, ".gitmodules",
-            (LITCH_MAX_RELATIVE / "library.json").as_posix(), license_path.as_posix(),
+            package_path.relative_to(repo_root).as_posix(), license_path.as_posix(),
             (LITCH_MAX_RELATIVE / "README.md").as_posix(),
         ),
         license_expression="MPL-2.0", license_status="resolved-pinned-source-license",
@@ -917,14 +931,41 @@ def collect_litch_max_components(repo_root: Path) -> list[Component]:
         provenance_notes=(
             f"Every submodule file and mode matches the parent gitlink commit {snapshot['commit']} "
             f"and tree {snapshot['tree']}.",
-            "The two bundled foxie_embedded headers are checked byte-for-byte against "
-            "the parent project's corresponding MPL-covered headers.",
         ),
         package_url=f"pkg:github/foxieproducts/litch-max@{snapshot['commit']}",
         lock_digest_algorithm="git-sha1", lock_digest=snapshot["commit"],
         license_evidence=(license_evidence,),
     )
     return [component, *collect_classic_nnue_components(repo_root, snapshot["files"])]
+
+
+def collect_cortex_component(repo_root: Path) -> Component:
+    if __package__:
+        from . import cortex_source
+    else:
+        import cortex_source
+
+    commit = cortex_source.check(repo_root / "lib/cortex")
+    cortex_source.check_app(repo_root / "app/lib/src/cortex",
+                            repo_root / "test/fixtures/connection_session_v4.csv", commit)
+    license_text = _read_approved_license(
+        repo_root, Path("lib/cortex/LICENSE"),
+        "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04",
+        "Cortex", "MPL 2.0 for the pinned Cortex firmware and Dart companion")
+    if license_text is None:
+        raise ValueError("Cortex license is missing")
+    return Component(
+        ecosystem="first-party-library", name="Foxie Cortex", version=commit,
+        relationship="vendored-internal", source_type="checked-in-source",
+        source_reference="lib/cortex",
+        evidence_paths=("lib/cortex/SOURCE.json", "app/lib/src/cortex/SOURCE.json",
+                        "lib/cortex/LICENSE", "lib/cortex/PROVENANCE.md"),
+        license_expression="MPL-2.0", license_status="resolved-pinned-source-license",
+        notice_disposition="Provide the corresponding Cortex source and notices with each product release.",
+        provenance_notes=("The firmware and Dart companion use the same reviewed Cortex revision.",),
+        package_url=f"pkg:github/foxieproducts/cortex@{commit}",
+        lock_digest_algorithm="git-sha1", lock_digest=commit, license_evidence=(license_text,),
+    )
 
 
 def collect_vendored_components(
@@ -1051,7 +1092,6 @@ def collect_vendored_components(
             evidence_paths=_tracked_evidence(
                 repo_root,
                 "lib/litch-max/vendor/mcu-max/library.properties",
-                "lib/litch-max/vendor/mcu-max/library.json",
                 "lib/litch-max/vendor/mcu-max/LICENSE",
                 "tools/vendor/sources.json",
                 mcu_review_path,
@@ -1081,28 +1121,7 @@ def collect_vendored_components(
                 expected_sha256="bd896154097fe85796b8ff31771ba315be734fe9e9d30b80a72e5e52ad64ea84" if mcu_grant else None,
             ).strip(),
         ),
-        Component(
-            ecosystem="first-party-library",
-            name="foxie_embedded",
-            version="0.1",
-            relationship="vendored-internal",
-            source_type="checked-in-source",
-            source_reference="lib/foxie_embedded",
-            evidence_paths=_tracked_evidence(
-                repo_root,
-                "lib/foxie_embedded/README.md",
-                "lib/foxie_embedded/version.md",
-            ) + ((project_license.path,) if project_license else ()),
-            license_expression=ROOT_LICENSE_EXPRESSION if project_license else "PROJECT-LICENSE-TBD",
-            license_status="resolved-approved-root-license" if project_license else "blocked-on-root-license",
-            notice_disposition=(
-                "The canonical original-software LICENSE explicitly covers foxie_embedded."
-                if project_license else "First-party component pending the root project licensing decision."
-            ),
-            provenance_notes=("Tracked files establish this as a project-owned reusable library.",),
-            package_url=None,
-            license_evidence=(project_license,) if project_license else (),
-        ),
+        collect_cortex_component(repo_root),
     ]
     components.extend(collect_litch_max_components(repo_root))
     return sorted(components, key=_component_sort_key)
@@ -1394,7 +1413,6 @@ def build_inventory(repo_root: Path) -> Inventory:
     components = dependency_components + vendors
     pending_project = () if project_license else (
         "Root project license remains an explicit human/legal decision and is not chosen by this tooling.",
-        "foxie_embedded is first-party code with no standalone tracked outbound license file.",
     )
     unresolved_questions = pending_project + (
         "PCA95x5 carries the pinned v0.1.3 MIT notice, but the exact historical "
@@ -1659,7 +1677,7 @@ def notices_to_markdown(inventory: Inventory) -> str:
         sections.extend([
             "## Original Litch software",
             "",
-            "Foxie Products, LLC licenses its original app, firmware, tools and foxie_embedded "
+            "Foxie Products, LLC licenses its original app, firmware and tools "
             "under MPL 2.0. Third-party material retains its own terms. Hardware designs, artwork, "
             "branding, datasheets, general documentation and release notes have separate scope. "
             "[Canonical license and full scope](LICENSE)",
@@ -1667,6 +1685,14 @@ def notices_to_markdown(inventory: Inventory) -> str:
             f"- Exact license SHA-256 `{inventory.project_license.sha256}`",
             "",
         ])
+        cortex = next((c for c in inventory.components if c.name == "Foxie Cortex"), None)
+        if cortex:
+            sections.extend([
+                f"Foxie Cortex `{cortex.version}` is covered by [MPL 2.0](lib/cortex/LICENSE). "
+                "This release includes the [firmware source](lib/cortex/), "
+                "[Dart source](app/lib/src/cortex/) and [provenance](lib/cortex/PROVENANCE.md).",
+                "",
+            ])
         litch_max = next((component for component in inventory.components
                           if component.name == "Litch-Max"
                           and component.ecosystem == "first-party-library"), None)
@@ -1855,6 +1881,14 @@ def app_native_notices_to_text(inventory: Inventory) -> str:
         texts.setdefault(text, set()).add(label)
 
     for component in inventory.components:
+        if component.name == "Foxie Cortex" and component.ecosystem == "first-party-library":
+            for evidence in component.license_evidence:
+                if evidence.text:
+                    add("Foxie Cortex", f"Copyright (c) Foxie Products, LLC\n"
+                        f"Cortex revision {component.version}\n"
+                        f"Source in the matching Litch release under app/lib/src/cortex/\n"
+                        f"{LITCH_SOURCE_LOCATION}\n\n" + evidence.text, evidence.path)
+            continue
         if component.ecosystem not in {"cocoapods", "flutter-asset", "maven"}:
             continue
         if component.ecosystem == "maven" and not component.runtime_artifacts:

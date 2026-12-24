@@ -1,8 +1,8 @@
 #include "bounded_hint_engine.hpp"
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/test_assert.hpp"
 
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -32,11 +32,11 @@ void Tick(runtime::ManualClock& clock, runtime::GameStateMachine& sm, const uint
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("EN_PASSANT_CAPTURE_FIRST_IDLE");
+    fxc::test_support::TestResults results("EN_PASSANT_CAPTURE_FIRST_IDLE");
     results.Start();
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0);
 
     modules::SettingsStoreConfig settingsCfg;
     settingsCfg.path = "build/test_en_passant_capture_first_idle.json";

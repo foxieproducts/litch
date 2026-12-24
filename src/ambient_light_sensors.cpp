@@ -53,12 +53,30 @@ void AmbientLightSensors::Begin() {
 }
 
 void AmbientLightSensors::Begin(TwoWire& wire) {
-    if (m_initialized) {
-        return;
-    }
+    if (m_initialized) return;
+    BeginDeferred(wire);
+    delay(SparkFun_Ambient_Light::POWER_ON_MS);
+    FinishBegin();
+}
 
-    m_sensor0Ok = m_sensor0.begin(wire);
-    m_sensor1Ok = m_sensor1.begin(wire);
+void AmbientLightSensors::BeginDeferred(TwoWire& wire) {
+    if (m_initialized || m_starting) return;
+    m_sensor0.startPowerOn(wire);
+    m_sensor1.startPowerOn(wire);
+    m_lastSampleElapsed.Reset();
+    m_starting = true;
+}
+
+bool AmbientLightSensors::PollBegin() {
+    if (m_starting && m_lastSampleElapsed.HasElapsed(SparkFun_Ambient_Light::POWER_ON_MS)) {
+        FinishBegin();
+    }
+    return m_initialized;
+}
+
+void AmbientLightSensors::FinishBegin() {
+    m_sensor0Ok = m_sensor0.probe();
+    m_sensor1Ok = m_sensor1.probe();
 
     if (m_sensor0Ok) {
         m_sensor0.setIntegTime(VEML6030_INTEG_TIME_MS);
@@ -83,19 +101,12 @@ void AmbientLightSensors::Begin(TwoWire& wire) {
                      static_cast<double>(gain));
     }
 
+    // Both sensors are already powered. Start the first integration window
+    // after configuring gain and timing, with no second power cycle.
     m_lastSampleElapsed.Reset();
+    m_starting = false;
     m_initialized = true;
-
-    // Reset filter state on init.
-    m_recentAvgLuxHead = 0;
-    m_recentAvgLuxCount = 0;
-    m_filteredLuxValid = false;
-    m_filteredLux = 0;
-    m_lastLux = 0.0f;
-    m_lastValidCount = 0U;
-    m_hasSample = false;
-
-    PowerOn();
+    m_poweredOn = true;
 }
 
 void AmbientLightSensors::PowerOn() {
@@ -174,7 +185,7 @@ AmbientLightUpdateResult AmbientLightSensors::UpdateAttempt() {
     uint32_t lux0 = 0;
     uint32_t lux1 = 0;
 
-    // begin() detects address presence; each lux read must also communicate.
+    // probe() detects address presence; each lux read must also communicate.
     // Do not interpret a failed transaction's fabricated register bytes as lux.
     if (m_sensor0Ok) {
         lux0 = ClampU32(m_sensor0.readLight());

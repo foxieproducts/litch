@@ -150,7 +150,7 @@ bool CanInitialKingPlacementAssistOwnBoard(
 }
 
 bool CanInitialKingPlacementAssistOwnBoard(
-    const fxe::SettingsStore& settings,
+    const fxc::SettingsStore& settings,
     const runtime::InteractionModelSnapshot& snapshot,
     const RenderIntent& renderIntent) {
     return CanInitialKingPlacementAssistOwnBoard(

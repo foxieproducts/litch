@@ -85,6 +85,9 @@ class ControlLedFeedback final {
   public:
     explicit ControlLedFeedback(const ControlLedFeedbackConfig& config = DEFAULT_CONTROL_LED_FEEDBACK)
         : m_config(config) {}
+    static void ComposeNewGameCue(uint32_t elapsedMs, bool minimal,
+        std::array<Rgb, EDGE_LED_COUNT>& perimeter,
+        status_led_frame_adapter::FixedPhysicalStatusOverlay& controls);
     void Reset();
     void Trigger(ControlFeedbackAction action, UiOwner owner,
                  ControlRole role = ControlRole::O, Rgb color = {},

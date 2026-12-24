@@ -17,7 +17,7 @@ namespace firmware_internal {
 void SuppressWaterSlosh(FirmwareSystem& sys) {
     // Litchcraft is another ambient full-board presentation, so it can safely
     // become the baseline under the shared fade instead of hard-cutting water.
-    sys.waterSlosh.FadeOut(fxe::Millis());
+    sys.waterSlosh.FadeOut(fxc::Millis());
 }
 
 uint8_t UpdateWaterSlosh(
@@ -55,7 +55,7 @@ uint8_t UpdateWaterSlosh(
 }
 
 void PollWaterSloshMotion(FirmwareSystem& sys) {
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     constexpr auto mapping = hardware::MotionBoardMappingFor(hardware::BoardRevision::V3S3);
     auto& sensor = sys.motionWake.GetSensor();
     // Cap interactive reads at 40 Hz. Tap-enabled boards already acquire much

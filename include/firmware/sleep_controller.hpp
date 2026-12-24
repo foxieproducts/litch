@@ -2,8 +2,8 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/elapsed_time.hpp"
+#include "fxc/settings_store.hpp"
 #include "firmware/sleep_transition.hpp"
 #include "firmware/sleep_wake_pin_policy.hpp"
 #include "hardware/board_hardware_profile.hpp"
@@ -127,6 +127,8 @@ class SleepController final {
     BootKind GetBootKind() const { return m_bootKind; }
     bool IsDeepSleepWake() const { return m_bootKind == BootKind::DeepSleepWake; }
     bool WokeFromTimer() const { return m_wokeFromTimer; }
+    uint8_t LastLightWakeCause() const { return m_lightWakeCause; }
+    uint8_t LastExpanderLowMask() const { return m_expanderLowMask; }
 
     static constexpr uint32_t MIN_WAKE_AFTER_MS = 100U;
     static constexpr uint32_t MAX_WAKE_AFTER_MS = 60000U;
@@ -143,7 +145,7 @@ class SleepController final {
 
     // Installs and verifies the best available wake source. Call only after
     // persistence work, but before powering down runtime peripherals.
-    bool PrepareWakeSourceForSleep();
+    bool PrepareWakeSourceForSleep(bool pieceWakeEnabled = false);
 
     void UpdateIgnoreGate();
     bool ShouldIgnoreButtonEvents() const { return m_ignoreButtonsActive; }
@@ -158,7 +160,7 @@ class SleepController final {
 
     // Advances idle-request and transition policy. A higher-priority runtime
     // state cancels a pending transition and keeps the idle timer suppressed.
-    void Update(const fxe::SettingsStore& settings,
+    void Update(const fxc::SettingsStore& settings,
                 uint32_t nowMs,
                 SleepSuppression suppression);
 
@@ -228,8 +230,8 @@ class SleepController final {
     bool AnyActiveWakeSourcesDown() const;
     void RestoreWakeButtonsForRuntimeOrRestart();
     void RestoreWakeButtonsAfterFailedPreparation();
-    static uint32_t ReadSleepTimeoutMs(const fxe::SettingsStore& settings);
-    void UpdateAutoSleepRequest(const fxe::SettingsStore& settings,
+    static uint32_t ReadSleepTimeoutMs(const fxc::SettingsStore& settings);
+    void UpdateAutoSleepRequest(const fxc::SettingsStore& settings,
                                 uint32_t nowMs);
     bool NoteLocalActivity(SleepTransitionCause cause);
     SleepPreparationResult FailPreparation(
@@ -246,6 +248,8 @@ class SleepController final {
     bool m_wakeSourcePrepared = false;
     bool m_preparedForDeepSleep = false;
     bool m_wokeFromTimer = false;
+    uint8_t m_lightWakeCause = 0U;
+    uint8_t m_expanderLowMask = 0U;
     uint32_t m_wakeAfterMs = 0U;
 
     PreSleepCallback m_preSleepCallback = nullptr;
@@ -256,6 +260,7 @@ class SleepController final {
     SleepWakePinSet m_buttonWakePins =
         BuildDeepSleepWakePinSet(m_hardwareProfile, false);
     SleepWakePinSet m_activeWakePins = m_buttonWakePins;
+    SleepWakePinSet m_pieceWakePins{};
     SleepWakePinSet m_runtimeButtonPins =
         BuildRuntimeButtonPinSet(m_hardwareProfile);
     SleepWakePinSet m_restoreWakePins =
@@ -266,8 +271,8 @@ class SleepController final {
     void* m_optionalWakeSourceContext = nullptr;
 
     bool m_ignoreButtonsActive = false;
-    fxe::ElapsedTime m_allReleasedElapsed;
-    fxe::ElapsedTime m_idleActivityElapsed;
+    fxc::ElapsedTime m_allReleasedElapsed;
+    fxc::ElapsedTime m_idleActivityElapsed;
     SleepTransition m_transition;
     bool m_persistenceStarted = false;
     SleepPreparationFailure m_lastPreparationFailure =

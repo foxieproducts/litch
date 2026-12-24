@@ -13,9 +13,9 @@ set(BUILD_TESTING OFF)
 if(NOT TARGET litch_max)
     add_subdirectory("${LITCH_HINT_ENGINE_SOURCE}" "${CMAKE_CURRENT_BINARY_DIR}/engine")
 endif()
-# Only the companion links the opt-in mobile recursion allowance. PUBLIC keeps
-# the SearchConfig layout consistent with every consumer of this engine target.
-target_compile_definitions(litch_max PUBLIC LITCH_MAX_MOBILE_RECURSION=1)
+# The companion opts into the larger worker stack. SearchConfig has the
+# same layout for all callers, so this flag stays private to the engine.
+target_compile_definitions(litch_max PRIVATE LITCH_MAX_MOBILE_RECURSION=1)
 find_package(Threads REQUIRED)
 if(LITCH_HINT_SHARED)
     add_library(litch_hint SHARED litch_hint.cpp)

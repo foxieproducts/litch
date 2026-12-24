@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show listEquals;
 
+import '../cortex/object_recovery.dart';
 import '../models/litchcraft_animation.dart';
 import '../models/litchcraft_animation_codec.dart';
 import '../models/litchcraft_state.dart';
@@ -905,36 +906,6 @@ class LitchcraftFrameStoreTransferResult {
   final int elapsedMilliseconds;
 }
 
-Future<T> _waitForReceiptOrTransportFailure<T>(
-  Future<void> transport,
-  Future<T> receipt,
-) {
-  final completion = Completer<T>();
-  unawaited(
-    transport.then<void>(
-      (_) {},
-      onError: (Object error, StackTrace stackTrace) {
-        if (!completion.isCompleted) {
-          completion.completeError(error, stackTrace);
-        }
-      },
-    ),
-  );
-  unawaited(
-    receipt.then<void>(
-      (value) {
-        if (!completion.isCompleted) completion.complete(value);
-      },
-      onError: (Object error, StackTrace stackTrace) {
-        if (!completion.isCompleted) {
-          completion.completeError(error, stackTrace);
-        }
-      },
-    ),
-  );
-  return completion.future;
-}
-
 /// Windowed schema-4 sender over one connection-owned notification stream.
 /// A successful Begin and bounded no-response chunks are pipelined before a
 /// checkpoint at smaller negotiated payloads. The high-MTU shared session uses
@@ -1778,80 +1749,78 @@ class LitchcraftFrameStoreClient {
         );
       }
 
-      try {
-        final waiting = wait();
-        return await (nativeWrite == null
-            ? waitBeforeCommit(waiting)
-            : _waitForReceiptOrTransportFailure(nativeWrite, waiting));
-      } on TimeoutException {
-        // The shared session retains the exact latest domain receipt. Query it
-        // without replaying a durable barrier or promoting another generation.
-        await waitBeforeCommit(requestReceipt(transfer.transfer));
-        try {
-          return await waitBeforeCommit(wait());
-        } on TimeoutException {
-          if (barrier[2] != LitchcraftFrameStoreProtocol.storeCommit ||
-              !commitSubmitted) {
-            rethrow;
-          }
-          // Cancel is still useful before admission. A Busy answer for this
-          // exact transfer instead proves that Commit was accepted and the
-          // board owns durable publication. Keep the original receipt inbox.
-          final previousStates = inbox.length;
-          await writeControl(transfer.cancelPacket());
-          final cancelState = await inbox.waitForNextState(
-            previousStates,
-            responseTimeout,
-          );
-          if (cancelState.status == 0 &&
-              _isNewerFrameStoreGeneration(
-                cancelState.generation,
-                transfer.expectedGeneration,
-              )) {
-            return <LitchcraftFrameStoreState>[cancelState];
-          }
-          if (cancelState.status == 0) rethrow;
-          if (cancelState.status != 1) {
-            throw LitchcraftRejected(cancelState.status);
-          }
-          commitAcceptedPending = true;
-          await requestReceipt(transfer.transfer);
+      final waiting = wait();
+      return recoverObjectReceipt(
+        receipt: nativeWrite == null ? waitBeforeCommit(waiting) : waiting,
+        submission: nativeWrite,
+        query: () => waitBeforeCommit(requestReceipt(transfer.transfer)),
+        afterQuery: () async {
           try {
-            return <LitchcraftFrameStoreState>[
-              await inbox.waitForCommitted(
-                transfer.expectedGeneration,
-                responseTimeout,
-              ),
-            ];
+            return await waitBeforeCommit(wait());
           } on TimeoutException {
-            pendingReceiptOwnsInbox = true;
-            final completion = inbox
-                .waitForCommitted(transfer.expectedGeneration)
-                .then((state) {
-                  _requireOk(state);
-                  _requireCommittedTransfer(transfer, state);
-                  return LitchcraftFrameStoreTransferResult(
-                    state: state,
-                    bodyBytes: transfer.bodyBytes,
-                    chunkPackets: chunks,
-                    checkpoints: checkpoints,
-                    writes: writes,
-                    beginWriteMilliseconds: beginWriteMilliseconds,
-                    bulkWriteMilliseconds: bulkWriteMilliseconds,
-                    checkpointMilliseconds: checkpointMilliseconds,
-                    commitWriteMilliseconds: commitWriteMilliseconds,
-                    receiptWaitMilliseconds:
-                        monotonicMilliseconds() - startedAt,
-                    elapsedMilliseconds: monotonicMilliseconds() - startedAt,
-                  );
-                })
-                .whenComplete(inbox.close);
-            // The controller attaches its observer after this method unwinds.
-            unawaited(completion.then<void>((_) {}, onError: (Object _) {}));
-            throw LitchcraftFrameStoreCommitPending(completion, inbox.close);
+            if (barrier[2] != LitchcraftFrameStoreProtocol.storeCommit ||
+                !commitSubmitted) {
+              rethrow;
+            }
+            // Cancel is still useful before admission. A Busy answer for this
+            // exact transfer instead proves that Commit was accepted and the
+            // board owns durable publication. Keep the original receipt inbox.
+            final previousStates = inbox.length;
+            await writeControl(transfer.cancelPacket());
+            final cancelState = await inbox.waitForNextState(
+              previousStates,
+              responseTimeout,
+            );
+            if (cancelState.status == 0 &&
+                _isNewerFrameStoreGeneration(
+                  cancelState.generation,
+                  transfer.expectedGeneration,
+                )) {
+              return <LitchcraftFrameStoreState>[cancelState];
+            }
+            if (cancelState.status == 0) rethrow;
+            if (cancelState.status != 1) {
+              throw LitchcraftRejected(cancelState.status);
+            }
+            commitAcceptedPending = true;
+            await requestReceipt(transfer.transfer);
+            try {
+              return <LitchcraftFrameStoreState>[
+                await inbox.waitForCommitted(
+                  transfer.expectedGeneration,
+                  responseTimeout,
+                ),
+              ];
+            } on TimeoutException {
+              pendingReceiptOwnsInbox = true;
+              final completion = inbox
+                  .waitForCommitted(transfer.expectedGeneration)
+                  .then((state) {
+                    _requireOk(state);
+                    _requireCommittedTransfer(transfer, state);
+                    return LitchcraftFrameStoreTransferResult(
+                      state: state,
+                      bodyBytes: transfer.bodyBytes,
+                      chunkPackets: chunks,
+                      checkpoints: checkpoints,
+                      writes: writes,
+                      beginWriteMilliseconds: beginWriteMilliseconds,
+                      bulkWriteMilliseconds: bulkWriteMilliseconds,
+                      checkpointMilliseconds: checkpointMilliseconds,
+                      commitWriteMilliseconds: commitWriteMilliseconds,
+                      receiptWaitMilliseconds:
+                          monotonicMilliseconds() - startedAt,
+                      elapsedMilliseconds: monotonicMilliseconds() - startedAt,
+                    );
+                  })
+                  .whenComplete(inbox.close);
+              // The controller attaches its observer after this method unwinds.
+              unawaited(completion.then<void>((_) {}, onError: (Object _) {}));
+              throw LitchcraftFrameStoreCommitPending(completion, inbox.close);
+            }
           }
-        }
-      }
+        },
+      );
     }
 
     try {

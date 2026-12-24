@@ -6021,8 +6021,8 @@
       "version": "86d351b5ce89d990fbda38f4ac86dda63473ddb5"
     },
     {
-      "bom-ref": "first-party-library:foxie_embedded:0.1",
-      "name": "foxie_embedded",
+      "bom-ref": "first-party-library:Foxie Cortex:ef76fa825bcb8ef43f66ab5dabba3ccfc9e3b810",
+      "name": "Foxie Cortex",
       "properties": [
         {
           "name": "litch:ecosystem",
@@ -6038,11 +6038,11 @@
         },
         {
           "name": "litch:source_reference",
-          "value": "lib/foxie_embedded"
+          "value": "lib/cortex"
         },
         {
           "name": "litch:license_status",
-          "value": "resolved-approved-root-license"
+          "value": "resolved-pinned-source-license"
         },
         {
           "name": "litch:license_expression",
@@ -6050,24 +6050,28 @@
         },
         {
           "name": "litch:notice_disposition",
-          "value": "The canonical original-software LICENSE explicitly covers foxie_embedded."
+          "value": "Provide the corresponding Cortex source and notices with each product release."
         },
         {
           "name": "litch:evidence_paths",
-          "value": "lib/foxie_embedded/README.md,lib/foxie_embedded/version.md,LICENSE"
+          "value": "lib/cortex/SOURCE.json,app/lib/src/cortex/SOURCE.json,lib/cortex/LICENSE,lib/cortex/PROVENANCE.md"
+        },
+        {
+          "name": "litch:lock_digest",
+          "value": "git-sha1:ef76fa825bcb8ef43f66ab5dabba3ccfc9e3b810"
         },
         {
           "name": "litch:license_evidence",
-          "value": "[{\"origin\":\"Foxie Products, LLC original-software scope and unmodified MPL 2.0\",\"path\":\"LICENSE\",\"role\":\"license-text\",\"sha256\":\"56960b346a7d727b846e9cd8e0234fbf18ab442c4e5432ced60f5d3517d5e348\"}]"
+          "value": "[{\"origin\":\"MPL 2.0 for the pinned Cortex firmware and Dart companion\",\"path\":\"lib/cortex/LICENSE\",\"role\":\"license-text\",\"sha256\":\"3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04\"}]"
         },
         {
           "name": "litch:provenance_notes",
-          "value": "[\"Tracked files establish this as a project-owned reusable library.\"]"
+          "value": "[\"The firmware and Dart companion use the same reviewed Cortex revision.\"]"
         }
       ],
-      "purl": null,
+      "purl": "pkg:github/foxieproducts/cortex@ef76fa825bcb8ef43f66ab5dabba3ccfc9e3b810",
       "type": "library",
-      "version": "0.1"
+      "version": "ef76fa825bcb8ef43f66ab5dabba3ccfc9e3b810"
     },
     {
       "bom-ref": "first-party-library:Litch-Max:1.1.0",
@@ -6087,7 +6091,7 @@
         },
         {
           "name": "litch:source_reference",
-          "value": "https://github.com/foxieproducts/litch-max/tree/bdf184936c1db3cbae816e51872cf60cb6c40d36"
+          "value": "https://github.com/foxieproducts/litch-max/tree/6e62ec332c37b4cc27baa3d45bef63b6d0d0a403"
         },
         {
           "name": "litch:license_status",
@@ -6103,11 +6107,11 @@
         },
         {
           "name": "litch:evidence_paths",
-          "value": ".gitmodules,lib/litch-max/library.json,lib/litch-max/LICENSE,lib/litch-max/README.md"
+          "value": ".gitmodules,lib/litch-max/CMakeLists.txt,lib/litch-max/LICENSE,lib/litch-max/README.md"
         },
         {
           "name": "litch:lock_digest",
-          "value": "git-sha1:bdf184936c1db3cbae816e51872cf60cb6c40d36"
+          "value": "git-sha1:6e62ec332c37b4cc27baa3d45bef63b6d0d0a403"
         },
         {
           "name": "litch:license_evidence",
@@ -6115,10 +6119,10 @@
         },
         {
           "name": "litch:provenance_notes",
-          "value": "[\"Every submodule file and mode matches the parent gitlink commit bdf184936c1db3cbae816e51872cf60cb6c40d36 and tree 0d9c7066f702ce552cf855ac12c60f6dc2f593ac.\",\"The two bundled foxie_embedded headers are checked byte-for-byte against the parent project's corresponding MPL-covered headers.\"]"
+          "value": "[\"Every submodule file and mode matches the parent gitlink commit 6e62ec332c37b4cc27baa3d45bef63b6d0d0a403 and tree f42f320ea047e06083c19733822f50c3ff6391bf.\"]"
         }
       ],
-      "purl": "pkg:github/foxieproducts/litch-max@bdf184936c1db3cbae816e51872cf60cb6c40d36",
+      "purl": "pkg:github/foxieproducts/litch-max@6e62ec332c37b4cc27baa3d45bef63b6d0d0a403",
       "type": "library",
       "version": "1.1.0"
     },
@@ -11350,7 +11354,7 @@
         },
         {
           "name": "litch:evidence_paths",
-          "value": "lib/litch-max/vendor/mcu-max/library.properties,lib/litch-max/vendor/mcu-max/library.json,lib/litch-max/vendor/mcu-max/LICENSE,tools/vendor/sources.json,lib/litch-max/docs/mcu_max_provenance.md"
+          "value": "lib/litch-max/vendor/mcu-max/library.properties,lib/litch-max/vendor/mcu-max/LICENSE,tools/vendor/sources.json,lib/litch-max/docs/mcu_max_provenance.md"
         },
         {
           "name": "litch:provenance_notes",
@@ -11652,7 +11656,7 @@
     "tools": [
       {
         "name": "tools/release/release_inventory.py",
-        "version": "1.11.0"
+        "version": "1.12.0"
       }
     ]
   },

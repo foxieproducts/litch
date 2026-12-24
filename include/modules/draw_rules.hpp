@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/fixed_string.hpp"
+#include "fxc/fixed_string.hpp"
 #include "modules/game_persistence.hpp"
 
 namespace modules {
@@ -23,7 +23,7 @@ enum class DrawReason : uint8_t {
 // Includes only the first 4 FEN fields:
 //   <placement> <side> <castling> <ep>
 // and intentionally ignores halfmove/fullmove counters.
-bool TryBuildFenPositionKey4(const char* fen, fxe::FixedString<96>& outKey);
+bool TryBuildFenPositionKey4(const char* fen, fxc::FixedString<96>& outKey);
 
 // Classic repetition compares available legal moves. An en-passant target
 // distinguishes otherwise identical positions only when a legal capture exists.

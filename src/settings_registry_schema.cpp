@@ -74,8 +74,8 @@ using schema::FLAGS_PERSISTED;
 using schema::FLAGS_VISIBLE_MUST_SAVE;
 using schema::FLAGS_VISIBLE_PERSISTED;
 
-static constexpr fxe::SettingDescriptor SETTINGS[] = {
-#define LITCH_REGISTER_SETTING(...) fxe::SettingDescriptor(__VA_ARGS__)
+static constexpr fxc::SettingDescriptor SETTINGS[] = {
+#define LITCH_REGISTER_SETTING(...) fxc::SettingDescriptor(__VA_ARGS__)
 #include "modules/detail/settings_catalog.inc"
 #undef LITCH_REGISTER_SETTING
 };
@@ -87,7 +87,7 @@ static constexpr size_t SETTINGS_COUNT = sizeof(SETTINGS) / sizeof(SETTINGS[0]);
 
 } // namespace
 
-const fxe::SettingDescriptor* EnumerateAll(size_t& outCount) {
+const fxc::SettingDescriptor* EnumerateAll(size_t& outCount) {
     outCount = SETTINGS_COUNT;
     return SETTINGS;
 }

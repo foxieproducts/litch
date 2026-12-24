@@ -117,6 +117,11 @@ class Lis2dw12 final {
 
     bool Begin(const Lis2dw12Transport& transport,
                const Lis2dw12Config& config);
+    // The cooperative path keeps the bus on the input task. PollBegin returns
+    // false on failure and IsStarting stays true only while more work is due.
+    bool BeginDeferred(const Lis2dw12Transport& transport);
+    bool PollBegin(const Lis2dw12Config& config);
+    bool IsStarting() const { return m_startup != Startup::Idle; }
     bool ApplyConfig(const Lis2dw12Config& config);
     bool ArmForSleep(const Lis2dw12Config& config);
     bool PowerDown();
@@ -139,6 +144,11 @@ class Lis2dw12 final {
     }
 
   private:
+    enum class Startup : uint8_t { Idle, Reset, Configure, Enable };
+    bool ResetDevice();
+    bool WriteConfig(const Lis2dw12Config& config);
+    bool FinishConfig();
+    uint32_t SettlingMs() const;
     bool Read(uint8_t reg, uint8_t* data, size_t length);
     bool Write(uint8_t reg, uint8_t value);
     bool Fail(Lis2dw12Error error);
@@ -153,6 +163,8 @@ class Lis2dw12 final {
     Lis2dw12Error m_lastError = Lis2dw12Error::None;
     uint8_t m_deviceId = 0U;
     uint16_t m_motionDurationMs = 80U;
+    uint32_t m_stepStartedMs = 0U;
+    Startup m_startup = Startup::Idle;
     bool m_available = false;
     bool m_wakeArmed = false;
 };

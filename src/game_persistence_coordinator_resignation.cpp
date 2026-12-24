@@ -58,7 +58,7 @@ void GamePersistenceCoordinator::UpdateKingResignation() {
     if (m_kingResignationSquare != square || m_kingResignationOwner != owner) {
         m_kingResignationSquare = square;
         m_kingResignationOwner = owner;
-        m_kingResignationStartedAtMs = fxe::Millis();
+        m_kingResignationStartedAtMs = fxc::Millis();
     }
 }
 
@@ -70,10 +70,10 @@ bool GamePersistenceCoordinator::HandleKingResignationButton(
     const uint8_t index = owner == UiOwner::P2 ? 1U : 0U;
     const uint8_t bit = static_cast<uint8_t>(1U << index);
     const bool wasHeld = m_kingResignationCircleHeld[index];
-    if (event.event == fxe::Button::Event::Press) m_kingResignationCircleHeld[index] = true;
-    if (event.event == fxe::Button::Event::Release) m_kingResignationCircleHeld[index] = false;
+    if (event.event == fxc::Button::Event::Press) m_kingResignationCircleHeld[index] = true;
+    if (event.event == fxc::Button::Event::Release) m_kingResignationCircleHeld[index] = false;
     if ((m_kingResignationConsumedReleaseMask & bit) != 0U) {
-        if (event.event == fxe::Button::Event::Release)
+        if (event.event == fxc::Button::Event::Release)
             m_kingResignationConsumedReleaseMask &= static_cast<uint8_t>(~bit);
         return true;
     }
@@ -83,9 +83,9 @@ bool GamePersistenceCoordinator::HandleKingResignationButton(
     if (!IsKingResignationArmed()) return false;
     const uint32_t sinceLift = static_cast<uint32_t>(
         eventTimeMs - m_kingResignationStartedAtMs);
-    const uint32_t sincePress = static_cast<uint32_t>(fxe::Millis() - eventTimeMs);
+    const uint32_t sincePress = static_cast<uint32_t>(fxc::Millis() - eventTimeMs);
     if (owner == m_kingResignationOwner && !wasHeld &&
-        event.event == fxe::Button::Event::Press &&
+        event.event == fxc::Button::Event::Press &&
         sinceLift >= KING_RESIGNATION_HOLD_MS &&
         sincePress <= GetKingResignationElapsedMs()) {
         m_kingResignationConsumedReleaseMask |= bit;
@@ -106,8 +106,9 @@ void GamePersistenceCoordinator::ResetKingResignationInput() {
 }
 
 void GamePersistenceCoordinator::ObserveFreshAcceptedBoardScan(
-    const uint64_t logicalMask) {
+    const uint64_t logicalMask, const bool allowNewGame, const bool bootDisplayComplete) {
     ObservePhysicalChordScan(logicalMask);
+    if (!allowNewGame || GuidedResumeActive()) m_rerack.Cancel();
     if (GuidedResumeActive()) {
         ObserveGuidedPlacementScan(logicalMask);
         return;
@@ -122,6 +123,10 @@ void GamePersistenceCoordinator::ObserveFreshAcceptedBoardScan(
     m_kingResignationPendingOwner = UiOwner::None;
     UpdateGameClock();
     if (logicalMask != m_stateMachine.GetPhysicalOccupancyMask()) {
+        // A first debounce sample can interrupt a hold but must never start
+        // one. Keep the previous off-home observation until home is accepted.
+        if (m_rerack.Active())
+            (void)m_rerack.Observe(logicalMask, fxc::Millis(), bootDisplayComplete);
         ClearKingResignation();
         return;
     }
@@ -134,6 +139,7 @@ void GamePersistenceCoordinator::ObserveFreshAcceptedBoardScan(
         m_kingResignationStartedAtMs == liftMs) {
         ConfirmKingResignation();
     }
+    if (allowNewGame) ObserveNewGameRerack(logicalMask, bootDisplayComplete);
 }
 
 void GamePersistenceCoordinator::ConfirmKingResignation() {
@@ -144,7 +150,7 @@ void GamePersistenceCoordinator::ConfirmKingResignation() {
     m_gameClock.Stop();
     if (ConsumePendingClockTimeout() && HasClockTerminalOutcome()) return;
     m_variantOutcome = {VariantOutcomeReason::Resigned, winner};
-    m_variantTerminalStartMs = fxe::Millis();
+    m_variantTerminalStartMs = fxc::Millis();
     RefreshDrawStateFromTracking();
     ClearKingResignation();
     m_terminalAbandonPending = !AbandonStagedWorkForTerminalOutcome();

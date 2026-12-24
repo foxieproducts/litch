@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <string>
 #include "modules/support_runtime_stats.hpp"
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/settings_store.hpp"
 
 namespace {
 int failures = 0;
@@ -16,7 +16,7 @@ std::string Json(const JsonDocument& doc) {
 }
 int main() {
     using modules::SupportRuntimeStats;
-    fxe::SettingsStore settings;
+    fxc::SettingsStore settings;
     settings.Doc()["BRIGHTNESS"] = 4U;
     const auto before = Json(settings.Doc());
     const auto revision = settings.GetRevision();

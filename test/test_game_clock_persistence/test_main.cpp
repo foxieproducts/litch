@@ -4,8 +4,8 @@
 
 #include <ArduinoJson.h>
 
-#include "foxie_embedded/test_support/manual_millis_guard.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/manual_millis_guard.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "modules/game_persistence.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -109,7 +109,7 @@ runtime::RuntimeHealthSnapshot DegradedRuntime() {
 
 
 void DisabledClockBlackToMoveSurvivesLifecycleReboots(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     // Exact last-captured V3.3 position before the firmware update. Its Home
     // record already showed a disabled White clock while Black was to move.
     constexpr const char* fen =
@@ -213,9 +213,9 @@ void DisabledClockBlackToMoveSurvivesLifecycleReboots(
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("GAME_CLOCK_PERSISTENCE");
+    fxc::test_support::TestResults results("GAME_CLOCK_PERSISTENCE");
     results.Start();
-    fxe::test_support::ManualMillisGuard millisGuard;
+    fxc::test_support::ManualMillisGuard millisGuard;
     runtime::ManualClock clock(1000U);
     DisabledClockBlackToMoveSurvivesLifecycleReboots(results);
 
@@ -452,7 +452,7 @@ int main() {
     {
         constexpr const char* path = "build/t_clock_capture_timeout.json";
         RemoveSettingsFiles(path);
-        fxe::ManualMillis::SetNowMs(0U);
+        fxc::ManualMillis::SetNowMs(0U);
         const modules::SettingsStoreConfig cfg = SettingsConfig(path);
         {
             modules::SettingsStore settings(cfg);
@@ -481,7 +481,7 @@ int main() {
 
             g_persistenceBoundaryMillisCalls = 0U;
             {
-                fxe::ScopedMillisProviderOverride boundaryMillis(
+                fxc::ScopedMillisProviderOverride boundaryMillis(
                     &PersistenceBoundaryMillisProvider);
                 results.Check(coordinator.FlushToSettingsNow(),
                               "capture-timeout planned flush succeeds");

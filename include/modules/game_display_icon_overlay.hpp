@@ -3,7 +3,7 @@
 #include <array>
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "modules/game_display_overlay_shared.hpp"
 #include "modules/grid_foreground_layer.hpp"
 #include "modules/led_text_renderer.hpp"

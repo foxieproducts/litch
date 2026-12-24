@@ -2,7 +2,7 @@
 #include <array>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "modules/engine_derived_state.hpp"
 #include "modules/led_frame_composer.hpp"
@@ -124,7 +124,7 @@ bool EveryLitPixelUsesHue(
 int main() {
     std::puts("[PINGPONG_TURN_ANIMATES] start");
 
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
 
     modules::SettingsStoreConfig settingsCfg;
     settingsCfg.path = "build/test_pingpong_turn_animates.json";
@@ -178,30 +178,30 @@ int main() {
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> edgeEndpointAfter{};
     std::array<modules::Rgb, 64> gridEndpointAfter{};
 
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledFrame0, edgeFrame0, gridFrame0);
 
-    fxe::ManualMillis::SetNowMs(20U);
+    fxc::ManualMillis::SetNowMs(20U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledFrame1, edgeFrame1, gridFrame1);
 
-    fxe::ManualMillis::SetNowMs(40U);
+    fxc::ManualMillis::SetNowMs(40U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledFrame2, edgeFrame2, gridFrame2);
 
-    fxe::ManualMillis::SetNowMs(2240U);
+    fxc::ManualMillis::SetNowMs(2240U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledFrameCycle, edgeFrameCycle, gridFrameCycle);
 
-    fxe::ManualMillis::SetNowMs(780U);
+    fxc::ManualMillis::SetNowMs(780U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine,
         ledEndpointBefore, edgeEndpointBefore, gridEndpointBefore);
-    fxe::ManualMillis::SetNowMs(800U);
+    fxc::ManualMillis::SetNowMs(800U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledEndpoint, edgeEndpoint, gridEndpoint);
-    fxe::ManualMillis::SetNowMs(820U);
+    fxc::ManualMillis::SetNowMs(820U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine,
         ledEndpointAfter, edgeEndpointAfter, gridEndpointAfter);
@@ -244,7 +244,7 @@ int main() {
             std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> styleLed{};
             std::array<modules::Rgb, modules::EDGE_LED_COUNT> styleEdge{};
             std::array<modules::Rgb, 64> styleGrid{};
-            fxe::ManualMillis::SetNowMs(nowMs);
+            fxc::ManualMillis::SetNowMs(nowMs);
             test_support::ComposeWithSnapshot(
                 in, sm, derived, &engine, styleLed, styleEdge, styleGrid);
             Check(EveryLitPixelUsesHue(styleEdge, directP1Color),
@@ -259,10 +259,10 @@ int main() {
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> minimalLed1{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> minimalEdge1{};
     std::array<modules::Rgb, 64> minimalGrid1{};
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, minimalLed0, minimalEdge0, minimalGrid0);
-    fxe::ManualMillis::SetNowMs(700U);
+    fxc::ManualMillis::SetNowMs(700U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, minimalLed1, minimalEdge1, minimalGrid1);
 
@@ -287,10 +287,10 @@ int main() {
         std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> styleLedB{};
         std::array<modules::Rgb, modules::EDGE_LED_COUNT> styleEdgeB{};
         std::array<modules::Rgb, 64> styleGridB{};
-        fxe::ManualMillis::SetNowMs(100U);
+        fxc::ManualMillis::SetNowMs(100U);
         test_support::ComposeWithSnapshot(
             in, sm, derived, &engine, styleLedA, styleEdgeA, styleGridA);
-        fxe::ManualMillis::SetNowMs(800U);
+        fxc::ManualMillis::SetNowMs(800U);
         test_support::ComposeWithSnapshot(
             in, sm, derived, &engine, styleLedB, styleEdgeB, styleGridB);
         Check(FramesEqual(styleLedA, styleLedB) &&
@@ -308,11 +308,11 @@ int main() {
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> thinkingLedB{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> thinkingEdgeB{};
     std::array<modules::Rgb, 64> thinkingGridB{};
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ManualMillis::SetNowMs(100U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine,
         thinkingLedA, thinkingEdgeA, thinkingGridA);
-    fxe::ManualMillis::SetNowMs(800U);
+    fxc::ManualMillis::SetNowMs(800U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine,
         thinkingLedB, thinkingEdgeB, thinkingGridB);
@@ -334,10 +334,10 @@ int main() {
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> drawLedB{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> drawEdgeB{};
     std::array<modules::Rgb, 64> drawGridB{};
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ManualMillis::SetNowMs(100U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, drawLedA, drawEdgeA, drawGridA);
-    fxe::ManualMillis::SetNowMs(800U);
+    fxc::ManualMillis::SetNowMs(800U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, drawLedB, drawEdgeB, drawGridB);
     Check(FramesEqual(drawLedA, drawLedB) &&

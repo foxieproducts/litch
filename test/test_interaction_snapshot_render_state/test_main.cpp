@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/engine_derived_state.hpp"
@@ -50,34 +50,34 @@ bool SameOwnerHue(const modules::Rgb color, const modules::Rgb owner) {
 
 void TestTurnRetargetContinuity() {
     using Turn = runtime::TurnIndicatorPresentation;
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 350U);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 350U);
     Turn turn;
     turn.Request(Turn::Cue::Turn, false);
-    fxe::ManualMillis::AdvanceMs(300U);
-    Check(turn.Sample(fxe::Millis()).motion == 256U, "initial turn reaches full motion");
+    fxc::ManualMillis::AdvanceMs(300U);
+    Check(turn.Sample(fxc::Millis()).motion == 256U, "initial turn reaches full motion");
     const uint32_t originalMotionStart = turn.motion.StartMs();
     turn.Request(Turn::Cue::Turn, true);
-    Check(turn.SampleOther(fxe::Millis()).motion == 256U &&
+    Check(turn.SampleOther(fxc::Millis()).motion == 256U &&
           turn.otherMotion.StartMs() == originalMotionStart,
           "handoff retains outgoing intensity and motion phase");
-    fxe::ManualMillis::AdvanceMs(140U);
-    const auto incoming = turn.Sample(fxe::Millis());
-    const auto outgoing = turn.SampleOther(fxe::Millis());
+    fxc::ManualMillis::AdvanceMs(140U);
+    const auto incoming = turn.Sample(fxc::Millis());
+    const auto outgoing = turn.SampleOther(fxc::Millis());
     Check(incoming.motion > 0U && outgoing.motion > 0U,
           "both motion layers are visible halfway across rollover");
     const uint32_t incomingStart = turn.motion.StartMs();
     turn.Request(Turn::Cue::Turn, false);
-    Check(turn.Sample(fxe::Millis()).motion == outgoing.motion &&
-          turn.SampleOther(fxe::Millis()).motion == incoming.motion &&
+    Check(turn.Sample(fxc::Millis()).motion == outgoing.motion &&
+          turn.SampleOther(fxc::Millis()).motion == incoming.motion &&
           turn.motion.StartMs() == originalMotionStart &&
           turn.otherMotion.StartMs() == incomingStart,
           "rapid retarget preserves both levels and motion phases");
-    fxe::ManualMillis::AdvanceMs(280U);
-    Check(turn.Sample(fxe::Millis()).motion == 256U &&
-          turn.SampleOther(fxe::Millis()).motion == 0U,
+    fxc::ManualMillis::AdvanceMs(280U);
+    Check(turn.Sample(fxc::Millis()).motion == 256U &&
+          turn.SampleOther(fxc::Millis()).motion == 0U,
           "retarget finishes with only the selected side");
     turn.Request(Turn::Cue::Turn, false);
-    Check(turn.Sample(fxe::Millis()).motion == 256U,
+    Check(turn.Sample(fxc::Millis()).motion == 256U,
           "same-side subturn does not restart the transition");
 }
 
@@ -86,7 +86,7 @@ void TestPublishedCaptureHintOnLastMove() {
     constexpr uint64_t VICTIM_BIT = UINT64_C(1) << VICTIM;
     constexpr uint64_t OCCUPIED = (UINT64_C(1) << 4U) | VICTIM_BIT |
         (UINT64_C(1) << 36U) | (UINT64_C(1) << 60U);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     runtime::GameStateMachine sm;
     sm.Reset();
     sm.HandleInteractionPositionAcknowledged(OCCUPIED,
@@ -173,7 +173,7 @@ void TestHintRemovalClockAcrossRefinements() {
     constexpr uint64_t white = (1ULL << 27U) | (1ULL << 29U) | (1ULL << 60U);
     constexpr uint64_t black = (1ULL << 4U) | (1ULL << 18U) | (1ULL << 20U);
     constexpr uint64_t occupancy = white | black;
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     runtime::GameStateMachine sm; sm.Reset();
     sm.HandleInteractionPositionAcknowledged(occupancy, kings, 0ULL, white, black,
         (1ULL << 27U) | (1ULL << 29U) | (1ULL << 18U) | (1ULL << 20U));
@@ -189,11 +189,11 @@ void TestHintRemovalClockAcrossRefinements() {
     Check(published.snapshot.render.hintRemovalSquare == 20U &&
               published.snapshot.render.hintRemovalElapsedMs == 0U,
           "first actual victim starts its own fresh clock");
-    fxe::ManualMillis::SetNowMs(1450U); sm.ReplayHintMove(); published = Capture();
+    fxc::ManualMillis::SetNowMs(1450U); sm.ReplayHintMove(); published = Capture();
     Check(published.snapshot.render.hintRemovalSquare == 20U &&
               published.snapshot.render.hintRemovalElapsedMs == 450U,
           "replaying the same victim retains its physical clock");
-    fxe::ManualMillis::SetNowMs(1600U); sm.SetHintMoveSquares(29U, 20U); published = Capture();
+    fxc::ManualMillis::SetNowMs(1600U); sm.SetHintMoveSquares(29U, 20U); published = Capture();
     Check(published.snapshot.render.hintRemovalSquare == 20U &&
               published.snapshot.render.hintRemovalElapsedMs == 600U,
           "a different attacker of the same victim retains the clock");
@@ -242,7 +242,7 @@ void TestHintRemovalClockAcrossRefinements() {
     };
     Render(1600U,20U,false,0U); // A new attacker must not restart this victim's original phase.
     Render(1720U,20U,false); // Same-victim midpoint remains on its existing clock.
-    fxe::ManualMillis::SetNowMs(1900U); sm.SetHintMoveSquares(27U,18U); published=Capture();
+    fxc::ManualMillis::SetNowMs(1900U); sm.SetHintMoveSquares(27U,18U); published=Capture();
     Check(published.snapshot.render.hintRemovalSquare==18U &&
               published.snapshot.render.previousHintRemovalSquare==20U &&
               published.snapshot.render.hintRemovalDelayMs==120U,
@@ -255,7 +255,7 @@ void TestHintRemovalClockAcrossRefinements() {
     Render(2120U,18U,false,0U,true,0);
     Render(2139U,18U,false,0U,true,0);
     Render(2140U,18U,true,0U);
-    fxe::ManualMillis::SetNowMs(1960U); sm.ReplayHintMove(); published=Capture();
+    fxc::ManualMillis::SetNowMs(1960U); sm.ReplayHintMove(); published=Capture();
     Check(published.snapshot.render.hintRemovalSquare==20U &&
               published.snapshot.render.hintRemovalElapsedMs==960U,
           "rewinding an outgoing refinement retains the victim already shown");
@@ -268,7 +268,7 @@ void TestHintRemovalClockAcrossRefinements() {
     // the outgoing A clock rather than the never-displayed intermediate B.
     const uint64_t threeBlack=black | (1ULL<<22U);
     const auto SeedThree = [&](uint32_t now) {
-        fxe::ManualMillis::SetNowMs(now); sm.Reset();
+        fxc::ManualMillis::SetNowMs(now); sm.Reset();
         sm.HandleInteractionPositionAcknowledged(white|threeBlack,kings,0ULL,white,threeBlack,
             (1ULL<<27U)|(1ULL<<29U)|(1ULL<<18U)|(1ULL<<20U)|(1ULL<<22U));
         sm.ApplyPhysicalOccupancySnapshot(white|threeBlack);
@@ -276,21 +276,21 @@ void TestHintRemovalClockAcrossRefinements() {
         sm.SetHintDisplayRequested(true); sm.SetHintMoveSquares(27U,20U);
     };
     SeedThree(5000U);
-    fxe::ManualMillis::SetNowMs(5600U); sm.SetHintMoveSquares(27U,18U);
-    fxe::ManualMillis::SetNowMs(5700U); sm.SetHintMoveSquares(29U,22U); published=Capture();
+    fxc::ManualMillis::SetNowMs(5600U); sm.SetHintMoveSquares(27U,18U);
+    fxc::ManualMillis::SetNowMs(5700U); sm.SetHintMoveSquares(29U,22U); published=Capture();
     Render(5701U,20U,false);
     Render(5721U,22U,false); // This candidate is still inside its 120 ms removal delay.
     SeedThree(8000U);
-    fxe::ManualMillis::SetNowMs(8600U); sm.SetHintMoveSquares(27U,18U);
-    fxe::ManualMillis::SetNowMs(8750U); sm.SetHintMoveSquares(29U,22U); published=Capture();
+    fxc::ManualMillis::SetNowMs(8600U); sm.SetHintMoveSquares(27U,18U);
+    fxc::ManualMillis::SetNowMs(8750U); sm.SetHintMoveSquares(29U,22U); published=Capture();
     Render(8751U,18U,false); // Replay preserves the delayed cue, not a premature amber strike.
-    fxe::ManualMillis::SetNowMs(8751U); sm.ReplayHintMove(); published=Capture();
+    fxc::ManualMillis::SetNowMs(8751U); sm.ReplayHintMove(); published=Capture();
     Check(published.snapshot.render.hintRemovalSquare==18U &&
               published.snapshot.render.hintRemovalElapsedMs==151U &&
               published.snapshot.render.hintRemovalDelayMs==120U,
           "replay during the second half retains the displayed B clock");
 
-    fxe::ManualMillis::SetNowMs(9000U); sm.Reset();
+    fxc::ManualMillis::SetNowMs(9000U); sm.Reset();
     const uint64_t epWhite=(1ULL<<28U)|(1ULL<<60U), epBlack=(1ULL<<27U)|(1ULL<<4U);
     sm.HandleInteractionPositionAcknowledged(epWhite|epBlack,kings,0ULL,epWhite,epBlack,
         (1ULL<<28U)|(1ULL<<27U),19U,27U);
@@ -310,13 +310,13 @@ void TestAllPiecesFlashUptimeWrap() {
         .stateMachine = &sm,
         .derived = &derived,
     };
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 249U);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 249U);
     sm.Reset();
     auto published = runtime::CaptureInteractionModelPresentation(sm,
         runtime::BuildInteractionModelSnapshot(inputs));
     auto CheckFlash = [&](const uint32_t nowMs, const bool active, const bool on,
                           const char* checkpoint) {
-        fxe::ManualMillis::SetNowMs(nowMs);
+        fxc::ManualMillis::SetNowMs(nowMs);
         const auto direct = runtime::BuildInteractionModelSnapshot(inputs);
         const auto sampled = runtime::SampleInteractionModelPresentation(published, nowMs);
         if (direct.render.allPiecesFlashActive != active ||
@@ -353,41 +353,41 @@ void TestAllPiecesFlashUptimeWrap() {
     CheckFlash(250U, false, false, "exact expiry");
 
     // A deadline of zero is a valid wrapped expiry, not an inactive sentinel.
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 499U);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 499U);
     sm.TriggerAllPiecesFlash(500U);
     Publish();
     CheckFlash(UINT32_MAX - 95U, true, true, "zero deadline, before wrap");
     CheckFlash(0U, false, false, "zero deadline, exact expiry");
 
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     sm.SetExpectedOccupancyMask(1ULL);
     Check(sm.ForceEnterPlacementMode() && sm.IsPlacementModeActive(),
           "flash expiry fixture holds placement mode for its missing piece");
     sm.TriggerAllPiecesFlash(500U);
     Publish();
     CheckFlash(1400U, true, false, "ordinary flash");
-    fxe::ManualMillis::SetNowMs(1500U);
+    fxc::ManualMillis::SetNowMs(1500U);
     sm.Tick();
     Publish();
     CheckFlash(1500U, false, false, "expired during placement mode");
     CheckFlash(UINT32_MAX, false, false, "retired before later wrap");
     CheckFlash(1000U, false, false, "retired after full uptime cycle");
 
-    fxe::ManualMillis::SetNowMs(2000U);
+    fxc::ManualMillis::SetNowMs(2000U);
     sm.TriggerAllPiecesFlash(500U);
     Publish();
-    fxe::ManualMillis::SetNowMs(UINT32_MAX);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX);
     sm.RetireExpiredAllPiecesFlash(2100U);
     CheckFlash(2100U, true, true, "presentation retirement uses its owner's clock");
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     sm.RetireExpiredAllPiecesFlash(2500U);
-    fxe::ManualMillis::SetNowMs(2500U);
+    fxc::ManualMillis::SetNowMs(2500U);
     Publish();
     CheckFlash(UINT32_MAX, false, false, "presentation retires without gameplay tick");
     CheckFlash(2000U, false, false, "paused gameplay cannot revive old flash");
 
     // Retirement still permits the next real rejection to start a fresh cue.
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     sm.TriggerAllPiecesFlash(0U);
     Publish();
     CheckFlash(1000U, true, false, "zero duration retains one millisecond");
@@ -402,12 +402,12 @@ void TestAllPiecesFlashUptimeWrap() {
 int main() {
     std::puts("[INTERACTION_SNAPSHOT_RENDER_STATE] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
     TestTurnRetargetContinuity();
     TestAllPiecesFlashUptimeWrap();
     TestPublishedCaptureHintOnLastMove();
     TestHintRemovalClockAcrossRefinements();
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
 
     runtime::GameStateMachine sm;
     sm.Reset();
@@ -466,8 +466,8 @@ int main() {
           "most recent side value copied to render snapshot");
 
     const auto published = runtime::CaptureInteractionModelPresentation(sm, snapshot);
-    fxe::ManualMillis::SetNowMs(200U);
-    snapshot = runtime::SampleInteractionModelPresentation(published, fxe::Millis());
+    fxc::ManualMillis::SetNowMs(200U);
+    snapshot = runtime::SampleInteractionModelPresentation(published, fxc::Millis());
     Check(!snapshot.render.allPiecesFlashOn,
           "all-pieces flash advances from a frozen publication while main does no work");
 
@@ -527,7 +527,7 @@ int main() {
     Check(!edgeChanged && invalidContext.correctionFeedback ==
               modules::CorrectionFeedback::Quiet,
           "wrong CPU-piece pickup initially keeps the status edge quiet");
-    fxe::ManualMillis::SetNowMs(fxe::Millis() + 1500U);
+    fxc::ManualMillis::SetNowMs(fxc::Millis() + 1500U);
     ComposeCpu(invalidBoard, invalidEdge, &invalidContext);
     edgeChanged = false;
     for (uint8_t i = 0U; i < modules::EDGE_LED_COUNT; ++i) {

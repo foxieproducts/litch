@@ -4,7 +4,7 @@
 
 #include "firmware/sleep_controller.hpp"
 #include "firmware/sleep_entry_orchestration.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace {
 
@@ -18,10 +18,10 @@ void Check(const bool condition, const char* message) {
     ++g_failures;
 }
 
-fxe::SettingsStore MakeSettings() {
-    fxe::SettingsStoreConfig config;
+fxc::SettingsStore MakeSettings() {
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_sleep_controller_integration.json";
-    return fxe::SettingsStore(config);
+    return fxc::SettingsStore(config);
 }
 
 struct PreparationProbe {
@@ -69,7 +69,7 @@ firmware::SleepPreparationHooks Hooks(PreparationProbe& probe) {
 }
 
 void ReachPreparing(firmware::SleepController& controller,
-                    fxe::SettingsStore& settings,
+                    fxc::SettingsStore& settings,
                     const firmware::SleepRequestOrigin origin =
                         firmware::SleepRequestOrigin::Console,
                     const bool allowActivityInterruption = true) {
@@ -120,7 +120,7 @@ void CheckManualActivityKeepsTheOriginalEntry() {
                               firmware::SleepRequestOrigin::Menu,
                               firmware::SleepRequestOrigin::Console}) {
         firmware::SleepController controller;
-        fxe::ManualMillis::SetNowMs(100U);
+        fxc::ManualMillis::SetNowMs(100U);
         controller.Update(settings, 100U, firmware::SleepSuppression::Allow);
         const bool app = origin == firmware::SleepRequestOrigin::App;
         const uint32_t countdownMs = app ? 0U : 3000U;
@@ -137,18 +137,18 @@ void CheckManualActivityKeepsTheOriginalEntry() {
         Check(controller.GetState() == firmware::SleepState::Fading && controller.GetFadeScale256() == 128U &&
                   !controller.NoteValidatedMotionOrTapActivity() && controller.NoteButtonPressActivity(),
               "manual entry keeps the half-fade frame while ignoring normal activity");
-        fxe::ManualMillis::SetNowMs(600U + countdownMs);
+        fxc::ManualMillis::SetNowMs(600U + countdownMs);
         controller.Update(settings, 600U + countdownMs, firmware::SleepSuppression::Allow);
         probe.pendingPolls = 2U;
         Check(controller.RunSleepPreparation(Hooks(probe)) == firmware::SleepPreparationResult::Pending,
               "manual save begins once");
         for (unsigned pending = 0U; pending < 2U; ++pending) {
-            fxe::ManualMillis::AdvanceMs(200U);
+            fxc::ManualMillis::AdvanceMs(200U);
             Check(!controller.NoteValidatedMotionOrTapActivity() &&
                       !controller.NoteHallSensorActivity() && controller.NoteButtonPressActivity() &&
                       controller.GetState() == firmware::SleepState::Preparing,
                   "false ignores normal activity and consumes buttons before gameplay dispatch");
-            Check(controller.RequestSleep(origin, fxe::Millis(), false) &&
+            Check(controller.RequestSleep(origin, fxc::Millis(), false) &&
                       controller.RunSleepPreparation(Hooks(probe)) == firmware::SleepPreparationResult::Pending,
                   "repeated false does not restart pending persistence");
         }
@@ -185,19 +185,19 @@ void CheckIdleUsesTheSameCountdown() {
     auto settings = MakeSettings();
     firmware::SleepController controller;
 
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     controller.Update(settings, 0U, firmware::SleepSuppression::Allow);
-    fxe::ManualMillis::SetNowMs(5U * 60U * 1000U);
+    fxc::ManualMillis::SetNowMs(5U * 60U * 1000U);
     controller.Update(
         settings,
-        fxe::ManualMillis::NowMs(),
+        fxc::ManualMillis::NowMs(),
         firmware::SleepSuppression::Allow);
     Check(controller.GetState() == firmware::SleepState::Awake,
           "new factory default remains awake after five idle minutes");
-    fxe::ManualMillis::SetNowMs(60U * 60U * 1000U);
+    fxc::ManualMillis::SetNowMs(60U * 60U * 1000U);
     controller.Update(
         settings,
-        fxe::ManualMillis::NowMs(),
+        fxc::ManualMillis::NowMs(),
         firmware::SleepSuppression::Allow);
     Check(controller.GetState() == firmware::SleepState::Countdown,
           "idle timeout enters countdown instead of direct preparation");
@@ -212,13 +212,13 @@ void CheckIdleUsesTheSameCountdown() {
     persistedSettings.Doc()["SLEEP_TIMEOUT"] = "5m";
     persistedSettings.NotifyDocChanged();
     firmware::SleepController persistedController;
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     persistedController.Update(
         persistedSettings, 0U, firmware::SleepSuppression::Allow);
-    fxe::ManualMillis::SetNowMs(5U * 60U * 1000U);
+    fxc::ManualMillis::SetNowMs(5U * 60U * 1000U);
     persistedController.Update(
         persistedSettings,
-        fxe::ManualMillis::NowMs(),
+        fxc::ManualMillis::NowMs(),
         firmware::SleepSuppression::Allow);
     Check(persistedController.GetState() == firmware::SleepState::Countdown,
           "persisted five-minute choice survives the factory-default change");
@@ -297,15 +297,15 @@ void CheckActivityAndPriorityCancellation() {
                   firmware::SleepTransitionCause::HigherPriorityState,
           "active OTA, unsafe runtime health and test modes cancel by priority");
 
-    fxe::ManualMillis::SetNowMs(10U * 60U * 1000U);
+    fxc::ManualMillis::SetNowMs(10U * 60U * 1000U);
     priority.Update(
         settings,
-        fxe::ManualMillis::NowMs(),
+        fxc::ManualMillis::NowMs(),
         firmware::SleepSuppression::HigherPriority);
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     priority.Update(
         settings,
-        fxe::ManualMillis::NowMs(),
+        fxc::ManualMillis::NowMs(),
         firmware::SleepSuppression::Allow);
     Check(priority.GetState() == firmware::SleepState::Awake,
           "priority suppression resets idle time instead of re-sleeping immediately");
@@ -527,7 +527,7 @@ void CheckSleepLifecycleOrchestration() {
 
 int main() {
     std::puts("[SLEEP_CONTROLLER_INTEGRATION] start");
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
 
     CheckTypedRequestsAndDeadline();
     CheckManualActivityKeepsTheOriginalEntry();

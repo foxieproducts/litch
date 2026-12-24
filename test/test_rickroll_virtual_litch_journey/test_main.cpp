@@ -6,9 +6,9 @@
 #include <cstring>
 #include <vector>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/checksum.hpp"
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/checksum.hpp"
+#include "fxc/byte_order.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/litchcraft_animation.hpp"
 #include "modules/litchcraft_frame_store.hpp"
@@ -115,7 +115,7 @@ std::array<uint8_t, Size> DecodeRgbFixture(const char* const encoded,
         accumulator &= bits == 0U ? 0U : (UINT32_C(1) << bits) - 1U;
     }
     Check(written == output.size(), "exact app RGB fixture decodes completely");
-    Check(fxe::Crc32(output.data(), output.size()) == expectedCrc,
+    Check(fxc::Crc32(output.data(), output.size()) == expectedCrc,
           "VirtualLitch fixture matches the exact app preset payload CRC");
     return output;
 }
@@ -318,8 +318,8 @@ void CheckDirectionalGeometry(const store::Frame& frame,
 }
 
 void RickrollStreamTraversesVirtualLitchV3() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     const auto rgb = DecodeRgb();
 
     Medium medium;
@@ -490,8 +490,8 @@ void RickrollStreamTraversesVirtualLitchV3() {
 }
 
 void BouncingBalls256TraversesVirtualLitchV3() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     const auto rgb = DecodeBouncingBallsRgb();
 
     Medium medium;
@@ -614,8 +614,8 @@ void BouncingBalls256TraversesVirtualLitchV3() {
 }
 
 void NormalStorePlaybackControlsTraverseVirtualLitchV3() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
 
     Medium medium;
     store::FrameStore frames(medium.Ops());
@@ -811,8 +811,8 @@ void StoreBrushCheckpoint(runtime::VirtualLitchSession& board,
 }
 
 void FreshBlankStorePaintTraversesVirtualLitchV3() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     store::StoreReceiver receiver(frames);
@@ -859,8 +859,8 @@ void FreshBlankStorePaintTraversesVirtualLitchV3() {
 }
 
 void MissingStoreRootCannotUseRetiredCanvasOnVirtualLitchV3() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     virtual_litch_config config{};
     virtual_litch_default_config(&config);
     config.hardware = VIRTUAL_LITCH_HARDWARE_V3;
@@ -902,8 +902,8 @@ void MissingStoreRootCannotUseRetiredCanvasOnVirtualLitchV3() {
     std::array<uint8_t, 15U> bulk{};
     bulk[0] = modules::LitchcraftSession::MAGIC;
     bulk[1] = modules::LitchcraftSession::BULK_REPLACE;
-    fxe::WriteU32LE(art.SessionId(), bulk.data() + 2U);
-    fxe::WriteU16LE(2U, bulk.data() + 6U);
+    fxc::WriteU32LE(art.SessionId(), bulk.data() + 2U);
+    fxc::WriteU16LE(2U, bulk.data() + 6U);
     bulk[10] = 1U;
     bulk[11] = 1U;
     bulk[12] = 0U;
@@ -922,8 +922,8 @@ void MissingStoreRootCannotUseRetiredCanvasOnVirtualLitchV3() {
 }
 
 void LostStoreDuringPickCannotRestoreRetiredCanvasOnVirtualLitchV3() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     stream::FrameStream pager;
     store::Manifest manifest{};
     manifest.frameCount = 1U;
@@ -988,8 +988,8 @@ void LostStoreDuringPickCannotRestoreRetiredCanvasOnVirtualLitchV3() {
 }
 
 void StoreBrushPickAndDelayedSaveTraversesVirtualLitchV3() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     store::Manifest manifest{};
@@ -1033,7 +1033,7 @@ void StoreBrushPickAndDelayedSaveTraversesVirtualLitchV3() {
               board.Advance(20U) == VIRTUAL_LITCH_OK &&
               board.SemanticFrame().board[source][0U].r == 255U &&
               pager.HasUnpersistedEdit() &&
-              !pager.EditSaveReady(fxe::ManualMillis::NowMs()),
+              !pager.EditSaveReady(fxc::ManualMillis::NowMs()),
           "first Hall placement paints visibly before any flash save");
     StoreBrushCheckpoint(board, "first-brush", "accepted", "hold-or-lift", "2s-pick");
     Check(board.Advance(1000U) == VIRTUAL_LITCH_OK &&
@@ -1063,10 +1063,10 @@ void StoreBrushPickAndDelayedSaveTraversesVirtualLitchV3() {
               board.Advance(20U) == VIRTUAL_LITCH_OK,
           "lifting the destination ends its stroke before another color pick");
     Check(frames.Generation() == savedGeneration &&
-              !pager.EditSaveReady(fxe::ManualMillis::NowMs() + 4900U),
+              !pager.EditSaveReady(fxc::ManualMillis::NowMs() + 4900U),
           "multiple gestures remain one quiet-period Store write");
     const bool advancedToSave = board.Advance(5000U) == VIRTUAL_LITCH_OK;
-    const bool saveReady = pager.EditSaveReady(fxe::ManualMillis::NowMs());
+    const bool saveReady = pager.EditSaveReady(fxc::ManualMillis::NowMs());
     const auto saveResult = ServiceOne(pager, frames);
     Check(advancedToSave && saveReady &&
               saveResult != stream::FrameStream::ServiceResult::IoFailure &&
@@ -1083,8 +1083,8 @@ void StoreBrushPickAndDelayedSaveTraversesVirtualLitchV3() {
 }
 
 void StoreCommitPaintRetryTraversesVirtualLitchV3() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     store::Manifest manifest{};
@@ -1168,8 +1168,8 @@ void StoreCommitPaintRetryTraversesVirtualLitchV3() {
               nullptr, nextFrame, encoded.data(), encoded.size(), encodedSize),
           "replacement frame uses the production wire codec");
     std::vector<uint8_t> body(store::WIRE_RECORD_HEADER_BYTES + encodedSize);
-    fxe::WriteU16LE(static_cast<uint16_t>(encodedSize), body.data());
-    fxe::WriteU32LE(fxe::Crc32(encoded.data(), encodedSize), body.data() + 2U);
+    fxc::WriteU16LE(static_cast<uint16_t>(encodedSize), body.data());
+    fxc::WriteU32LE(fxc::Crc32(encoded.data(), encodedSize), body.data() + 2U);
     std::copy_n(encoded.data(), encodedSize,
                 body.data() + store::WIRE_RECORD_HEADER_BYTES);
     const auto packet = [session](const uint8_t op, const uint16_t transfer,
@@ -1178,33 +1178,33 @@ void StoreCommitPaintRetryTraversesVirtualLitchV3() {
         bytes[0U] = 0x4dU;
         bytes[1U] = 2U;
         bytes[2U] = op;
-        fxe::WriteU32LE(session, bytes.data() + 3U);
-        fxe::WriteU16LE(transfer, bytes.data() + 7U);
+        fxc::WriteU32LE(session, bytes.data() + 3U);
+        fxc::WriteU16LE(transfer, bytes.data() + 7U);
         return bytes;
     };
     const auto begin = [&](const uint16_t transfer, const uint32_t crc) {
         auto bytes = packet(store::STORE_BEGIN, transfer, 53U);
-        fxe::WriteU32LE(frames.Generation(), bytes.data() + 9U);
-        fxe::WriteU32LE(static_cast<uint32_t>(body.size()), bytes.data() + 13U);
-        fxe::WriteU32LE(crc, bytes.data() + 17U);
-        fxe::WriteU16LE(1U, bytes.data() + 21U);
+        fxc::WriteU32LE(frames.Generation(), bytes.data() + 9U);
+        fxc::WriteU32LE(static_cast<uint32_t>(body.size()), bytes.data() + 13U);
+        fxc::WriteU32LE(crc, bytes.data() + 17U);
+        fxc::WriteU16LE(1U, bytes.data() + 21U);
         bytes[23U] = 3U;
         bytes[24U] = 1U;
-        fxe::WriteU32LE(1U, bytes.data() + 25U);
+        fxc::WriteU32LE(1U, bytes.data() + 25U);
         return bytes;
     };
     const auto chunk = [&](const uint16_t transfer) {
         auto bytes = packet(store::STORE_CHUNK, transfer, 13U + body.size());
-        fxe::WriteU32LE(0U, bytes.data() + 9U);
+        fxc::WriteU32LE(0U, bytes.data() + 9U);
         std::copy(body.begin(), body.end(), bytes.begin() + 13U);
         return bytes;
     };
     const auto commit = [&](const uint16_t transfer) {
         auto bytes = packet(store::STORE_COMMIT, transfer, 13U);
-        fxe::WriteU32LE(static_cast<uint32_t>(body.size()), bytes.data() + 9U);
+        fxc::WriteU32LE(static_cast<uint32_t>(body.size()), bytes.data() + 9U);
         return bytes;
     };
-    const auto badBegin = begin(41U, fxe::Crc32(body.data(), body.size()) ^ 1U);
+    const auto badBegin = begin(41U, fxc::Crc32(body.data(), body.size()) ^ 1U);
     const auto badChunk = chunk(41U);
     const auto badCommit = commit(41U);
     store::StoreIngressResult response{};
@@ -1231,7 +1231,7 @@ void StoreCommitPaintRetryTraversesVirtualLitchV3() {
     const auto cancel = packet(store::STORE_CANCEL, 41U, 9U);
     receiver.Handle(cancel.data(), cancel.size(), 7U, response);
 
-    const auto goodBegin = begin(42U, fxe::Crc32(body.data(), body.size()));
+    const auto goodBegin = begin(42U, fxc::Crc32(body.data(), body.size()));
     const auto goodChunk = chunk(42U);
     const auto goodCommit = commit(42U);
     receiver.Handle(goodBegin.data(), goodBegin.size(), 7U, response);
@@ -1335,8 +1335,8 @@ void UploadRickrollWire(store::FrameStore& frames,
               "RR ingress uses the app's adjacent-predecessor canonical record policy");
         const size_t offset = body.size();
         body.resize(offset + store::WIRE_RECORD_HEADER_BYTES + size);
-        fxe::WriteU16LE(static_cast<uint16_t>(size), body.data() + offset);
-        fxe::WriteU32LE(fxe::Crc32(record.data(), size), body.data() + offset + 2U);
+        fxc::WriteU16LE(static_cast<uint16_t>(size), body.data() + offset);
+        fxc::WriteU32LE(fxc::Crc32(record.data(), size), body.data() + offset + 2U);
         std::copy_n(record.data(), size, body.data() + offset + store::WIRE_RECORD_HEADER_BYTES);
         previous = frame;
     }
@@ -1344,17 +1344,17 @@ void UploadRickrollWire(store::FrameStore& frames,
     const auto packet = [](uint8_t op, size_t size) {
         std::vector<uint8_t> bytes(size, 0U);
         bytes[0U] = 0x4dU; bytes[1U] = 2U; bytes[2U] = op;
-        fxe::WriteU32LE(1U, bytes.data() + 3U);
-        fxe::WriteU16LE(1U, bytes.data() + 7U);
+        fxc::WriteU32LE(1U, bytes.data() + 3U);
+        fxc::WriteU16LE(1U, bytes.data() + 7U);
         return bytes;
     };
     auto begin = packet(store::STORE_BEGIN, 53U);
-    fxe::WriteU32LE(frames.Generation(), begin.data() + 9U);
-    fxe::WriteU32LE(static_cast<uint32_t>(body.size()), begin.data() + 13U);
-    fxe::WriteU32LE(fxe::Crc32(body.data(), body.size()), begin.data() + 17U);
-    fxe::WriteU16LE(32U, begin.data() + 21U);
+    fxc::WriteU32LE(frames.Generation(), begin.data() + 9U);
+    fxc::WriteU32LE(static_cast<uint32_t>(body.size()), begin.data() + 13U);
+    fxc::WriteU32LE(fxc::Crc32(body.data(), body.size()), begin.data() + 17U);
+    fxc::WriteU16LE(32U, begin.data() + 21U);
     begin[23U] = 3U; begin[24U] = 7U; // active + playback-on-entry + predecessor
-    fxe::WriteU32LE(1U, begin.data() + 25U);
+    fxc::WriteU32LE(1U, begin.data() + 25U);
     for (size_t i = 0U; i < modules::LITCHCRAFT_DEFAULT_QUICK_PALETTE.size(); ++i) {
         const auto color = modules::LITCHCRAFT_DEFAULT_QUICK_PALETTE[i];
         begin[29U + i * 3U] = color.r;
@@ -1368,7 +1368,7 @@ void UploadRickrollWire(store::FrameStore& frames,
     for (size_t cursor = 0U; cursor < body.size();) {
         const size_t count = std::min<size_t>(180U, body.size() - cursor);
         auto chunk = packet(store::STORE_CHUNK, 13U + count);
-        fxe::WriteU32LE(static_cast<uint32_t>(cursor), chunk.data() + 9U);
+        fxc::WriteU32LE(static_cast<uint32_t>(cursor), chunk.data() + 9U);
         std::copy_n(body.data() + cursor, count, chunk.data() + 13U);
         receiver.Handle(chunk.data(), chunk.size(), 7U, result);
         Check(!result.responseReady || result.response[13U] == 0U,
@@ -1376,7 +1376,7 @@ void UploadRickrollWire(store::FrameStore& frames,
         cursor += count;
     }
     auto commit = packet(store::STORE_COMMIT, 13U);
-    fxe::WriteU32LE(static_cast<uint32_t>(body.size()), commit.data() + 9U);
+    fxc::WriteU32LE(static_cast<uint32_t>(body.size()), commit.data() + 9U);
     receiver.Handle(commit.data(), commit.size(), 7U, result);
     if (receiver.CommitPending()) receiver.RetryPendingCommit(result);
     Check(result.responseReady && result.response[13U] == 0U &&
@@ -1441,7 +1441,7 @@ struct TimedPlayback final {
             Check(board.Advance(slice) == VIRTUAL_LITCH_OK,
                   "render/input clock continues during primitive flash latency");
             ms -= slice;
-            const uint32_t now = fxe::Millis();
+            const uint32_t now = fxc::Millis();
             const uint64_t hash = SubjectHash();
             if (hash != subjectHash) { subjectHash = hash; lastChangedMs = now; }
             longestHoldMs = std::max(longestHoldMs, now - lastChangedMs);
@@ -1461,7 +1461,7 @@ struct TimedPlayback final {
         if (operation[0] == 'r') { ++self.reads; self.readBytes += size; }
         if (operation[0] == 'w') ++self.writes;
         if (operation[0] == 's') ++self.syncs;
-        const uint32_t before = fxe::Millis();
+        const uint32_t before = fxc::Millis();
         // Retained clean-slot reads remain fast enough to prefetch 50ms RR.
         // Root/summary/verification access, writes and flushes model the slow
         // flash boundaries omitted by the old instantaneous native medium.
@@ -1494,8 +1494,8 @@ struct TimedPlayback final {
 
 void RickrollEraseUndoPlayAcrossSlowEditSaveVirtualLitchV3(
     const bool staged, const SlowSaveProbe probe = SlowSaveProbe::Original) {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     const auto rgb = DecodeRgb();
     Medium medium;
     store::FrameStore frames(medium.Ops());
@@ -1565,7 +1565,7 @@ void RickrollEraseUndoPlayAcrossSlowEditSaveVirtualLitchV3(
     board.Advance(1000U);
     const auto play = [&]() {
         uint8_t payload[6U] = {1U, static_cast<uint8_t>(art.SelectedFrame()), 0U, 0U, 0U, 0U};
-        fxe::WriteU32LE(pager.Generation(), payload + 2U);
+        fxc::WriteU32LE(pager.Generation(), payload + 2U);
         return art.ApplyConnectionOrdered(2U, payload, sizeof(payload), 1U);
     };
     Check(play() == modules::LitchcraftSession::Status::Ok,
@@ -1577,7 +1577,7 @@ void RickrollEraseUndoPlayAcrossSlowEditSaveVirtualLitchV3(
     // Replay accepted capture-Pause, Guard, Erase-all, Guard, Undo, Play.
     // This native path bypasses the mounted pointer gesture and RF transport.
     uint8_t select[6U] = {2U, static_cast<uint8_t>(art.SelectedFrame()), 0U, 0U, 0U, 0U};
-    fxe::WriteU32LE(pager.Generation(), select + 2U);
+    fxc::WriteU32LE(pager.Generation(), select + 2U);
     Check(art.ApplyConnectionOrdered(2U, select, sizeof(select), 1U) ==
               modules::LitchcraftSession::Status::Ok,
           "long-hold capture pins the current authored frame");
@@ -1592,8 +1592,8 @@ void RickrollEraseUndoPlayAcrossSlowEditSaveVirtualLitchV3(
     const uint32_t revision = pager.LiveRevision();
     const auto guard = [&]() {
         uint8_t payload[8U]{};
-        fxe::WriteU32LE(pager.Generation(), payload);
-        fxe::WriteU32LE(pager.LiveRevision(), payload + 4U);
+        fxc::WriteU32LE(pager.Generation(), payload);
+        fxc::WriteU32LE(pager.LiveRevision(), payload + 4U);
         return art.ApplyConnectionOrdered(8U, payload, sizeof(payload), 1U);
     };
     const uint8_t erase[] = {static_cast<uint8_t>(edited), 15U, 0U, 0U, 0U, 1U};
@@ -1622,7 +1622,7 @@ void RickrollEraseUndoPlayAcrossSlowEditSaveVirtualLitchV3(
     }
     Check(play() == modules::LitchcraftSession::Status::Ok && art.IsAnimationPlaying(),
           "second ordinary Play starts both clock and presented RR image");
-    const uint32_t playAt = fxe::Millis();
+    const uint32_t playAt = fxc::Millis();
     const uint32_t generation = frames.Generation();
     TimedPlayback timing{board, pager, frames};
     timing.subjectHash = timing.SubjectHash();
@@ -1641,9 +1641,9 @@ void RickrollEraseUndoPlayAcrossSlowEditSaveVirtualLitchV3(
     uint32_t saveReads = 0U;
     uint32_t saveWrites = 0U;
     uint32_t saveSyncs = 0U;
-    while (fxe::Millis() - playAt < 20000U) {
-        const bool save = pager.HasUnpersistedEdit() && pager.EditSaveReady(fxe::Millis());
-        const uint32_t started = fxe::Millis();
+    while (fxc::Millis() - playAt < 20000U) {
+        const bool save = pager.HasUnpersistedEdit() && pager.EditSaveReady(fxc::Millis());
+        const uint32_t started = fxc::Millis();
         const uint32_t calls = timing.accesses;
         const uint32_t reads = timing.reads, writes = timing.writes, syncs = timing.syncs;
         timing.inSave = save;
@@ -1655,7 +1655,7 @@ void RickrollEraseUndoPlayAcrossSlowEditSaveVirtualLitchV3(
         if (saveStarted == 0U && (frames.Generation() != generation ||
             (save && !pager.HasUnpersistedEdit()))) {
             saveStarted = started - playAt;
-            saveElapsed = fxe::Millis() - started;
+            saveElapsed = fxc::Millis() - started;
             saveCalls = timing.accesses - calls;
             saveReads = timing.reads - reads;
             saveWrites = timing.writes - writes;

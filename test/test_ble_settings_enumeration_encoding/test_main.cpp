@@ -11,18 +11,18 @@
 #include "modules/settings_registry.hpp"
 
 namespace modules::settings_enumeration_fixture_registry {
-const fxe::SettingDescriptor* g_descriptors = nullptr;
+const fxc::SettingDescriptor* g_descriptors = nullptr;
 size_t g_descriptorCount = 0U;
 bool g_useFixture = false;
 
-const fxe::SettingDescriptor* EnumerateAll(size_t& count) {
+const fxc::SettingDescriptor* EnumerateAll(size_t& count) {
     if (!g_useFixture) return settings_registry::EnumerateAll(count);
     count = g_descriptorCount;
     return g_descriptors;
 }
 
 uint32_t ReadCurrentUInt32(const SettingsStore& settings,
-                          const fxe::SettingDescriptor& descriptor) {
+                          const fxc::SettingDescriptor& descriptor) {
     return settings_registry::ReadCurrentUInt32(settings, descriptor);
 }
 } // namespace modules::settings_enumeration_fixture_registry
@@ -59,16 +59,16 @@ void Check(bool condition, const char* message) {
     std::printf("[FAIL] %s\n", message);
 }
 
-void UseFixture(const fxe::SettingDescriptor* descriptors, size_t count) {
+void UseFixture(const fxc::SettingDescriptor* descriptors, size_t count) {
     namespace fixture = modules::settings_enumeration_fixture_registry;
     fixture::g_useFixture = true;
     fixture::g_descriptors = descriptors;
     fixture::g_descriptorCount = count;
 }
 
-fxe::SettingDescriptor Descriptor(const char* key, fxe::SettingType type) {
-    return {key, type, fxe::SettingCategory::Behavior, 0U, nullptr,
-            0U, UINT32_MAX, nullptr, 0U, nullptr, fxe::VISIBLE_TO_APP};
+fxc::SettingDescriptor Descriptor(const char* key, fxc::SettingType type) {
+    return {key, type, modules::setting_category::Behavior, 0U, nullptr,
+            0U, UINT32_MAX, nullptr, 0U, nullptr, fxc::VISIBLE_TO_APP};
 }
 
 std::string Read(const SettingsStore& settings, size_t start,
@@ -82,16 +82,16 @@ std::string Read(const SettingsStore& settings, size_t start,
 
 void TestExactTypesEscapingAndRetiredIndices() {
     SettingsStore settings;
-    std::array<fxe::SettingDescriptor, 6U> descriptors = {
-        Descriptor("hidden", fxe::SettingType::Bool),
-        Descriptor("retired", fxe::SettingType::Bool),
-        Descriptor("count", fxe::SettingType::UInt32),
-        Descriptor("enabled", fxe::SettingType::Bool),
-        Descriptor("text", fxe::SettingType::String),
-        Descriptor("choice", fxe::SettingType::Enum),
+    std::array<fxc::SettingDescriptor, 6U> descriptors = {
+        Descriptor("hidden", fxc::SettingType::Bool),
+        Descriptor("retired", fxc::SettingType::Bool),
+        Descriptor("count", fxc::SettingType::UInt32),
+        Descriptor("enabled", fxc::SettingType::Bool),
+        Descriptor("text", fxc::SettingType::String),
+        Descriptor("choice", fxc::SettingType::Enum),
     };
-    descriptors[0].flags |= fxe::INTERNAL;
-    descriptors[1].flags |= fxe::RETIRED;
+    descriptors[0].flags |= fxc::INTERNAL;
+    descriptors[1].flags |= fxc::RETIRED;
     descriptors[2].defaultUint = UINT32_MAX;
     descriptors[3].defaultUint = 1U;
     descriptors[4].defaultStr = "";
@@ -122,7 +122,7 @@ void TestExactTypesEscapingAndRetiredIndices() {
 
 void TestPayloadBoundaryAndTransactionalRollback() {
     SettingsStore settings;
-    auto descriptor = Descriptor("x", fxe::SettingType::String);
+    auto descriptor = Descriptor("x", fxc::SettingType::String);
     UseFixture(&descriptor, 1U);
     size_t next = 0U;
     bool done = false;
@@ -146,8 +146,8 @@ void TestPayloadBoundaryAndTransactionalRollback() {
     Check(sawAcceptedBoundary && sawRejectedBoundary,
           "511-byte false-tail preview accepts its exact boundary and rolls back the next byte");
 
-    const auto small = Descriptor("small", fxe::SettingType::Bool);
-    std::array<fxe::SettingDescriptor, 2U> descriptors = {small, descriptor};
+    const auto small = Descriptor("small", fxc::SettingType::Bool);
+    std::array<fxc::SettingDescriptor, 2U> descriptors = {small, descriptor};
     UseFixture(descriptors.data(), descriptors.size());
     value.assign(400U, 'x');
     settings.Doc()["x"] = value.c_str();
@@ -221,7 +221,7 @@ void TestEmptyFailureAndRestart() {
     Check(Read(settings, 123U, next, done) == empty && next == 0U && done,
           "empty registry terminates from an arbitrary cursor");
 
-    auto descriptor = Descriptor("choice", fxe::SettingType::Enum);
+    auto descriptor = Descriptor("choice", fxc::SettingType::Enum);
     std::array<const char*, 255U> options;
     options.fill("");
     descriptor.allowedValues = options.data();
@@ -230,7 +230,7 @@ void TestEmptyFailureAndRestart() {
     Check(Read(settings, 0U, next, done) == empty && next == 0U && done,
           "former JSON slot overflow remains a terminal fallback after descriptor rollback");
 
-    descriptor = Descriptor("enabled", fxe::SettingType::Bool);
+    descriptor = Descriptor("enabled", fxc::SettingType::Bool);
     UseFixture(&descriptor, 1U);
     Check(Read(settings, 0U, next, done, true) == empty && next == 0U && done,
           "SDK value-length failure retains the empty terminal fallback");

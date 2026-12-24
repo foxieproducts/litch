@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <string_view>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/board_owner_pairing_runtime.hpp"
 
@@ -52,12 +52,12 @@ struct Fixture {
     Persistence persistence;
     Runtime runtime{persistence};
     Fixture(Record record = Record::Absent) {
-        fxe::ManualMillis::SetNowMs(100U);
+        fxc::ManualMillis::SetNowMs(100U);
         runtime.Boot(record, {true, uint8_t(record == Record::Active ? 1U : 0U)}, true);
     }
-    void Advance(uint32_t ms) { fxe::ManualMillis::AdvanceMs(ms); runtime.Poll(); }
+    void Advance(uint32_t ms) { fxc::ManualMillis::AdvanceMs(ms); runtime.Poll(); }
     bool Edge(uint8_t end, bool isX, bool down) {
-        return runtime.ObserveButton({end, isX, down, fxe::Millis()});
+        return runtime.ObserveButton({end, isX, down, fxc::Millis()});
     }
     void Save() {
         persistence.outcome = Persistence::Outcome::Saved;
@@ -626,7 +626,7 @@ void TestAlreadyClearAcknowledgementAndAuthority() {
 void TestClearCosmeticDeadlineWhilePersistenceStalls() {
     for (const uint32_t start : {100U, UINT32_MAX - 1000U}) {
         Fixture f(Record::Active);
-        fxe::ManualMillis::SetNowMs(start);
+        fxc::ManualMillis::SetNowMs(start);
         f.runtime.SelectLocalClear(21U, 0U);
         f.Edge(0U, true, true); f.Edge(0U, false, true); f.Advance(2000U);
         f.Advance(1999U);
@@ -655,7 +655,7 @@ void TestClearCosmeticDeadlineWhilePersistenceStalls() {
 
 } // namespace
 int main() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     TestClaimFreshnessAndWindow();
     TestIdentityAndRetirement();
     TestEitherEndConsentLease();

@@ -41,7 +41,7 @@ bool GameStateMachine::TryGetSettleElapsedAndDurationMs(uint32_t& outElapsedMs,
                                           : m_activeSettleDurationMs;
     const uint32_t duration = (settleDurationMs == 0U) ? 1U : settleDurationMs;
     const uint32_t startMs = m_settleTimer.DeadlineMs() - duration;
-    const fxe::ElapsedTime sinceStart(startMs);
+    const fxc::ElapsedTime sinceStart(startMs);
     const uint32_t elapsed = sinceStart.ElapsedMs();
     outElapsedMs = (elapsed > duration) ? duration : elapsed;
     outDurationMs = duration;
@@ -49,7 +49,7 @@ bool GameStateMachine::TryGetSettleElapsedAndDurationMs(uint32_t& outElapsedMs,
 }
 
 void GameStateMachine::ResetForExternalEngineMutation() {
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     ResetOptions options;
     options.stabilizePlacement = true;
     options.resetHumanSettlePolicy = false;
@@ -61,7 +61,7 @@ void GameStateMachine::ResetForExternalEngineMutation() {
 }
 
 void GameStateMachine::ApplyPhysicalOccupancySnapshot(const uint64_t occ64) {
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     if (m_guidedSetupHold) {
         // On restore the first Hall sample measures placement; the saved move
         // can progress only after a settled match and durable release.
@@ -114,7 +114,7 @@ void GameStateMachine::ApplyPhysicalOccupancySnapshot(const uint64_t occ64) {
 
     m_lastInteractionElapsed.Reset();
     if (!restoredCpuPlan && m_config.placementStableRequiredMs != 0U) {
-        m_lastInteractionElapsed = fxe::ElapsedTime(nowMs - m_config.placementStableRequiredMs);
+        m_lastInteractionElapsed = fxc::ElapsedTime(nowMs - m_config.placementStableRequiredMs);
     }
 }
 
@@ -123,7 +123,7 @@ void GameStateMachine::Tick() {
         UpdatePlacementMode();
         return;
     }
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     RetireExpiredAllPiecesFlash(nowMs);
     auto& reveal = m_renderState.legalDestinationReveal;
     if (reveal.Started() && nowMs - reveal.StartMs() >= LEGAL_DESTINATION_REVEAL_MS) {
@@ -193,7 +193,7 @@ void GameStateMachine::Tick() {
     }
     auto& promotion = m_renderState.promotionConfirmation;
     if (promotion.square < 64U &&
-        fxe::Millis() - promotion.startedAtMs >= PromotionConfirmation::NOTICE_MS) {
+        fxc::Millis() - promotion.startedAtMs >= PromotionConfirmation::NOTICE_MS) {
         promotion = {};
     }
 

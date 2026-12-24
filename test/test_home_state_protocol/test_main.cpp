@@ -11,7 +11,7 @@
 #include "modules/ble_settings_value_codec.hpp"
 #include "modules/settings_registry.hpp"
 #include <string>
-#include "foxie_embedded/console.hpp"
+#include "fxc/console.hpp"
 
 namespace {
 
@@ -91,9 +91,9 @@ void TestBoardBootstrapRetainsIndicesAndLogicalPalette() {
     for (size_t i = 0U; i < count; ++i) {
         const auto& descriptor = descriptors[i];
         if (!modules::ble_settings_value_codec::IsAppVisible(descriptor)) continue;
-        if (descriptor.type == fxe::SettingType::UInt32) settings.Doc()[descriptor.key] = descriptor.max;
-        if (descriptor.type == fxe::SettingType::Bool) settings.Doc()[descriptor.key] = false;
-        if (descriptor.type == fxe::SettingType::Enum) {
+        if (descriptor.type == fxc::SettingType::UInt32) settings.Doc()[descriptor.key] = descriptor.max;
+        if (descriptor.type == fxc::SettingType::Bool) settings.Doc()[descriptor.key] = false;
+        if (descriptor.type == fxc::SettingType::Enum) {
             const char* longest = descriptor.defaultStr;
             for (uint8_t j = 0U; j < descriptor.allowedCount; ++j) {
                 if (std::strlen(descriptor.allowedValues[j]) > std::strlen(longest)) longest = descriptor.allowedValues[j];
@@ -125,7 +125,7 @@ void TestSharedPublicationQuietFallbackAndRecovery() {
     BootstrapSerialSink serial;
     BootstrapBleSink ble;
     firmware_internal::HybridConsoleTransport transport(serial, ble);
-    fxe::Console console(transport, {.installBuiltins = false});
+    fxc::Console console(transport, {.installBuiltins = false});
     const auto health = modules::FormatBoardHealth(
         {}, modules::PersistenceDegradation::None, {});
     auto lastHealth = health;

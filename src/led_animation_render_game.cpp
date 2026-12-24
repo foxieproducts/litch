@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_reset_hold_policy.hpp"
 #include "modules/orientation.hpp"
 #include "modules/quick_settings_items.hpp"
@@ -138,17 +138,22 @@ void LedAnimationRenderer::ComposeGame(LedAnimationPresentation& presentation,
         m_controlFeedback.ApplyEvents(presentation.controlEvents);
         if (identify || restart) controls.scene = modules::ControlFeedbackScene::Suppressed;
         m_controlFeedback.Compose(controls, ownership.status);
+        if (game.newGameCueStart && controls.scene == modules::ControlFeedbackScene::Play &&
+            !inputs.litchcraftActive && !inputs.menuActive && !presentation.resetHold.active &&
+            !runtime::IsRuntimeHealthPlayPaused(presentation.health)) {
+            modules::ControlLedFeedback::ComposeNewGameCue(
+                result.receipt.frameStartedMs - *game.newGameCueStart,
+                presentation.settings.minimalAnimations, m_status, ownership.status);
+        }
         if (pairingAllowed) modules::BoardOwnerPairingRuntime::ComposePhysicalCue(
             presentation.pairing, ownership.status, controlSwap);
         if (presentation.startupPieceAccent && !m_startupAccentStarted) {
             m_startupAccent.Begin();
             m_startupAccentStarted = true;
         }
-        const bool ambientReady = !m_profile->hasLightSensors ||
-            !presentation.output.autoBrightness || presentation.output.ambientUsable;
         m_startupPieceScale256 = m_startupAccent.Update(presentation.startupBoardObserved ||
             presentation.boardObservationSequence != 0U,
-            snapshot.board.physicalOccupiedMask, ambientReady, ownership.ordinaryPieces != 0U,
+            snapshot.board.physicalOccupiedMask, ownership.ordinaryPieces != 0U,
             !m_boot.IsComplete() || presentation.initialStoreModePending);
         if (presentation.quickSettingsActive &&
             presentation.menuSelection == modules::quick_settings_items::WHITE_SQUARES) {

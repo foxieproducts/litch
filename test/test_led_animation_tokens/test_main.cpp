@@ -4,7 +4,7 @@
 #include "modules/animation_timing.hpp"
 #include "modules/board_led_frame.hpp"
 #include "firmware/led_animation_task.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/neopixel_led_renderer.hpp"
 #include "modules/engine_derived_state.hpp"
 #include "modules/led_render_policy.hpp"
@@ -75,8 +75,8 @@ int main() {
     std::puts("[LED_ANIMATION_TOKENS] start");
 
     {
-        fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-        fxe::ManualMillis::SetNowMs(100U);
+        fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+        fxc::ManualMillis::SetNowMs(100U);
         const auto profile = hardware::BoardHardwareProfileFor(hardware::BoardRevision::V3_3S3);
         hardware::NeoPixelLedRenderer output(256U, 47U, 44U, 33U, true);
         firmware::LedAnimationTask task;
@@ -110,7 +110,7 @@ int main() {
         Check(firmware::LedAnimationTaskTestPeer::Take(task), "Identify captured by animation task");
         firmware::LedAnimationFrameResult first;
         firmware::LedAnimationTaskTestPeer::Render(task, first);
-        fxe::ManualMillis::SetNowMs(400U);
+        fxc::ManualMillis::SetNowMs(400U);
         task.Publish(source);
         Check(firmware::LedAnimationTaskTestPeer::Take(task), "unchanged owner scene reaches animation task");
         firmware::LedAnimationFrameResult during;
@@ -121,7 +121,7 @@ int main() {
             return count;
         };
         Check(blue(during.grid) != 0U, "Identify is rendered after unchanged publication");
-        fxe::ManualMillis::SetNowMs(3100U);
+        fxc::ManualMillis::SetNowMs(3100U);
         task.Publish(source);
         Check(firmware::LedAnimationTaskTestPeer::Take(task), "expiry frame receives unchanged scene");
         firmware::LedAnimationFrameResult expired;
@@ -130,13 +130,13 @@ int main() {
         Check(firmware::LedAnimationTaskTestPeer::DuckReminder(task) == duckMask,
               "Duck relocation attention resumes without the expired Identify foreground");
 
-        fxe::ManualMillis::SetNowMs(3300U);
+        fxc::ManualMillis::SetNowMs(3300U);
         owner.Start(7U, {0U, 0U, 255U}, false, 3000U, 3300U);
         source.identify = owner.Capture();
         task.Publish(source); firmware::LedAnimationTaskTestPeer::Take(task);
         firmware::LedAnimationFrameResult started;
         firmware::LedAnimationTaskTestPeer::Render(task, started);
-        fxe::ManualMillis::SetNowMs(3600U);
+        fxc::ManualMillis::SetNowMs(3600U);
         task.Publish(source); firmware::LedAnimationTaskTestPeer::Take(task);
         firmware::LedAnimationFrameResult visible;
         firmware::LedAnimationTaskTestPeer::Render(task, visible);
@@ -147,38 +147,38 @@ int main() {
         firmware::LedAnimationTaskTestPeer::Render(task, stopped);
         Check(blue(stopped.grid) == 0U, "Stop removes Identify after unchanged publications");
 
-        fxe::ManualMillis::SetNowMs(4000U);
+        fxc::ManualMillis::SetNowMs(4000U);
         owner.Start(7U, {0U, 0U, 255U}, false, 3000U, 4000U);
         source.identify = owner.Capture();
         task.Publish(source); firmware::LedAnimationTaskTestPeer::Take(task);
         firmware::LedAnimationFrameResult beforeScene;
         firmware::LedAnimationTaskTestPeer::Render(task, beforeScene);
         source.scene.emplace<firmware::OtaLedScene>();
-        fxe::ManualMillis::SetNowMs(4300U);
+        fxc::ManualMillis::SetNowMs(4300U);
         task.Publish(source); firmware::LedAnimationTaskTestPeer::Take(task);
         firmware::LedAnimationFrameResult special;
         firmware::LedAnimationTaskTestPeer::Render(task, special);
-        fxe::ManualMillis::SetNowMs(7000U);
+        fxc::ManualMillis::SetNowMs(7000U);
         source.scene.emplace<firmware::GameLedPresentation>();
         task.Publish(source); firmware::LedAnimationTaskTestPeer::Take(task);
         firmware::LedAnimationFrameResult resumed;
         firmware::LedAnimationTaskTestPeer::Render(task, resumed);
         Check(blue(resumed.grid) == 0U, "expired Identify cannot return after special scene");
 
-        fxe::ManualMillis::SetNowMs(8000U);
+        fxc::ManualMillis::SetNowMs(8000U);
         owner.Start(7U, {0U, 0U, 255U}, false, 3000U, 8000U);
         source.identify = owner.Capture();
         task.Publish(source); firmware::LedAnimationTaskTestPeer::Take(task);
         firmware::LedAnimationFrameResult beforeMenu;
         firmware::LedAnimationTaskTestPeer::Render(task, beforeMenu);
-        fxe::ManualMillis::SetNowMs(8100U);
+        fxc::ManualMillis::SetNowMs(8100U);
         source.quickSettingsActive = true;
         source.menu.SetOwner(modules::UiOwner::P1);
         source.menu.ShowMessage("3", {255U, 0U, 0U}, {});
         task.Publish(source); firmware::LedAnimationTaskTestPeer::Take(task);
         firmware::LedAnimationFrameResult menuStart;
         firmware::LedAnimationTaskTestPeer::Render(task, menuStart);
-        fxe::ManualMillis::SetNowMs(8400U);
+        fxc::ManualMillis::SetNowMs(8400U);
         task.Publish(source); firmware::LedAnimationTaskTestPeer::Take(task);
         firmware::LedAnimationFrameResult menuVisible;
         firmware::LedAnimationTaskTestPeer::Render(task, menuVisible);
@@ -207,8 +207,8 @@ int main() {
     {
         // Retain one real published position while the independent animation
         // owner keeps sampling, as on a stationary physical board.
-        fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-        fxe::ManualMillis::SetNowMs(1000U);
+        fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+        fxc::ManualMillis::SetNowMs(1000U);
         constexpr uint8_t victim = 27U;
         constexpr uint64_t victimBit = UINT64_C(1) << victim;
         constexpr uint64_t occupancy = (UINT64_C(1) << 4U) | victimBit |
@@ -241,7 +241,7 @@ int main() {
         game.interaction = runtime::CaptureInteractionModelPresentation(sm, snapshot);
         bool sawBright=false,sawDim=false;
         for (uint32_t age = 0U; age < 2500U; age += 33U) {
-            fxe::ManualMillis::SetNowMs(1000U+age);
+            fxc::ManualMillis::SetNowMs(1000U+age);
             if (age==0U || age==990U) {
                 task.Publish(scene);
                 Check(firmware::LedAnimationTaskTestPeer::Take(task), "capture scene reaches independent owner");
@@ -269,7 +269,7 @@ int main() {
             {359U}, {360U}, {479U}, {480U}, {1199U}, {1200U},
         };
         for (const auto boundary : boundaries) {
-            fxe::ManualMillis::SetNowMs(1000U + boundary.age);
+            fxc::ManualMillis::SetNowMs(1000U + boundary.age);
             firmware::LedAnimationFrameResult frame;
             firmware::LedAnimationTaskTestPeer::Render(task, frame);
             const auto pixel = firmware::LedAnimationTaskTestPeer::Square(task, victim);
@@ -282,7 +282,7 @@ int main() {
                   "capture fade, black gap, both amber strikes, and dim rests hold their exact boundary");
         }
         for (uint32_t age=3000U; age<5400U; age+=100U) {
-            fxe::ManualMillis::SetNowMs(1000U+age);
+            fxc::ManualMillis::SetNowMs(1000U+age);
             sm.ReplayHintMove();
             const auto refreshed=runtime::BuildInteractionModelSnapshot({
                 .stateMachine=&sm, .derived=&derived,
@@ -312,7 +312,7 @@ int main() {
             Check(task.FinishCapture() != 0U && firmware::LedAnimationTaskTestPeer::Take(task),
                   "retained scene is admitted after capture backpressure");
         }
-        fxe::ManualMillis::SetNowMs(10000U);
+        fxc::ManualMillis::SetNowMs(10000U);
         firmware::LedAnimationFrameResult delayed;
         firmware::LedAnimationTaskTestPeer::Render(task, delayed);
         auto square = firmware::LedAnimationTaskTestPeer::Square(task,victim);
@@ -326,7 +326,7 @@ int main() {
         task.Publish(scene); Check(firmware::LedAnimationTaskTestPeer::Take(task), "Identify scene is admitted");
         firmware::LedAnimationFrameResult foreground;
         firmware::LedAnimationTaskTestPeer::Render(task, foreground);
-        fxe::ManualMillis::SetNowMs(10600U);
+        fxc::ManualMillis::SetNowMs(10600U);
         firmware::LedAnimationFrameResult afterIdentify;
         firmware::LedAnimationTaskTestPeer::Render(task, afterIdentify);
         square = firmware::LedAnimationTaskTestPeer::Square(task,victim);

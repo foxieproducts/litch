@@ -17,7 +17,29 @@ The app does not write a persistent incident log.
 Reports can include the app and operating system versions, Bluetooth permission status, recent actions and errors, and board firmware information when available. The [app privacy policy](../../app/assets/privacy/foxie_litch_privacy_policy.md) describes what support receives and how long it is kept. See [Support](../../SUPPORT.md) for the contact address.
 
 
-### Optional private incident crash evidence
+## Collection and access
+
+The app uses one ten-second deadline for the three read-only requests. Each
+reply echoes its request ID. A timeout may leave an issued Bluetooth operation
+in progress. The collector reports busy until that operation finishes.
+Changing connections discards the old results. Loss of owner proof suppresses
+private data even if the response arrived before the native send completed.
+
+| Section | Request | Reply |
+| --- | --- | --- |
+| Public health | 0x45, kind 0 | 106 bytes, version 2. Field validity indicates which observations are available. |
+| Private action history | 0x44, kind 0 | 80-byte header and at most 20 typed 20-byte rows. |
+| Private incident | 0x44, kind 1 | 136 bytes, or 180 with the crash extension below. |
+
+Litch permits only the public section before owner verification and in
+recovery mode. Support does not pair, reconnect or override update traffic.
+The separate same-owner OTA retry read has a 700 ms deadline. Raw console
+text and local trace files are separate from these packets. The
+[app service](../../app/lib/src/services/litch_ble_service.dart) and
+[firmware capture adapter](../../src/firmware_support_diagnostics.cpp)
+supply product policy and hardware observations to Cortex.
+
+## Optional private incident crash evidence
 
 For private opcode 0x44, kind 1, a six-byte request with a nonzero request ID
 of the form `0xD1000000 | counter24` opts into a 44-byte extension. The full

@@ -5,8 +5,9 @@
 #include <cstdint>
 #include <ArduinoJson.h>
 
-#include "foxie_embedded/fixed_string.hpp"
-#include "foxie_embedded/setting_descriptor.hpp"
+#include "fxc/fixed_string.hpp"
+#include "fxc/setting_descriptor.hpp"
+#include "fxc/support_transfer.hpp"
 #include "modules/ble_console_input_buffer.hpp"
 #include "modules/ble_identify_session.hpp"
 #include "modules/board_identity_persistence.hpp"
@@ -412,6 +413,14 @@ class BleService {
     void OnLitchcraftSubscription(uint16_t value);
     void OnConnectionSessionWrite(const uint8_t* data, size_t len);
     void OnConnectionSessionSubscription(uint16_t value);
+    bool HasPieceWakeHardware() const {
+        using Revision = ble_device_capabilities::HardwareRevision;
+        return m_hardwareRevision == Revision::V3 || m_hardwareRevision == Revision::V3_3;
+    }
+    bool SupportsPieceWakeReadback() const {
+        return HasPieceWakeHardware() && m_pieceWakeStreamToken != 0U &&
+               m_pieceWakeStreamToken == m_connectionSession.StreamToken();
+    }
     bool SupportsNoSettlingReadback() const {
         return m_noSettlingStreamToken != 0U && m_noSettlingStreamToken == m_connectionSession.StreamToken();
     }
@@ -502,6 +511,7 @@ class BleService {
     void DispatchConnectionObject(const ConnectionSession::ObjectCommand& object,
                                   uint32_t connectionEpoch);
     ObjectAdmission HandleConnectionSupportObject(const ConnectionSession::ObjectCommand& object, uint32_t connectionEpoch);
+    bool SupportAllowed(uint32_t epoch, bool publicOnly) const;
     void UpdateConnectionSupportOutput();
     ObjectAdmission HandleConnectionGuidedResumeObject(const ConnectionSession::ObjectCommand& object, uint32_t epoch);
     ObjectAdmission HandleConnectionGameHistoryObject(
@@ -536,7 +546,7 @@ class BleService {
     bool CompleteConnectionSessionCommand(
         uint32_t streamToken, uint32_t sequence, uint8_t opcode,
         const uint8_t* body, size_t bodySize,
-        fxe::OrderedReceiveWindow<
+        fxc::OrderedReceiveWindow<
             ConnectionSession::ORDERED_CAPACITY,
             ConnectionSession::INTERACTIVE_PACKET_BYTES>::Outcome outcome,
         uint32_t revision);
@@ -612,7 +622,7 @@ class BleService {
     bool TryDequeueConsoleInputChar(char& outChar);
     bool IsJsonEnvelope(const char* data, size_t len) const;
     bool ReadEnabledSetting(const SettingsStore& settings) const;
-    fxe::FixedString<32> ReadDeviceNameSetting(const SettingsStore& settings) const;
+    fxc::FixedString<32> ReadDeviceNameSetting(const SettingsStore& settings) const;
 
     BleEventQueue m_eventQueue;
     BleConnectionProjection m_connectionProjection;
@@ -652,7 +662,7 @@ class BleService {
     // One terminal continuation preserves a safety abort without allocating a
     // second JSON buffer or blocking the abort behind receiver credits.
     const char* m_connectionOtaDeferredTerminalStatus = nullptr;
-    fxe::FixedString<32> m_connectionOtaDeferredTerminalDetail;
+    fxc::FixedString<32> m_connectionOtaDeferredTerminalDetail;
     uint32_t m_connectionOtaRebootSequence = 0U;
     std::array<uint8_t, 512U> m_connectionLitchcraftInput{};
 #else
@@ -881,6 +891,7 @@ class BleService {
     GamePersistenceCoordinator* m_litchcraftGame=nullptr;
     ConnectionSession m_connectionSession;
     uint32_t m_noSettlingStreamToken = 0U;
+    uint32_t m_pieceWakeStreamToken = 0U;
     LinkObservation m_linkObservation{};
 #if defined(LITCH_BLE_OTA)
     ConnectionObjectBenchmark m_objectBenchmark;
@@ -921,12 +932,9 @@ class BleService {
     void* m_connectionGameHistoryOutputContext = nullptr;
     SupportCaptureCallback m_supportCapture = nullptr;
     void* m_supportCaptureContext = nullptr;
-    std::array<uint8_t, support_snapshot::CAPACITY> m_connectionSupportOutput{};
-    uint16_t m_connectionSupportSize = 0U;
-    uint16_t m_connectionSupportOffset = 0U;
-    uint32_t m_connectionSupportEpoch = 0U;
-    uint32_t m_connectionSupportRevision = 0U;
-    uint8_t m_connectionSupportCode = 0U;
+    using SupportTransfer = fxc::SupportTransfer<support_snapshot::CAPACITY>;
+    SupportTransfer m_connectionSupport{ConnectionSession::PUBLIC_SUPPORT_OBJECT_OPCODE,
+                                        ConnectionSession::SUPPORT_OBJECT_OPCODE};
     uint32_t m_connectedHintProviderEpoch = 0U;
     uint32_t m_connectedHintProviderToken = 0U;
     std::array<uint8_t, 85U> m_connectionResumeInput{};
@@ -987,8 +995,8 @@ class BleService {
     void PollLiveIngressStallDiagnostics();
 #endif
     std::atomic<uint32_t> m_consoleOutputOverflows = 0;
-    fxe::FixedString<32> m_deviceName = fxe::FixedString<32>(DEFAULT_DEVICE_NAME);
-    fxe::FixedString<24> m_peerAddress = fxe::FixedString<24>("");
+    fxc::FixedString<32> m_deviceName = fxc::FixedString<32>(DEFAULT_DEVICE_NAME);
+    fxc::FixedString<24> m_peerAddress = fxc::FixedString<24>("");
 };
 
 } // namespace modules

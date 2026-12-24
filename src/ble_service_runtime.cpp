@@ -7,7 +7,7 @@
 #include <NimBLEDevice.h>
 #endif
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include "modules/ble_service_internal.hpp"
 

@@ -2,7 +2,7 @@
 #include <cstring>
 #include <memory>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include <litch_max/chess_castling_patterns.hpp>
 #include <litch_max/chess_notation.hpp>
 #include "modules/classic_search_config.hpp"
@@ -140,7 +140,7 @@ void CheckFirstRootResourceBounds() {
     };
     modules::LitchMaxEngine engine;
     for (const auto& test : CASES) {
-        fxe::ManualMillis::SetNowMs(1000U);
+        fxc::ManualMillis::SetNowMs(1000U);
         Check(engine.SetFen(FEN), "bounded first-root stop fixture loads");
         char before[128]{};
         Check(engine.GetFen(before, sizeof(before)), "stop fixture captures authoritative exported position");
@@ -158,7 +158,7 @@ void CheckFirstRootResourceBounds() {
         config.progressObserver = {[](void* data, uint32_t) {
             auto& context = *static_cast<Context*>(data);
             if (context.cancel) context.engine->CancelThink();
-            if (context.deadline != 0U) fxe::ManualMillis::AdvanceMs(context.deadline + 1U);
+            if (context.deadline != 0U) fxc::ManualMillis::AdvanceMs(context.deadline + 1U);
         }, &context};
         config.candidateObserver = {[](void* data, const modules::ThinkCandidate& candidate) {
             if (candidate.source == modules::ThinkCandidateSource::Seed) return;
@@ -192,7 +192,7 @@ void CheckCpuDeadlineRetainsCompletedRoot() {
     // deadline. This catches a missing low/mid-level bound and clock wrap.
     for (const auto level : levels) {
         for (uint32_t turn = 0U; turn < 3U; ++turn) {
-            fxe::ManualMillis::SetNowMs(UINT32_MAX - 500U);
+            fxc::ManualMillis::SetNowMs(UINT32_MAX - 500U);
             modules::LitchMaxEngine engine;
             Check(engine.SetFen(FEN), "CPU deadline fixture loads");
             char before[128]{};
@@ -215,7 +215,7 @@ void CheckCpuDeadlineRetainsCompletedRoot() {
                 ++context.publications;
                 if (candidate.rootKind == context.stopAt && !context.completed.IsAvailable()) {
                     context.completed = candidate;
-                    fxe::ManualMillis::AdvanceMs(context.deadline);
+                    fxc::ManualMillis::AdvanceMs(context.deadline);
                 }
             }, &context};
             Check(engine.StartThink(config), "factory CPU profile starts");
@@ -241,7 +241,7 @@ void CheckCpuDeadlineRetainsCompletedRoot() {
                         stats.nodeCount, context.completed.completedDepth, context.publications);
         }
     }
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
 }
 
 void CheckFirstRootCompletionBoundary() {
@@ -357,7 +357,7 @@ void CheckReplyAwareFirstRoot() {
 void CheckCpuDeadlineRetainsPreliminaryRoot() {
     constexpr uint32_t levels[] = {3U, 4U, 11U};
     for (const auto level : levels) {
-        fxe::ManualMillis::SetNowMs(UINT32_MAX - 500U);
+        fxc::ManualMillis::SetNowMs(UINT32_MAX - 500U);
         modules::LitchMaxEngine engine;
         engine.Reset();
         char before[128]{};
@@ -372,7 +372,7 @@ void CheckCpuDeadlineRetainsPreliminaryRoot() {
             if (candidate.source == modules::ThinkCandidateSource::Seed) return;
             auto& context = *static_cast<Context*>(data);
             context.preliminary = candidate;
-            if (++context.publications == 1U) fxe::ManualMillis::AdvanceMs(context.deadline);
+            if (++context.publications == 1U) fxc::ManualMillis::AdvanceMs(context.deadline);
         }, &context};
         Check(engine.StartThink(config), "factory deadline can interrupt after the preliminary root");
         uint8_t progress = 0U;
@@ -394,7 +394,7 @@ void CheckCpuDeadlineRetainsPreliminaryRoot() {
         std::printf("[CPU_FACTORY_PRELIMINARY_DEADLINE] level=%u max_think_ms=%u nodes=%u publications=%u\n",
                     level, config.maxThinkMs, stats.nodeCount, context.publications);
     }
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
 }
 
 void CheckRootResults() {
@@ -550,7 +550,7 @@ void CheckOpeningRampJourney(const bool cpuBlack) {
     (void)std::remove(PATH);
     (void)std::remove("build/test_cpu_opening_ramp.json.bak");
     (void)std::remove("build/test_cpu_opening_ramp.json.tmp");
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = PATH;
     modules::SettingsStore settings(settingsConfig);
@@ -572,7 +572,7 @@ void CheckOpeningRampJourney(const bool cpuBlack) {
     auto dispatcher = std::make_unique<runtime::InteractionDispatcher>(state, *coordinator);
     const auto observe = [&](const uint64_t occupied) {
         (void)dispatcher->DispatchBoardObservation({
-            fxe::Millis(), state.GetLastBoardObservationSequence() + 1U,
+            fxc::Millis(), state.GetLastBoardObservationSequence() + 1U,
             state.GetPhysicalOccupancyMask() ^ occupied, occupied});
     };
     const auto tick = [&]() { state.Tick(); coordinator->Update(); };
@@ -582,7 +582,7 @@ void CheckOpeningRampJourney(const bool cpuBlack) {
         const auto historyBefore = coordinator->GetUndoHistoryMoveCount();
         uint64_t cpuTarget = 0U;
         const bool cpuPrompt = state.TryGetCpuMoveTargetOccupancyMask(cpuTarget);
-        fxe::ManualMillis::AdvanceMs(750U);
+        fxc::ManualMillis::AdvanceMs(750U);
         state.Tick();
         observe(state.GetPhysicalOccupancyMask() & ~(1ULL << from));
         coordinator->UpdateLegalDestinationsMask();
@@ -604,7 +604,7 @@ void CheckOpeningRampJourney(const bool cpuBlack) {
             observe(state.GetPhysicalOccupancyMask() | (1ULL << rookTo));
         }
         for (uint8_t i = 0U; i < 4U; ++i) {
-            fxe::ManualMillis::AdvanceMs(1U);
+            fxc::ManualMillis::AdvanceMs(1U);
             tick();
         }
         Check(coordinator->GetUndoHistoryMoveCount() == historyBefore + 1U,
@@ -661,7 +661,7 @@ void CheckOpeningRampJourney(const bool cpuBlack) {
         const uint32_t startsBefore = engine.cpuStarts;
         const bool alreadyAdmitted = state.HasQueuedCpuMove() || state.IsCpuThinkingActive();
         for (uint8_t i = 0U; i < 30U && !state.HasQueuedCpuMove(); ++i) {
-            fxe::ManualMillis::AdvanceMs(100U);
+            fxc::ManualMillis::AdvanceMs(100U);
             tick();
         }
         auto expected = modules::MakeThinkConfigForVsCpuLevel(
@@ -702,7 +702,7 @@ void CheckCpuDeliveryJourney(const uint32_t level, const uint32_t seed) {
     (void)std::remove(PATH);
     (void)std::remove("build/test_cpu_search_quality.json.bak");
     (void)std::remove("build/test_cpu_search_quality.json.tmp");
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = PATH;
     modules::SettingsStore settings(settingsConfig);
@@ -723,20 +723,20 @@ void CheckCpuDeliveryJourney(const uint32_t level, const uint32_t seed) {
     runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
     const auto observe = [&](const uint64_t occupied) {
         (void)dispatcher.DispatchBoardObservation({
-            fxe::Millis(), stateMachine.GetLastBoardObservationSequence() + 1U,
+            fxc::Millis(), stateMachine.GetLastBoardObservationSequence() + 1U,
             stateMachine.GetPhysicalOccupancyMask() ^ occupied, occupied});
     };
     observe(stateMachine.GetExpectedOccupancyMask());
     const auto play = [&](const char* move) {
         litch_max::ParsedUciMove parsed;
         Check(litch_max::TryParseUciMove(move, parsed), "journey move parses");
-        fxe::ManualMillis::AdvanceMs(750U);
+        fxc::ManualMillis::AdvanceMs(750U);
         stateMachine.Tick();
         observe(stateMachine.GetPhysicalOccupancyMask() & ~(1ULL << parsed.fromSquare));
         coordinator.UpdateLegalDestinationsMask();
         observe(stateMachine.GetPhysicalOccupancyMask() | (1ULL << parsed.toSquare));
         for (uint8_t tick = 0U; tick < 4U; ++tick) {
-            fxe::ManualMillis::AdvanceMs(1U);
+            fxc::ManualMillis::AdvanceMs(1U);
             stateMachine.Tick();
             coordinator.Update();
         }
@@ -759,7 +759,7 @@ void CheckCpuDeliveryJourney(const uint32_t level, const uint32_t seed) {
     settings.Doc()["VS_CPU_LEVEL"] = level;
     settings.NotifyDocChanged();
     for (uint8_t tick = 0U; tick < 20U && !stateMachine.HasQueuedCpuMove(); ++tick) {
-        fxe::ManualMillis::AdvanceMs(100U);
+        fxc::ManualMillis::AdvanceMs(100U);
         stateMachine.Tick();
         coordinator.Update();
     }
@@ -811,7 +811,7 @@ void CheckOpeningSearchJourney(const uint32_t level, const uint32_t seed,
     (void)std::remove(PATH);
     (void)std::remove("build/test_cpu_search_opening.json.bak");
     (void)std::remove("build/test_cpu_search_opening.json.tmp");
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = PATH;
     modules::SettingsStore settings(settingsConfig);
@@ -842,7 +842,7 @@ void CheckOpeningSearchJourney(const uint32_t level, const uint32_t seed,
     coordinator.Update();
     Check(engine.cpuStarts == 0U && !stateMachine.HasQueuedCpuMove(),
           "a CPU turn waits for sensor occupancy to match the authoritative position");
-    (void)dispatcher.DispatchBoardObservation({fxe::Millis(), 1U,
+    (void)dispatcher.DispatchBoardObservation({fxc::Millis(), 1U,
         stateMachine.GetExpectedOccupancyMask(), stateMachine.GetExpectedOccupancyMask()});
     for (unsigned i = 0U; i < 3U; ++i) {
         stateMachine.Tick();
@@ -851,7 +851,7 @@ void CheckOpeningSearchJourney(const uint32_t level, const uint32_t seed,
     Check(engine.cpuStarts == (modules::CLASSIC_QUICK_LEVELS ? 1U : 0U),
           "only quick Classic admits the settled matching position before the 1200-ms idle timer");
     for (uint8_t tick = 0U; tick < 30U && !stateMachine.HasQueuedCpuMove(); ++tick) {
-        fxe::ManualMillis::AdvanceMs(100U);
+        fxc::ManualMillis::AdvanceMs(100U);
         stateMachine.Tick();
         coordinator.Update();
     }
@@ -864,7 +864,7 @@ void CheckOpeningSearchJourney(const uint32_t level, const uint32_t seed,
               engine.cpuChoice.Equals(delivered.View()),
           "CPU completes analyzed work and delivers that result without an unintended substitution or retry loop");
     for (uint8_t tick = 0U; tick < 4U; ++tick) {
-        fxe::ManualMillis::AdvanceMs(100U);
+        fxc::ManualMillis::AdvanceMs(100U);
         stateMachine.Tick();
         coordinator.Update();
     }
@@ -888,7 +888,7 @@ void CheckPartiallyStartedSearchRecovery(const bool duck, const bool opening = f
     (void)std::remove(PATH);
     (void)std::remove("build/test_cpu_partial_start.json.bak");
     (void)std::remove("build/test_cpu_partial_start.json.tmp");
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     modules::SettingsStoreConfig config;
     config.path = PATH;
     modules::SettingsStore settings(config);
@@ -920,14 +920,14 @@ void CheckPartiallyStartedSearchRecovery(const bool duck, const bool opening = f
     coordinator.SetGameHistoryIdentityGenerator(&GenerateHistoryIdentity);
     Check(coordinator.LoadOrInitialize(), "partial-start position loads");
     runtime::InteractionDispatcher dispatcher(state, coordinator);
-    (void)dispatcher.DispatchBoardObservation({fxe::Millis(), 1U,
+    (void)dispatcher.DispatchBoardObservation({fxc::Millis(), 1U,
         state.GetExpectedOccupancyMask(), state.GetExpectedOccupancyMask()});
     const auto tick = [&]() { state.Tick(); coordinator.Update(); };
     tick(); tick();
     tick();
     Check(engine.cpuStarts == 1U && engine.canceledPolls == 1U && state.HasQueuedCpuMove(),
           "failed start drains cancellation then queues its ranked legal decision");
-    fxe::ManualMillis::AdvanceMs(1000U);
+    fxc::ManualMillis::AdvanceMs(1000U);
     tick();
     Check(engine.cpuStarts == 1U && state.HasQueuedCpuMove(),
           "retained decision queues exactly once without retrying a failed search");
@@ -988,8 +988,8 @@ void CheckNovicePolicy() {
 } // namespace
 
 int main() {
-    const fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    const fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     CheckNovicePolicy();
     CheckOpeningRampJourney(false);
     CheckOpeningRampJourney(true);

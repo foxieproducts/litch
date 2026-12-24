@@ -49,7 +49,7 @@ produce_complexity() {
   # Lizard otherwise counts both sides of mutually exclusive preprocessor
   # branches and emits duplicate signatures that cannot be compared stably.
   lizard -Ecpre -l cpp --csv \
-    src include lib/foxie_embedded/src lib/foxie_embedded/include \
+    src include lib/cortex/src lib/cortex/include \
     > "$output_root/analysis/complexity.csv"
 }
 

@@ -19,7 +19,7 @@ void Check(const bool condition, const char* message) {
 uint32_t ConcurrentClock() { return 0U; }
 
 void ConcurrentLeases() {
-    fxe::ScopedMillisProviderOverride clock(ConcurrentClock);
+    fxc::ScopedMillisProviderOverride clock(ConcurrentClock);
     hardware::RmtFlashArbiter arbiter;
     std::atomic<unsigned> flash{0U}, render{0U}, failures{0U};
     std::atomic<bool> done{false};
@@ -70,8 +70,8 @@ void ConcurrentLeases() {
 
 int main() {
     std::puts("[RMT_FLASH_ARBITER] start");
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
 
     hardware::RmtFlashArbiter arbiter;
     const uint32_t postRequestFrame = arbiter.NextRenderGeneration();
@@ -95,14 +95,14 @@ int main() {
     // Reproduce the observed long primitive, separately from time spent
     // waiting for the post-request frame. Also cover millis wrap at runtime.
     hardware::RmtFlashArbiter measured;
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 1120U);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 1120U);
     const auto requestedFrame = measured.NextRenderGeneration();
 
-    fxe::ManualMillis::AdvanceMs(1000U);
+    fxc::ManualMillis::AdvanceMs(1000U);
     Check(measured.TryBeginRender(), "timing fixture completes requested frame");
     measured.EndRender();
     Check(measured.TryBeginFlash(requestedFrame), "timing fixture acquires after wait");
-    fxe::ManualMillis::AdvanceMs(245U);
+    fxc::ManualMillis::AdvanceMs(245U);
     Check(!measured.TryBeginRender(), "long primitive reproduces denied LED delivery");
     measured.EndFlash();
     const auto measuredHold = measured.GetFlashDiagnostics();
@@ -112,7 +112,7 @@ int main() {
     Check(measured.TryBeginRender(), "LED delivery recovers after timed primitive");
     measured.EndRender();
     Check(measured.TryBeginFlash(measured.CompletedRenderGeneration()), "short follow-up acquires");
-    fxe::ManualMillis::AdvanceMs(3U);
+    fxc::ManualMillis::AdvanceMs(3U);
     measured.EndFlash();
     Check(measured.GetFlashDiagnostics().lastHoldMs == 3U &&
               measured.GetFlashDiagnostics().maxHoldMs == 245U,

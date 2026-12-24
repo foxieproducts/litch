@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <variant>
 
 #include "firmware/manufacturing_test_led_frame.hpp"
@@ -26,6 +27,7 @@ namespace firmware {
 struct GameLedPresentation {
     runtime::InteractionModelPresentation interaction{};
     modules::BoardStylePreviewFrame stylePreview{};
+    std::optional<uint32_t> newGameCueStart;
 };
 struct OtaLedScene {
     modules::OtaLedPresentation presentation{};

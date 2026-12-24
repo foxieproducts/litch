@@ -3,8 +3,8 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/control_led_thinking_feedback.hpp"
 #include "modules/physical_palette_shortcut.hpp"
@@ -21,7 +21,7 @@ bool Same(modules::Rgb a, modules::Rgb b) {
 }
 bool Lit(modules::Rgb a) { return a.r != 0U || a.g != 0U || a.b != 0U; }
 }
-void CheckBeachball(fxe::test_support::TestResults& results) {
+void CheckBeachball(fxc::test_support::TestResults& results) {
     using Style = modules::hint_thinking_style_setting::Style;
     constexpr Role dpad[]{Role::Up, Role::Right, Role::Down, Role::Left};
     constexpr modules::Rgb sentinel{7U, 11U, 19U};
@@ -111,7 +111,7 @@ void CheckBeachball(fxe::test_support::TestResults& results) {
     }
 }
 
-void CheckReusableBeachball(fxe::test_support::TestResults& results) {
+void CheckReusableBeachball(fxc::test_support::TestResults& results) {
     for (const auto owner : {modules::UiOwner::P1, modules::UiOwner::P2}) {
         for (const bool minimal : {false, true}) {
             for (const uint16_t scale : {0U, 128U, 256U}) {
@@ -149,8 +149,8 @@ void CheckReusableBeachball(fxe::test_support::TestResults& results) {
     }
 }
 
-void CheckCauldron(fxe::test_support::TestResults& results) {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+void CheckCauldron(fxc::test_support::TestResults& results) {
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     namespace anim=modules::animation;
     const auto& token=anim::LED_FRAME_TOKENS.hintCauldronBreath;
     results.Check(token.phase.periodMs==1600U&&token.curve.minValue==10U&&token.curve.maxValue==255U,
@@ -199,7 +199,7 @@ void CheckCauldron(fxe::test_support::TestResults& results) {
                 "Minimal Animations retains a steady dim current-color O");
         }
     }
-    fxe::ManualMillis::SetNowMs(4000U);
+    fxc::ManualMillis::SetNowMs(4000U);
     for(const auto style:{modules::hint_thinking_style_setting::Style::None,
         modules::hint_thinking_style_setting::Style::PlayerClockwise,
         modules::hint_thinking_style_setting::Style::FoxieSweep,
@@ -211,18 +211,18 @@ void CheckCauldron(fxe::test_support::TestResults& results) {
         modules::ControlLedFeedback feedback;modules::ControlLedFeedbackInputs inputs;
         inputs.playerColors[0]={0U,255U,0U};
         feedback.Trigger(modules::ControlFeedbackAction::Hint,modules::UiOwner::P1,Role::O);
-        fxe::ManualMillis::SetNowMs(4075U);feedback.Compose(inputs,overlay);
+        fxc::ManualMillis::SetNowMs(4075U);feedback.Compose(inputs,overlay);
         hardware::PhysicalLedFrame after{};
         hardware::ApplyFixedPhysicalStatusOverlay(hardware::BoardRevision::V3_3S3,overlay,after);
         for(size_t i=0U;i<after.size();++i)
             results.Check(i==282U?after[i].g>0U:Same(after[i],before[i]),
                 "quickbrew works with every existing style including None without changing any other mapped LED");
-        fxe::ManualMillis::SetNowMs(4000U);
+        fxc::ManualMillis::SetNowMs(4000U);
     }
 }
 
 int main() {
-    fxe::test_support::TestResults results("CONTROL_LED_THINKING_FEEDBACK");
+    fxc::test_support::TestResults results("CONTROL_LED_THINKING_FEEDBACK");
     namespace style = modules::hint_thinking_style_setting;
     results.Check(std::strcmp(style::DEFAULT_VALUE, "cauldron_brewing") == 0 &&
                       style::Parse(nullptr) == style::Style::CauldronBrewing &&
@@ -359,26 +359,26 @@ int main() {
         }
     }
 
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 100U);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 100U);
     modules::ControlLedThinkingPresentation presentation;
     presentation.SetRequested(modules::UiOwner::P1);
     results.Check(presentation.Scale256() == 0U, "request begins dark without a brightness step");
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 50U);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 50U);
     const auto quarter = presentation.Scale256();
-    fxe::ManualMillis::SetNowMs(UINT32_MAX);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX);
     const auto half = presentation.Scale256();
-    fxe::ManualMillis::SetNowMs(99U);
+    fxc::ManualMillis::SetNowMs(99U);
     results.Check(quarter > 0U && quarter < half && half <= 132U && presentation.Scale256() == 256U,
         "eased fade reaches full intensity200ms later across millis wrap");
     presentation.SetRequested(modules::UiOwner::None);
     results.Check(presentation.Scale256() == 256U, "stop starts from its actual brightness");
-    fxe::ManualMillis::SetNowMs(199U);
+    fxc::ManualMillis::SetNowMs(199U);
     results.Check(presentation.Scale256() == 128U, "stop fades rather than clearing the bank");
     presentation.SetRequested(modules::UiOwner::P1);
     results.Check(presentation.Scale256() == 128U && presentation.ElapsedMs() == 300U,
         "same-player restart preserves intensity and motion during outgoing fade");
-    fxe::ManualMillis::SetNowMs(399U);
+    fxc::ManualMillis::SetNowMs(399U);
     results.Check(presentation.Scale256() == 256U, "restart completes without per-frame accumulation");
     presentation.SetRequested(modules::UiOwner::P2);
     results.Check(presentation.Scale256() == 0U && presentation.ElapsedMs() == 0U,
@@ -396,17 +396,17 @@ int main() {
         "a thinking fade cannot dim the opposite player's palette preview");
 
     modules::physical_palette_shortcut::EditPreview preview;
-    modules::ButtonEvent event; event.owner = modules::UiOwner::P1; event.button = modules::UserButton::Up; event.event = fxe::Button::Event::Press;
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 200U); preview.Observe(event,true);
-    fxe::ManualMillis::SetNowMs(100U);
+    modules::ButtonEvent event; event.owner = modules::UiOwner::P1; event.button = modules::UserButton::Up; event.event = fxc::Button::Event::Press;
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 200U); preview.Observe(event,true);
+    fxc::ManualMillis::SetNowMs(100U);
     results.Check(preview.VisibleOwners() == 1U,"palette edit preview survives millis wrap while held");
-    event.event = fxe::Button::Event::Repeat; preview.Observe(event,true);
-    fxe::ManualMillis::SetNowMs(999U);
+    event.event = fxc::Button::Event::Repeat; preview.Observe(event,true);
+    fxc::ManualMillis::SetNowMs(999U);
     results.Check(preview.VisibleOwners() == 1U,"real repeat refreshes the bounded cosmetic edit lease");
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     results.Check(preview.VisibleOwners() == 0U,"missed release expires without stale ownership");
-    event.event = fxe::Button::Event::Press;preview.Observe(event,true);
-    event.event = fxe::Button::Event::Release;preview.Observe(event,false);
+    event.event = fxc::Button::Event::Press;preview.Observe(event,true);
+    event.event = fxc::Button::Event::Release;preview.Observe(event,false);
     results.Check(preview.VisibleOwners() == 0U,"release restores thinking immediately");
     // Supporting compositor evidence for the transient search/fade seam: the
     // raw VirtualLitch journey uses synchronous CPU polling and reaches its
@@ -424,7 +424,7 @@ int main() {
         snapshot.render.thinkingControlOwner = modules::UiOwner::P2;
         snapshot.render.thinkingControlScale256 = 128U;
         snapshot.render.thinkingControlElapsedMs = 800U;
-        fxe::ManualMillis::SetNowMs(2048U);
+        fxc::ManualMillis::SetNowMs(2048U);
         const auto compose = [&]() {
             composer::ComposeInputs inputs;
             inputs.resolvedSettings = &settings;

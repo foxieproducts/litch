@@ -6,7 +6,7 @@ namespace runtime {
 
 void GameStateMachine::HandleSensorChange(const uint8_t square,
                                           const bool nowOccupied) {
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     HandleSensorChange(square,
                        nowOccupied,
                        nowMs,

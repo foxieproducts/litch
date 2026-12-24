@@ -3,7 +3,7 @@
 
 #include <cstring>
 
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 #include "modules/ble_settings_value_codec.hpp"
 #include "modules/player_end_palette.hpp"
 #include "modules/settings_registry.hpp"
@@ -52,7 +52,7 @@ constexpr std::array<const char*, VISIBLE_COUNT> VISIBLE_KEYS{{
     "LIGHT_SQUARE_BRIGHTNESS",
 }};
 
-const fxe::SettingDescriptor* VisibleDescriptor(const uint8_t wanted) {
+const fxc::SettingDescriptor* VisibleDescriptor(const uint8_t wanted) {
     if (wanted >= VISIBLE_KEYS.size()) return nullptr;
     const auto* descriptor = settings_registry::LookupByKey(
         VISIBLE_KEYS[wanted]);
@@ -62,21 +62,21 @@ const fxe::SettingDescriptor* VisibleDescriptor(const uint8_t wanted) {
 }
 
 bool Normalize(const SettingsStore& settings,
-               const fxe::SettingDescriptor& descriptor, uint16_t& out) {
+               const fxc::SettingDescriptor& descriptor, uint16_t& out) {
     switch (descriptor.type) {
-        case fxe::SettingType::UInt32: {
+        case fxc::SettingType::UInt32: {
             const uint32_t value =
                 settings_registry::ReadCurrentUInt32(settings, descriptor);
             if (value > UINT16_MAX) return false;
             out = static_cast<uint16_t>(value);
             return true;
         }
-        case fxe::SettingType::Bool:
+        case fxc::SettingType::Bool:
             out = settings.ReadValue(descriptor.key,
                                      descriptor.defaultUint != 0U)
                 ? 1U : 0U;
             return true;
-        case fxe::SettingType::Enum: {
+        case fxc::SettingType::Enum: {
             const char* value = settings.ReadValue(
                 descriptor.key,
                 descriptor.defaultStr != nullptr ? descriptor.defaultStr : "");
@@ -88,7 +88,7 @@ bool Normalize(const SettingsStore& settings,
             }
             return false;
         }
-        case fxe::SettingType::String:
+        case fxc::SettingType::String:
             return false;
     }
     return false;
@@ -100,7 +100,7 @@ bool Encode(const SettingsStore& settings, Payload& out, const bool includesNoSe
     Payload encoded{};
     // Code range and exact payload length identify this retained-state schema;
     // mutation packets keep their independent explicit VERSION byte.
-    fxe::WriteU32LE(settings.GetRevision(), encoded.data());
+    fxc::WriteU32LE(settings.GetRevision(), encoded.data());
     for (uint8_t index = 0U; index < VISIBLE_COUNT; ++index) {
         // Reserved retired fields; the remaining wire indices are unchanged.
         if (index == 26U || index == 27U || index == 32U || index == 33U) continue;
@@ -112,7 +112,7 @@ bool Encode(const SettingsStore& settings, Payload& out, const bool includesNoSe
         if (index == MOVE_CONFIRM_INDEX && value == NO_SETTLING_VALUE && !includesNoSettling) {
             value = 0U; // Deployed clients require one of the original three enum values.
         }
-        fxe::WriteU16LE(value, encoded.data() + 4U + index * 2U);
+        fxc::WriteU16LE(value, encoded.data() + 4U + index * 2U);
     }
     encoded[78U] = static_cast<uint8_t>(player_end_palette::ReadSettingUInt32(
         settings, ui_color_keys::P1_END_PIECE_WHEEL, 170U));
@@ -121,11 +121,11 @@ bool Encode(const SettingsStore& settings, Payload& out, const bool includesNoSe
     const auto* style = settings_registry::LookupByKey("HINT_THINKING_STYLE");
     uint16_t styleValue = 0U;
     if (style == nullptr || !Normalize(settings, *style, styleValue)) return false;
-    fxe::WriteU16LE(styleValue, encoded.data() + 80U);
+    fxc::WriteU16LE(styleValue, encoded.data() + 80U);
     const auto* promotion = settings_registry::LookupByKey("PROMOTION_MODE");
     uint16_t promotionValue = 0U;
     if (promotion == nullptr || !Normalize(settings, *promotion, promotionValue)) return false;
-    fxe::WriteU16LE(promotionValue, encoded.data() + 82U);
+    fxc::WriteU16LE(promotionValue, encoded.data() + 82U);
     out = encoded;
     return true;
 }
@@ -133,7 +133,9 @@ bool Encode(const SettingsStore& settings, Payload& out, const bool includesNoSe
 bool DecodeMutation(const uint8_t visibleIndex,
                     const uint16_t normalizedValue, const char*& outKey,
                     JsonDocument& doc, JsonVariantConst& outValue) {
-    const auto* descriptor = visibleIndex == BOOT_DISPLAY_MUTATION_INDEX
+    const auto* descriptor = visibleIndex == PIECE_WAKE_MUTATION_INDEX
+        ? settings_registry::LookupByKey("PIECE_WAKE_ENABLED")
+        : visibleIndex == BOOT_DISPLAY_MUTATION_INDEX
         ? settings_registry::LookupByKey("BOOT_DISPLAY")
         : visibleIndex >= ASSISTANCE_FIRST_MUTATION_INDEX &&
             visibleIndex < ASSISTANCE_FIRST_MUTATION_INDEX + 6U
@@ -151,18 +153,18 @@ bool DecodeMutation(const uint8_t visibleIndex,
     if (descriptor == nullptr) return false;
     doc.clear();
     switch (descriptor->type) {
-        case fxe::SettingType::UInt32:
+        case fxc::SettingType::UInt32:
             doc["v"] = normalizedValue;
             break;
-        case fxe::SettingType::Bool:
+        case fxc::SettingType::Bool:
             if (normalizedValue > 1U) return false;
             doc["v"] = normalizedValue != 0U;
             break;
-        case fxe::SettingType::Enum:
+        case fxc::SettingType::Enum:
             if (normalizedValue >= descriptor->allowedCount) return false;
             doc["v"] = descriptor->allowedValues[normalizedValue];
             break;
-        case fxe::SettingType::String:
+        case fxc::SettingType::String:
             return false;
     }
     outKey = descriptor->key;
@@ -173,7 +175,7 @@ bool DecodeMutation(const uint8_t visibleIndex,
 LivePalettePayload EncodeLivePalette(const SettingsStore& settings) {
     LivePalettePayload payload{};
     payload[0U] = 1U;
-    fxe::WriteU32LE(settings.GetRevision(), payload.data() + 1U);
+    fxc::WriteU32LE(settings.GetRevision(), payload.data() + 1U);
     payload[5U] = static_cast<uint8_t>(player_end_palette::ReadSettingUInt32(
         settings, ui_color_keys::P1_END_PIECE_WHEEL, 170U));
     payload[6U] = static_cast<uint8_t>(player_end_palette::ReadSettingUInt32(
@@ -185,7 +187,7 @@ LivePalettePayload EncodeLivePalette(const SettingsStore& settings) {
 AssistancePayload EncodeAssistance(const SettingsStore& settings) {
     AssistancePayload payload{};
     payload[0U] = 1U;
-    fxe::WriteU32LE(settings.GetRevision(), payload.data() + 1U);
+    fxc::WriteU32LE(settings.GetRevision(), payload.data() + 1U);
     for (uint8_t bit = 0U; bit < 6U; ++bit) {
         if (settings.ReadValue(assistance_preferences::KEYS[bit], bit < 4U)) {
             payload[5U] |= static_cast<uint8_t>(1U << bit);
@@ -196,11 +198,20 @@ AssistancePayload EncodeAssistance(const SettingsStore& settings) {
 
 BootDisplayPayload EncodeBootDisplay(const SettingsStore& settings) {
     BootDisplayPayload payload{}; payload[0U] = 1U;
-    fxe::WriteU32LE(settings.GetRevision(), payload.data() + 1U);
+    fxc::WriteU32LE(settings.GetRevision(), payload.data() + 1U);
     const auto* descriptor = settings_registry::LookupByKey("BOOT_DISPLAY");
     uint16_t value = 0U;
     if (descriptor != nullptr) (void)Normalize(settings, *descriptor, value);
     payload[5U] = static_cast<uint8_t>(value);
+    return payload;
+}
+
+BootDisplayWithPieceWakePayload EncodeBootDisplayWithPieceWake(const SettingsStore& settings) {
+    const auto base = EncodeBootDisplay(settings);
+    BootDisplayWithPieceWakePayload payload{};
+    std::memcpy(payload.data(), base.data(), base.size());
+    payload[0U] = 2U;
+    payload[6U] = settings_registry::PieceWakeEnabled(settings) ? 1U : 0U;
     return payload;
 }
 } // namespace modules::settings_state_wire

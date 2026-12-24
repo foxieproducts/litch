@@ -2,11 +2,13 @@
 
 This diagnostic runs the original Rust engine, the raw C++ port, and the board's C++ Level 11 search configuration on one 240 MHz core. The application includes a 64 KiB benchmark task. The normal board services run in a separate firmware image.
 
-## Build
+## Prepare the historical experiment
+
+The [original build recipe](https://github.com/foxieproducts/litch/tree/1d91f628b51c051d704599d974e1feb419da717a/tools/elo/s3_engine_compare) is preserved with its release. This checkout prepares the source and Rust bridge for analysis. It no longer builds the historical diagnostic image. Use the [native ESP-IDF project](../../idf6/README.md) for current Litch firmware.
 
 Prepare clean checkouts of firmware `945f90dd2fa673a4e3337d355dfc0ce81942c487`, its pinned Litch-Max submodule `25c87bb57226b13ae3d5e205f980ccbe1eb419f0`, and ESP32 Rust Chess `86d351b5ce89d990fbda38f4ac86dda63473ddb5`. The preparation script checks the revisions and links their sources into a disposable build directory. Each engine uses the network in its own checkout. [Pinned network and credits](../../../lib/litch-max/vendor/esp32-rust-chess/README.md)
 
-The recorded Rust toolchain used Espressif's Xtensa rustc 1.95.0-nightly, commit `95e5bda868c960c607597bc03ed9e8f0ad26226d`, LLVM 21.1.3 and rust-src. Cargo uses optimization level 3, one codegen unit and fat LTO. The C++ engine uses GCC Xtensa 8.4.0+2021r2-patch5 at `-O3` in PlatformIO espressif32 6.12.0 and Arduino 3.20017.241212+sha.dcc1105b. The Rust flag below reproduces the tested loop optimization settings.
+The recorded Rust toolchain used Espressif's Xtensa rustc 1.95.0-nightly, commit `95e5bda868c960c607597bc03ed9e8f0ad26226d`, LLVM 21.1.3 and rust-src. Cargo uses optimization level 3, one codegen unit and fat LTO. The C++ engine uses GCC Xtensa 8.4.0+2021r2-patch5 at `-O3` with Arduino-ESP32 2.0.17. The Rust flag below reproduces the tested loop optimization settings.
 
 From the firmware repository root, set `FIRMWARE_CHECKOUT` and `RUST_CHESS_CHECKOUT` to the pinned checkouts and `BENCH_DEVICE_SERIAL` to the development board's twelve lowercase hexadecimal digits.
 
@@ -16,7 +18,6 @@ python3 tools/elo/s3_engine_compare/prepare.py \
   --firmware "$FIRMWARE_CHECKOUT" --upstream "$RUST_CHESS_CHECKOUT" --out "$scratch/bench"
 (cd "$scratch/bench/bridge" && RUSTFLAGS='-C llvm-args=-disable-lsr' \
   cargo build --locked --release -Z build-std=core --target xtensa-esp32s3-none-elf)
-(cd "$scratch/bench/app" && BENCH_DEVICE_SERIAL="$BENCH_DEVICE_SERIAL" pio run -e bench-o3)
 ```
 
 ## Capture
@@ -24,7 +25,7 @@ python3 tools/elo/s3_engine_compare/prepare.py \
 The board operator stages the diagnostic in the inactive OTA slot, verifies the complete staged image and saves the original slot contents and selectors for restoration. The collector opens the application USB port exclusively, identifies the board, checks the ELF prefix against the supplied image and binds each run to its boot nonce. Raw captures go to the temporary directory. The normal game, bonds and settings can be verified again on restoration.
 
 ```sh
-image="$scratch/bench/app/.pio/build/bench-o3/firmware.bin"
+image="${BENCH_IMAGE:?Supply the exact previously built diagnostic image}"
 python3 tools/elo/s3_engine_compare/capture.py smoke scalar \
   --port "$PORT" --device "$BENCH_DEVICE_SERIAL" --firmware "$image" --output "$scratch/smoke.jsonl"
 python3 tools/elo/s3_engine_compare/capture.py suite scalar --rounds 3 --nodes 8192 --ms 250 --depth 4 \
@@ -51,19 +52,7 @@ Run both commands in scalar mode first, using the same port, device and image ar
 
 ## Optional Rust IRAM sensitivity
 
-To measure sensitivity to Rust code placement, this variant moves upstream `.rwtext` functions and their literal pool into ESP-IDF IRAM. The C++ control uses its default placement. Build the Rust archive in a separate Cargo target directory and select it in the application build.
-
-```sh
-(cd "$scratch/bench/bridge" && CARGO_TARGET_DIR="$scratch/iram-target" \
-  RUSTFLAGS='-C llvm-args=-disable-lsr' cargo build --locked --release \
-  -Z build-std=core --target xtensa-esp32s3-none-elf --features upstream-iram)
-(cd "$scratch/bench/app" && BENCH_DEVICE_SERIAL="$BENCH_DEVICE_SERIAL" \
-  LITCH_BENCH_RUST_IRAM=1 \
-  LITCH_BENCH_RUST_ARCHIVE="$scratch/iram-target/xtensa-esp32s3-none-elf/release/liblitch_rust_bench.a" \
-  PLATFORMIO_BUILD_DIR="$scratch/iram-pio" pio run -e bench-o3)
-```
-
-The build checks that the feature and archive agree and renames code and literal sections together for this IDF linker. Verify `.iram1.litch_rust_nnue` and `.iram1.litch_rust_nnue.literal` inside `.iram0.text` in the final linker map and record IRAM consumption. Verify each image and its embedded ELF digest when staging it.
+The historical IRAM variant placed both the Rust `.rwtext` code and its literal pool in ESP-IDF IRAM. The control used default C++ placement. Compare `.iram1.litch_rust_nnue` and `.iram1.litch_rust_nnue.literal` inside `.iram0.text` in the original linker map before interpreting measurements. See the archived recipe above for the matching diagnostic build.
 
 ## Original-engine UCI profile (experimental)
 
@@ -75,8 +64,7 @@ Rust bridge rejects histories longer than 256 plies. The C++ search API tracks
 repetitions from the root; the Rust engine also receives pre-root hashes. The
 match adjudicator must independently keep the full game history for both.
 
-Build the S3 bridge with `--features upstream-iram` and `LITCH_BENCH_RUST_IRAM=1`
-as in the IRAM example. Build the host Rust UCI engine with
+Build the host Rust UCI engine with
 `cargo build --release --manifest-path "$scratch/bench/stock-uci/Cargo.toml"`;
 its optional positional argument selects 426 or 1365 table entries. The stock
 USB adapter is `stock/uci_s3.py`; it requires `python-chess`, `pyserial`, a

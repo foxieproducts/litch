@@ -3,7 +3,7 @@
 
 #include "firmware/hybrid_console_transport.hpp"
 #include "firmware/usb_cdc_console_endpoint.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 // Compile the actual S3 owner against the native SDK boundary below.
 #define ARDUINO 1
@@ -137,7 +137,7 @@ void TestFullBusyAndNotReadyRemainBackpressured() {
 } // namespace
 
 int main() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     TestMissedFlushResumesThroughProductionPump();
     TestFullBusyAndNotReadyRemainBackpressured();
     std::printf("[S3_USB_CONSOLE] failures=%u\n", g_failures);

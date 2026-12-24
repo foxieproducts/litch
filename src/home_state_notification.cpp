@@ -242,7 +242,7 @@ bool TryFormatHomeStateNotification(
 
     const bool haveLastMoves =
         snapshot.whiteLastMoveValid || snapshot.blackLastMoveValid;
-    fxe::FixedString<16> persistenceExtras;
+    fxc::FixedString<16> persistenceExtras;
     if (snapshot.persistenceDegradation !=
         PersistenceDegradation::None) {
         (void)persistenceExtras.Format(
@@ -250,19 +250,19 @@ bool TryFormatHomeStateNotification(
             PersistenceDegradationToken(snapshot.persistenceDegradation));
     }
 
-    fxe::FixedString<24> coachingExtras;
+    fxc::FixedString<24> coachingExtras;
     (void)coachingExtras.Assign(persistenceExtras.CStr());
     if (snapshot.coachingStateValid) {
-        fxe::FixedString<10> coachingStateExtra;
+        fxc::FixedString<10> coachingStateExtra;
         (void)coachingStateExtra.Format(
             ",\"co\":%u", static_cast<unsigned>(snapshot.coachingMask));
         coachingExtras += coachingStateExtra;
     }
 
-    fxe::FixedString<96> clockExtras;
+    fxc::FixedString<96> clockExtras;
     (void)clockExtras.Assign(coachingExtras.CStr());
     if (snapshot.clockStateValid) {
-        fxe::FixedString<64> clockStateExtra;
+        fxc::FixedString<64> clockStateExtra;
         (void)clockStateExtra.Format(
             ",\"cl\":[%u,%lu,%lu,\"%c\",%u,%u,%u,\"%c\"]",
             static_cast<unsigned>(snapshot.clockEnabled ? 1U : 0U),
@@ -276,7 +276,7 @@ bool TryFormatHomeStateNotification(
         clockExtras += clockStateExtra;
     }
 
-    fxe::FixedString<16> duckRelocationExtra;
+    fxc::FixedString<16> duckRelocationExtra;
     if (snapshot.duckRelocationOwner != '\0') {
         char from[3] = {};
         char to[3] = {};
@@ -285,7 +285,7 @@ bool TryFormatHomeStateNotification(
         (void)duckRelocationExtra.Format(
             ",\"dr\":\"%c%s%s\"", snapshot.duckRelocationOwner, from, to);
     }
-    fxe::FixedString<40> thinkingExtra;
+    fxc::FixedString<40> thinkingExtra;
     if (snapshot.cpuThinking.side != '\0') {
         const auto& thinking = snapshot.cpuThinking;
         if (thinking.remainingSeconds == 0U) {
@@ -301,7 +301,7 @@ bool TryFormatHomeStateNotification(
     }
     // Clock/recovery (96), assistance (32), one of thinking/CPU/Duck (40), history
     // (20): bounded independently of the final 319-byte wire envelope.
-    fxe::FixedString<192> extras;
+    fxc::FixedString<192> extras;
     bool includeThinking = !thinkingExtra.Empty();
     const auto buildExtras = [&](const bool includeAssistance,
                                  const bool includeLastMoves) {
@@ -315,14 +315,14 @@ bool TryFormatHomeStateNotification(
             extras += assistanceExtra;
         }
         if (snapshot.physicalMoveValid) {
-            fxe::FixedString<32> physicalMoveExtra;
+            fxc::FixedString<32> physicalMoveExtra;
             (void)physicalMoveExtra.Format(
                 ",\"c\":[\"%s\",\"%s\",\"%s\"]",
                 physicalFromSquare, physicalToSquare, physicalCaptureSquare);
             extras += physicalMoveExtra;
         }
         if (includeLastMoves && haveLastMoves) {
-            fxe::FixedString<20> movesExtra;
+            fxc::FixedString<20> movesExtra;
             (void)movesExtra.Format(",\"m\":\"%s\"", lastMoves);
             extras += movesExtra;
         }

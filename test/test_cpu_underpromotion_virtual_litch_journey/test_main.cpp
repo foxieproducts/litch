@@ -5,7 +5,7 @@
 #include <thread>
 
 #include "bounded_hint_engine.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "modules/async_think_worker.hpp"
 #include "modules/game_persistence.hpp"
@@ -282,8 +282,8 @@ void RunPhysicalJourney()
 int main()
 {
     failures = 0;
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     if (CheckImmutableAdapterResult()) RunPhysicalJourney();
     std::printf("[CPU_UNDERPROMOTION_RESULT] failures=%d scheduling=split-async-publication/synchronous-physical "
                 "bounded-later-Hint=4096nodes\n", failures);

@@ -4,7 +4,7 @@
 
 #include <nvs.h>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "logger.hpp"
 #include "modules/board_identity_persistence.hpp"
 #include "modules/hardware_test_record.hpp"
@@ -116,7 +116,7 @@ bool FactoryProvisioning::WriteState(
         if (m_rmtFlashArbiter == nullptr) {
             return false;
         }
-        const auto elapsed = fxe::ElapsedTime::StartNow();
+        const auto elapsed = fxc::ElapsedTime::StartNow();
         m_rmtFlashArbiter->RequestFlash();
         while (!m_rmtFlashArbiter->TryBeginRequestedFlash()) {
             if (elapsed.HasElapsed(FLASH_ACCESS_TIMEOUT_MS)) {

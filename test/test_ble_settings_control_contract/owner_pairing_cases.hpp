@@ -64,18 +64,18 @@ void TestOwnerPreviewSharedConsentAndNativeLease(bool phoneInitiated = false) {
     Check(Peer::OwnerWireState(service) == modules::owner_pairing_session_wire::State::Unpaired &&
               runtime.Presentation().cue == modules::BoardOwnerPairingRuntime::PhysicalCue::Clear,
           "State40 keeps idle already-clear Bluetooth pairable for the app's normal Begin gate");
-    runtime.ObserveButton({0U, true, true, fxe::Millis()}); service.UpdateOwnerPairing();
+    runtime.ObserveButton({0U, true, true, fxc::Millis()}); service.UpdateOwnerPairing();
     Check(Peer::OwnerWireState(service) == modules::owner_pairing_session_wire::State::ClearPrompt,
           "State40 exposes exclusive local confirmation while already-clear input is held");
-    runtime.ObserveButton({0U, true, false, fxe::Millis()}); service.UpdateOwnerPairing();
+    runtime.ObserveButton({0U, true, false, fxc::Millis()}); service.UpdateOwnerPairing();
     Check(Peer::OwnerWireState(service) == modules::owner_pairing_session_wire::State::Unpaired,
           "releasing local already-clear input restores normal phone pairing admission");
     std::array<uint8_t, 20U> packet{};
     size_t packetSize = 0U;
     std::array<uint8_t, 8U> open{};
-    fxe::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, open.data());
+    fxc::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, open.data());
     open[3U] = modules::ConnectionSession::ORDERED_CAPACITY;
-    fxe::WriteU16LE(10U, open.data() + 4U);
+    fxc::WriteU16LE(10U, open.data() + 4U);
     Check(wire::Codec::Encode({{wire::Kind::Control, uint8_t(wire::Control::Open),
         Peer::ConnectionToken(service), 2U}, {open.data(), open.size()}},
         {packet.data(), packet.size()}, packetSize) == wire::Error::None, "owner preview opens shared Ordered lane");
@@ -196,7 +196,7 @@ void TestPairedBluetoothIdentitySuffix() {
     const auto generation = Peer::ProducerEpoch(fixture.service);
     namespace wire = modules::connection_session_codec;
     std::array<uint8_t, 10U> fragment{{1U, 1U, 0U, 0U}};
-    fxe::WriteU16LE(static_cast<uint16_t>(std::strlen(query)), fragment.data() + 2U);
+    fxc::WriteU16LE(static_cast<uint16_t>(std::strlen(query)), fragment.data() + 2U);
     std::copy_n(query, 6U, fragment.begin() + 4U);
     std::array<uint8_t, 20U> packet{}; size_t packetSize = 0U;
     Check(wire::Codec::Encode({{wire::Kind::Object, modules::ConnectionSession::OTA_CONTROL_OBJECT_OPCODE,
@@ -794,8 +794,8 @@ void TestNativeSavedPhonesThroughSharedSession() {
         descriptor.peer_id_addr = newIdentity;
         std::array<uint8_t, 20U> bytes{}; size_t size = 0U;
         std::array<uint8_t, 8U> open{};
-        fxe::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, open.data());
-        open[3U] = modules::ConnectionSession::ORDERED_CAPACITY; fxe::WriteU16LE(10U, open.data() + 4U);
+        fxc::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, open.data());
+        open[3U] = modules::ConnectionSession::ORDERED_CAPACITY; fxc::WriteU16LE(10U, open.data() + 4U);
         Check(wire::Codec::Encode({{wire::Kind::Control, uint8_t(wire::Control::Open),
             Peer::ConnectionToken(fixture.service), 2U}, {open.data(), open.size()}},
             {bytes.data(), bytes.size()}, size) == wire::Error::None, "add journey opens actual Ordered lane");
@@ -815,8 +815,8 @@ void TestNativeSavedPhonesThroughSharedSession() {
               "second and third phone enter existing either-end consent");
         Check((Peer::OwnerWireFlags(fixture.service) & modules::owner_pairing_session_wire::NativeBondAllowed) == 0U,
               "phone cannot initiate security before fresh physical consent");
-        fixture.runtime.ObserveButton({1U, true, true, fxe::Millis()});
-        fixture.runtime.ObserveButton({1U, false, true, fxe::Millis()}); fixture.service.UpdateOwnerPairing();
+        fixture.runtime.ObserveButton({1U, true, true, fxc::Millis()});
+        fixture.runtime.ObserveButton({1U, false, true, fxc::Millis()}); fixture.service.UpdateOwnerPairing();
         Check(fixture.persistence.baseline.saved.count == saved && fixture.persistence.baseline.rpaCount == 3U &&
                   fixture.persistence.baseline.rpas[1U].identity.address[0U] == 99U &&
                   NimBLEDevice::SecurityRequests() == 0U,
@@ -909,14 +909,14 @@ void TestOwnerNativeSecurityRequestsAreIntentBounded() {
                   modules::owner_pairing_session_wire::Reason::WrongConnection,
               "owned-other public preflight explains ownership with zero native security requests");
         namespace owner = modules::owner_pairing_session_wire;
-        const auto start = fxe::ManualMillis::NowMs();
+        const auto start = fxc::ManualMillis::NowMs();
         modules::BoardOwnerAddBaseline baseline{};
         baseline.saved.count = 1U;
         baseline.saved.peers[0U].address[0U] = 0x31U;
         const auto claimant = Peer::OwnerConnection(fixture.service);
         Check(fixture.runtime.Begin({owner::Action::Begin, 1U, 1U}, claimant, baseline),
               "the unlisted phone starts a real consent attempt");
-        fxe::ManualMillis::AdvanceMs(modules::BoardOwnerPairingRuntime::CLAIM_WINDOW_MS);
+        fxc::ManualMillis::AdvanceMs(modules::BoardOwnerPairingRuntime::CLAIM_WINDOW_MS);
         fixture.service.UpdateOwnerPairing();
         owner::Status status{};
         Check(Peer::OwnerWireStatus(fixture.service, status) && status.state == owner::State::OwnedOther &&
@@ -946,7 +946,7 @@ void TestOwnerNativeSecurityRequestsAreIntentBounded() {
                   status.reason == owner::Reason::None && status.attempt == 0U && status.physicalEnd == 0U &&
                   Peer::ProductAccess(fixture.service) && fixture.persistence.next == 0U,
               "fresh native encryption publishes verifiable Ready without inheriting the Add attempt");
-        fxe::ManualMillis::SetNowMs(start);
+        fxc::ManualMillis::SetNowMs(start);
     }
     {
         OwnerPreviewFixture fixture;
@@ -1016,9 +1016,9 @@ void TestIdentifyRatePolicyAndUnpairedOrderedPath() {
     std::array<uint8_t, 20U> packet{};
     size_t size = 0U;
     std::array<uint8_t, 8U> open{};
-    fxe::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, open.data());
+    fxc::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, open.data());
     open[3U] = modules::ConnectionSession::ORDERED_CAPACITY;
-    fxe::WriteU16LE(10U, open.data() + 4U);
+    fxc::WriteU16LE(10U, open.data() + 4U);
     Check(wire::Codec::Encode({{wire::Kind::Control, uint8_t(wire::Control::Open),
         Peer::ConnectionToken(fixture.service), 2U}, {open.data(), open.size()}},
         {packet.data(), packet.size()}, size) == wire::Error::None, "Identify opens the existing Ordered lane");
@@ -1083,9 +1083,9 @@ void TestIdentifyRatePolicyAndUnpairedOrderedPath() {
         owner_native_fixture::connection.peer_id_addr.val[0U] = 7U;
         std::array<uint8_t, 20U> packet{}; size_t size = 0U;
         std::array<uint8_t, 8U> open{};
-        fxe::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, open.data());
+        fxc::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, open.data());
         open[3U] = modules::ConnectionSession::ORDERED_CAPACITY;
-        fxe::WriteU16LE(10U, open.data() + 4U);
+        fxc::WriteU16LE(10U, open.data() + 4U);
         Check(wire::Codec::Encode({{wire::Kind::Control, uint8_t(wire::Control::Open),
             Peer::ConnectionToken(fixture.service), 2U}, {open.data(), open.size()}},
             {packet.data(), packet.size()}, size) == wire::Error::None, "disconnect Identify opens Ordered");
@@ -1128,7 +1128,7 @@ void TestIdentifyRatePolicyAndUnpairedOrderedPath() {
 
 namespace {
 void TestTypedIdentifyVirtualLitchTimedJourney() {
-    const uint32_t restoreMs = fxe::ManualMillis::NowMs();
+    const uint32_t restoreMs = fxc::ManualMillis::NowMs();
     using Peer = modules::BleServiceConnectionEpochTestPeer;
     namespace wire = modules::connection_session_codec;
     for (const auto hardware : {VIRTUAL_LITCH_HARDWARE_S3, VIRTUAL_LITCH_HARDWARE_V3, VIRTUAL_LITCH_HARDWARE_V3_3}) {
@@ -1168,8 +1168,8 @@ void TestTypedIdentifyVirtualLitchTimedJourney() {
             board.RunIdentifyIngress([](void* context, modules::BleIdentifyPresentation& presentation, uint32_t now) {
                 auto& in = *static_cast<Ingress*>(context);
                 std::array<uint8_t, 8U> body{};
-                fxe::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, body.data());
-                body[3U] = modules::ConnectionSession::ORDERED_CAPACITY; fxe::WriteU16LE(10U, body.data() + 4U);
+                fxc::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, body.data());
+                body[3U] = modules::ConnectionSession::ORDERED_CAPACITY; fxc::WriteU16LE(10U, body.data() + 4U);
                 std::array<uint8_t, 20U> bytes{}; size_t size = 0U;
                 Check(wire::Codec::Encode({{wire::Kind::Control, uint8_t(wire::Control::Open),
                     Peer::ConnectionToken(*in.service), 2U}, {body.data(), body.size()}},
@@ -1285,7 +1285,7 @@ void TestTypedIdentifyVirtualLitchTimedJourney() {
        }
       }
     }
-    fxe::ManualMillis::SetNowMs(restoreMs);
+    fxc::ManualMillis::SetNowMs(restoreMs);
 }
 }
 

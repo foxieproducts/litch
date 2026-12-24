@@ -5,7 +5,7 @@
 
 #include <ArduinoJson.h>
 
-#include "foxie_embedded/fixed_string.hpp"
+#include "fxc/fixed_string.hpp"
 #include <litch_max/fen_constants.hpp>
 #include "modules/game_history_persistence.hpp"
 #include "runtime/board_constants.hpp"
@@ -44,7 +44,7 @@ struct GameClockPersistenceState {
     runtime::GameClockState clock{};
     // Completed chess half retained only for timeout presentation. It is not
     // a resumable interaction or a committed compound-turn history entry.
-    fxe::FixedString<6> terminalDuckChessMove;
+    fxc::FixedString<6> terminalDuckChessMove;
 };
 
 // JSON schema details.
@@ -54,7 +54,7 @@ static constexpr size_t UNDO_HISTORY_FIELDS_PER_MOVE = 7;
 // runtime state machine + coordinator capacities.
 static constexpr size_t UNDO_HISTORY_MOVE_CAPACITY = 128;
 
-using FenString = fxe::FixedString<litch_max::FEN_BUFFER_CAPACITY>;
+using FenString = fxc::FixedString<litch_max::FEN_BUFFER_CAPACITY>;
 
 struct GamePersistenceState {
     FenString fen;
@@ -86,9 +86,9 @@ struct GamePersistenceState {
     bool cpuMoveDuckDestinationValid = false;
     uint8_t cpuMoveDuckDestination = 0;
 
-    fxe::FixedString<128> interactionState;
-    fxe::FixedString<32> variantState;
-    fxe::FixedString<(UNDO_HISTORY_MOVE_CAPACITY * 4U) + 1U>
+    fxc::FixedString<128> interactionState;
+    fxc::FixedString<32> variantState;
+    fxc::FixedString<(UNDO_HISTORY_MOVE_CAPACITY * 4U) + 1U>
         duckUndoState;
 
     bool clockStatePresent = false;

@@ -255,6 +255,7 @@ class SettingsScreenState extends State<SettingsScreen> {
       setState(() {
         if (!ready) {
           _retireBoardEditors();
+          _retirePieceWakeControl();
           _refreshSettingsOnReady = _settingsLoadStarted;
           _isLoading = false;
         }
@@ -321,6 +322,7 @@ class SettingsScreenState extends State<SettingsScreen> {
       setState(() {
         _isLoading = false;
         _retireBootDisplayControl();
+        _retirePieceWakeControl();
         _boardHealth = _connectedBoardId != null
             ? widget.bleService.latestBoardHealth
             : null;
@@ -863,6 +865,12 @@ class SettingsScreenState extends State<SettingsScreen> {
         .toList();
   }
 
+  void _retirePieceWakeControl() {
+    _settings = _settings
+        .where((setting) => setting.key != 'PIECE_WAKE_ENABLED')
+        .toList();
+  }
+
   void _onExternalSettingChanged(String key) {
     if (!mounted || !_settingsLoadStarted || key.isEmpty) return;
     final session = _verifiedEditorSession;
@@ -1242,6 +1250,7 @@ class SettingsScreenState extends State<SettingsScreen> {
       _settleStyleKey => litchStrings(context).placementEffect,
       'TIMER' => litchStrings(context).gameClock,
       'MOTION_WAKE_ENABLED' => litchStrings(context).motionWakeEnabled,
+      'PIECE_WAKE_ENABLED' => litchStrings(context).pieceWakeEnabled,
       'MOTION_WAKE_MODE' => litchStrings(context).motionWakeMode,
       'MOTION_WAKE_THRESHOLD_MG' => litchStrings(context).motionThreshold,
       'MOTION_WAKE_DURATION_MS' => litchStrings(context).motionDuration,
@@ -1410,6 +1419,12 @@ class SettingsScreenState extends State<SettingsScreen> {
   }
 
   String _settingHelpText(LitchSetting setting) {
+    if (setting.key == 'MOTION_WAKE_ENABLED' ||
+        setting.key == 'PIECE_WAKE_ENABLED') {
+      return _effectiveBooleanValue(setting)
+          ? litchStrings(context).wakeEnabledHelp
+          : '';
+    }
     if (setting.key == 'BOOT_DISPLAY') {
       return litchStrings(context).bootDisplayHelp;
     }

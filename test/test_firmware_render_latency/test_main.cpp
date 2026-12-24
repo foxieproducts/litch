@@ -163,8 +163,8 @@ void FlashDeniedFrameRetry() {
 }
 
 void CadenceIncludesRenderingTime(uint32_t startMs, uint32_t periodMs) {
-    const fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(startMs);
+    const fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(startMs);
     firmware_internal::PeriodicTaskCadence cadence;
     cadence.periodMs = periodMs;
     Check(cadence.IsDue() && cadence.RemainingMs() == 0U,
@@ -172,25 +172,25 @@ void CadenceIncludesRenderingTime(uint32_t startMs, uint32_t periodMs) {
     cadence.EnsureInitialized();
     Check(!cadence.IsDue() && cadence.RemainingMs() == periodMs,
           "initialization starts the existing period once");
-    fxe::ManualMillis::AdvanceMs(3U);
+    fxc::ManualMillis::AdvanceMs(3U);
     cadence.EnsureInitialized();
     Check(cadence.RemainingMs() == periodMs - 3U,
           "repeated initialization cannot postpone scheduled work");
-    fxe::ManualMillis::AdvanceMs(periodMs - 3U);
+    fxc::ManualMillis::AdvanceMs(periodMs - 3U);
     Check(cadence.IsDue(), "the first period becomes due");
     // The production-binding probe checks that LoopApp arms at this point.
     cadence.RescheduleFromNow();
-    fxe::ManualMillis::AdvanceMs(12U);
+    fxc::ManualMillis::AdvanceMs(12U);
     Check(!cadence.IsDue() && cadence.RemainingMs() == periodMs - 12U,
           "synchronous render duration consumes the existing period");
-    fxe::ManualMillis::AdvanceMs(periodMs - 13U);
+    fxc::ManualMillis::AdvanceMs(periodMs - 13U);
     Check(!cadence.IsDue() && cadence.RemainingMs() == 1U,
           "render-start cadence stays pending until its actual deadline");
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     Check(cadence.IsDue() && cadence.RemainingMs() == 0U,
           "the next render is due one period after its previous start");
     cadence.RescheduleFromNow();
-    fxe::ManualMillis::AdvanceMs(periodMs + 12U);
+    fxc::ManualMillis::AdvanceMs(periodMs + 12U);
     Check(cadence.IsDue() && cadence.RemainingMs() == 0U,
           "an overrun remains due instead of adding another full period");
     cadence.RescheduleFromNow();
@@ -199,57 +199,57 @@ void CadenceIncludesRenderingTime(uint32_t startMs, uint32_t periodMs) {
 }
 
 void SlowRenderRetryAndOtaTransition(uint32_t startMs) {
-    const fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(startMs);
+    const fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(startMs);
     firmware_internal::PeriodicTaskCadence cadence;
     cadence.periodMs = 35U;
     cadence.EnsureInitialized();
-    fxe::ManualMillis::AdvanceMs(35U);
+    fxc::ManualMillis::AdvanceMs(35U);
     firmware::LedRuntimeAdmission admission;
-    Check(admission.Update(false, cadence.IsDue(), fxe::Millis()),
+    Check(admission.Update(false, cadence.IsDue(), fxc::Millis()),
           "the ordinary CPU cadence admits its due frame");
     for (unsigned attempt = 0U; attempt < 2U; ++attempt) {
         cadence.RescheduleFromNow();
-        fxe::ManualMillis::AdvanceMs(12U);
+        fxc::ManualMillis::AdvanceMs(12U);
         admission.NoteRenderOutcome(firmware::LedRenderAttemptResult::Denied,
-                                    fxe::Millis());
-        Check(admission.ConstrainNextWakeMs(cadence.RemainingMs(), fxe::Millis()) == 1U,
+                                    fxc::Millis());
+        Check(admission.ConstrainNextWakeMs(cadence.RemainingMs(), fxc::Millis()) == 1U,
               "slow denied rendering retains the one-millisecond retry");
-        fxe::ManualMillis::AdvanceMs(1U);
-        Check(!cadence.IsDue() && admission.Update(false, false, fxe::Millis()),
+        fxc::ManualMillis::AdvanceMs(1U);
+        Check(!cadence.IsDue() && admission.Update(false, false, fxc::Millis()),
               "repeated denial retries before the render-start deadline");
     }
     cadence.RescheduleFromNow();
-    fxe::ManualMillis::AdvanceMs(12U);
+    fxc::ManualMillis::AdvanceMs(12U);
     admission.NoteRenderOutcome(firmware::LedRenderAttemptResult::Completed,
-                                fxe::Millis());
-    Check(admission.ConstrainNextWakeMs(cadence.RemainingMs(), fxe::Millis()) == 23U,
+                                fxc::Millis());
+    Check(admission.ConstrainNextWakeMs(cadence.RemainingMs(), fxc::Millis()) == 23U,
           "completed retry returns to the successful frame-start deadline");
-    Check(admission.Update(true, false, fxe::Millis()),
+    Check(admission.Update(true, false, fxc::Millis()),
           "OTA entry still admits its first frame before an ordinary deadline");
     cadence.periodMs = modules::OtaLedRefreshMs(
         modules::ProjectOtaLedPresentation(true, false, false, 100U));
     cadence.RescheduleFromNow();
-    fxe::ManualMillis::AdvanceMs(12U);
+    fxc::ManualMillis::AdvanceMs(12U);
     admission.NoteRenderOutcome(firmware::LedRenderAttemptResult::Completed,
-                                fxe::Millis());
+                                fxc::Millis());
     Check(cadence.RemainingMs() == 8U &&
-              !admission.Update(true, false, fxe::Millis()),
+              !admission.Update(true, false, fxc::Millis()),
           "OTA finalization includes render work and does not repeatedly force entry");
     cadence.periodMs = 35U;
     Check(cadence.RemainingMs() == 23U &&
-              admission.Update(false, false, fxe::Millis()),
+              admission.Update(false, false, fxc::Millis()),
           "OTA exit preserves its immediate restore before the CPU deadline");
     cadence.RescheduleFromNow();
-    fxe::ManualMillis::AdvanceMs(12U);
+    fxc::ManualMillis::AdvanceMs(12U);
     admission.NoteRenderOutcome(firmware::LedRenderAttemptResult::Completed,
-                                fxe::Millis());
+                                fxc::Millis());
     Check(cadence.RemainingMs() == 23U &&
-              !admission.Update(false, false, fxe::Millis()),
+              !admission.Update(false, false, fxc::Millis()),
           "the restored frame returns to ordinary CPU timing");
     admission.NoteRenderOutcome(firmware::LedRenderAttemptResult::NotAttempted,
-                                fxe::Millis());
-    Check(admission.ConstrainNextWakeMs(cadence.RemainingMs(), fxe::Millis()) == 23U,
+                                fxc::Millis());
+    Check(admission.ConstrainNextWakeMs(cadence.RemainingMs(), fxc::Millis()) == 23U,
           "intentional no-visual output preserves ordinary timing without a retry");
 }
 

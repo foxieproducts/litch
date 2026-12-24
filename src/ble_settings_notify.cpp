@@ -30,7 +30,7 @@ bool EncodeJson(const JsonDocument& doc, char* outBuffer, const size_t outCapaci
 } // namespace
 
 bool BleSettings::NotifySettingChanged(const SettingsStore& settings,
-                                      const fxe::SettingDescriptor& descriptor,
+                                      const fxc::SettingDescriptor& descriptor,
                                       const uint16_t settingIndex) {
     const uint32_t connectionEpoch = CurrentConnectionEpoch();
     if (m_readWriteCharacteristic == nullptr ||
@@ -43,17 +43,17 @@ bool BleSettings::NotifySettingChanged(const SettingsStore& settings,
     JsonArray compact = doc.to<JsonArray>();
     compact.add(settingIndex);
     switch (descriptor.type) {
-        case fxe::SettingType::UInt32:
+        case fxc::SettingType::UInt32:
             compact.add(modules::settings_registry::ReadCurrentUInt32(
                 settings, descriptor));
             break;
-        case fxe::SettingType::Bool: {
+        case fxc::SettingType::Bool: {
             const bool defaultBool = descriptor.defaultUint != 0U;
             compact.add(settings.ReadValue(descriptor.key, defaultBool));
             break;
         }
-        case fxe::SettingType::String:
-        case fxe::SettingType::Enum: {
+        case fxc::SettingType::String:
+        case fxc::SettingType::Enum: {
             const char* defaultStr = (descriptor.defaultStr != nullptr) ? descriptor.defaultStr : "";
             const char* value = settings.ReadValue(descriptor.key, defaultStr);
             compact.add((value != nullptr) ? value : "");
@@ -84,7 +84,7 @@ bool BleSettings::NotifySettingChanged(const SettingsStore& settings,
     }
 
     const uint16_t subscriptionValue =
-        m_subscriptionValue.load(std::memory_order_acquire);
+        m_connection.SubscriptionValue();
     if ((subscriptionValue & 0x03U) == 0U) {
         return false;
     }
@@ -103,7 +103,7 @@ bool BleSettings::UpdateChangeNotifications(const SettingsStore& settings, const
         return false;
     }
     const bool notifyEnabled =
-        (m_subscriptionValue.load(std::memory_order_acquire) & 0x03U) != 0U;
+        (m_connection.SubscriptionValue() & 0x03U) != 0U;
     const uint32_t revision = settings.GetRevision();
 
     if (connected && notifyEnabled && m_readWriteCharacteristic != nullptr &&
@@ -162,7 +162,7 @@ bool BleSettings::ScanSnapshot(const SettingsStore& settings, const SnapshotPass
             if (different) previous = current;
         } else {
             auto& previous = m_snapshotNumbers[number++];
-            const uint32_t value = descriptor.type == fxe::SettingType::Bool
+            const uint32_t value = descriptor.type == fxc::SettingType::Bool
                 ? settings.ReadValue(descriptor.key, descriptor.defaultUint != 0U)
                 : settings_registry::ReadCurrentUInt32(settings, descriptor);
             different = different || previous != value;

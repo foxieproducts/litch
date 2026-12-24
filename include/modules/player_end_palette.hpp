@@ -17,13 +17,13 @@ inline constexpr uint8_t P2_END_DEFAULT_WHEEL = 0U;
 // Returns the canonical physical-end storage key addressed by either a direct
 // physical key or a deployed logical-player compatibility key.
 [[nodiscard]] const char* ResolvePhysicalStorageKey(
-    const fxe::SettingsStore& settings,
+    const fxc::SettingsStore& settings,
     const char* requestedKey);
 
 // Reads a canonical physical-end value or its same-numbered end alias.
 // Opening-player choice never changes this mapping.
 [[nodiscard]] uint32_t ReadSettingUInt32(
-    const fxe::SettingsStore& settings,
+    const fxc::SettingsStore& settings,
     const char* key,
     uint32_t defaultValue);
 

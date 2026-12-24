@@ -2,23 +2,37 @@
 #include <array>
 #include <cstdio>
 
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/checksum.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/checksum.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/state_sync.hpp"
 #include "modules/button_state_wire_codec.hpp"
 #include "modules/connected_hint_protocol.hpp"
 #include "modules/connection_session.hpp"
 #include "modules/physical_input_state_wire_codec.hpp"
 #include "modules/settings_state_wire_codec.hpp"
 
+namespace fxc {
+struct ObjectTransferTestPeer {
+    template <typename Receiver>
+    static void FinalReservation(Receiver& receiver) {
+        receiver.acceptedThrough_ = connection_session_codec::LAST_SEQUENCE - 1U;
+        receiver.grantThrough_ = connection_session_codec::LAST_SEQUENCE;
+    }
+    template <typename Sender>
+    static void NearSaturation(Sender& sender) {
+        sender.successfulReplays_ = UINT32_MAX - 1U;
+    }
+};
+} // namespace fxc
+
 namespace modules {
 struct ConnectionSessionCreditTestPeer {
     static void SetFinalReservation(ConnectionSession& session) {
-        session.m_objectAcceptedThrough = connection_session_codec::LAST_SEQUENCE - 1U;
-        session.m_objectGrantThrough = connection_session_codec::LAST_SEQUENCE;
+        fxc::ObjectTransferTestPeer::FinalReservation(session.m_objects);
     }
     static void SetReplayCounterNearSaturation(ConnectionSession& session) {
-        session.m_successfulReverseObjectReplays = UINT32_MAX - 1U;
+        fxc::ObjectTransferTestPeer::NearSaturation(session.m_replies);
     }
 };
 } // namespace modules
@@ -86,8 +100,8 @@ void ActivationOrderedOutcomeAndRecovery() {
           "session begins with negotiated interactive and object transport");
 
     std::array<uint8_t, 10U> body{};
-    fxe::WriteU64LE(clientNonce, body.data());
-    fxe::WriteU16LE(512U, body.data() + 8U);
+    fxc::WriteU64LE(clientNonce, body.data());
+    fxc::WriteU16LE(512U, body.data() + 8U);
     const auto hello = Encode({{wire::Kind::Control,
                                   uint8_t(wire::Control::Hello), 0U, 0U},
                                  {body.data(), body.size()}});
@@ -102,9 +116,9 @@ void ActivationOrderedOutcomeAndRecovery() {
     Check(welcome.header.code == uint8_t(wire::Control::Welcome) &&
               identity.header.code == uint8_t(wire::Control::Identity) &&
               welcome.header.token == identity.header.token &&
-              fxe::ReadU64LE(identity.body.Data()) == bootNonce,
+              fxc::ReadU64LE(identity.body.Data()) == bootNonce,
           "welcome and boot identity share one fresh control token");
-    Check((fxe::ReadU16LE(identity.body.Data() + 8U) & modules::ConnectionSession::FEATURE_ORDERED_MODE) != 0U,
+    Check((fxc::ReadU16LE(identity.body.Data() + 8U) & modules::ConnectionSession::FEATURE_ORDERED_MODE) != 0U,
           "Identity advertises credit-independent compact Ordered mode delivery");
 
     std::array<uint8_t, 60U> transcript{};
@@ -112,7 +126,7 @@ void ActivationOrderedOutcomeAndRecovery() {
     std::copy(welcomeBytes.begin(), welcomeBytes.end(), transcript.begin() + 20U);
     std::copy(identityBytes.begin(), identityBytes.end(), transcript.begin() + 40U);
     std::array<uint8_t, 4U> crc{};
-    fxe::WriteU32LE(fxe::Crc32(transcript.data(), transcript.size()), crc.data());
+    fxc::WriteU32LE(fxc::Crc32(transcript.data(), transcript.size()), crc.data());
     const auto ready = Encode({{wire::Kind::Control,
                                   uint8_t(wire::Control::Ready),
                                   welcome.header.token, 0U},
@@ -129,17 +143,17 @@ void ActivationOrderedOutcomeAndRecovery() {
     const auto stateOpen = Take(session, generation, output);
     Check(stateOpen.header.code == uint8_t(wire::Control::Open) &&
               stateOpen.header.sequence == 1U &&
-              fxe::ReadU16LE(stateOpen.body.Data()) ==
+              fxc::ReadU16LE(stateOpen.body.Data()) ==
                   modules::ConnectionSession::LITCHCRAFT_STATE_TOPIC &&
               stateOpen.body[3U] ==
                   modules::ConnectionSession::STATE_CAPACITY &&
-              fxe::ReadU16LE(stateOpen.body.Data() + 4U) ==
+              fxc::ReadU16LE(stateOpen.body.Data() + 4U) ==
                   modules::ConnectionSession::STATE_BODY_BYTES,
           "board opens one bounded multi-key reverse state stream");
     constexpr uint32_t stateStreamToken = 0x80000001U;
     std::array<uint8_t, 10U> stateOpenedBody{};
-    fxe::WriteU32LE(stateStreamToken, stateOpenedBody.data());
-    fxe::WriteU16LE(modules::ConnectionSession::STATE_BODY_BYTES,
+    fxc::WriteU32LE(stateStreamToken, stateOpenedBody.data());
+    fxc::WriteU16LE(modules::ConnectionSession::STATE_BODY_BYTES,
                     stateOpenedBody.data() + 4U);
     stateOpenedBody[6U] = modules::ConnectionSession::STATE_CAPACITY;
     stateOpenedBody[7U] = 1U;
@@ -157,16 +171,16 @@ void ActivationOrderedOutcomeAndRecovery() {
     const auto reverseObjectOpen = Take(session, generation, output);
     Check(reverseObjectOpen.header.code == uint8_t(wire::Control::Open) &&
               reverseObjectOpen.header.sequence == 2U &&
-              fxe::ReadU16LE(reverseObjectOpen.body.Data()) ==
+              fxc::ReadU16LE(reverseObjectOpen.body.Data()) ==
                   modules::ConnectionSession::LITCHCRAFT_REVERSE_OBJECT_TOPIC &&
               reverseObjectOpen.body[3U] ==
                   modules::ConnectionSession::REVERSE_OBJECT_CAPACITY &&
-              fxe::ReadU16LE(reverseObjectOpen.body.Data() + 4U) == 502U,
+              fxc::ReadU16LE(reverseObjectOpen.body.Data() + 4U) == 502U,
           "board opens a bounded reverse Object stream on the shared endpoint");
     constexpr uint32_t reverseObjectToken = 0x80000002U;
     std::array<uint8_t, 10U> reverseObjectOpenedBody{};
-    fxe::WriteU32LE(reverseObjectToken, reverseObjectOpenedBody.data());
-    fxe::WriteU16LE(502U, reverseObjectOpenedBody.data() + 4U);
+    fxc::WriteU32LE(reverseObjectToken, reverseObjectOpenedBody.data());
+    fxc::WriteU16LE(502U, reverseObjectOpenedBody.data() + 4U);
     reverseObjectOpenedBody[6U] =
         modules::ConnectionSession::REVERSE_OBJECT_CAPACITY;
     reverseObjectOpenedBody[7U] = 1U;
@@ -281,10 +295,10 @@ void ActivationOrderedOutcomeAndRecovery() {
           "runtime degradation preempts Home backlog without dropping it");
 
     std::array<uint8_t, 8U> openBody{};
-    fxe::WriteU16LE(41U, openBody.data());
+    fxc::WriteU16LE(41U, openBody.data());
     openBody[2U] = 0U;
     openBody[3U] = 8U;
-    fxe::WriteU16LE(10U, openBody.data() + 4U);
+    fxc::WriteU16LE(10U, openBody.data() + 4U);
     const auto open = Encode({{wire::Kind::Control,
                                  uint8_t(wire::Control::Open),
                                  welcome.header.token, 1U},
@@ -293,20 +307,20 @@ void ActivationOrderedOutcomeAndRecovery() {
               modules::ConnectionSession::Result::Ok,
           "ordered Litchcraft topic opens");
     const auto opened = Take(session, generation, output);
-    const uint32_t streamToken = fxe::ReadU32LE(opened.body.Data());
+    const uint32_t streamToken = fxc::ReadU32LE(opened.body.Data());
     Check(opened.header.code == uint8_t(wire::Control::Opened) &&
               streamToken != 0U && streamToken != welcome.header.token,
           "opened returns a distinct bounded stream token");
     const auto initialProgress = Take(session, generation, output);
     Check(initialProgress.header.code == uint8_t(wire::Control::Progress) &&
-              fxe::ReadU32LE(initialProgress.body.Data() + 4U) == 8U,
+              fxc::ReadU32LE(initialProgress.body.Data() + 4U) == 8U,
           "initial semantic grant reserves the fixed window");
 
-    fxe::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_OBJECT_TOPIC,
+    fxc::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_OBJECT_TOPIC,
                     openBody.data());
     openBody[2U] = 1U;
     openBody[3U] = wire::MAX_WINDOW;
-    fxe::WriteU16LE(502U, openBody.data() + 4U);
+    fxc::WriteU16LE(502U, openBody.data() + 4U);
     const auto objectOpen = Encode(
         {{wire::Kind::Control, uint8_t(wire::Control::Open),
           welcome.header.token, 2U},
@@ -316,10 +330,10 @@ void ActivationOrderedOutcomeAndRecovery() {
               modules::ConnectionSession::Result::Ok,
           "bulk Litchcraft object topic opens on its ordinary lane");
     const auto objectOpened = Take(session, generation, output);
-    const uint32_t objectToken = fxe::ReadU32LE(objectOpened.body.Data());
+    const uint32_t objectToken = fxc::ReadU32LE(objectOpened.body.Data());
     Check(objectOpened.header.sequence == 2U && objectOpened.body[7U] == 1U &&
               objectOpened.body[6U] == modules::ConnectionSession::OBJECT_CAPACITY &&
-              fxe::ReadU16LE(objectOpened.body.Data() + 4U) == 502U &&
+              fxc::ReadU16LE(objectOpened.body.Data() + 4U) == 502U &&
               objectToken == session.ObjectStreamToken(),
           "object stream returns the negotiated ATT-sized body grant");
 
@@ -353,10 +367,10 @@ void ActivationOrderedOutcomeAndRecovery() {
     Check(objectProgress.header.code == uint8_t(wire::Control::Progress) &&
               objectProgress.header.token == objectToken &&
               objectProgress.header.sequence == 1U &&
-              fxe::ReadU32LE(objectProgress.body.Data()) == 1U &&
-              fxe::ReadU32LE(objectProgress.body.Data() + 4U) ==
+              fxc::ReadU32LE(objectProgress.body.Data()) == 1U &&
+              fxc::ReadU32LE(objectProgress.body.Data() + 4U) ==
                   1U + modules::ConnectionSession::OBJECT_CAPACITY &&
-              fxe::ReadU16LE(objectProgress.body.Data() + 8U) == 0U,
+              fxc::ReadU16LE(objectProgress.body.Data() + 8U) == 0U,
           "accepted object advances cumulative admission credit");
     objectCommand = {};
     Check(session.Ingress(generation, objectBytes.data(), objectSize,
@@ -379,7 +393,7 @@ void ActivationOrderedOutcomeAndRecovery() {
     const auto replayedObjectProgress = Take(session, generation, output);
     Check(replayedObjectProgress.header.token == objectToken &&
               replayedObjectProgress.header.sequence == 1U &&
-              fxe::ReadU32LE(replayedObjectProgress.body.Data() + 4U) ==
+              fxc::ReadU32LE(replayedObjectProgress.body.Data() + 4U) ==
                   1U + modules::ConnectionSession::OBJECT_CAPACITY,
           "object query replays the cumulative credit watermark");
     const auto domainReceiptQuery = Encode(
@@ -396,7 +410,7 @@ void ActivationOrderedOutcomeAndRecovery() {
     storeState[0U] = 0x4dU;
     storeState[1U] = 2U;
     storeState[2U] = 0x8dU;
-    fxe::WriteU16LE(7U, storeState.data() + 11U);
+    fxc::WriteU16LE(7U, storeState.data() + 11U);
     Check(session.PublishReverseObject(0x8dU, 7U, storeState.data(),
                                        storeState.size()),
           "Store worker receipt transfers into the reverse Object window");
@@ -409,7 +423,7 @@ void ActivationOrderedOutcomeAndRecovery() {
               receipt.header.code == 0x8dU &&
               receipt.header.token == reverseObjectToken &&
               receipt.header.sequence == 1U && receipt.body.Size() == 19U &&
-              fxe::ReadU16LE(receipt.body.Data() + 11U) == 7U,
+              fxc::ReadU16LE(receipt.body.Data() + 11U) == 7U,
           "exact Store receipt leaves on the shared session endpoint");
     Check(session.SuccessfulReverseObjectReplays() == 0U,
           "first accepted native reverse send is not a replay");
@@ -446,12 +460,12 @@ void ActivationOrderedOutcomeAndRecovery() {
     }
 
     for (uint16_t request = 8U; request <= 14U; ++request) {
-        fxe::WriteU16LE(request, storeState.data() + 11U);
+        fxc::WriteU16LE(request, storeState.data() + 11U);
         Check(session.PublishReverseObject(
                   0x8dU, request, storeState.data(), storeState.size(), true),
               "reverse Object fills each negotiated retained slot");
     }
-    fxe::WriteU16LE(15U, storeState.data() + 11U);
+    fxc::WriteU16LE(15U, storeState.data() + 11U);
     Check(!session.PublishReverseObject(
               0x8dU, 15U, storeState.data(), storeState.size()),
           "a ninth reverse Object receives bounded backpressure");
@@ -558,16 +572,16 @@ void ActivationOrderedOutcomeAndRecovery() {
               physicalBeforeBulk.header.code ==
                   modules::physical_input_state_wire::STATE_CODE &&
               physicalBeforeBulk.header.sequence == 35U &&
-              fxe::ReadU64LE(physicalBeforeBulk.body.Data()) ==
+              fxc::ReadU64LE(physicalBeforeBulk.body.Data()) ==
                   UINT64_C(0x8000000000000001) &&
-              fxe::ReadU16LE(physicalBeforeBulk.body.Data() + 8U) ==
+              fxc::ReadU16LE(physicalBeforeBulk.body.Data() + 8U) ==
                   static_cast<uint16_t>((1U << 3U) | (1U << 11U)),
           "packed physical truth remains ahead of a full reverse Object window");
     const modules::ButtonEvent p1Up{
-        modules::UserButton::Up, fxe::Button::Event::Press,
+        modules::UserButton::Up, fxc::Button::Event::Press,
         modules::UiOwner::P1};
     const modules::ButtonEvent p2O{
-        modules::UserButton::P2O, fxe::Button::Event::Press,
+        modules::UserButton::P2O, fxc::Button::Event::Press,
         modules::UiOwner::P2};
     const auto p1UpBody = modules::button_state_wire_codec::Encode(
         p1Up, true, 101U);
@@ -656,9 +670,9 @@ void ActivationOrderedOutcomeAndRecovery() {
     Check(session.HasBulkReverseObject(),
           "native submission retains bulk activity until cumulative acknowledgement");
     std::array<uint8_t, 10U> reverseProgressBody{};
-    fxe::WriteU32LE(1U, reverseProgressBody.data());
-    fxe::WriteU32LE(9U, reverseProgressBody.data() + 4U);
-    fxe::WriteU16LE(0x007eU, reverseProgressBody.data() + 8U);
+    fxc::WriteU32LE(1U, reverseProgressBody.data());
+    fxc::WriteU32LE(9U, reverseProgressBody.data() + 4U);
+    fxc::WriteU16LE(0x007eU, reverseProgressBody.data() + 8U);
     const auto reverseHole = Encode(
         {{wire::Kind::Control, uint8_t(wire::Control::Progress),
           reverseObjectToken, 1U},
@@ -682,9 +696,9 @@ void ActivationOrderedOutcomeAndRecovery() {
               "already received reverse Objects are not replayed");
         session.AcceptOutput(generation);
     }
-    fxe::WriteU32LE(8U, reverseProgressBody.data());
-    fxe::WriteU32LE(16U, reverseProgressBody.data() + 4U);
-    fxe::WriteU16LE(0U, reverseProgressBody.data() + 8U);
+    fxc::WriteU32LE(8U, reverseProgressBody.data());
+    fxc::WriteU32LE(16U, reverseProgressBody.data() + 4U);
+    fxc::WriteU16LE(0U, reverseProgressBody.data() + 8U);
     const auto reverseConfirmed = Encode(
         {{wire::Kind::Control, uint8_t(wire::Control::Progress),
           reverseObjectToken, 8U},
@@ -701,8 +715,8 @@ void ActivationOrderedOutcomeAndRecovery() {
         session, generation, receiptBytes);
     Check(sequenceNine.header.sequence == 9U,
           "freed reverse slot carries the next immutable sequence");
-    fxe::WriteU32LE(9U, reverseProgressBody.data());
-    fxe::WriteU32LE(17U, reverseProgressBody.data() + 4U);
+    fxc::WriteU32LE(9U, reverseProgressBody.data());
+    fxc::WriteU32LE(17U, reverseProgressBody.data() + 4U);
     const auto reverseNineConfirmed = Encode(
         {{wire::Kind::Control, uint8_t(wire::Control::Progress),
           reverseObjectToken, 9U},
@@ -715,7 +729,7 @@ void ActivationOrderedOutcomeAndRecovery() {
     std::array<uint8_t, 502U> largeStoreFragment{};
     largeStoreFragment[0U] = 1U;
     largeStoreFragment[1U] = 3U;
-    fxe::WriteU16LE(498U, largeStoreFragment.data() + 2U);
+    fxc::WriteU16LE(498U, largeStoreFragment.data() + 2U);
     Check(session.PublishReverseObject(
               0x90U, 16U, largeStoreFragment.data(),
               largeStoreFragment.size()),
@@ -725,7 +739,7 @@ void ActivationOrderedOutcomeAndRecovery() {
     Check(largeReceipt.header.sequence == 10U &&
               largeReceipt.body.Size() == 502U &&
               largeReceipt.body[0U] == 1U &&
-              fxe::ReadU16LE(largeReceipt.body.Data() + 2U) == 498U,
+              fxc::ReadU16LE(largeReceipt.body.Data() + 2U) == 498U,
           "full 512-byte reverse packet remains intact through output");
 
     const std::array<uint8_t, 10U> storeAuthority = {
@@ -795,8 +809,8 @@ void ActivationOrderedOutcomeAndRecovery() {
               blockedRepair.header.kind == wire::Kind::Object &&
               blockedRepair.header.sequence <= 11U,
           "blocked repair belongs to the preceding snapshot");
-    fxe::WriteU32LE(11U, reverseProgressBody.data());
-    fxe::WriteU32LE(19U, reverseProgressBody.data() + 4U);
+    fxc::WriteU32LE(11U, reverseProgressBody.data());
+    fxc::WriteU32LE(19U, reverseProgressBody.data() + 4U);
     const auto tailConfirmed = Encode(
         {{wire::Kind::Control, uint8_t(wire::Control::Progress),
           reverseObjectToken, 11U},
@@ -805,7 +819,7 @@ void ActivationOrderedOutcomeAndRecovery() {
                           tailConfirmed.size) ==
               modules::ConnectionSession::Result::Ok,
           "earlier successful tail transmission is cumulatively confirmed");
-    fxe::WriteU32LE(2U, objectBytes.data() + 6U);
+    fxc::WriteU32LE(2U, objectBytes.data() + 6U);
     Check(session.Ingress(generation, objectBytes.data(), objectSize,
                           &objectCommand) ==
                   modules::ConnectionSession::Result::Ok &&
@@ -855,7 +869,7 @@ void ActivationOrderedOutcomeAndRecovery() {
               command.sequence == 1U && command.body.Size() == 2U && command.body[0U] == 0x31U,
           "denied domain admission re-observes the exact retained applying position");
 
-    using Window = fxe::OrderedReceiveWindow<
+    using Window = fxc::OrderedReceiveWindow<
         modules::ConnectionSession::ORDERED_CAPACITY,
         modules::ConnectionSession::INTERACTIVE_PACKET_BYTES>;
     const Window::Outcome rejected{Window::Disposition::Rejected, 77U};
@@ -875,11 +889,11 @@ void ActivationOrderedOutcomeAndRecovery() {
         Take(session, generation, rejectedProgressBytes);
     Check(rejectedOutcome.header.code == uint8_t(wire::Control::Outcome) &&
               rejectedOutcome.header.sequence == 1U &&
-              fxe::ReadU16LE(rejectedOutcome.body.Data() + 1U) == 77U &&
+              fxc::ReadU16LE(rejectedOutcome.body.Data() + 1U) == 77U &&
               rejectedCheckpoint.header.code ==
                   uint8_t(wire::Control::Checkpoint) &&
               rejectedCheckpoint.header.sequence == 1U &&
-              (fxe::ReadU16LE(rejectedCheckpoint.body.Data() + 8U) & 1U) !=
+              (fxc::ReadU16LE(rejectedCheckpoint.body.Data() + 8U) & 1U) !=
                   0U &&
               rejectedProgress.header.code ==
                   uint8_t(wire::Control::Progress) &&
@@ -903,8 +917,8 @@ void ActivationOrderedOutcomeAndRecovery() {
     Check(replayedCheckpoint.header.code ==
                   uint8_t(wire::Control::Checkpoint) &&
               replayedCheckpoint.header.sequence == 1U &&
-              fxe::ReadU32LE(replayedCheckpoint.body.Data()) == 12U &&
-              fxe::ReadU32LE(replayedCheckpoint.body.Data() + 4U) == 34U &&
+              fxc::ReadU32LE(replayedCheckpoint.body.Data()) == 12U &&
+              fxc::ReadU32LE(replayedCheckpoint.body.Data() + 4U) == 34U &&
               queriedProgress.header.code == uint8_t(wire::Control::Progress),
           "query replays a lost checkpoint without re-running the domain");
 
@@ -920,8 +934,8 @@ void ActivationOrderedOutcomeAndRecovery() {
                   modules::ConnectionSession::Result::Ok,
           "complete outcome receipt frees the retained prefix");
     const auto grant = Take(session, generation, output);
-    Check(fxe::ReadU32LE(grant.body.Data()) == 1U &&
-              fxe::ReadU32LE(grant.body.Data() + 4U) == 9U,
+    Check(fxc::ReadU32LE(grant.body.Data()) == 1U &&
+              fxc::ReadU32LE(grant.body.Data() + 4U) == 9U,
           "absolute grant advances only after cumulative receipt");
 
     session.End(generation);
@@ -954,8 +968,8 @@ uint32_t ActivateRecoverySession(
     const uint16_t packetMaximum = 20U) {
     Check(session.Begin(generation, 1234U, packetMaximum, 1U), "recovery fixture begins");
     std::array<uint8_t, 10U> body{};
-    fxe::WriteU64LE(5678U, body.data());
-    fxe::WriteU16LE(packetMaximum, body.data() + 8U);
+    fxc::WriteU64LE(5678U, body.data());
+    fxc::WriteU16LE(packetMaximum, body.data() + 8U);
     const auto hello = Encode({{wire::Kind::Control, uint8_t(wire::Control::Hello), 0U, 0U},
                                {body.data(), body.size()}});
     Check(session.Ingress(generation, hello.bytes.data(), hello.size) ==
@@ -968,7 +982,7 @@ uint32_t ActivateRecoverySession(
     std::copy(welcomeBytes.begin(), welcomeBytes.end(), transcript.begin() + 20U);
     std::copy(identityBytes.begin(), identityBytes.end(), transcript.begin() + 40U);
     std::array<uint8_t, 4U> crc{};
-    fxe::WriteU32LE(fxe::Crc32(transcript.data(), transcript.size()), crc.data());
+    fxc::WriteU32LE(fxc::Crc32(transcript.data(), transcript.size()), crc.data());
     const auto ready = Encode({{wire::Kind::Control, uint8_t(wire::Control::Ready),
                                welcome.header.token, 0U}, {crc.data(), crc.size()}});
     Check(session.Ingress(generation, ready.bytes.data(), ready.size) ==
@@ -979,12 +993,56 @@ uint32_t ActivateRecoverySession(
 Encoded RecoveryOpen(const uint32_t token, const uint32_t request, const bool object,
                      const uint8_t capacity = 8U, const uint16_t maximumBody = 10U) {
     std::array<uint8_t, 8U> body{};
-    fxe::WriteU16LE(1U, body.data());
+    fxc::WriteU16LE(1U, body.data());
     body[2U] = object ? 1U : 0U;
     body[3U] = capacity;
-    fxe::WriteU16LE(maximumBody, body.data() + 4U);
+    fxc::WriteU16LE(maximumBody, body.data() + 4U);
     return Encode({{wire::Kind::Control, uint8_t(wire::Control::Open), token, request},
                    {body.data(), body.size()}});
+}
+
+void SettingsOpenIsAtomic() {
+    using Session = modules::ConnectionSession;
+    namespace settings = modules::settings_state_wire;
+    Session session;
+    constexpr uint32_t generation = 7U;
+    const auto token = ActivateRecoverySession(session, generation);
+    std::array<uint8_t, 20U> bytes{};
+    (void)Take(session, generation, bytes); // Activated.
+    (void)Take(session, generation, bytes); // State Open.
+    settings::Payload payload{};
+    for (size_t i = 0; i < payload.size(); ++i) payload[i] = static_cast<uint8_t>(i);
+    fxc::PublishStateFragments<settings::FRAGMENT_BYTES>(
+        payload, settings::FragmentCode,
+        [&](uint8_t code, uint32_t identity, const uint8_t* data, size_t size) {
+            Check(session.PublishState(code, identity, data, size),
+                  "all Settings fragments can be retained before Opened");
+        });
+    auto opened = [&](uint8_t capacity) {
+        std::array<uint8_t, 10U> body{};
+        fxc::WriteU32LE(0x80000001U, body.data());
+        fxc::WriteU16LE(10U, body.data() + 4U);
+        body[6] = capacity;
+        body[7] = 1U;
+        const auto packet = Encode({{wire::Kind::Control, uint8_t(wire::Control::Opened),
+                                     token, 1U}, {body.data(), body.size()}});
+        return session.Ingress(generation, packet.bytes.data(), packet.size);
+    };
+    Check(opened(8U) == Session::Result::NoCapacity &&
+              opened(8U) == Session::Result::NoCapacity && session.StateStreamToken() == 0U,
+          "undersized State negotiation cannot bind a prefix even on retry");
+    Check(opened(9U) == Session::Result::Ok, "sufficient capacity binds the complete snapshot");
+    for (uint8_t index = 0; index < 9U; ++index) {
+        const auto packet = Take(session, generation, bytes);
+        const size_t offset = 10U * index;
+        Check(packet.header.kind == wire::Kind::State &&
+                  packet.header.token == 0x80000001U &&
+                  packet.header.sequence == fxc::Crc32(payload.data(), payload.size()) &&
+                  packet.header.code == (index < 8U ? 14U + index : 39U) &&
+                  packet.body.Size() == (index < 8U ? 10U : 4U) &&
+                  std::equal(packet.body.begin(), packet.body.end(), payload.begin() + offset),
+              "legacy Settings keys, tail length and content identity survive binding");
+    }
 }
 
 void OpenPressureDoesNotLeakStream() {
@@ -1002,12 +1060,12 @@ void OpenPressureDoesNotLeakStream() {
           "exact Open retries after lifecycle output becomes available");
     const auto opened = Take(session, 7U, bytes);
     Check(opened.header.code == uint8_t(wire::Control::Opened) &&
-              fxe::ReadU16LE(opened.body.Data() + 8U) == 0U &&
-              fxe::ReadU16LE(opened.body.Data() + 4U) == 2U &&
+              fxc::ReadU16LE(opened.body.Data() + 8U) == 0U &&
+              fxc::ReadU16LE(opened.body.Data() + 4U) == 2U &&
               opened.body[6U] == 3U && session.StreamToken() != 0U,
           "retried Open exposes one usable token instead of stream busy");
     const auto progress = Take(session, 7U, bytes);
-    Check(fxe::ReadU32LE(progress.body.Data() + 4U) == 3U,
+    Check(fxc::ReadU32LE(progress.body.Data() + 4U) == 3U,
           "Ordered Progress grants the selected capacity rather than its storage maximum");
     const auto outside = Encode({{wire::Kind::Ordered, 5U, session.StreamToken(), 4U}, {}});
     const uint8_t tooLarge[]{1U, 2U, 3U};
@@ -1064,7 +1122,7 @@ void GracefulCloseWaitsForCompleteEvidenceAndReplays() {
     modules::ConnectionSession::OrderedCommand command;
     Check(session.BeginNext(command) == modules::ConnectionSession::Result::Ok,
           "retained action still reaches domain exactly once");
-    using Window = fxe::OrderedReceiveWindow<8U, 20U>;
+    using Window = fxc::OrderedReceiveWindow<8U, 20U>;
     Check(session.Complete(stream, 1U, Window::Outcome{}, 4U, 8U) ==
               modules::ConnectionSession::Result::Ok, "action completes before close");
     Check(session.Ingress(7U, close.bytes.data(), close.size) ==
@@ -1120,8 +1178,8 @@ void ObjectReservationsSurviveDerivedCopiesAndRetireOnce() {
         Check(session.Ingress(7U, packet.bytes.data(), packet.size) == Session::Result::Ok,
               "Object Query remains live with every reservation held");
         const auto progress = Take(session, 7U, bytes);
-        Check(progress.header.sequence == accepted && fxe::ReadU32LE(progress.body.Data()) == accepted &&
-                  fxe::ReadU32LE(progress.body.Data() + 4U) == grant,
+        Check(progress.header.sequence == accepted && fxc::ReadU32LE(progress.body.Data()) == accepted &&
+                  fxc::ReadU32LE(progress.body.Data() + 4U) == grant,
               "Query replays bounded monotonic grant without minting a reservation");
     };
     for (uint32_t sequence = 1U; sequence <= 8U; ++sequence) {
@@ -1291,8 +1349,8 @@ class StateReplayFixture final {
                       open.header.sequence == sequence,
                   "replay fixture negotiates production reverse streams");
             std::array<uint8_t, 10U> body{};
-            fxe::WriteU32LE(0x80000000U + generation * 2U + sequence, body.data());
-            fxe::WriteU16LE(sequence == 1U ? 10U : 502U, body.data() + 4U);
+            fxc::WriteU32LE(0x80000000U + generation * 2U + sequence, body.data());
+            fxc::WriteU16LE(sequence == 1U ? 10U : 502U, body.data() + 4U);
             body[6U] = sequence == 1U ? modules::ConnectionSession::STATE_CAPACITY : 8U;
             body[7U] = 1U;
             const auto opened = Encode(
@@ -1325,7 +1383,7 @@ class StateReplayFixture final {
         body[0U] = 0x4dU;
         body[1U] = 2U;
         body[2U] = 0x8dU;
-        fxe::WriteU16LE(1U, body.data() + 11U);
+        fxc::WriteU16LE(1U, body.data() + 11U);
         Check(session.PublishReverseObject(0x8dU, 1U, body.data(), body.size()),
               "production reverse Object remains eligible beside State replay");
     }
@@ -1391,7 +1449,7 @@ void RepeatedStateQueriesConvergeWithinReaderDeadline() {
         fixture.PublishStates();
         ReplayCoverage coverage;
         for (uint32_t tick = 1U; tick <= 16U; ++tick) {
-            fxe::ManualMillis::SetNowMs(tick * 121U);
+            fxc::ManualMillis::SetNowMs(tick * 121U);
             fixture.Query(fixture.session.StateStreamToken());
             fixture.Drain(coverage, budget);
         }
@@ -1411,7 +1469,7 @@ void RepeatedStateQueriesConvergeWithinReaderDeadline() {
         uint32_t maxGapMs = 0U;
         unsigned liveUpdates = 0U;
         for (uint32_t now = 0U; now <= 1000U; ++now) {
-            fxe::ManualMillis::SetNowMs(now + 1U);
+            fxc::ManualMillis::SetNowMs(now + 1U);
             if (now % 19U == 0U) {
                 const uint32_t revision = heldSettings.GetRevision() + 1U;
                 heldSettings.Doc()["P1_END_PIECE_WHEEL"] = static_cast<uint8_t>(revision * 2U);
@@ -1421,7 +1479,7 @@ void RepeatedStateQueriesConvergeWithinReaderDeadline() {
                 modules::settings_state_wire::Payload full{};
                 Check(modules::settings_state_wire::Encode(heldSettings, full),
                       "held color uses the production complete Settings encoder");
-                const uint32_t fullIdentity = fxe::Crc32(full.data(), full.size());
+                const uint32_t fullIdentity = fxc::Crc32(full.data(), full.size());
                 for (uint8_t index = 0U; index < modules::settings_state_wire::FRAGMENT_COUNT; ++index) {
                     Check(held.session.PublishState(
                               modules::settings_state_wire::FragmentCode(index),
@@ -1431,7 +1489,7 @@ void RepeatedStateQueriesConvergeWithinReaderDeadline() {
                           "held color replaces every full Settings fragment identity");
                 }
                 const auto palette = modules::settings_state_wire::EncodeLivePalette(heldSettings);
-                const uint32_t identity = fxe::Crc32(palette.data(), palette.size());
+                const uint32_t identity = fxc::Crc32(palette.data(), palette.size());
                 Check(held.session.PublishState(
                           modules::settings_state_wire::LIVE_PALETTE_STATE_CODE,
                           identity == 0U ? 1U : identity, palette.data(), palette.size()),
@@ -1460,7 +1518,7 @@ void RepeatedStateQueriesConvergeWithinReaderDeadline() {
                     receivedAtMs = now;
                     ++liveUpdates;
                     Check(packet.body.Size() == 8U && packet.body[0U] == 1U &&
-                              packet.body[5U] == static_cast<uint8_t>(fxe::ReadU32LE(packet.body.Data() + 1U) * 2U) &&
+                              packet.body[5U] == static_cast<uint8_t>(fxc::ReadU32LE(packet.body.Data() + 1U) * 2U) &&
                               packet.body[6U] == 170U && packet.body[7U] == 2U,
                           "held color keeps both end colors and assignment together");
                 }
@@ -1485,7 +1543,7 @@ void StateReplayAndContinuousBulkBothConverge() {
         fixture.KeepBulkPending();
         ReplayCoverage coverage;
         for (uint32_t tick = 1U; tick <= 16U; ++tick) {
-            fxe::ManualMillis::SetNowMs(tick * 121U);
+            fxc::ManualMillis::SetNowMs(tick * 121U);
             if (settingsOnly) {
                 for (uint8_t code = 14U; code <= 21U; ++code) {
                     fixture.Query(fixture.session.StateStreamToken(), code);
@@ -1521,7 +1579,7 @@ void FailedNotifyRetainsExactOutputAndRecoveryRestarts() {
     Check(fixture.session.PeekOutput(fixture.generation, first.data(), first.size(), firstSize),
           "a failed-notify fixture selects actual retained output");
     for (uint32_t tick = 1U; tick <= 5U; ++tick) {
-        fxe::ManualMillis::SetNowMs(tick * 121U);
+        fxc::ManualMillis::SetNowMs(tick * 121U);
         fixture.Query(fixture.session.StateStreamToken());
         Check(fixture.session.PeekOutput(fixture.generation, retry.data(), retry.size(), retrySize) &&
                   retrySize == firstSize && std::equal(first.begin(), first.begin() + firstSize, retry.begin()),
@@ -1530,7 +1588,7 @@ void FailedNotifyRetainsExactOutputAndRecoveryRestarts() {
     }
     ReplayCoverage coverage;
     for (uint32_t tick = 6U; tick <= 21U; ++tick) {
-        fxe::ManualMillis::SetNowMs(tick * 121U);
+        fxc::ManualMillis::SetNowMs(tick * 121U);
         fixture.Query(fixture.session.StateStreamToken());
         fixture.Drain(coverage, 5U);
     }
@@ -1647,10 +1705,10 @@ void PublicSupportAllowlistAndPrivateRevocation() {
 void RestrictedOrderedReceiptsRemainLiveWithoutProductDigests() {
     StateReplayFixture fixture;
     std::array<uint8_t, 10U> body{};
-    fxe::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, body.data());
+    fxc::WriteU16LE(modules::ConnectionSession::LITCHCRAFT_ORDERED_TOPIC, body.data());
     body[2U] = 0U;
     body[3U] = 8U;
-    fxe::WriteU16LE(10U, body.data() + 4U);
+    fxc::WriteU16LE(10U, body.data() + 4U);
     const auto open = Encode({{wire::Kind::Control, uint8_t(wire::Control::Open),
                               fixture.session.ConnectionToken(), 1U}, {body.data(), 8U}});
     Check(fixture.session.Ingress(fixture.generation, open.bytes.data(), open.size) ==
@@ -1673,8 +1731,8 @@ void RestrictedOrderedReceiptsRemainLiveWithoutProductDigests() {
         const auto receipt = Take(fixture.session, fixture.generation, bytes);
         Check(receipt.header.code == uint8_t(wire::Control::Checkpoint) &&
                   receipt.header.sequence == sequence &&
-                  fxe::ReadU32LE(receipt.body.Data()) == 0U &&
-                  fxe::ReadU32LE(receipt.body.Data() + 4U) == 0U,
+                  fxc::ReadU32LE(receipt.body.Data()) == 0U &&
+                  fxc::ReadU32LE(receipt.body.Data() + 4U) == 0U,
               "both queued and newly completed restricted receipts mask protected revision and digest");
         (void)Take(fixture.session, fixture.generation, bytes);
     }
@@ -1684,7 +1742,7 @@ void BulkTimeoutFollowsCumulativeProgress() {
     using Session = modules::ConnectionSession;
     constexpr uint32_t start = UINT32_MAX - 100U;
     constexpr uint32_t retry = Session::REVERSE_OBJECT_RECOVERY_MS;
-    fxe::ManualMillis::SetNowMs(start);
+    fxc::ManualMillis::SetNowMs(start);
     StateReplayFixture fixture;
     auto& session = fixture.session;
     const uint32_t token = session.ReverseObjectStreamToken();
@@ -1699,30 +1757,30 @@ void BulkTimeoutFollowsCumulativeProgress() {
     }
     auto progress = [&](uint32_t through, uint16_t ahead = 0U) {
         std::array<uint8_t, 10U> fields{};
-        fxe::WriteU32LE(through, fields.data());
-        fxe::WriteU32LE(through + Session::REVERSE_OBJECT_CAPACITY, fields.data() + 4U);
-        fxe::WriteU16LE(ahead, fields.data() + 8U);
+        fxc::WriteU32LE(through, fields.data());
+        fxc::WriteU32LE(through + Session::REVERSE_OBJECT_CAPACITY, fields.data() + 4U);
+        fxc::WriteU16LE(ahead, fields.data() + 8U);
         const auto packet = Encode({{wire::Kind::Control, uint8_t(wire::Control::Progress),
                                      token, through}, {fields.data(), fields.size()}});
         Check(session.Ingress(fixture.generation, packet.bytes.data(), packet.size) ==
                   Session::Result::Ok, "reverse receipt advances or repeats its cursor");
     };
     size_t size = 0U;
-    fxe::ManualMillis::SetNowMs(start + 60U);
+    fxc::ManualMillis::SetNowMs(start + 60U);
     progress(1U);
-    fxe::ManualMillis::SetNowMs(start + retry);
+    fxc::ManualMillis::SetNowMs(start + retry);
     session.Update(fixture.generation);
     Check(TakeObjectReceipt(session, fixture.generation, bytes).header.sequence == 5U,
           "interactive recovery keeps its deadline while queued bulk drains");
     Check(!session.PeekOutput(fixture.generation, bytes.data(), bytes.size(), size),
           "an advancing bulk stream does not replay older queued packets");
 
-    fxe::ManualMillis::SetNowMs(start + 60U + retry - 1U);
+    fxc::ManualMillis::SetNowMs(start + 60U + retry - 1U);
     progress(1U);
     session.Update(fixture.generation);
     Check(!session.PeekOutput(fixture.generation, bytes.data(), bytes.size(), size),
           "the new bulk head has a complete feedback interval across clock wrap");
-    fxe::ManualMillis::SetNowMs(start + 60U + retry);
+    fxc::ManualMillis::SetNowMs(start + 60U + retry);
     session.Update(fixture.generation);
     Check(TakeObjectReceipt(session, fixture.generation, bytes).header.sequence == 2U,
           "a stalled head retries even after an unchanged progress message");
@@ -1738,7 +1796,7 @@ void BulkTimeoutFollowsCumulativeProgress() {
     progress(5U);
     Check(!session.PeekOutput(fixture.generation, bytes.data(), bytes.size(), size),
           "a cumulative receipt releases the complete mixed window");
-    fxe::ManualMillis::SetNowMs(1U);
+    fxc::ManualMillis::SetNowMs(1U);
 }
 
 void ConnectedEngineCapabilityRemainsProtected() {
@@ -1763,8 +1821,8 @@ void ConnectedEngineCapabilityRemainsProtected() {
 } // namespace
 
 int main() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1U);
     ActivationOrderedOutcomeAndRecovery();
     RepeatedStateQueriesConvergeWithinReaderDeadline();
     StateReplayAndContinuousBulkBothConverge();
@@ -1775,6 +1833,7 @@ int main() {
     BulkTimeoutFollowsCumulativeProgress();
     ConnectedEngineCapabilityRemainsProtected();
     FullStateCapacityRetainsStoreAuthority();
+    SettingsOpenIsAtomic();
     OpenPressureDoesNotLeakStream();
     GracefulCloseWaitsForCompleteEvidenceAndReplays();
     ObjectReservationsSurviveDerivedCopiesAndRetireOnce();

@@ -112,7 +112,7 @@ class ChessboardHardware final {
 
     uint64_t m_rawOcc64 = 0;
     uint64_t m_confirmationRaw = 0;
-    fxe::ElapsedTime m_confirmationSince;
+    fxc::ElapsedTime m_confirmationSince;
     uint64_t m_occ64 = 0;
     uint32_t m_sensorChangeCount = 0;
     uint32_t m_observationSequence = 0;

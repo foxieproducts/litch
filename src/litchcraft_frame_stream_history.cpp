@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace modules::litchcraft_frame_stream {
 
@@ -116,7 +116,7 @@ FrameStream::GuardedEditResult FrameStream::EditDisplayedCanvasIfRevision(
     }
     m_history.End(edit.frame, frame);
     if (changed) {
-        m_lastEditAtMs.store(fxe::Millis(), std::memory_order_release);
+        m_lastEditAtMs.store(fxc::Millis(), std::memory_order_release);
         RecordEdit(slot);
         AdvanceLiveRevision(litchcraft_frame_store::MutationScope::Frame, m_indices[slot].load());
     }
@@ -152,7 +152,7 @@ FrameStream::GuardedEditResult FrameStream::EditDisplayedDurationIfRevision(
     frame.durationMs = edit.durationMs;
     m_history.EndDuration(edit.source, frame);
     if (changed) {
-        m_lastEditAtMs.store(fxe::Millis(), std::memory_order_release);
+        m_lastEditAtMs.store(fxc::Millis(), std::memory_order_release);
         RecordEdit(slot);
         AdvanceLiveRevision(litchcraft_frame_store::MutationScope::Frame, m_indices[slot].load());
     }
@@ -209,7 +209,7 @@ FrameStream::GuardedEditResult FrameStream::StepHistoryIfRevision(
         UnlockPublication();
         return GuardedEditResult::Unchanged;
     }
-    m_lastEditAtMs.store(fxe::Millis(), std::memory_order_release);
+    m_lastEditAtMs.store(fxc::Millis(), std::memory_order_release);
     RecordEdit(slot);
     AdvanceLiveRevision(litchcraft_frame_store::MutationScope::Frame, frameIndex);
     UnlockPublication();

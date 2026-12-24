@@ -106,7 +106,7 @@ struct FirmwareSystem {
     firmware::amptest::VerifySession amptestVerify;
 };
 FirmwareSystem* system = nullptr;
-struct Context { fxe::Console* console = nullptr; bool* settings = nullptr; } context;
+struct Context { fxc::Console* console = nullptr; bool* settings = nullptr; } context;
 FirmwareSystem& GetSystem() { return *system; }
 Context& GetSystemContext() { return context; }
 bool GetFlipSidesSetting(const bool& rotate) { return rotate; }
@@ -127,7 +127,7 @@ void RenderPhysicalFrameWithPowerBudget(FirmwareSystem&,
 }
 }
 
-void AmptestFixtureDelay(unsigned long ms) { fxe::ManualMillis::AdvanceMs(ms); }
+void AmptestFixtureDelay(unsigned long ms) { fxc::ManualMillis::AdvanceMs(ms); }
 namespace hardware { constexpr bool AMPTEST_FIXTURE_IS_S3 = true; }
 #define ARDUINO 1
 #define firmware_internal amptest_fixture
@@ -150,14 +150,14 @@ namespace hardware { constexpr bool AMPTEST_FIXTURE_IS_S3 = true; }
 
 namespace amptest_fixture {
 struct Fixture {
-    fxe::ScopedMillisProviderOverride clock{&fxe::ManualMillisProvider};
+    fxc::ScopedMillisProviderOverride clock{&fxc::ManualMillisProvider};
     FirmwareSystem sys;
     test_support::OwnerPairingConsoleTransport transport;
     Console console{transport.hybrid};
     std::string output;
     bool rotate = false;
     Fixture() {
-        fxe::ManualMillis::SetNowMs(0U); system = &sys; context = {&console, &rotate};
+        fxc::ManualMillis::SetNowMs(0U); system = &sys; context = {&console, &rotate};
         console.RegisterCommand("amptest", "production amptest", [this](const Console::Args& args) {
             return console_commands::AmptestCommand(console, args);
         });
@@ -208,7 +208,7 @@ void RawRenderAndMeasurements() {
           "raw command records confirmed completion after the output owner resumes");
     f.rotate = true; f.sys.amptest.Render();
     f.AllPixels({9U, 0U, 0U, 0U}, "uniform physical load includes last row and status after rotation");
-    f.sys.amptest.HandleButtonEvent({modules::UserButton::Up, fxe::Button::Event::Press});
+    f.sys.amptest.HandleButtonEvent({modules::UserButton::Up, fxc::Button::Event::Press});
     f.AllPixels({17U, 0U, 0U, 0U}, "DPad adjusts the same complete physical frame");
     // level 2 => PWM17; delta288mA => full-scale4320mA => 15mA per physical LED.
     f.Send("488");
@@ -220,15 +220,15 @@ void RawRenderAndMeasurements() {
     f.Send("amptest start"); f.Step("mode=red level=2/30");
     f.Send(""); f.Step("step 5/7 mode=green level=1/30");
     f.AllPixels({0U, 9U, 0U, 0U}, "blank Enter advances and resets green to safe level 1");
-    f.sys.amptest.HandleButtonEvent({modules::UserButton::Up, fxe::Button::Event::Press});
+    f.sys.amptest.HandleButtonEvent({modules::UserButton::Up, fxc::Button::Event::Press});
     f.Send("488");
     f.Send("next"); f.Step("step 6/7 mode=blue level=1/30");
     f.AllPixels({0U, 0U, 9U, 0U}, "next advances to complete blue frame");
-    f.sys.amptest.HandleButtonEvent({modules::UserButton::Up, fxe::Button::Event::Press});
+    f.sys.amptest.HandleButtonEvent({modules::UserButton::Up, fxc::Button::Event::Press});
     f.Send("488");
     f.Send("skip"); f.Step("step 7/7 mode=white level=1/30");
     f.AllPixels({0U, 0U, 0U, 9U}, "white drives only the raw W die on every physical LED");
-    f.sys.amptest.HandleButtonEvent({modules::UserButton::Up, fxe::Button::Event::Press});
+    f.sys.amptest.HandleButtonEvent({modules::UserButton::Up, fxc::Button::Event::Press});
     f.Send("488");
     f.Send("amptest");
     Check(f.Says("rgb_derived_fullscale=13160 mA delta_vs_rail=12960 mA per_led=45.00 mA per_channel=15.00 mA") &&

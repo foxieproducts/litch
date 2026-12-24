@@ -3,13 +3,13 @@
 #include "modules/board_health_notification.hpp"
 #include "modules/settings_store.hpp"
 
-namespace fxe { class Console; }
+namespace fxc { class Console; }
 
 namespace modules {
 
 // A complete bootstrap record, never a second mutable board-state owner.
 // Entries in settings retain the deployed visible descriptor index order.
-using BoardStateNotificationLine = fxe::FixedString<2048>;
+using BoardStateNotificationLine = fxc::FixedString<2048>;
 
 bool TryFormatBoardStateNotification(
     const HomeStateNotificationLine& home,
@@ -27,7 +27,7 @@ struct BoardStatePublication {
 
 // Shared firmware/VirtualLitch output path. Empty Home means no Home change;
 // health can still publish independently. The existing caller owns admission.
-void WriteBoardStatePublication(fxe::Console& console,
+void WriteBoardStatePublication(fxc::Console& console,
                                BoardHealthLine& lastHealth,
                                const BoardStatePublication& publication);
 

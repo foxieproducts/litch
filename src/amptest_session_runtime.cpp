@@ -38,7 +38,7 @@ void Session::Reset() {
     m_appliedAmbientOn = false;
     m_appliedRailKnown = false;
     m_appliedRailOn = false;
-    m_lastLevelPrintElapsed = fxe::ElapsedTime();
+    m_lastLevelPrintElapsed = fxc::ElapsedTime();
 }
 
 bool Session::IsSamplePhase() const {
@@ -223,7 +223,7 @@ void Session::RestoreRuntimeHardwareState() {
     m_appliedRailOn = false;
 }
 
-void Session::Start(fxe::Console& console) {
+void Session::Start(fxc::Console& console) {
     auto& sys = firmware_internal::GetSystem();
 
     if (sys.runtimeHardware.resolved.revision ==
@@ -258,7 +258,7 @@ void Session::Start(fxe::Console& console) {
     PrintCurrentStep(console);
 }
 
-void Session::Stop(fxe::Console& console) {
+void Session::Stop(fxc::Console& console) {
     if (!m_active) {
         console.PrintLn("amptest: idle");
         return;

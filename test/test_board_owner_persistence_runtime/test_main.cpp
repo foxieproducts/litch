@@ -8,8 +8,8 @@
 #include <unistd.h>
 #endif
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/settings_store.hpp"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "hardware/rmt_flash_arbiter.hpp"
@@ -47,7 +47,7 @@ TaskHandle_t OwnerRuntimeTaskCreate(TaskFunction_t task, const char*, uint32_t,
     return reinterpret_cast<TaskHandle_t>(1U);
 }
 void OwnerRuntimeDelay(uint32_t ticks) {
-    fxe::ManualMillis::AdvanceMs(ticks);
+    fxc::ManualMillis::AdvanceMs(ticks);
     owner_runtime_fixture::Render();
 }
 void OwnerRuntimeDelete(TaskHandle_t) {}
@@ -102,8 +102,8 @@ using Worker = firmware::OwnerRuntimeSettingsWorker;
 struct Fixture {
     std::filesystem::path root;
     std::string path;
-    fxe::SettingsStoreConfig config;
-    fxe::SettingsStore source;
+    fxc::SettingsStoreConfig config;
+    fxc::SettingsStore source;
     hardware::RmtFlashArbiter arbiter;
     Worker worker;
     modules::BoardIdentityPersistence identity;
@@ -163,8 +163,8 @@ struct Fixture {
     ~Fixture() {
         std::filesystem::remove_all(root);
     }
-    static fxe::SettingsStoreConfig Config(const std::string& path) {
-        fxe::SettingsStoreConfig config;
+    static fxc::SettingsStoreConfig Config(const std::string& path) {
+        fxc::SettingsStoreConfig config;
         config.path = path.c_str();
         config.allowSynchronousDeferredSaves = false;
         return config;
@@ -202,7 +202,7 @@ struct Fixture {
     }
     Record DurableRecord() {
         std::ifstream file(path);
-        StaticJsonDocument<fxe::SETTINGS_STORE_JSON_CAPACITY> document;
+        StaticJsonDocument<fxc::SETTINGS_STORE_JSON_CAPACITY> document;
         Check(!deserializeJson(document, file), "native primary settings parse");
         return modules::ReadBoardOwner(document);
     }
@@ -220,7 +220,7 @@ void TestRecoveredIdentitySavedOwnerRepair() {
     const modules::BoardOwnerPairingRuntime::Connection connection{7U, 11U, 13U};
     const Controller::ConnectionSecurity security{{true, 1U}, true, true, true, true};
     owner.Boot(Record::Active, security.bonds, false);
-    fxe::ManualMillis::AdvanceMs(10000U);
+    fxc::ManualMillis::AdvanceMs(10000U);
     fixture.source.Update();
     Check(fixture.worker.GetDiagnostics().requested == 0U &&
               owner.Status(connection).flags == modules::owner_pairing_session_wire::OwnerRetained,
@@ -261,7 +261,7 @@ void TestRecoveredIdentitySavedOwnerRepair() {
     modules::BoardIdentity actual;
     Check(fixture.identity.GetDurableIdentity(actual) && actual.bytes[0U] == 0x41U,
           "recovery preserves the exact prepared board identity");
-    fxe::SettingsStore reopened(fixture.config);
+    fxc::SettingsStore reopened(fixture.config);
     modules::BoardIdentityPersistence rebootedIdentity;
     reopened.SetVerifiedPrimaryLoadCallback([](void* context, const JsonDocument& document) {
         static_cast<modules::BoardIdentityPersistence*>(context)->ObserveVerifiedPrimaryLoad(document);
@@ -356,10 +356,10 @@ void TestTrackedAdmissionAndPreferences() {
           "failed worker release retains terminal evidence and blocks reuse");
     Check(fixture.runtime.Release(receipt) && !fixture.runtime.Release(receipt),
           "exact terminal receipt releases once");
-    fxe::ManualMillis::AdvanceMs(100U);
+    fxc::ManualMillis::AdvanceMs(100U);
     fixture.source.Update();
     owner_runtime_fixture::Run();
-    fxe::SettingsStore reopened(fixture.config);
+    fxc::SettingsStore reopened(fixture.config);
     Check(reopened.Load() && modules::ReadBoardOwner(reopened.Doc()) == Record::Active &&
               reopened.Doc()["BRIGHTNESS"] == 49U &&
               reopened.Doc()["GAME_FEN"] == "newest game",
@@ -375,7 +375,7 @@ void TestPartialSaveRollsBackBeforeFailure() {
     Check(fixture.runtime.SaveOwnerRecord(Record::Active, receipt), "partial save admits");
     // Production game persistence replaces the complete live document while
     // retaining private keys. Do the same here to reject cached arena handles.
-    StaticJsonDocument<fxe::SETTINGS_STORE_JSON_CAPACITY> candidate;
+    StaticJsonDocument<fxc::SETTINGS_STORE_JSON_CAPACITY> candidate;
     candidate.set(fixture.source.Doc());
     candidate["BRIGHTNESS"] = 53U;
     candidate["GAME_FEN"] = "latest game";
@@ -488,7 +488,7 @@ void TestAddingJournalAndTargetedWorkerLifetime() {
     Check(f.runtime.GetOutcome(receipt) == Outcome::Saved && f.runtime.Release(receipt) &&
               f.runtime.DurableOwnerRecord() == Record::Adding && f.runtime.AddingBaseline() == baseline,
           "saved Adding record adopts exact identities and pre-existing RPA metadata");
-    fxe::SettingsStore reopened(f.config);
+    fxc::SettingsStore reopened(f.config);
     Check(reopened.Load() && modules::ReadBoardOwner(reopened.Doc()) == Record::Adding &&
               modules::ReadBoardOwnerAddBaseline(reopened.Doc()) == baseline,
           "actual settings file reopens with the complete recovery journal");
@@ -530,7 +530,7 @@ void TestAddingPartialSaveAndTamperedIntent() {
               f.runtime.DurableOwnerRecord() == Record::Active && f.DurableRecord() == Record::Adding &&
               !f.runtime.RequestNativeRollback(f.RollbackPort()),
           "visible partial journal remains failure and cannot authorize native security or rollback");
-    fxe::SettingsStore reopened(f.config);
+    fxc::SettingsStore reopened(f.config);
     Check(reopened.Load() && modules::ReadBoardOwnerAddBaseline(reopened.Doc()) == baseline,
           "restart can reconstruct even a journal whose final save result was failure");
     std::filesystem::remove_all(f.path + ".tmp");
@@ -547,8 +547,8 @@ void TestAddingPartialSaveAndTamperedIntent() {
 } // namespace
 
 int main() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     TestTrackedAdmissionAndPreferences();
     TestPartialSaveRollsBackBeforeFailure();
     TestNativeClearAndFailureRecovery();

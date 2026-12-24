@@ -83,9 +83,9 @@ bool ReadActiveLowDown(const uint8_t pin) {
     return digitalRead(pin) == LOW;
 }
 
-fxe::Button::Config MakeDefaultConfig(const GpioUserInputConfig& cfg,
+fxc::Button::Config MakeDefaultConfig(const GpioUserInputConfig& cfg,
                                       const modules::UserButton btn) {
-    fxe::Button::Config c;
+    fxc::Button::Config c;
     c.debounceMs = cfg.debounceMs;
 
     // Match existing emulator behavior: only directions auto-repeat.
@@ -162,7 +162,7 @@ void GpioUserInput::ConfigureManager(const bool seedRawDown) {
 
         auto c = MakeDefaultConfig(m_cfg, b.button);
         c.immediatePress = m_useInterrupts;
-        const auto detectionFn = fxe::Button::DetectionFn([this, i, pin = b.pin]() {
+        const auto detectionFn = fxc::Button::DetectionFn([this, i, pin = b.pin]() {
             return ReadTrackedActiveLowDown(i, pin);
         });
 
@@ -293,7 +293,7 @@ void GpioUserInput::ReseedInput() {
 #endif
     ConfigureManager(true);
     m_manager.Begin();
-    m_pollThroughMs = fxe::Millis();
+    m_pollThroughMs = fxc::Millis();
 #if defined(CONFIG_IDF_TARGET_ESP32S3)
     g_capture.lastMask = m_replayMask;
     g_capture.collecting = m_useInterrupts;
@@ -421,7 +421,7 @@ bool GpioUserInput::TryReadButtonEvent(modules::ButtonEvent& outEvent) {
         return m_manager.TryReadQueuedEvent(outEvent);
     }
 #endif
-    m_pollThroughMs = fxe::Millis();
+    m_pollThroughMs = fxc::Millis();
     return m_manager.TryReadButtonEvent(outEvent);
 }
 

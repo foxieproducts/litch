@@ -2,7 +2,7 @@
 #include <string_view>
 
 #include "bounded_hint_engine.hpp"
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "hardware/led_layout.hpp"
 #include "hardware/user_input_timing.hpp"
@@ -369,8 +369,8 @@ void CpuDifficultySyncJourney() {
         wire::Payload payload{};
         const auto& settings = board.SettingsForPersistenceTest();
         Check(wire::Encode(settings, payload) &&
-                  fxe::ReadU16LE(payload.data() + sizeof(uint32_t) + CPU_LEVEL_INDEX * 2U) == expected &&
-                  fxe::ReadU32LE(payload.data()) == settings.GetRevision(),
+                  fxc::ReadU16LE(payload.data() + sizeof(uint32_t) + CPU_LEVEL_INDEX * 2U) == expected &&
+                  fxc::ReadU32LE(payload.data()) == settings.GetRevision(),
               "app-bound Settings snapshot contains the current CPU level and document revision");
     };
     const auto checkpoint = [&](const char* input, uint32_t elapsedMs,

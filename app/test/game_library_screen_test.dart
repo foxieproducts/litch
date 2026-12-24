@@ -1444,8 +1444,19 @@ void main() {
         expect((await tester.runAsync(store.load))!.games, isEmpty);
         if (updateAfterDelete) received = await receiveFinishedLine();
         await tester.pumpAndSettle();
-        await tester.runAsync(() async => tester.tap(find.text('Undo')));
-        await _finishLibraryLoad(tester);
+        await tester.runAsync(() async {
+          // An import can already have made the winner visible before Undo.
+          final change = repository.changes.first;
+          await tester.tap(find.text('Undo'));
+          await change.timeout(const Duration(seconds: 5));
+        });
+        // The screen still has to read the catalog and window from disk.
+        // pumpAndSettle alone only drains scheduled Flutter frames.
+        final winner = find.text('P1 (W) won');
+        for (var attempt = 0; attempt < 100; attempt++) {
+          await _finishLibraryLoad(tester);
+          if (winner.evaluate().isNotEmpty) break;
+        }
         await tester.pumpAndSettle();
 
         final restored = (await tester.runAsync(store.load))!.games.single;
@@ -1453,7 +1464,7 @@ void main() {
         expect(restored.currentPly, 3);
         expect(restored.positions.last.fen, classicAfterNf3);
         expect(restored.status, GameArchiveStatus.completed);
-        expect(find.text('P1 (W) won'), findsOneWidget);
+        expect(winner, findsOneWidget);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
       },

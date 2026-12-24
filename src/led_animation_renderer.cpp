@@ -3,7 +3,7 @@
 #include <algorithm>
 
 #include "firmware/led_brightness_attempt.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/neopixel_led_renderer.hpp"
 #include "modules/brightness_scale_policy.hpp"
 #include "modules/led_render_policy.hpp"
@@ -40,11 +40,11 @@ bool LedAnimationRenderer::Output(const hardware::PhysicalLedFrame& frame,
     auto config = presentation.power;
     if (useSourceSlew && m_profile != nullptr && m_profile->isS3) {
         if (m_sourceResetEpoch != presentation.sourceResetEpoch) {
-            m_sourceLimit.Reset(presentation.sourceResetLimitMa, fxe::Millis());
+            m_sourceLimit.Reset(presentation.sourceResetLimitMa, fxc::Millis());
             m_sourceResetEpoch = presentation.sourceResetEpoch;
         }
         config.maxTotalCurrentMa = m_sourceLimit.Update(
-            config.maxTotalCurrentMa, fxe::Millis());
+            config.maxTotalCurrentMa, fxc::Millis());
     }
     modules::PowerBudgetPolicy policy(config);
     auto pipelineConfig = presentation.pipeline;
@@ -130,7 +130,7 @@ void LedAnimationRenderer::BeginResult(const LedAnimationPresentation& presentat
     receipt.contextEpoch = presentation.contextEpoch;
     receipt.hintEpoch = presentation.hintEpoch;
     receipt.positionRevision = presentation.positionRevision;
-    receipt.frameStartedMs = fxe::Millis();
+    receipt.frameStartedMs = fxc::Millis();
     receipt.outputEnabled = OutputEnabled();
 }
 bool LedAnimationRenderer::ArtworkCurrent(
@@ -157,7 +157,7 @@ void LedAnimationRenderer::Render(LedAnimationPresentation& presentation,
         m_artwork.Cancel(result.receipt.artwork, m_artworkPort);
     (void)attempt.Finish(result.receipt.completed);
     if (!result.receipt.completed) m_sourceResetEpoch = sourceEpochBefore;
-    result.receipt.completedAtMs = fxe::Millis();
+    result.receipt.completedAtMs = fxc::Millis();
     result.receipt.delivery = Delivery();
     result.receipt.power = m_powerStats;
     result.receipt.currentLimitMa = m_currentLimitMa;

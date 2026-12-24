@@ -123,7 +123,7 @@ bool IsUsbCcSetting(const char* key) {
 }
 
 ControlMutationPersistenceTier PersistenceTierFor(
-    const fxe::SettingDescriptor& descriptor) {
+    const fxc::SettingDescriptor& descriptor) {
     if (!descriptor.IsPersisted()) {
         return ControlMutationPersistenceTier::None;
     }
@@ -152,7 +152,7 @@ bool HasWriteCapacity(
     size_t missingKeys = 0U;
     size_t stringBytes = 0U;
     for (size_t index = 0U; index < count; ++index) {
-        const fxe::SettingDescriptor& descriptor = *prepared[index].descriptor;
+        const fxc::SettingDescriptor& descriptor = *prepared[index].descriptor;
         const char* const storageKey = prepared[index].storageKey != nullptr
                                            ? prepared[index].storageKey
                                            : descriptor.key;
@@ -173,8 +173,8 @@ bool HasWriteCapacity(
             missingKeys += doc.containsKey("P2_PIECE_WHEEL") ? 0U : 1U;
         }
         if (mode == SettingBatchMode::Write && prepared[index].changed &&
-            (descriptor.type == fxe::SettingType::String ||
-             descriptor.type == fxe::SettingType::Enum) &&
+            (descriptor.type == fxc::SettingType::String ||
+             descriptor.type == fxc::SettingType::Enum) &&
             prepared[index].stringValue != nullptr) {
             stringBytes += std::strlen(prepared[index].stringValue) + 1U;
         }
@@ -202,7 +202,7 @@ ControlMutationOutcome ApplySettingBatch(
     bool cancelCpu = false;
     bool projectSetting[MAX_SETTING_BATCH_SIZE] = {};
     for (size_t index = 0U; index < count; ++index) {
-        const fxe::SettingDescriptor* const descriptor =
+        const fxc::SettingDescriptor* const descriptor =
             prepared[index].descriptor;
         if (descriptor == nullptr) {
             return outcome;
@@ -358,9 +358,9 @@ ControlMutationOutcome ApplySettingBatch(
     return outcome;
 }
 
-const fxe::SettingDescriptor* LookupDescriptorNoCase(const char* key) {
+const fxc::SettingDescriptor* LookupDescriptorNoCase(const char* key) {
     size_t count = 0U;
-    const fxe::SettingDescriptor* const descriptors =
+    const fxc::SettingDescriptor* const descriptors =
         settings_registry::EnumerateAll(count);
     for (size_t index = 0U; descriptors != nullptr && index < count;
          ++index) {
@@ -373,7 +373,7 @@ const fxe::SettingDescriptor* LookupDescriptorNoCase(const char* key) {
 
 settings_registry::ValidateAndSetResult PrepareDefaultMutation(
     const SettingsStore& settings,
-    const fxe::SettingDescriptor& descriptor,
+    const fxc::SettingDescriptor& descriptor,
     settings_registry::PreparedSettingMutation& outPrepared) {
     outPrepared = settings_registry::PreparedSettingMutation{};
     outPrepared.descriptor = &descriptor;
@@ -381,7 +381,7 @@ settings_registry::ValidateAndSetResult PrepareDefaultMutation(
         modules::player_end_palette::ResolvePhysicalStorageKey(
             settings, descriptor.key);
     switch (descriptor.type) {
-        case fxe::SettingType::UInt32: {
+        case fxc::SettingType::UInt32: {
             StaticJsonDocument<16> defaultValue;
             defaultValue.set(descriptor.defaultUint);
             return settings_registry::PrepareMutation(
@@ -390,15 +390,15 @@ settings_registry::ValidateAndSetResult PrepareDefaultMutation(
                 defaultValue.as<JsonVariantConst>(),
                 outPrepared);
         }
-        case fxe::SettingType::Bool:
+        case fxc::SettingType::Bool:
             outPrepared.boolValue = descriptor.defaultUint != 0U;
             outPrepared.changed = settings.ReadValue(
                                       descriptor.key,
                                       outPrepared.boolValue) !=
                                   outPrepared.boolValue;
             return settings_registry::ValidateAndSetResult::Ok;
-        case fxe::SettingType::String:
-        case fxe::SettingType::Enum: {
+        case fxc::SettingType::String:
+        case fxc::SettingType::Enum: {
             const char* const defaultValue =
                 descriptor.defaultStr != nullptr ? descriptor.defaultStr : "";
             const char* const currentValue =
@@ -511,7 +511,7 @@ ControlMutationOutcome ControlMutationService::ResetSetting(
     if (key == nullptr || key[0] == '\0') {
         return ControlMutationOutcome{requestId};
     }
-    const fxe::SettingDescriptor* const descriptor =
+    const fxc::SettingDescriptor* const descriptor =
         LookupDescriptorNoCase(key);
     if (descriptor == nullptr) {
         return PrepareFailure(
@@ -578,7 +578,7 @@ ControlMutationOutcome ControlMutationService::ResetUsbCcThresholds(
     }
     settings_registry::PreparedSettingMutation prepared[MAX_SETTING_BATCH_SIZE];
     for (size_t index = 0U; index < MAX_SETTING_BATCH_SIZE; ++index) {
-        const fxe::SettingDescriptor* const descriptor =
+        const fxc::SettingDescriptor* const descriptor =
             settings_registry::LookupByKey(USB_CC_KEYS[index]);
         if (descriptor == nullptr) {
             return PrepareFailure(

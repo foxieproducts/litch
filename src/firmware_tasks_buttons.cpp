@@ -4,7 +4,7 @@
 #include "firmware/firmware_internal.hpp"
 #include "firmware/local_control_requests.hpp"
 #include "firmware/firmware_tasks_internal.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include "modules/beginner_mode_policy.hpp"
 #include "modules/board_owner_pairing_feature.hpp"
@@ -67,12 +67,12 @@ void ResetDispatchedButtonInput(FirmwareSystem& sys, const uint32_t nowMs) {
 void PollButtonsAndDispatch() {
     auto& sys = GetSystem();
     SetPhysicalHoldTicksAllowed(sys, false);
-    if (sys.gpioUserInput.ConsumeInputReset()) ResetDispatchedButtonInput(sys, fxe::Millis());
+    if (sys.gpioUserInput.ConsumeInputReset()) ResetDispatchedButtonInput(sys, fxc::Millis());
     if (sys.factoryBootOnly) {
         sys.gpioUserInput.SetRotate180(false);
         sys.sleep.UpdateIgnoreGate();
         modules::ButtonEvent event;
-        const uint32_t nowMs = fxe::Millis();
+        const uint32_t nowMs = fxc::Millis();
         while (sys.gpioUserInput.TryReadButtonEvent(event)) {
             if (sys.gpioUserInput.ConsumeInputReset()) ResetDispatchedButtonInput(sys, nowMs);
             if (!sys.sleep.ShouldIgnoreButtonEvents() && sys.hardwareTest.IsActive() &&
@@ -86,7 +86,7 @@ void PollButtonsAndDispatch() {
         return;
     }
     runtime::InteractionDispatcher dispatcher(sys.stateMachine, sys.gamePersistence, sys.appEventQueue);
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     const auto& derived = sys.gamePersistence.GetEngineDerivedState();
     modules::white_squares_setting::MigrateLegacyWhiteSquaresSetting(sys.settings);
     auto& resetHoldController = sys.resetHoldController;
@@ -322,7 +322,7 @@ void PollButtonsAndDispatch() {
                 (modules::ResolveButtonEventOwner(event) == modules::UiOwner::P2) != rotateEnabled);
             if (sys.boardOwnerPairing.ObserveButton({physicalEnd,
                     modules::IsXButton(event.button),
-                    event.event != fxe::Button::Event::Release, eventTimeMs})) {
+                    event.event != fxc::Button::Event::Release, eventTimeMs})) {
                 if (sys.quickSettingsOverlayActive) {
                     sys.quickSettingsOverlayIdleElapsed.Reset();
                 }
@@ -336,7 +336,7 @@ void PollButtonsAndDispatch() {
                 continue;
             }
         }
-        if (inputEvent.event == fxe::Button::Event::Press) {
+        if (inputEvent.event == fxc::Button::Event::Press) {
             if (sys.sleep.NoteButtonPressActivity()) {
                 // Sleep consumed this cancelling or ignored Press. Discard its paired
                 // gesture stream so it cannot also trigger reset, undo, hint,
@@ -391,8 +391,8 @@ void PollButtonsAndDispatch() {
             playFaceChordAvailable &&
             (modules::IsXButton(event.button) || modules::IsOButton(event.button)) &&
             (sys.gamePersistence.Litchcraft().IsEntryHoldActive() ||
-             event.event == fxe::Button::Event::Press)) {
-            if (event.event == fxe::Button::Event::Press &&
+             event.event == fxc::Button::Event::Press)) {
+            if (event.event == fxc::Button::Event::Press &&
                 modules::IsOButton(event.button) &&
                 modules::EvaluateNewGameGuidance(
                     runtime::BuildInteractionModelSnapshot(sys)).active) {
@@ -447,8 +447,8 @@ void PollButtonsAndDispatch() {
                 continue;
             }
         }
-        const bool eventIsPressLike = (inputEvent.event == fxe::Button::Event::Press) ||
-                                      (inputEvent.event == fxe::Button::Event::Repeat);
+        const bool eventIsPressLike = (inputEvent.event == fxc::Button::Event::Press) ||
+                                      (inputEvent.event == fxc::Button::Event::Repeat);
 
         if (sys.quickSettingsOverlayActive) {
             modules::QuickSettingsAction quickAction;
@@ -473,7 +473,7 @@ void PollButtonsAndDispatch() {
             clearGameResetHold();
             resetHoldController.Reset();
         } else {
-            const bool facePress = event.event == fxe::Button::Event::Press &&
+            const bool facePress = event.event == fxc::Button::Event::Press &&
                 (modules::IsXButton(event.button) || modules::IsOButton(event.button));
             const bool guidanceActive = facePress &&
                 modules::EvaluateNewGameGuidance(

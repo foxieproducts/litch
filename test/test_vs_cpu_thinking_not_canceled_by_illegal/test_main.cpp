@@ -1,8 +1,8 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/test_assert.hpp"
 
 #include "modules/game_persistence.hpp"
 #include "modules/game_persistence_coordinator.hpp"
@@ -122,12 +122,12 @@ class FakeEngine final : public modules::IEngine {
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("VS_CPU_THINKING_NOT_CANCELED_BY_ILLEGAL");
+    fxc::test_support::TestResults results("VS_CPU_THINKING_NOT_CANCELED_BY_ILLEGAL");
     results.Start();
 
     {
-        fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-        fxe::ManualMillis::SetNowMs(1000);
+        fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+        fxc::ManualMillis::SetNowMs(1000);
 
         modules::SettingsStoreConfig cfg;
         cfg.path = "build/test_vs_cpu_thinking_not_canceled_by_illegal.json";
@@ -164,7 +164,7 @@ int main() {
 
         // Trigger the idle timeout so the coordinator starts thinking.
         clock.SetNowMs(1001);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
         sm.Tick();
         coord.Update();
 
@@ -191,7 +191,7 @@ int main() {
         // Correct the mismatch; pending CPU move should queue immediately without restarting think.
         sm.HandleSensorChange(4, true);
         clock.SetNowMs(1002);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
         sm.Tick();
         results.Check(!sm.HasHumanIllegal() && !sm.IsPlacementModeActive(), "mismatch cleared");
 

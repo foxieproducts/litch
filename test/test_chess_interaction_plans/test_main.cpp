@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/engine_derived_state.hpp"
 #include "modules/led_frame_composer.hpp"
@@ -287,8 +287,8 @@ void TestAtomicQuietProductionProjection() {
     constexpr uint64_t FROM_MASK = (1ULL << FROM);
     constexpr uint64_t TO_MASK = (1ULL << TO);
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(100U);
     runtime::GameStateMachineConfig config;
     config.settleDurationMs = 10U;
     config.cpuIdleDelayMs = 999999U;
@@ -314,7 +314,7 @@ void TestAtomicQuietProductionProjection() {
     Check(!stateMachine.HasHumanIllegal(),
           "atomic quiet move does not inherit square-index ordering fault");
 
-    fxe::ManualMillis::SetNowMs(110U);
+    fxc::ManualMillis::SetNowMs(110U);
     stateMachine.Tick();
     runtime::PhysicalTransitionPlan committed;
     Check(stateMachine.TryClaimPendingInteractionMove(committed),
@@ -338,8 +338,8 @@ void TestFailedEngineActionIsTransactional() {
     modules::SettingsStore settings(settingsConfig);
     Check(settings.Load(), "failed-action settings load");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     runtime::GameStateMachineConfig config;
     config.settleDurationMs = 1U;
     config.cpuIdleDelayMs = 999999U;
@@ -369,7 +369,7 @@ void TestFailedEngineActionIsTransactional() {
           "legacy legality side channel cannot preempt reducer action result");
 
     const uint32_t savesBefore = settings.GetSaveCount();
-    fxe::ManualMillis::SetNowMs(1001U);
+    fxc::ManualMillis::SetNowMs(1001U);
     stateMachine.Tick();
     coordinator.Update();
 
@@ -404,8 +404,8 @@ void TestSettleReliftReplacesPendingDestination() {
     modules::SettingsStore settings(settingsConfig);
     Check(settings.Load(), "settle relift settings load");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(2000U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(2000U);
     runtime::GameStateMachineConfig config;
     config.settleDurationMs = 10U;
     config.cpuIdleDelayMs = 999999U;
@@ -445,7 +445,7 @@ void TestSettleReliftReplacesPendingDestination() {
         1ULL << FINAL_TO, finalPlacement, 2003U, 4U);
     Check(stateMachine.GetChessInteractionModel().phase.plan.moveTo == FINAL_TO,
           "settle relift replaces the reducer destination");
-    fxe::ManualMillis::AdvanceMs(config.settleDurationMs);
+    fxc::ManualMillis::AdvanceMs(config.settleDurationMs);
     stateMachine.Tick();
     coordinator.Update();
 
@@ -474,8 +474,8 @@ void TestNextPickupDuringSettleSurvivesCommit() {
     modules::SettingsStore settings(settingsConfig);
     Check(settings.Load(), "settle next-pickup settings load");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(3000U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(3000U);
     runtime::GameStateMachineConfig config;
     config.settleDurationMs = 100U;
     config.cpuIdleDelayMs = 999999U;
@@ -555,8 +555,8 @@ void TestSettleReliftReturnedToOriginCancelsMove() {
     modules::SettingsStore settings(settingsConfig);
     Check(settings.Load(), "settle return-origin settings load");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(4000U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(4000U);
     runtime::GameStateMachineConfig config;
     config.settleDurationMs = 100U;
     config.cpuIdleDelayMs = 999999U;

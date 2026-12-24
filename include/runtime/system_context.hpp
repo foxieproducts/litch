@@ -1,10 +1,10 @@
 #pragma once
 
-namespace fxe {
+namespace fxc {
 class SettingsStore;
 class Console;
 class PerformanceTelemetry;
-} // namespace fxe
+} // namespace fxc
 
 namespace runtime {
 
@@ -16,9 +16,9 @@ namespace runtime {
 // - Modules should take dependencies explicitly (constructor args or function params) and
 //   never reach for hidden globals.
 struct SystemContext {
-    fxe::SettingsStore* settings = nullptr;
-    fxe::Console* console = nullptr;
-    fxe::PerformanceTelemetry* telemetry = nullptr;
+    fxc::SettingsStore* settings = nullptr;
+    fxc::Console* console = nullptr;
+    fxc::PerformanceTelemetry* telemetry = nullptr;
 };
 
 } // namespace runtime

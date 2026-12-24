@@ -1,25 +1,12 @@
+import '../cortex/support_collection.dart'
+    show SupportQueryOutcome, SupportQueryResult;
 import 'board_health_status.dart';
 import 'litch_device_capabilities.dart';
 import 'runtime_health_snapshot.dart';
 import 'support_snapshot.dart';
 
-enum SupportQueryOutcome {
-  available,
-  ownerNotReady,
-  unavailable,
-  timedOut,
-  notAttemptedDeadline,
-  sessionChanged,
-  busy,
-  canceled,
-}
-
-class SupportQueryResult<T> {
-  const SupportQueryResult({required this.outcome, this.value});
-
-  final SupportQueryOutcome outcome;
-  final T? value;
-}
+export '../cortex/support_collection.dart'
+    show SupportQueryOutcome, SupportQueryResult;
 
 /// One bounded observation of one connection, never a report history.
 class SupportBoardCollection {

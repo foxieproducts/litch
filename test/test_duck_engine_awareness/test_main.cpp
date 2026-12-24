@@ -2,8 +2,8 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/manual_millis_guard.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/manual_millis_guard.hpp"
 #include "modules/chess_strings.hpp"
 #include <litch_max/duck_chess_rules.hpp>
 #include "modules/duck_game_persistence.hpp"
@@ -226,7 +226,7 @@ void Observe(THarness& harness,
              const uint64_t changed,
              const uint64_t occupied) {
     harness.stateMachine.HandleBoardObservation(
-        changed, occupied, fxe::Millis(),
+        changed, occupied, fxc::Millis(),
         harness.stateMachine.GetLastBoardObservationSequence() + 1U);
 }
 
@@ -236,7 +236,7 @@ bool WaitForHint(Harness& harness, uint8_t& from, uint8_t& to) {
         if (harness.stateMachine.TryGetHintMoveSquares(from, to)) {
             return true;
         }
-        fxe::ManualMillis::AdvanceMs(100U);
+        fxc::ManualMillis::AdvanceMs(100U);
         harness.stateMachine.Tick();
     }
     return false;
@@ -269,7 +269,7 @@ void TestHumanDuckTurnGetsOneCompoundHint() {
     harness.coordinator.UpdateLegalDestinationsMask();
     physical |= 1ULL << moveTo;
     Observe(harness, 1ULL << moveTo, physical);
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
 
@@ -305,7 +305,7 @@ void TestHumanDuckTurnGetsOneCompoundHint() {
 template <typename THarness>
 bool WaitForCpuMove(THarness& harness) {
     for (uint8_t attempt = 0U; attempt < 12U; ++attempt) {
-        fxe::ManualMillis::AdvanceMs(1U);
+        fxc::ManualMillis::AdvanceMs(1U);
         harness.stateMachine.Tick();
         harness.coordinator.Update();
         if (harness.stateMachine.HasQueuedCpuMove()) {
@@ -365,7 +365,7 @@ void TestCpuCastlesBeforeMovingDuck() {
               castlePlan.relocationCount == 2U,
           "Duck CPU retains normal king-and-rook castling choreography");
     ApplyPlan(harness, castlePlan, physical);
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
     const runtime::PhysicalTransitionPlan duckPlan =
@@ -394,7 +394,7 @@ void TestCpuCompletesChessMoveThenFixedDuckMove() {
                   runtime::PhysicalTransitionKind::DuckRelocation,
           "CPU first exposes an ordinary chess choreography");
     ApplyPlan(harness, chessPlan, physical);
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
 
@@ -471,7 +471,7 @@ void TestCpuCompoundChoiceSurvivesReboot() {
     const runtime::PhysicalTransitionPlan chessPlan =
         after.stateMachine.GetChessInteractionModel().phase.plan;
     ApplyPlan(after, chessPlan, physical);
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     after.stateMachine.Tick();
     after.coordinator.Update();
     const runtime::PhysicalTransitionPlan duckPlan =
@@ -502,7 +502,7 @@ void TestHighLevelCpuCommitsTheSafeTacticalCompoundChoice() {
           "configured CPU difficulty reaches the deeper engine and declines the poisoned rook");
     const auto chessPlan = harness.stateMachine.GetChessInteractionModel().phase.plan;
     ApplyPlan(harness, chessPlan, physical);
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
     const auto duckPlan = harness.stateMachine.GetChessInteractionModel().phase.plan;
@@ -540,8 +540,8 @@ void TestHighLevelCpuCommitsTheSafeTacticalCompoundChoice() {
 
 int main() {
     std::puts("[DUCK_ENGINE_AWARENESS] start");
-    fxe::test_support::ManualMillisGuard millisGuard;
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::test_support::ManualMillisGuard millisGuard;
+    fxc::ManualMillis::SetNowMs(1000U);
     TestHumanDuckTurnGetsOneCompoundHint();
     TestCpuPlayerOneStartsDuckGame();
     TestCpuCastlesBeforeMovingDuck();

@@ -1,3 +1,7 @@
+import '../cortex/diagnostics.dart' show SettingReadDiagnosticsSnapshot;
+
+export '../cortex/diagnostics.dart' show SettingReadDiagnosticsSnapshot;
+
 class LitchSupportSessionDiagnostics {
   static const String missingPreservedSelectorsReason =
       'missing_preserved_selectors';
@@ -67,40 +71,4 @@ class LitchSupportSessionDiagnostics {
       (notificationRepairOperations - notificationRepairCompleted)
           .clamp(0, 0xffffffff)
           .toInt();
-}
-
-/// Fixed counters since the owning BLE service was constructed.
-class SettingReadDiagnosticsSnapshot {
-  const SettingReadDiagnosticsSnapshot({
-    this.operations = 0,
-    this.directAttempts = 0,
-    this.fallbackEntries = 0,
-    this.retryAttempts = 0,
-    this.directSuperseded = 0,
-    this.succeeded = 0,
-    this.recovered = 0,
-    this.exhausted = 0,
-    this.cancelled = 0,
-    this.unknown = 0,
-    this.totalDurationMs = 0,
-    this.maxDurationMs = 0,
-    this.saturated = false,
-  });
-
-  final int operations;
-  final int directAttempts;
-  final int fallbackEntries;
-  final int retryAttempts;
-  final int directSuperseded;
-  final int succeeded;
-  final int recovered;
-  final int exhausted;
-  final int cancelled;
-  final int unknown;
-  final int totalDurationMs;
-  final int maxDurationMs;
-  final bool saturated;
-
-  int get completed => succeeded + recovered + exhausted + cancelled + unknown;
-  int get pending => (operations - completed).clamp(0, 0xffffffff).toInt();
 }

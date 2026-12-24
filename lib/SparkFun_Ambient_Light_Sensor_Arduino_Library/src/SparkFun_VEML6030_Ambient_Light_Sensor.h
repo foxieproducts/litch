@@ -74,6 +74,11 @@ class SparkFun_Ambient_Light
 
     bool begin(TwoWire &wirePort = Wire); // begin function
 
+    // Litch can start both sensors together and probe on a later input tick.
+    static constexpr uint8_t POWER_ON_MS = 4;
+    void startPowerOn(TwoWire &wirePort);
+    bool probe();
+
     // REG0x00, bits [12:11]
     // This function sets the gain for the Ambient Light Sensor. Possible values
     // are 1/8, 1/4, 1, and 2. The highest setting should only be used if the

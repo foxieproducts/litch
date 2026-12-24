@@ -1,7 +1,7 @@
 #include <array>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "modules/engine_derived_state.hpp"
 #include "modules/led_frame_composer.hpp"
@@ -66,7 +66,7 @@ bool BoardSquareLedsEq(const modules::BoardSquareLeds& a,
 int main() {
     std::puts("[FAULT_ANIMATION_SYNC] start");
 
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
 
     modules::SettingsStoreConfig settingsCfg;
     settingsCfg.path = "build/test_fault_animation_sync.json";
@@ -102,18 +102,18 @@ int main() {
 
     static constexpr uint8_t ILLEGAL_SQUARE = 1U;
 
-    fxe::ManualMillis::SetNowMs(10U);
+    fxc::ManualMillis::SetNowMs(10U);
     sm.HandleSensorChange(ILLEGAL_SQUARE, true);
     occupiedPhysical[ILLEGAL_SQUARE] = true;
 
-    fxe::ManualMillis::SetNowMs(1510U);
+    fxc::ManualMillis::SetNowMs(1510U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledOn, edgeOn, gridOn);
     Check(!RgbEq(SquareLedAt(ledOn, ILLEGAL_SQUARE), modules::RGB_BLACK),
           "strong board fault starts lit after the graded interval");
     Check(AnyEdgeLit(edgeOn), "strong edge error starts lit after the graded interval");
 
-    fxe::ManualMillis::SetNowMs(1520U);
+    fxc::ManualMillis::SetNowMs(1520U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledOff, edgeOff, gridOff);
     Check(RgbEq(SquareLedAt(ledOff, ILLEGAL_SQUARE), modules::RGB_BLACK),
@@ -121,10 +121,10 @@ int main() {
     Check(!AnyEdgeLit(edgeOff), "edge error reaches off-phase with board fault timing");
 
     runtime::GameStateMachine lateSm(smCfg);
-    fxe::ManualMillis::SetNowMs(1210U);
+    fxc::ManualMillis::SetNowMs(1210U);
     lateSm.Reset();
     lateSm.HandleSensorChange(ILLEGAL_SQUARE, true);
-    fxe::ManualMillis::SetNowMs(2710U);
+    fxc::ManualMillis::SetNowMs(2710U);
 
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> lateLedOn{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> lateEdgeOn{};

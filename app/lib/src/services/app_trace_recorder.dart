@@ -4,6 +4,8 @@ import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import '../cortex/diagnostics.dart' show TraceCodec, TraceWindow;
+import '../cortex/storage_io.dart';
 import '../models/owner_pairing_session.dart';
 import '../models/support_action.dart';
 export '../models/support_action.dart';
@@ -143,25 +145,17 @@ final class _ConsoleSnapshotWriter implements AppConsoleSnapshotSink {
     writing = true;
     lastStarted = elapsed.elapsedMilliseconds;
     final finished = completion!;
-    File? temporary;
     try {
       final resolvedDirectory = await directory;
       if (resolvedDirectory == null) {
         throw const FileSystemException('Console storage unavailable');
       }
-      temporary = File('${resolvedDirectory.path}/$fileName.tmp');
-      final json = _encode(value);
-      await temporary.writeAsString(json, flush: true);
-      await temporary.rename('${resolvedDirectory.path}/$fileName');
+      final target = File('${resolvedDirectory.path}/$fileName');
+      await StagedFile(target).replace(utf8.encode(_encode(value)));
       writtenRevision = value['revision']! as int;
     } catch (_) {
       failed = true;
       pending = null;
-      try {
-        if (temporary != null && await temporary.exists()) {
-          await temporary.delete();
-        }
-      } catch (_) {}
     } finally {
       writing = false;
       completion = null;
@@ -286,8 +280,6 @@ final class AppTraceRecorder
   static const int maxSnapshotBytes = segmentCount * maxSegmentBytes;
   static const int schema = 1;
 
-  static final RegExp _safeName = RegExp(r'^[a-z][a-z0-9_.]{0,63}$');
-  static final RegExp _safeToken = RegExp(r'^[A-Za-z0-9_.:-]{0,64}$');
   static const Set<String> _forbiddenKeyParts = <String>{
     'address',
     'artwork',
@@ -303,14 +295,11 @@ final class AppTraceRecorder
     'secret',
     'token',
   };
-  static const Set<String> _reservedKeys = <String>{
-    'schema',
-    'type',
-    'event',
-    'ts',
-    'mono_ms',
-    'seq',
-  };
+  static final _codec = TraceCodec(
+    schema: schema,
+    maxRecordBytes: maxRecordBytes,
+    forbiddenKeyParts: _forbiddenKeyParts,
+  );
 
   /// Starts with one bounded queue and clock before storage is ready. Callers
   /// can build the UI immediately; early records keep their original timestamps.
@@ -437,58 +426,25 @@ final class AppTraceRecorder
   @override
   void record(String event, {Map<String, Object?> fields = const {}}) {
     if (!available) return;
-    if (!_safeName.hasMatch(event) || _pendingWrites >= maxPendingWrites) {
+    if (!_codec.accepts(event) || _pendingWrites >= maxPendingWrites) {
       _droppedEvents++;
       return;
     }
     final DateTime timestamp = _now().toUtc();
     final int bucket =
         timestamp.millisecondsSinceEpoch ~/ segmentDuration.inMilliseconds;
-    final Map<String, Object?> safeFields = _sanitize(fields);
-    Map<String, Object?> record = <String, Object?>{
-      'schema': schema,
-      'type': 'app_trace',
-      'event': event,
-      'ts': timestamp.toIso8601String(),
-      'mono_ms': _monotonicMs(),
-      'seq': ++_sequence,
-      ...safeFields,
-    };
-    String line = '${jsonEncode(record)}\n';
-    if (utf8.encode(line).length > maxRecordBytes) {
-      record = <String, Object?>{
-        'schema': schema,
-        'type': 'app_trace',
-        'event': event,
-        'ts': timestamp.toIso8601String(),
-        'mono_ms': _monotonicMs(),
-        'seq': _sequence,
-        'fields_omitted': true,
-      };
-      line = '${jsonEncode(record)}\n';
+    final line = _codec.encode(
+      event,
+      fields,
+      timestamp: timestamp,
+      monotonicMs: _monotonicMs(),
+      sequence: ++_sequence,
+    );
+    if (line == null) {
+      _droppedEvents++;
+      return;
     }
     _enqueueWrite(bucket, line);
-  }
-
-  Map<String, Object?> _sanitize(Map<String, Object?> fields) {
-    final Map<String, Object?> result = <String, Object?>{};
-    for (final MapEntry<String, Object?> entry in fields.entries.take(16)) {
-      final String key = entry.key;
-      if (!_safeName.hasMatch(key) ||
-          _reservedKeys.contains(key) ||
-          _forbiddenKeyParts.any(key.contains)) {
-        continue;
-      }
-      final Object? value = entry.value;
-      if (value == null || value is bool || value is int) {
-        result[key] = value;
-      } else if (value is double && value.isFinite) {
-        result[key] = value;
-      } else if (value is String) {
-        result[key] = _safeToken.hasMatch(value) ? value : 'redacted';
-      }
-    }
-    return result;
   }
 
   void _enqueueWrite(int bucket, String line) {
@@ -627,37 +583,17 @@ final class AppTraceRecorder
         failure: _failure,
       );
     }
-    final List<_SnapshotLine> retained = <_SnapshotLine>[];
-    int order = 0;
+    final window = TraceWindow(
+      schema: schema,
+      start: windowStart,
+      end: generatedAt,
+      maximumBytes: maxSnapshotBytes,
+    );
     try {
       for (int slot = 0; slot < segmentCount; ++slot) {
         final File file = File('${_directory.path}/app_trace_$slot.jsonl');
         if (!await file.exists()) continue;
-        final List<String> lines = await _readBoundedLines(file);
-        for (final String line in lines) {
-          if (line.isEmpty) continue;
-          try {
-            final Object? decoded = jsonDecode(line);
-            if (decoded is! Map<String, Object?> ||
-                decoded['type'] != 'app_trace' ||
-                decoded['schema'] != schema) {
-              continue;
-            }
-            final DateTime? timestamp = DateTime.tryParse(
-              decoded['ts']?.toString() ?? '',
-            )?.toUtc();
-            if (timestamp == null ||
-                timestamp.isBefore(windowStart) ||
-                timestamp.isAfter(generatedAt)) {
-              continue;
-            }
-            retained.add(
-              _SnapshotLine(timestamp, order++, jsonEncode(decoded)),
-            );
-          } catch (_) {
-            // A crash-truncated or corrupt record does not hide valid peers.
-          }
-        }
+        window.add(await _readBoundedLines(file));
       }
     } catch (_) {
       return AppTraceSnapshot(
@@ -669,32 +605,12 @@ final class AppTraceRecorder
         failure: 'read_failed',
       );
     }
-    retained.sort((a, b) {
-      final int time = a.timestamp.compareTo(b.timestamp);
-      return time != 0 ? time : a.order.compareTo(b.order);
-    });
-    final StringBuffer output = StringBuffer();
-    int bytes = 0;
-    for (final _SnapshotLine line in retained.reversed) {
-      final int lineBytes = utf8.encode('${line.json}\n').length;
-      if (bytes + lineBytes > maxSnapshotBytes) break;
-      output.write('${line.json}\n');
-      bytes += lineBytes;
-    }
-    final String jsonl = output
-        .toString()
-        .split('\n')
-        .where((line) => line.isNotEmpty)
-        .toList()
-        .reversed
-        .map((line) => '$line\n')
-        .join();
     return AppTraceSnapshot(
       available: true,
       generatedAt: generatedAt,
       windowStart: windowStart,
       droppedEvents: _droppedEvents,
-      jsonl: jsonl,
+      jsonl: window.jsonLines(),
     );
   }
 
@@ -743,14 +659,6 @@ final class AppTraceRecorder
     _available = false;
     _failure ??= failure;
   }
-}
-
-final class _SnapshotLine {
-  const _SnapshotLine(this.timestamp, this.order, this.json);
-
-  final DateTime timestamp;
-  final int order;
-  final String json;
 }
 
 Future<Map<String, Object?>> appTraceDebugSnapshot(

@@ -12,7 +12,7 @@
 #include <esp_littlefs.h>
 #endif
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "modules/litchcraft_frame_store_layout.hpp"
 
 namespace firmware {
@@ -41,7 +41,7 @@ uint8_t LitchcraftFrameFile::BodyPart(const Region region) {
     return 1U + (static_cast<uint8_t>(region) - static_cast<uint8_t>(Region::BodyPartBase)) % (BODY_FILES_PER_BANK - 1U);
 }
 
-bool LitchcraftFrameFile::BuildPath(const Region region, fxe::FixedString<105U>& out, const bool mounted) const {
+bool LitchcraftFrameFile::BuildPath(const Region region, fxc::FixedString<105U>& out, const bool mounted) const {
     const bool body = IsBody(region);
     const uint8_t index = body ? 2U + BodyResident(region) : static_cast<uint8_t>(FileRegion(region));
     if (index >= 4U || m_paths[index] == nullptr) { errno = EINVAL; return false; }
@@ -110,9 +110,9 @@ bool LitchcraftFrameFile::PrepareBodyPart(const uint8_t resident, const uint8_t 
 #else
     constexpr bool mounted = false;
 #endif
-    fxe::FixedString<105U> path;
+    fxc::FixedString<105U> path;
     if (!BuildPath(BodyRegion(resident, part), path, mounted)) return false;
-    const auto elapsed = fxe::ElapsedTime::StartNow();
+    const auto elapsed = fxc::ElapsedTime::StartNow();
     BeginAccess();
     CloseRead();
     int error = (m_writeFd < 0 || CloseWrite()) ? 0 : errno;
@@ -154,7 +154,7 @@ bool LitchcraftFrameFile::PrepareBank(const uint8_t resident) {
 #endif
     // The obsolete monolith is unreachable after root invalidation and a
     // checked part zero. The other resident remains untouched.
-    fxe::FixedString<96U> oldPath;
+    fxc::FixedString<96U> oldPath;
     if (m_paths[2U + resident] == nullptr || !oldPath.Append(mounted ? "/littlefs" : "") || !oldPath.Append(m_paths[2U + resident])) {
         errno = EINVAL; return false;
     }
@@ -188,7 +188,7 @@ bool LitchcraftFrameFile::Remove() {
             complete = false;
         }
     };
-    fxe::FixedString<105U> path;
+    fxc::FixedString<105U> path;
     for (uint8_t resident = 0U; resident < 2U; ++resident) {
         for (uint8_t part = 0U; part < BODY_FILES_PER_BANK; ++part) {
             if (BuildPath(BodyRegion(resident, part), path, mounted)) remove(path.CStr());

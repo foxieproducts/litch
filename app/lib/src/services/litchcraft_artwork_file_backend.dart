@@ -504,19 +504,10 @@ class _LitchcraftArtworkFiles {
       _payloadInventory[entry.blob] = entry.bytes;
       return false;
     }
-    final temporary = File('${file.path}.tmp');
-    try {
-      payloadWrites++;
-      await temporary.writeAsBytes(bytes, flush: true);
-      if (await temporary.length() != bytes.length) {
-        throw const FileSystemException('Incomplete artwork write.');
-      }
-      await temporary.rename(file.path);
-      _payloadInventory[entry.blob] = bytes.length;
-      return true;
-    } finally {
-      if (await temporary.exists()) await temporary.delete();
-    }
+    payloadWrites++;
+    await StagedFile(file).replace(bytes);
+    _payloadInventory[entry.blob] = bytes.length;
+    return true;
   }
 
   Future<_ArtworkCatalog> _decodeCatalog(String source) async {
@@ -653,18 +644,8 @@ class _LitchcraftArtworkFiles {
   Future<void> _atomicWrite(File target, String source) =>
       _atomicWriteBytes(target, utf8.encode(source));
 
-  Future<void> _atomicWriteBytes(File target, List<int> bytes) async {
-    final temporary = File('${target.path}.tmp');
-    try {
-      await temporary.writeAsBytes(bytes, flush: true);
-      if (await temporary.length() != bytes.length) {
-        throw const FileSystemException('Incomplete artwork catalog write.');
-      }
-      await temporary.rename(target.path);
-    } finally {
-      if (await temporary.exists()) await temporary.delete();
-    }
-  }
+  Future<void> _atomicWriteBytes(File target, List<int> bytes) =>
+      StagedFile(target).replace(bytes);
 
   Set<String> _catalogPayloads(Iterable<_ArtworkCatalog?> catalogs) => {
     for (final catalog in catalogs)

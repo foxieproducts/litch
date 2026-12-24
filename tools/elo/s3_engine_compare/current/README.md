@@ -4,7 +4,7 @@ This optional source-only diagnostic is separate from the historical 25c87bb har
 
 Each search starts cold, with no past game-history array supplied to either engine. UCI `position startpos` or `position fen` plus legal `moves` is replayed to construct the current FEN/halfmove clock; the full move history is available to the external adjudicator but not passed into search. The C++ `product` arm uses the imported-position single-worker L11 compute profile and an immediate seed, but omits opening book/ramp, live board services, pondering and the full production journey. `raw` is the standalone port configuration; `rust` is the pinned original. `Engine` selects the arm, `RustTT` selects 320/426/1365 entries. C++ uses 320 × 16 = 5120 bytes; Rust's 426 × 12 = 5112 is the primary byte match, and 320 entries is a sensitivity. Rust SearchTables and task memory are much larger than the product's 11,600-byte shared workspace/8,192-byte worker stack. A common 64 KiB diagnostic stack and one core do not make actual memory use equal or prove production fit.
 
-## Prepare and build
+## Prepare the comparison sources
 
 From the repository root, supply clean pinned `FIRMWARE_CHECKOUT`, `RUST_CHESS_CHECKOUT`, a disposable `SCRATCH` directory and authorized twelve-hex-digit `BENCH_DEVICE_SERIAL`:
 
@@ -13,10 +13,9 @@ python3 tools/elo/s3_engine_compare/prepare.py --profile current \
   --firmware "$FIRMWARE_CHECKOUT" --upstream "$RUST_CHESS_CHECKOUT" --out "$SCRATCH/bench"
 (cd "$SCRATCH/bench/bridge" && RUSTFLAGS='-C llvm-args=-disable-lsr' \
   cargo build --locked --release -Z build-std=core --target xtensa-esp32s3-none-elf)
-(cd "$SCRATCH/bench/app" && BENCH_DEVICE_SERIAL="$BENCH_DEVICE_SERIAL" pio run -e bench-o3)
 ```
 
-Use the toolchain versions documented in the parent README. Validate the full application image, embedded ELF and runtime digests before staging. The operator must preserve and later verify OTA slot bytes, selector, bonds and game. No bootloader, partition table or NVS write is authorized by this harness; SDK storage wrappers count/refuse calls. The UCI bridge verifies the supplied image against the operator's manifest and live device/ELF prefix/boot nonce, core, frequency and storage counter. Since live status exposes only an ELF prefix, full runtime readback/identity is the staging operator's responsibility. Same-board UCI, stop, deadlines and task watermarks must be physically verified for the specific image before interpreting games; fake protocol tests do not establish hardware behavior.
+Use an existing diagnostic image from the [historical build](../README.md#prepare-the-historical-experiment). The steps above prepare source and compile the Rust bridge only. Validate the full application image, embedded ELF and runtime digests before staging. The operator must preserve and later verify OTA slot bytes, selector, bonds and game. No bootloader, partition table or NVS write is authorized by this harness; SDK storage wrappers count/refuse calls. The UCI bridge verifies the supplied image against the operator's manifest and live device/ELF prefix/boot nonce, core, frequency and storage counter. Since live status exposes only an ELF prefix, full runtime readback/identity is the staging operator's responsibility. Same-board UCI, stop, deadlines and task watermarks must be physically verified for the specific image before interpreting games; fake protocol tests do not establish hardware behavior.
 
 For the Mac build, first build the Rust bridge for the host and the pinned C++ library in separate temporary output directories:
 
@@ -30,7 +29,6 @@ c++ -O3 -std=c++17 -DLITCH_CLASSIC_NNUE=1 -DLITCH_CLASSIC_QUICK_LEVELS=1 \
   -I "$SCRATCH/bench/bridge" -I "$FIRMWARE_CHECKOUT/include" \
   -I "$FIRMWARE_CHECKOUT/lib/litch-max/include" -I "$FIRMWARE_CHECKOUT/lib/litch-max/src" \
   -I "$FIRMWARE_CHECKOUT/lib/litch-max/vendor/mcu-max/src" \
-  -I "$FIRMWARE_CHECKOUT/lib/litch-max/third_party/foxie_embedded/include" \
   tools/elo/s3_engine_compare/current/uci_worker.cpp "$SCRATCH/engine/liblitch_max.a" \
   "$SCRATCH/bench/bridge/target/release/liblitch_rust_bench.a" -o "$SCRATCH/uci-worker"
 python3 tools/elo/s3_engine_compare/current/uci_mac.py --worker "$SCRATCH/uci-worker"

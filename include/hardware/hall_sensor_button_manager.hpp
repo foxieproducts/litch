@@ -4,8 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "foxie_embedded/button.hpp"
-#include "foxie_embedded/fixed_ring_buffer.hpp"
+#include "fxc/button.hpp"
+#include "fxc/fixed_ring_buffer.hpp"
 #include "hardware/pca9555_input_scan.hpp"
 #include "modules/board_input.hpp"
 
@@ -39,14 +39,14 @@ class HallSensorButtonManager final {
     static constexpr size_t QUEUE_CAPACITY = 64;
 
     void EnqueueDelta(const uint8_t square, const bool nowOccupied);
-    void HandleButtonEvent(const uint8_t square, const fxe::Button::Event evt);
+    void HandleButtonEvent(const uint8_t square, const fxc::Button::Event evt);
 
     Pca9555InputScan& m_scan;
     HallSensorButtonConfig m_cfg;
 
-    std::array<fxe::Button, BUTTON_COUNT> m_buttons{};
+    std::array<fxc::Button, BUTTON_COUNT> m_buttons{};
 
-    fxe::FixedRingBuffer<modules::SquareDelta, QUEUE_CAPACITY> m_queue;
+    fxc::FixedRingBuffer<modules::SquareDelta, QUEUE_CAPACITY> m_queue;
 };
 
 } // namespace hardware

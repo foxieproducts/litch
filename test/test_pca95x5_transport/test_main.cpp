@@ -6,7 +6,7 @@
 #include <Wire.h>
 
 #include "esp_attr.h"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 
 // Compile the shipping Arduino scanner against the same Wire boundary used
@@ -113,8 +113,8 @@ void CheckBusReinitializationFailurePreservesOccupancy() {
 
 int main() {
     std::puts("[PCA95X5_TRANSPORT] start");
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     TwoWire wire;
     PCA9555 device;
     device.attach(wire, 0x20U);

@@ -517,7 +517,8 @@ void main() {
           expect(home.position.fen, fen);
           expect(home.assistance!.requested, isTrue);
           expect(home.assistance!.coachingOwned, isFalse);
-          await journey.expectSideGuidance([from, to]);
+          await journey.expectSideGuidance([from]);
+          await journey.expectCaptureRemoval(to);
           expect(
             find.byKey(ValueKey('capture-removal-${_square(to)}')),
             findsOneWidget,
@@ -1092,6 +1093,33 @@ class _Journey {
     }
   }
 
+  Future<void> expectCaptureRemoval(int square) async {
+    // The Home prompt may arrive during the victim's 100 ms fade and
+    // 20 ms dark gap. Only the capture rails have this delayed onset.
+    for (var elapsed = 0; elapsed <= 120; elapsed += 20) {
+      if (elapsed != 0) await ble.advance(tester, 20);
+      final frame = await ble.frame(tester);
+      final slots = (frame['board'] as List)[square] as List;
+      final left = (slots[0] as List).cast<int>();
+      expect(slots[2], orderedEquals(left), reason: 'removal rails agree');
+      if (left.every((channel) => channel == 0)) continue;
+      expect(left, [
+        greaterThan(left[1]),
+        greaterThan(0),
+        0,
+        0,
+      ], reason: 'both removal rails show amber on ${_square(square)}');
+      // The bridge projects the two inward LEDs onto one semantic slot.
+      expect(
+        slots[1],
+        everyElement(0),
+        reason: 'the victim fades before the amber tap',
+      );
+      return;
+    }
+    fail('No amber removal cue on ${_square(square)} within 120 ms');
+  }
+
   Future<void> finishCpuCapture({
     bool phoneSelected = true,
     int expectedFromSquare = 21,
@@ -1123,7 +1151,8 @@ class _Journey {
         'projected Home counters preserve visible phone attribution',
       );
     }
-    await expectSideGuidance([expectedFromSquare, 31]);
+    await expectSideGuidance([expectedFromSquare]);
+    await expectCaptureRemoval(31);
     final before = await ble.frame(tester);
     expect(service.latestHomeState!.position.fen, checkedHomeFen);
     expect(BigInt.parse(before['occupancy'] as String, radix: 16), occupancy);

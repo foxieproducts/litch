@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <tuple>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/litchcraft_animation.hpp"
 #include "modules/litchcraft_session.hpp"
 #include "modules/ui_color_wheel.hpp"
@@ -102,7 +102,7 @@ uint16_t PlaybackStatusScale256(const bool playing, const uint16_t from256,
 
 Feedback Renderer::Compose(Inputs& working, const StreamPort& port,
     BoardLedFrame& board, std::array<Rgb, EDGE_LED_COUNT>& status) {
-    const uint32_t now = fxe::Millis();
+    const uint32_t now = fxc::Millis();
     if (!m_initialized || m_source != working.source ||
         m_context.session != working.context.session ||
         m_context.modeGeneration != working.context.modeGeneration ||
@@ -290,7 +290,7 @@ bool Renderer::NotePresented(Feedback& feedback, const StreamPort& port) {
     if (port.confirmedOutput && (feedback.playback.bootFlags & 9U) == 9U &&
         feedback.playback.frameStarted && !feedback.playback.awaitingInitialFrame &&
         feedback.bootTransition == BootTransition::None) {
-        feedback.playback.frameStartedAtMs = fxe::Millis();
+        feedback.playback.frameStartedAtMs = fxc::Millis();
         feedback.playback.bootFlags &= static_cast<uint8_t>(~8U);
     }
     feedback.sequence = ++m_sequence;

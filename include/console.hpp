@@ -1,10 +1,10 @@
 #pragma once
 
-#include "foxie_embedded/console.hpp"
-#include "foxie_embedded/console_transport_memory.hpp"
-#include "foxie_embedded/console_transport_stream.hpp"
+#include "fxc/console.hpp"
+#include "fxc/console_transport_memory.hpp"
+#include "fxc/console_transport_stream.hpp"
 
-using Console = fxe::Console;
-using IConsoleTransport = fxe::IConsoleTransport;
-using MemoryConsoleTransport = fxe::MemoryConsoleTransport;
-using StreamConsoleTransport = fxe::StreamConsoleTransport;
+using Console = fxc::Console;
+using IConsoleTransport = fxc::IConsoleTransport;
+using MemoryConsoleTransport = fxc::MemoryConsoleTransport;
+using StreamConsoleTransport = fxc::StreamConsoleTransport;

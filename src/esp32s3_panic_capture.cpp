@@ -17,8 +17,8 @@ static_assert(RTC_CNTL_RESET_CAUSE_PROCPU_S == 0U &&
 #include "runtime/panic_capture_internal.hpp"
 
 namespace runtime::panic_diagnostic {
-// Fixed NOLOAD gap: does not move the normal RTC layout or overlap the raw ULP
-// owner at word 2016. tools/pio/panic_diagnostic.ld enforces both boundaries.
+// Keep panic data in dedicated RTC sections, separate from the raw ULP
+// owner at word 2016.
 #if defined(__XTENSA__)
 volatile Capsule g_capsule __attribute__((section(".rtc.panic_diagnostic"), used));
 volatile StackProbe g_stackProbe __attribute__((section(".rtc.panic_stack_probe"), used));

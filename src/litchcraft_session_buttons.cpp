@@ -1,6 +1,6 @@
 #include "modules/litchcraft_session.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/ui_color_wheel.hpp"
 
 namespace modules {
@@ -36,7 +36,7 @@ void LitchcraftSession::FillControlFeedbackInputs(ControlLedFeedbackInputs& inpu
     }
 }
 void LitchcraftSession::ObserveButton(const ButtonEvent& event) {
-    ObserveButton(event, fxe::Millis());
+    ObserveButton(event, fxc::Millis());
 }
 void LitchcraftSession::ObserveButton(const ButtonEvent& event, const uint32_t eventTimeMs,
                                      const bool verifyOnScan) {
@@ -52,7 +52,7 @@ void LitchcraftSession::ObserveButton(const ButtonEvent& event, const uint32_t e
         while (m_physicalO.Tick(action, eventTimeMs)) PerformPhysicalFaceAction(false, action);
     }
     if (m_modeChordFormed) {
-        if (face && event.event == fxe::Button::Event::Release &&
+        if (face && event.event == fxc::Button::Event::Release &&
             event.owner == m_modeChordEvent.owner) {
             const bool complete = eventTimeMs - m_modeChordStartedMs >= ENTRY_HOLD_MS;
             auto stillDown = m_physicalFaceDown;
@@ -63,7 +63,7 @@ void LitchcraftSession::ObserveButton(const ButtonEvent& event, const uint32_t e
             if (complete && m_occupancy == 0U) {
                 if (verifyOnScan) {
                     m_modeChordReleasePending = true;
-                    m_modeChordStartedMs = fxe::Millis();
+                    m_modeChordStartedMs = fxc::Millis();
                 } else {
                     Exit();
                 }
@@ -73,7 +73,7 @@ void LitchcraftSession::ObserveButton(const ButtonEvent& event, const uint32_t e
         }
         return;
     }
-    if (event.event == fxe::Button::Event::Press && (m_pickPending || m_pickConfirmed)) {
+    if (event.event == fxc::Button::Event::Press && (m_pickPending || m_pickConfirmed)) {
         m_pickPending = false;
         m_pickConfirmed = false;
         PublishColorPickStatus();
@@ -86,7 +86,7 @@ void LitchcraftSession::ObserveButton(const ButtonEvent& event, const uint32_t e
     if (owner == UiOwner::None) return;
     const uint8_t bank = owner == UiOwner::P2 ? 1U : 0U;
     const uint8_t bit = IsXButton(event.button) ? 1U : 2U;
-    if (event.event == fxe::Button::Event::Press) {
+    if (event.event == fxc::Button::Event::Press) {
         const uint8_t before = m_physicalFaceDown[bank];
         if (before == 0U) m_physicalFaceStartedMs[bank] = eventTimeMs;
         m_physicalFaceDown[bank] |= bit;
@@ -104,11 +104,11 @@ void LitchcraftSession::ObserveButton(const ButtonEvent& event, const uint32_t e
             }
             return;
         }
-    } else if (event.event == fxe::Button::Event::Release) {
+    } else if (event.event == fxc::Button::Event::Release) {
         m_physicalFaceDown[bank] &= static_cast<uint8_t>(~bit);
     }
     if (m_guidedEntry != GuidedEntry::Ready) return;
-    if (m_quickPaletteVisible && event.event == fxe::Button::Event::Press) CloseQuickPalette();
+    if (m_quickPaletteVisible && event.event == fxc::Button::Event::Press) CloseQuickPalette();
     TapHoldAction action;
     const bool x = IsXButton(event.button);
     (void)(x ? m_physicalX : m_physicalO).HandleButtonEvent(event, action, eventTimeMs);
@@ -116,7 +116,7 @@ void LitchcraftSession::ObserveButton(const ButtonEvent& event, const uint32_t e
 }
 void LitchcraftSession::UpdatePhysicalButtons() {
     if (m_modeChordFormed || !m_physicalButtonTicksAllowed) return;
-    const uint32_t throughMs = m_physicalButtonTickTimeValid ? m_physicalButtonTickMs : fxe::Millis();
+    const uint32_t throughMs = m_physicalButtonTickTimeValid ? m_physicalButtonTickMs : fxc::Millis();
     TapHoldAction action;
     while (m_physicalX.Tick(action, throughMs)) PerformPhysicalFaceAction(true, action);
     while (m_physicalO.Tick(action, throughMs)) PerformPhysicalFaceAction(false, action);
@@ -146,14 +146,14 @@ void LitchcraftSession::PerformPhysicalFaceAction(const bool x, const TapHoldAct
 }
 void LitchcraftSession::ObservePhysicalButton(const ButtonEvent& event) {
     if (m_guidedEntry != GuidedEntry::Ready) return;
-    if (event.event != fxe::Button::Event::Press && event.event != fxe::Button::Event::Repeat) return;
+    if (event.event != fxc::Button::Event::Press && event.event != fxc::Button::Event::Repeat) return;
     if (event.button == UserButton::Up || event.button == UserButton::Down) {
-        const int16_t step = event.event == fxe::Button::Event::Repeat ? 2 : 1;
+        const int16_t step = event.event == fxc::Button::Event::Repeat ? 2 : 1;
         const int16_t delta = event.button == UserButton::Up ? step : -step;
         const uint8_t next = static_cast<uint8_t>(static_cast<int16_t>(m_colorWheel) + delta);
         ChangeTool(false, m_target, ui_color_wheel::WheelToRgb(next), 0U, false);
         m_colorWheel = next;
-        if (m_quickPaletteVisible) m_quickPaletteTouchedMs = fxe::Millis();
+        if (m_quickPaletteVisible) m_quickPaletteTouchedMs = fxc::Millis();
         ReportPhysicalFeedback(ControlFeedbackAction::Acknowledge, event.owner,
             event.button == UserButton::Up ? ControlRole::Up : ControlRole::Down, m_color);
     } else if (event.button == UserButton::Left || event.button == UserButton::Right) {

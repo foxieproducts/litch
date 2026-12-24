@@ -9,7 +9,7 @@
 #include <freertos/task.h>
 
 #include "firmware/settings_physical_access.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace {
 
@@ -41,7 +41,7 @@ esp_err_t Observe(const esp_partition_t* partition,
         while (!arbiter->TryBeginRequestedFlash()) {
             if (!waited) {
                 waited = true;
-                waitStartedMs = fxe::Millis();
+                waitStartedMs = fxc::Millis();
             }
             if (static_cast<TickType_t>(xTaskGetTickCount() - started) >= timeout) {
                 // This caller has not consumed its request or acquired flash.
@@ -51,11 +51,11 @@ esp_err_t Observe(const esp_partition_t* partition,
             }
             vTaskDelay(1U);
         }
-        if (waited) waitMs = fxe::Millis() - waitStartedMs;
+        if (waited) waitMs = fxc::Millis() - waitStartedMs;
     }
     const bool transaction = observer != nullptr && observer->IsRecordingTransaction();
     const bool recording = observer != nullptr && observer->IsRecordingOperation();
-    const uint32_t startedMs = recording ? fxe::Millis() : 0U;
+    const uint32_t startedMs = recording ? fxc::Millis() : 0U;
     const int64_t startedUs = transaction ? esp_timer_get_time() : 0;
     errno = beforeError;
     const esp_err_t result = operation();
@@ -69,7 +69,7 @@ esp_err_t Observe(const esp_partition_t* partition,
         observer->RecordTransaction(kind, bytes, durationUs);
     }
     if (recording) {
-        observer->Record(kind, bytes, fxe::Millis() - startedMs);
+        observer->Record(kind, bytes, fxc::Millis() - startedMs);
     }
     errno = operationError;
     return result;

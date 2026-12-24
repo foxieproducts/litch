@@ -10,10 +10,10 @@ class ManualClock;
 class GameStateMachine;
 } // namespace runtime
 
-namespace fxe {
+namespace fxc {
 class SettingsStore;
 class Console;
-} // namespace fxe
+} // namespace fxc
 
 namespace trace {
 class TraceRecorder;
@@ -24,8 +24,8 @@ namespace modules {
 class GamePersistenceCoordinator;
 
 struct TraceConsoleCommandContext {
-    fxe::Console* console = nullptr;
-    fxe::SettingsStore* settings = nullptr;
+    fxc::Console* console = nullptr;
+    fxc::SettingsStore* settings = nullptr;
     runtime::GameStateMachine* stateMachine = nullptr;
     GamePersistenceCoordinator* gamePersistence = nullptr;
 
@@ -40,10 +40,10 @@ struct TraceConsoleCommandContext {
 #endif
 };
 
-bool TraceCommand(TraceConsoleCommandContext& ctx, const fxe::Console::Args& args);
+bool TraceCommand(TraceConsoleCommandContext& ctx, const fxc::Console::Args& args);
 
-void RegisterTraceConsoleCommands(fxe::Console& console,
-                                  fxe::SettingsStore& settings,
+void RegisterTraceConsoleCommands(fxc::Console& console,
+                                  fxc::SettingsStore& settings,
                                   runtime::GameStateMachine& stateMachine,
                                   GamePersistenceCoordinator* gamePersistence,
                                   trace::TraceRecorder* recorder,

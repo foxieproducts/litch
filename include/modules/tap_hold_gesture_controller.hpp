@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "modules/ui_types.hpp"
 #include "modules/user_input.hpp"
 
@@ -43,11 +43,11 @@ class TapHoldGestureController final {
         // The unused false/true state is a cancellation barrier. A chord
         // arbiter may replay an older Press after a CPU role has changed.
         state.holdFired = true;
-        state.holdElapsed = fxe::ElapsedTime(fxe::Millis());
+        state.holdElapsed = fxc::ElapsedTime(fxc::Millis());
     }
 
     bool HandleButtonEvent(const ButtonEvent& event, TapHoldAction& outAction) {
-        return HandleButtonEvent(event, outAction, fxe::Millis());
+        return HandleButtonEvent(event, outAction, fxc::Millis());
     }
 
     bool HandleButtonEvent(const ButtonEvent& event,
@@ -63,18 +63,18 @@ class TapHoldGestureController final {
         HoldState& state = StateForOwner(owner, m_p1State, m_p2State);
         if (!state.down && state.holdFired) {
             const uint32_t afterCancellation = eventTimeMs - state.holdElapsed.StartMs();
-            const bool freshPress = event.event == fxe::Button::Event::Press &&
+            const bool freshPress = event.event == fxc::Button::Event::Press &&
                 afterCancellation != 0U && afterCancellation < 0x80000000U;
             if (!freshPress) {
-                if (event.event == fxe::Button::Event::Release) state = HoldState{};
+                if (event.event == fxc::Button::Event::Release) state = HoldState{};
                 return true;
             }
             state = HoldState{};
         }
-        if (event.event == fxe::Button::Event::Press) {
+        if (event.event == fxc::Button::Event::Press) {
             state.down = true;
             state.holdFired = false;
-            state.holdElapsed = fxe::ElapsedTime(eventTimeMs);
+            state.holdElapsed = fxc::ElapsedTime(eventTimeMs);
             return true;
         }
 
@@ -82,21 +82,21 @@ class TapHoldGestureController final {
             return true;
         }
 
-        if (event.event == fxe::Button::Event::LongHold && !state.holdFired) {
+        if (event.event == fxc::Button::Event::LongHold && !state.holdFired) {
             state.holdFired = true;
             outAction.type = TapHoldActionType::Hold;
             outAction.owner = owner;
             return true;
         }
 
-        if (event.event == fxe::Button::Event::Release) {
+        if (event.event == fxc::Button::Event::Release) {
             if (!state.holdFired) {
                 outAction.type = TapHoldActionType::Tap;
                 outAction.owner = owner;
             }
             state.down = false;
             state.holdFired = false;
-            state.holdElapsed = fxe::ElapsedTime();
+            state.holdElapsed = fxc::ElapsedTime();
             return true;
         }
 
@@ -104,7 +104,7 @@ class TapHoldGestureController final {
     }
 
     bool Tick(TapHoldAction& outAction) {
-        return Tick(outAction, fxe::Millis());
+        return Tick(outAction, fxc::Millis());
     }
 
     bool Tick(TapHoldAction& outAction, const uint32_t throughMs) {
@@ -144,7 +144,7 @@ class TapHoldGestureController final {
     struct HoldState {
         bool down = false;
         bool holdFired = false;
-        fxe::ElapsedTime holdElapsed;
+        fxc::ElapsedTime holdElapsed;
     };
 
     static HoldState& StateForOwner(const UiOwner owner,

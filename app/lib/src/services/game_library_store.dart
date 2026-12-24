@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import '../cortex/storage_io.dart';
 import '../models/game_archive.dart';
 import 'game_library_index.dart';
 
@@ -47,48 +48,31 @@ class GameLibraryStore {
     await _rejectDurableIdentityCollision(game, indexBeforeMutation);
 
     final File target = _gameFile(game.libraryId);
-    final File temporary = _temporaryFile(game.libraryId);
     final File previous = _previousFile(game.libraryId);
     final String encoded = '${jsonEncode(game.toJson())}\n';
     if (utf8.encode(encoded).length > _maximumArchiveFileBytes) {
       throw const FileSystemException('Game archive exceeds its file bound.');
     }
 
+    await StagedFile(target).replace(
+      utf8.encode(encoded),
+      validate: (file) => _readArchive(file, expectedLibraryId: game.libraryId),
+      previous: previous,
+      beforePublish: index.invalidate,
+    );
     try {
-      await temporary.writeAsString(encoded, flush: true);
-      await _readArchive(temporary, expectedLibraryId: game.libraryId);
-      if (await target.exists()) {
-        try {
-          await _readArchive(target, expectedLibraryId: game.libraryId);
-          await target.copy(previous.path);
-        } on FormatException {
-          // Preserve the earlier validated backup rather than replacing it
-          // with a corrupt current record.
-        } on FileSystemException {
-          // Preserve the earlier validated backup rather than replacing it
-          // with an unreadable current record.
-        }
-      }
-      await index.invalidate();
-      await temporary.rename(target.path);
-      try {
-        await index.recordSaved(indexBeforeMutation, game);
-      } on FileSystemException {
-        // The archive is already durable. The disposable stale index fails its
-        // directory-generation check and is rebuilt on the next catalog read.
-      } on FormatException {
-        // Do not report a successful archive commit as a failed save merely
-        // because its disposable catalog could not be updated.
-      }
-      if (game.origin == GameArchiveOrigin.board) {
-        // Restoration is complete only after the old deletion intent is gone.
-        // A crash before this step still leaves the validated archive dominant.
-        await clearBoardGameCaptureSuppression(game.gameId);
-      }
-    } finally {
-      if (await temporary.exists()) {
-        await temporary.delete();
-      }
+      await index.recordSaved(indexBeforeMutation, game);
+    } on FileSystemException {
+      // The archive is already durable. The disposable stale index fails its
+      // directory-generation check and is rebuilt on the next catalog read.
+    } on FormatException {
+      // Do not report a successful archive commit as a failed save merely
+      // because its disposable catalog could not be updated.
+    }
+    if (game.origin == GameArchiveOrigin.board) {
+      // Restoration is complete only after the old deletion intent is gone.
+      // A crash before this step still leaves the validated archive dominant.
+      await clearBoardGameCaptureSuppression(game.gameId);
     }
   }
 
@@ -192,14 +176,15 @@ class GameLibraryStore {
     final GameLibraryStorageIndex index = GameLibraryStorageIndex(directory);
     final GameLibraryIndexSnapshot? indexBeforeMutation = await index.load();
     await index.invalidate();
-    for (final File file in <File>[
-      _gameFile(libraryId),
-      _temporaryFile(libraryId),
-      _previousFile(libraryId),
+    final current = _gameFile(libraryId);
+    final previous = _previousFile(libraryId);
+    for (final file in [
+      current,
+      StagedFile(current).temporary,
+      previous,
+      StagedFile(previous).temporary,
     ]) {
-      if (await file.exists()) {
-        await file.delete();
-      }
+      await removeFile(file);
     }
     try {
       await index.recordDeleted(indexBeforeMutation, libraryId);
@@ -216,25 +201,23 @@ class GameLibraryStore {
     final File target = _boardGameDeletionFile(gameId);
     await target.parent.create(recursive: true);
     if (await isBoardGameCaptureSuppressed(gameId)) return;
-    final File temporary = File('${target.path}.tmp');
     final String encoded = '$gameId\n';
-    try {
-      await temporary.writeAsString(encoded, flush: true);
-      if (await temporary.readAsString() != encoded) {
-        throw FileSystemException(
-          'Game deletion marker failed readback.',
-          temporary.path,
-        );
-      }
-      await temporary.rename(target.path);
-    } finally {
-      if (await temporary.exists()) await temporary.delete();
-    }
+    await StagedFile(target).replace(
+      utf8.encode(encoded),
+      validate: (file) async {
+        if (await file.readAsString() != encoded) {
+          throw FileSystemException(
+            'Game deletion marker failed readback.',
+            file.path,
+          );
+        }
+      },
+    );
   }
 
   Future<bool> isBoardGameCaptureSuppressed(String gameId) async {
     final File file = _boardGameDeletionFile(gameId);
-    if (await _isMissingArchive(file)) return false;
+    if (await confirmedMissing(file)) return false;
     final String expected = '$gameId\n';
     if (await FileSystemEntity.type(file.path, followLinks: false) !=
             FileSystemEntityType.file ||
@@ -251,16 +234,7 @@ class GameLibraryStore {
   /// Call only after a matching archive has been durably saved or validated.
   /// Explicit Undo/import retries can finish cleanup without replacing its bytes.
   Future<void> clearBoardGameCaptureSuppression(String gameId) async {
-    final File marker = _boardGameDeletionFile(gameId);
-    if (await _isMissingArchive(marker)) return;
-    if (await FileSystemEntity.type(marker.path, followLinks: false) !=
-        FileSystemEntityType.file) {
-      throw FileSystemException(
-        'Game deletion marker cannot be removed.',
-        marker.path,
-      );
-    }
-    await marker.delete();
+    await removeFile(_boardGameDeletionFile(gameId));
   }
 
   File _boardGameDeletionFile(String gameId) {
@@ -280,64 +254,27 @@ class GameLibraryStore {
     _validateFileIdentifier(libraryId);
     final File current = _gameFile(libraryId);
     final File previous = _previousFile(libraryId);
-    try {
+    final record = await readFirstValid([
+      current,
+      previous,
+    ], (file) => _readArchive(file, expectedLibraryId: libraryId));
+    if (record != null) {
       return GameLibraryArchiveRead(
-        archive: await _readArchive(current, expectedLibraryId: libraryId),
+        archive: record.value,
+        recoveredFile: record.source.path == current.path ? null : current.path,
       );
-    } on FormatException {
-      // Try the last validated version without mutating the corrupt source.
-    } on FileSystemException {
-      // Try the last validated version without mutating the unreadable source.
     }
-    try {
-      return GameLibraryArchiveRead(
-        archive: await _readArchive(previous, expectedLibraryId: libraryId),
-        recoveredFile: current.path,
-      );
-    } on FormatException {
-      // Distinguish a genuinely absent record from unusable replacement bytes.
-    } on FileSystemException {
-      // A failed read alone does not establish absence.
-    }
-    if (await _isMissingArchive(current) && await _isMissingArchive(previous)) {
+    if (await confirmedMissing(current) && await confirmedMissing(previous)) {
       return const GameLibraryArchiveRead(archive: null);
     }
     return GameLibraryArchiveRead(archive: null, rejectedFile: current.path);
-  }
-
-  Future<bool> _isMissingArchive(File file) async {
-    try {
-      await file.length();
-      return false;
-    } on FileSystemException catch (error) {
-      // ENOENT on supported mobile/host platforms. Lookup helpers alone also
-      // report notFound for permission errors, and a dangling link is occupied.
-      return error.osError?.errorCode == 2 &&
-          await FileSystemEntity.type(file.path, followLinks: false) ==
-              FileSystemEntityType.notFound;
-    }
   }
 
   Future<GameArchive> _readArchive(
     File file, {
     required String expectedLibraryId,
   }) async {
-    if (!await file.exists()) {
-      throw FileSystemException('Game archive is unavailable.', file.path);
-    }
-    final int length = await file.length();
-    if (length <= 0 || length > _maximumArchiveFileBytes) {
-      throw const FormatException('Game archive file size is invalid.');
-    }
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(await file.readAsString());
-    } on FormatException {
-      rethrow;
-    }
-    if (decoded is! Map<String, Object?>) {
-      throw const FormatException('Game archive root must be an object.');
-    }
+    final decoded = await readJsonObject(file, _maximumArchiveFileBytes);
     final GameArchive archive = GameArchive.fromJson(decoded);
     if (archive.libraryId != expectedLibraryId) {
       throw const FormatException(
@@ -350,10 +287,6 @@ class GameLibraryStore {
   File _gameFile(String libraryId) {
     _validateFileIdentifier(libraryId);
     return File('${directory.path}/game-$libraryId.json');
-  }
-
-  File _temporaryFile(String libraryId) {
-    return File('${_gameFile(libraryId).path}.tmp');
   }
 
   File _previousFile(String libraryId) {

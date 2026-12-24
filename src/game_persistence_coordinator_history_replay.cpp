@@ -74,7 +74,7 @@ bool GamePersistenceCoordinator::ApplyUndoHistoryReplayMove(
         !m_engine.SetFen(result.resultingFen.CStr())) {
         return false;
     }
-    inOutFen = result.resultingFen;
+    if (!inOutFen.Assign(result.resultingFen.View())) return false;
     if (duckRelocated) {
         inOutDuckSquare = duckTo;
     }

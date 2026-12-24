@@ -25,7 +25,7 @@ class LedTransportTest(unittest.TestCase):
             subprocess.run([
                 "c++", "-std=c++17", "-DARDUINO", "-DARDUINO_ARCH_ESP32",
                 "-DCONFIG_IDF_TARGET_ESP32C3", "-I", str(FIXTURE),
-                "-I", str(ROOT / "include"), "-I", str(ROOT / "lib/foxie_embedded/include"),
+                "-I", str(ROOT / "include"), "-I", str(ROOT / "lib/cortex/include"),
                 str(ROOT / "src/neopixel_led_renderer.cpp"), str(FIXTURE / "c3_bitbang.cpp"),
                 "-o", str(binary),
             ], check=True, timeout=60)
@@ -36,7 +36,7 @@ class LedTransportTest(unittest.TestCase):
         sources = [
             "neopixel_led_renderer", "budget_aware_led_pipeline",
             "led_animation_renderer", "led_animation_render_game", "led_animation_render_output", "led_move_path",
-            "board_owner_pairing_controller", "board_owner_pairing_runtime", "board_owner_pairing_presentation",
+            "board_owner_pairing_runtime", "board_owner_pairing_presentation",
             "interaction_model_presentation", "control_led_feedback", "control_led_thinking_feedback",
             "control_led_resignation_feedback", "board_style_preview", "water_slosh",
             "water_slosh_session", "water_slosh_presentation", "boot_display",
@@ -44,11 +44,11 @@ class LedTransportTest(unittest.TestCase):
             "ota_led_presentation", "litchcraft_presentation", "litchcraft_presentation_playback",
             "boot_fox_asset", "edge_led_renderer", "edge_led_hint_feedback", "player_end_palette",
             "litchcraft_animation", "beginner_mode_policy", "chess_interaction_position_projection",
-            "game_state_machine_castling", "board_owner_add_journal", "board_owner_pairing_persistence",
-            "board_owner_pairing_add", "new_game_guidance",
+            "game_state_machine_castling", "board_owner_add_journal", "board_owner_persistence",
+            "new_game_guidance",
         ]
         files = [ROOT / "src" / (name + ".cpp") for name in sources]
-        files += [ROOT / "lib/foxie_embedded/src" / (name + ".cpp")
+        files += [ROOT / "lib/cortex/src" / (name + ".cpp")
                   for name in ("settings_store", "settings_store_internal")]
         files += sorted((ROOT / "src").glob("led_frame_composer*.cpp"))
         files += sorted((ROOT / "src").glob("litchcraft_frame_stream*.cpp"))
@@ -60,7 +60,7 @@ class LedTransportTest(unittest.TestCase):
                 "-DARDUINOJSON_ENABLE_ARDUINO_STRING=0", "-DARDUINOJSON_ENABLE_ARDUINO_STREAM=0",
                 "-DARDUINOJSON_ENABLE_ARDUINO_PRINT=0", "-DARDUINOJSON_ENABLE_PROGMEM=0",
                 "-I", str(FIXTURE), "-I", str(ROOT / "include"),
-                "-I", str(ROOT / "lib/foxie_embedded/include"),
+                "-I", str(ROOT / "lib/cortex/include"),
                 "-I", str(ROOT / "lib/litch-max/include"),
                 "-I", str(ROOT / "lib/litch-max/vendor/mcu-max/src"),
                 "-I", str(json_include),
@@ -95,7 +95,7 @@ class LedTransportTest(unittest.TestCase):
                 "c++", "-std=c++17", "-DARDUINO", "-DLITCH_HW_VARIANT_S3", "-DARDUINO_ARCH_ESP32",
                 "-I", str(FIXTURE), "-I", str(ROOT / "include"),
                 "-I", tmp,
-                "-I", str(ROOT / "lib/foxie_embedded/include"),
+                "-I", str(ROOT / "lib/cortex/include"),
                 "-I", str(ROOT / "test/include"),
                 str(ROOT / "src/neopixel_led_renderer.cpp"),
                 str(ROOT / "src/power_rail.cpp"),

@@ -4,8 +4,8 @@
 #include <array>
 #include <cstring>
 
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/checksum.hpp"
 #include "modules/litchcraft_wire_codec.hpp"
 
 namespace modules::litchcraft_fixed_slot_wire_view {
@@ -36,11 +36,11 @@ WireView::Status WireView::MeasureRecord(
             m_recordCapacity - HEADER_BYTES, encoded)) {
         return Status::InvalidArgument;
     }
-    fxe::WriteU16LE(static_cast<uint16_t>(encoded), m_record);
-    fxe::WriteU32LE(fxe::Crc32(m_record + HEADER_BYTES, encoded),
+    fxc::WriteU16LE(static_cast<uint16_t>(encoded), m_record);
+    fxc::WriteU32LE(fxc::Crc32(m_record + HEADER_BYTES, encoded),
                     m_record + 2U);
     bytes = static_cast<uint16_t>(HEADER_BYTES + encoded);
-    crc = fxe::Crc32(m_record, bytes);
+    crc = fxc::Crc32(m_record, bytes);
     return Status::Ok;
 }
 
@@ -66,7 +66,7 @@ WireView::Status WireView::CombineSummaries(
         const uint32_t crc = keyframe
             ? summary.absoluteCrc32 : summary.deltaCrc32;
         const size_t block = index / litchcraft_frame_store::KEYFRAME_INTERVAL;
-        identity.blockCrc32[block] = fxe::CombineCrc32(
+        identity.blockCrc32[block] = fxc::CombineCrc32(
             identity.blockCrc32[block], crc, bytes);
         identity.blockBytes[block] += bytes;
     }
@@ -172,8 +172,8 @@ WireView::Status WireView::LoadNextRecord() {
         encoded > litchcraft_frame_store::WIRE_FRAME_MAX_BYTES) {
         return Status::InvalidArgument;
     }
-    fxe::WriteU16LE(static_cast<uint16_t>(encoded), m_record);
-    fxe::WriteU32LE(fxe::Crc32(m_record + HEADER_BYTES, encoded),
+    fxc::WriteU16LE(static_cast<uint16_t>(encoded), m_record);
+    fxc::WriteU32LE(fxc::Crc32(m_record + HEADER_BYTES, encoded),
                     m_record + 2U);
     if (index == 0U || m_root.manifest.predecessorDeltas) {
         m_previous = m_current;
@@ -211,7 +211,7 @@ void WireView::CombineBlocks(Root& identity) {
     identity.bodyCrc32 = 0U;
     for (size_t block = 0U; block < litchcraft_frame_store_layout::WIRE_BLOCK_COUNT;
          ++block) {
-        identity.bodyCrc32 = fxe::CombineCrc32(
+        identity.bodyCrc32 = fxc::CombineCrc32(
             identity.bodyCrc32, identity.blockCrc32[block],
             identity.blockBytes[block]);
         identity.bodyBytes += identity.blockBytes[block];
@@ -240,7 +240,7 @@ WireView::Status WireView::MeasureBlocks(Root& identity, bool (*continueWork)(vo
                 Reset();
                 return loaded;
             }
-            crc = fxe::UpdateCrc32(crc, m_record, m_recordSize);
+            crc = fxc::UpdateCrc32(crc, m_record, m_recordSize);
             identity.blockBytes[block] +=
                 static_cast<uint32_t>(m_recordSize);
             m_recordRead = m_recordSize;
@@ -305,7 +305,7 @@ WireView::Status WireView::MeasureChangedBlock(const uint16_t editedIndex,
             Reset();
             return loaded;
         }
-        crc = fxe::UpdateCrc32(crc, m_record, m_recordSize);
+        crc = fxc::UpdateCrc32(crc, m_record, m_recordSize);
         identity.blockBytes[block] += static_cast<uint32_t>(m_recordSize);
         m_recordRead = m_recordSize;
     }

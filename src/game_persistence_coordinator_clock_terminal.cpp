@@ -7,8 +7,8 @@
 namespace modules {
 
 bool GamePersistenceCoordinator::SetClockTerminalPresentation(
-    const std::string_view move, const FenString& afterFen) {
-    const size_t piecesEnd = afterFen.View().find(' ');
+    const std::string_view move, const std::string_view afterFen) {
+    const size_t piecesEnd = afterFen.find(' ');
     const size_t canonicalPiecesEnd = m_cachedFen.View().find(' ');
     if (piecesEnd == std::string_view::npos ||
         canonicalPiecesEnd == std::string_view::npos) {
@@ -17,7 +17,7 @@ bool GamePersistenceCoordinator::SetClockTerminalPresentation(
     FenString presentation;
     // Only piece placement changed physically. Side-to-move, counters and
     // rights remain at the last complete turn, which is still GAME_FEN.
-    if (!presentation.Assign(afterFen.View().substr(0U, piecesEnd)) ||
+    if (!presentation.Assign(afterFen.substr(0U, piecesEnd)) ||
         !presentation.Append(m_cachedFen.View().substr(canonicalPiecesEnd)) ||
         !m_clockTerminalDuckChessMove.Assign(move)) {
         return false;
@@ -31,14 +31,14 @@ bool GamePersistenceCoordinator::RestoreClockTerminalPresentation(
     if (move.empty()) {
         return true;
     }
-    fxe::FixedString<6> uci;
+    fxc::FixedString<6> uci;
     litch_max::DuckChessMoveResult applied;
     if (!IsDuckGame() || !uci.Assign(move) ||
         !litch_max::TryApplyDuckMove(m_cachedFen.CStr(), m_duckSquare,
                           uci.CStr(), applied) || applied.capturedKing) {
         return false;
     }
-    return SetClockTerminalPresentation(move, applied.resultingFen);
+    return SetClockTerminalPresentation(move, applied.resultingFen.View());
 }
 
 void GamePersistenceCoordinator::ClearClockTerminalOutcome() {
@@ -119,11 +119,11 @@ void GamePersistenceCoordinator::LatchClockTerminalOutcome(
                                                 : GameWinner::White;
     if (!IsDuckGame() && IsProvenUnableToMate(m_cachedFen.CStr(), m_clockTerminalWinner == GameWinner::White))
         m_clockTerminalWinner = GameWinner::Draw;
-    m_clockTerminalStartMs = fxe::Millis();
+    m_clockTerminalStartMs = fxc::Millis();
     RefreshDrawStateFromTracking();
     if (m_pendingDuckTurn.valid && !m_pendingDuckTurn.capturedKing &&
         !SetClockTerminalPresentation(m_pendingDuckTurn.uci.View(),
-                                      m_pendingDuckTurn.afterFen)) {
+                                      m_pendingDuckTurn.afterFen.View())) {
         logger::Warn("clock: terminal presentation unavailable");
     }
     m_terminalAbandonPending =

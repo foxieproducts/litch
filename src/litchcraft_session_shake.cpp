@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/litchcraft_persistence.hpp"
 
 namespace modules {
@@ -19,7 +19,7 @@ void LitchcraftSession::ObserveMotionSample(const int32_t xMg,
                                             const int32_t yMg,
                                             const int32_t zMg) {
     if (!m_shakeDetector.Observe(
-            xMg, yMg, zMg, fxe::Millis(), ShakeEraseEligible())) {
+            xMg, yMg, zMg, fxc::Millis(), ShakeEraseEligible())) {
         return;
     }
     (void)ApplyShakeErase();
@@ -109,7 +109,7 @@ bool LitchcraftSession::ApplyFrameErase(const bool shake) {
     if (++m_shakeEraseToken == 0U) {
         ++m_shakeEraseToken;
     }
-    m_shakeEraseAnimationAtMs = fxe::Millis();
+    m_shakeEraseAnimationAtMs = fxc::Millis();
     m_shakeEraseAnimationActive = true;
     Queue(GesturePacket(1U, m_shakeEraseToken));
     return true;

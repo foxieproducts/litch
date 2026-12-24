@@ -21,18 +21,18 @@ inline constexpr uint8_t MIN_BRIGHTNESS = 1U;
 inline constexpr uint8_t MAX_BRIGHTNESS = 8U;
 inline constexpr const char* KEY_WIDE_RANGE = "LIGHT_SQUARE_RANGE_V2";
 
-inline bool UsesColor(const fxe::SettingsStore& settings) {
+inline bool UsesColor(const fxc::SettingsStore& settings) {
     const char* const mode = settings.ReadValue(KEY_MODE, MODE_WHITE);
     return mode != nullptr && std::strcmp(mode, MODE_COLOR) == 0;
 }
 
-inline uint8_t ReadHue(const fxe::SettingsStore& settings) {
+inline uint8_t ReadHue(const fxc::SettingsStore& settings) {
     const uint32_t raw = settings.ReadValue(
         KEY_HUE, static_cast<uint32_t>(DEFAULT_HUE));
     return static_cast<uint8_t>(raw > 255U ? 255U : raw);
 }
 
-inline uint8_t ReadBrightness(const fxe::SettingsStore& settings) {
+inline uint8_t ReadBrightness(const fxc::SettingsStore& settings) {
     if (!settings.Doc().containsKey(KEY_BRIGHTNESS)) return DEFAULT_BRIGHTNESS;
     const uint32_t stored = settings.ReadValue(KEY_BRIGHTNESS, uint32_t{MAX_BRIGHTNESS});
     const uint8_t step = stored < MIN_BRIGHTNESS ? MIN_BRIGHTNESS :
@@ -43,7 +43,7 @@ inline uint8_t ReadBrightness(const fxe::SettingsStore& settings) {
     return settings.ReadValue(KEY_WIDE_RANGE, false) ? step : previousSteps[step - 1U];
 }
 
-inline void StoreBrightness(fxe::SettingsStore& settings, uint32_t step) {
+inline void StoreBrightness(fxc::SettingsStore& settings, uint32_t step) {
     settings.Doc()[KEY_BRIGHTNESS] = step;
     settings.Doc()[KEY_WIDE_RANGE] = true;
 }

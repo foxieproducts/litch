@@ -9,9 +9,9 @@
 #include <string>
 #include <vector>
 
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/checksum.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/checksum.hpp"
+#include "fxc/millis.hpp"
 #include "firmware/litchcraft_frame_file.hpp"
 #include "modules/litchcraft_frame_store.hpp"
 #include "modules/litchcraft_frame_store_layout.hpp"
@@ -229,9 +229,9 @@ std::vector<uint8_t> Body(const std::vector<store::Frame>& frames,
               "wire body fixture encodes");
         const size_t start = body.size();
         body.resize(start + store::WIRE_RECORD_HEADER_BYTES + encodedSize);
-        fxe::WriteU16LE(static_cast<uint16_t>(encodedSize),
+        fxc::WriteU16LE(static_cast<uint16_t>(encodedSize),
                         body.data() + start);
-        fxe::WriteU32LE(fxe::Crc32(encoded.data(), encodedSize),
+        fxc::WriteU32LE(fxc::Crc32(encoded.data(), encodedSize),
                         body.data() + start + 2U);
         std::copy_n(encoded.data(), encodedSize,
                     body.data() + start + store::WIRE_RECORD_HEADER_BYTES);
@@ -289,7 +289,7 @@ void RgbWireCommitsOnlyLegacyIdentityAndRecovers() {
     Check(frames.Recover() == store::Status::NoArtwork &&
               frames.BeginWire(manifest, 0U, 31U,
                   static_cast<uint32_t>(rgbBody.size()),
-                  fxe::Crc32(rgbBody.data(), rgbBody.size()), token,
+                  fxc::Crc32(rgbBody.data(), rgbBody.size()), token,
                   store::WireBodyMode::Rgb) == store::Status::Ok,
           "RGB wire transaction begins with transient mode");
     for (size_t cursor = 0U; cursor < rgbBody.size();) {
@@ -302,7 +302,7 @@ void RgbWireCommitsOnlyLegacyIdentityAndRecovers() {
     Check(frames.Commit(token) == store::Status::Ok &&
               frames.CurrentBodyBytes() == legacyBody.size() &&
               frames.CurrentBodyCrc32() ==
-                  fxe::Crc32(legacyBody.data(), legacyBody.size()),
+                  fxc::Crc32(legacyBody.data(), legacyBody.size()),
           "committed root identifies canonical legacy body");
 
     store::FrameStore::ResidentDescriptor resident{};
@@ -333,14 +333,14 @@ void RgbWireCommitsOnlyLegacyIdentityAndRecovers() {
             RecordOffset(legacyBody, static_cast<uint16_t>(last));
         Check(root.blockBytes[block] == end - begin &&
                   root.blockCrc32[block] ==
-                      fxe::Crc32(legacyBody.data() + begin, end - begin),
+                      fxc::Crc32(legacyBody.data() + begin, end - begin),
               "each durable block has the legacy byte identity");
     }
 
     store::FrameStore reboot(file.Ops());
     Check(reboot.Recover() == store::Status::Ok &&
               reboot.CurrentBodyCrc32() ==
-                  fxe::Crc32(legacyBody.data(), legacyBody.size()),
+                  fxc::Crc32(legacyBody.data(), legacyBody.size()),
           "reboot keeps legacy identity");
     std::vector<uint8_t> exported;
     exported.reserve(legacyBody.size());
@@ -376,7 +376,7 @@ void RgbWireRejectsMalformedAndInterruptedReplacement() {
     Check(frames.Recover() == store::Status::NoArtwork &&
               frames.BeginWire(Manifest(1U), 0U, 1U,
                   static_cast<uint32_t>(initial.size()),
-                  fxe::Crc32(initial.data(), initial.size()), token) ==
+                  fxc::Crc32(initial.data(), initial.size()), token) ==
                   store::Status::Ok &&
               frames.WriteBodyChunk(token, 0U, initial.data(),
                                     initial.size()) == store::Status::Ok &&
@@ -392,7 +392,7 @@ void RgbWireRejectsMalformedAndInterruptedReplacement() {
                             wire::RgbOnlyMode::Enabled);
     Check(frames.BeginWire(Manifest(1U), frames.Generation(), 2U,
               static_cast<uint32_t>(valid.size()),
-              fxe::Crc32(valid.data(), valid.size()), token) ==
+              fxc::Crc32(valid.data(), valid.size()), token) ==
                   store::Status::Ok &&
               frames.WriteBodyChunk(token, 0U, valid.data(), valid.size()) ==
                   store::Status::Corrupt &&
@@ -407,7 +407,7 @@ void RgbWireRejectsMalformedAndInterruptedReplacement() {
         }
         Check(frames.BeginWire(Manifest(1U), frames.Generation(),
                   2U + mutation, static_cast<uint32_t>(damaged.size()),
-                  fxe::Crc32(damaged.data(), damaged.size()), token,
+                  fxc::Crc32(damaged.data(), damaged.size()), token,
                   store::WireBodyMode::Rgb) == store::Status::Ok &&
                   frames.WriteBodyChunk(token, 0U, damaged.data(),
                       damaged.size()) == store::Status::Corrupt &&
@@ -419,7 +419,7 @@ void RgbWireRejectsMalformedAndInterruptedReplacement() {
     noncanonical.insert(noncanonical.end(), valid.begin(), valid.end());
     Check(frames.BeginWire(Manifest(2U), frames.Generation(), 8U,
               static_cast<uint32_t>(noncanonical.size()),
-              fxe::Crc32(noncanonical.data(), noncanonical.size()), token,
+              fxc::Crc32(noncanonical.data(), noncanonical.size()), token,
               store::WireBodyMode::Rgb) == store::Status::Ok &&
               frames.WriteBodyChunk(token, 0U, noncanonical.data(),
                   noncanonical.size()) == store::Status::Corrupt &&
@@ -435,7 +435,7 @@ void RgbWireRejectsMalformedAndInterruptedReplacement() {
           "wrong Begin wire CRC rejects complete decoded body");
     Check(frames.BeginWire(Manifest(1U), frames.Generation(), 10U,
               static_cast<uint32_t>(valid.size()),
-              fxe::Crc32(valid.data(), valid.size()), token,
+              fxc::Crc32(valid.data(), valid.size()), token,
               store::WireBodyMode::Rgb) == store::Status::Ok &&
               frames.WriteBodyChunk(token, 0U, valid.data(), 13U) ==
                   store::Status::Ok,
@@ -455,7 +455,7 @@ size_t RecordOffset(const std::vector<uint8_t>& body,
     size_t offset = 0U;
     for (uint16_t index = 0U; index < frameIndex; ++index) {
         offset += store::WIRE_RECORD_HEADER_BYTES +
-                  fxe::ReadU16LE(body.data() + offset);
+                  fxc::ReadU16LE(body.data() + offset);
     }
     return offset;
 }
@@ -491,7 +491,7 @@ void PredecessorDeltaCorpusStreamsAndRecoversLosslessly() {
     Check(frames.Recover() == store::Status::NoArtwork &&
               frames.BeginWire(manifest, 0U, 81U,
                                static_cast<uint32_t>(body.size()),
-                               fxe::Crc32(body.data(), body.size()), token) ==
+                               fxc::Crc32(body.data(), body.size()), token) ==
                   store::Status::Ok,
           "predecessor corpus begins on a blank store");
     uint32_t cursor = 0U;
@@ -534,7 +534,7 @@ void PredecessorRootOnlyCopyAndDeleteKeepPhysicalChain() {
     Check(frames.Recover() == store::Status::NoArtwork &&
               frames.BeginWire(manifest, 0U, 91U,
                                static_cast<uint32_t>(body.size()),
-                               fxe::Crc32(body.data(), body.size()), create) ==
+                               fxc::Crc32(body.data(), body.size()), create) ==
                   store::Status::Ok &&
               frames.WriteBodyChunk(create, 0U, body.data(), body.size()) ==
                   store::Status::Ok &&
@@ -587,7 +587,7 @@ void WarmCacheCannotPoisonFrameZeroReplacement() {
     Check(frames.Recover() == store::Status::NoArtwork &&
               frames.BeginWire(manifest, 0U, 101U,
                                static_cast<uint32_t>(body.size()),
-                               fxe::Crc32(body.data(), body.size()), create) ==
+                               fxc::Crc32(body.data(), body.size()), create) ==
                   store::Status::Ok &&
               frames.WriteBodyChunk(create, 0U, body.data(), body.size()) ==
                   store::Status::Ok &&
@@ -629,7 +629,7 @@ void AbortedTransferCannotPoisonCommittedDecodeCache() {
     Check(frames.Recover() == store::Status::NoArtwork &&
               frames.BeginWire(manifest, 0U, 111U,
                                static_cast<uint32_t>(originalBody.size()),
-                               fxe::Crc32(originalBody.data(), originalBody.size()),
+                               fxc::Crc32(originalBody.data(), originalBody.size()),
                                create) == store::Status::Ok &&
               frames.WriteBodyChunk(create, 0U, originalBody.data(),
                                     originalBody.size()) == store::Status::Ok &&
@@ -648,7 +648,7 @@ void AbortedTransferCannotPoisonCommittedDecodeCache() {
     store::TransactionToken transfer{};
     Check(frames.BeginWire(manifest, frames.Generation(), 112U,
                            static_cast<uint32_t>(replacementBody.size()),
-                           fxe::Crc32(replacementBody.data(),
+                           fxc::Crc32(replacementBody.data(),
                                       replacementBody.size()),
                            transfer) == store::Status::Ok &&
               frames.WriteBodyChunk(transfer, 0U, replacementBody.data(),
@@ -689,7 +689,7 @@ void CommittedPagingPreservesIncomingPreviewAndPredecessor() {
     manifest.predecessorDeltas = true;
     Check(frames.BeginWire(manifest, frames.Generation(), 72U,
                            static_cast<uint32_t>(body.size()),
-                           fxe::Crc32(body.data(), body.size()), token) ==
+                           fxc::Crc32(body.data(), body.size()), token) ==
                   store::Status::Ok &&
               frames.WriteBodyChunk(token, 0U, body.data(), firstBytes) ==
                   store::Status::Ok && frames.IncomingPreviewReady() &&
@@ -733,7 +733,7 @@ void CorruptOtherSlotCannotPoisonIndependentFrame() {
     Check(frames.Recover() == store::Status::NoArtwork &&
               frames.BeginWire(manifest, 0U, 121U,
                                static_cast<uint32_t>(body.size()),
-                               fxe::Crc32(body.data(), body.size()), create) ==
+                               fxc::Crc32(body.data(), body.size()), create) ==
                   store::Status::Ok &&
               frames.WriteBodyChunk(create, 0U, body.data(), body.size()) ==
                   store::Status::Ok &&
@@ -800,7 +800,7 @@ void ExactWireBodyStreamsAcrossArbitraryChunks() {
     Check(frames.Recover() == store::Status::NoArtwork &&
               frames.BeginWire(Manifest(source.size()), 0U, 11U,
                                static_cast<uint32_t>(body.size()),
-                               fxe::Crc32(body.data(), body.size()),
+                               fxc::Crc32(body.data(), body.size()),
                                token) == store::Status::Ok,
           "exact app wire body begins");
     uint32_t cursor = 0U;
@@ -847,7 +847,7 @@ void TrailingWireBytesCannotIndexPastTheBlockSummaries() {
     Check(frames.Recover() == store::Status::NoArtwork &&
               frames.BeginWire(manifest, 0U, 11U,
                                static_cast<uint32_t>(extra.size()),
-                               fxe::Crc32(extra.data(), extra.size()), token) ==
+                               fxc::Crc32(extra.data(), extra.size()), token) ==
                   store::Status::Ok &&
               frames.WriteBodyChunk(token, 0U, extra.data(), extra.size()) ==
                   store::Status::Corrupt &&
@@ -872,7 +872,7 @@ void CorruptTransferCannotReplaceAuthority() {
     store::TransactionToken corrupt{};
     Check(frames.BeginWire(Manifest(2U), 1U, 2U,
                            static_cast<uint32_t>(body.size()),
-                           fxe::Crc32(body.data(), body.size()),
+                           fxc::Crc32(body.data(), body.size()),
                            corrupt) == store::Status::Ok,
           "corrupt frame transfer begins");
     const auto ingest = frames.WriteBodyChunk(
@@ -906,7 +906,7 @@ void UnfinishedReplacementDoesNotMutateDurableAuthority() {
     store::TransactionToken replacement{};
     Check(frames.BeginWire(Manifest(1U), 1U, 2U,
                            static_cast<uint32_t>(body.size()),
-                           fxe::Crc32(body.data(), body.size()),
+                           fxc::Crc32(body.data(), body.size()),
                            replacement) == store::Status::Ok &&
               file.events == writesBefore && file.syncs == syncsBefore,
           "beginning a replacement performs no redundant durable root write");
@@ -936,14 +936,14 @@ void TwoResidentsSwitchWithoutWritesAndReplaceInactiveSafely() {
     Check(frames.Recover() == store::Status::NoArtwork &&
               frames.BeginWire(Manifest(store::FRAME_COUNT), 0U, 31U,
                                static_cast<uint32_t>(bodyA.size()),
-                               fxe::Crc32(bodyA.data(), bodyA.size()), token) ==
+                               fxc::Crc32(bodyA.data(), bodyA.size()), token) ==
                   store::Status::Ok &&
               frames.WriteBodyChunk(token, 0U, bodyA.data(), bodyA.size()) ==
                   store::Status::Ok &&
               frames.Commit(token) == store::Status::Ok &&
               frames.BeginWire(Manifest(store::FRAME_COUNT), 1U, 32U,
                                static_cast<uint32_t>(bodyB.size()),
-                               fxe::Crc32(bodyB.data(), bodyB.size()), token) ==
+                               fxc::Crc32(bodyB.data(), bodyB.size()), token) ==
                   store::Status::Ok &&
               frames.WriteBodyChunk(token, 0U, bodyB.data(), bodyB.size()) ==
                   store::Status::Ok &&
@@ -1026,7 +1026,7 @@ void TwoResidentsSwitchWithoutWritesAndReplaceInactiveSafely() {
               interruptedStore.BeginWire(
                   Manifest(store::FRAME_COUNT), interruptedA.generation, 33U,
                   static_cast<uint32_t>(bodyC.size()),
-                  fxe::Crc32(bodyC.data(), bodyC.size()), token) ==
+                  fxc::Crc32(bodyC.data(), bodyC.size()), token) ==
                   store::Status::Ok &&
               token.generation == 3U &&
               interruptedStore.WriteBodyChunk(
@@ -1044,7 +1044,7 @@ void TwoResidentsSwitchWithoutWritesAndReplaceInactiveSafely() {
     Check(recovered.BeginWire(
               Manifest(store::FRAME_COUNT), residentA.generation, 34U,
               static_cast<uint32_t>(bodyC.size()),
-              fxe::Crc32(bodyC.data(), bodyC.size()), token) ==
+              fxc::Crc32(bodyC.data(), bodyC.size()), token) ==
                   store::Status::Ok &&
               token.generation == 3U &&
               recovered.WriteBodyChunk(
@@ -1112,7 +1112,7 @@ void ReplacementPreparationFollowsDurableRetirementAndRetriesSafely() {
     const auto body = Body({Frame(92U), Frame(93U)});
     const size_t prepares = file.prepares;
     Check(frames.BeginWire(Manifest(2U), 2U, 5U, body.size(),
-              fxe::Crc32(body.data(), body.size()), token) == store::Status::Ok &&
+              fxc::Crc32(body.data(), body.size()), token) == store::Status::Ok &&
               frames.WriteBodyChunk(token, 0U, body.data(), 1U) == store::Status::Ok &&
               frames.WriteBodyChunk(token, 1U, body.data() + 1U, body.size() - 1U) ==
                   store::Status::Ok && file.prepares == prepares + 1U &&
@@ -1195,7 +1195,7 @@ void Sparse256FramePaintDoesNotReplayTheWholeBody() {
     Check(frames.Recover() == store::Status::NoArtwork &&
               frames.BeginWire(manifest, 0U, 1U,
                                static_cast<uint32_t>(body.size()),
-                               fxe::Crc32(body.data(), body.size()), initial) ==
+                               fxc::Crc32(body.data(), body.size()), initial) ==
                   store::Status::Ok &&
               frames.WriteBodyChunk(initial, 0U, body.data(), body.size()) ==
                   store::Status::Ok &&
@@ -1570,15 +1570,15 @@ void ProductionFileMappingHasNoInactiveBankGap() {
 
 void FrameFileClassifiesPrimitiveLatencyAndLeaseWait() {
     using File = firmware::LitchcraftFrameFile;
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 20U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 20U);
     File file("frame_timing.r0", "frame_timing.r1",
               "frame_timing.b0", "frame_timing.b1");
     Check(file.Remove(), "latency fixture removes its private native files");
     struct Cost final { uint32_t wait = 7U; uint32_t held = 23U; } cost;
     Check(file.SetAccessOps({&cost,
-        [](void* context) { fxe::ManualMillis::AdvanceMs(static_cast<Cost*>(context)->wait); },
-        [](void* context, firmware::LitchcraftFrameFile::AccessOperation, size_t, uint32_t) { fxe::ManualMillis::AdvanceMs(static_cast<Cost*>(context)->held); }}),
+        [](void* context) { fxc::ManualMillis::AdvanceMs(static_cast<Cost*>(context)->wait); },
+        [](void* context, firmware::LitchcraftFrameFile::AccessOperation, size_t, uint32_t) { fxc::ManualMillis::AdvanceMs(static_cast<Cost*>(context)->held); }}),
           "existing file access hooks model lease wait and controlled primitive cost");
     const auto ops = file.StoreOps();
     const size_t offset = store::FrameStore::BodyOffset(0U);
@@ -1613,8 +1613,8 @@ void FrameFileClassifiesPrimitiveLatencyAndLeaseWait() {
     File unavailable("build/frame_timing_absent/NO/r0", "build/frame_timing_absent/NO/r1",
                      "build/frame_timing_absent/NO/b0", "build/frame_timing_absent/NO/b1");
     unavailable.SetAccessOps({&cost,
-        [](void* context) { fxe::ManualMillis::AdvanceMs(static_cast<Cost*>(context)->wait); },
-        [](void* context, firmware::LitchcraftFrameFile::AccessOperation, size_t, uint32_t) { fxe::ManualMillis::AdvanceMs(static_cast<Cost*>(context)->held); }});
+        [](void* context) { fxc::ManualMillis::AdvanceMs(static_cast<Cost*>(context)->wait); },
+        [](void* context, firmware::LitchcraftFrameFile::AccessOperation, size_t, uint32_t) { fxc::ManualMillis::AdvanceMs(static_cast<Cost*>(context)->held); }});
     const auto failure = unavailable.StoreOps();
     Check(!failure.write(failure.context, offset, bytes.data(), bytes.size()) &&
               unavailable.GetAccessTiming().accesses == 1U &&
@@ -1631,8 +1631,8 @@ void FrameFileSyncProbeIdentifiesRetainedTailAndPhase() {
     using File = firmware::LitchcraftFrameFile;
     using Phase = store::FrameStore::TimingPhase;
     namespace fixed = modules::litchcraft_frame_store_layout;
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 20U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 20U);
     File file("frame_sync_probe.r0", "frame_sync_probe.r1",
               "frame_sync_probe.b0", "frame_sync_probe.b1");
     const auto ops = file.StoreOps();
@@ -1645,8 +1645,8 @@ void FrameFileSyncProbeIdentifiesRetainedTailAndPhase() {
           "Sync probe seeds a real bounded-file predecessor tail before prefix overwrite");
     struct Cost final { uint32_t wait = 1U; uint32_t held = 0U; } cost;
     Check(file.SetAccessOps({&cost,
-        [](void* context) { fxe::ManualMillis::AdvanceMs(static_cast<Cost*>(context)->wait); },
-        [](void* context, firmware::LitchcraftFrameFile::AccessOperation, size_t, uint32_t) { fxe::ManualMillis::AdvanceMs(static_cast<Cost*>(context)->held); }}),
+        [](void* context) { fxc::ManualMillis::AdvanceMs(static_cast<Cost*>(context)->wait); },
+        [](void* context, firmware::LitchcraftFrameFile::AccessOperation, size_t, uint32_t) { fxc::ManualMillis::AdvanceMs(static_cast<Cost*>(context)->held); }}),
           "Sync probe uses the production adapter and existing lease hooks");
     file.ResetAccessTiming();
     Check(ops.write(ops.context, store::FrameStore::BodyOffset(1U) + 23U,
@@ -1724,8 +1724,8 @@ void FrameFileSyncProbeIdentifiesRetainedTailAndPhase() {
 
 void RepeatedOneFrameEditsBoundRenderAdmissionCost() {
     using File = firmware::LitchcraftFrameFile;
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     File file("frame_edit_budget.r0", "frame_edit_budget.r1",
               "frame_edit_budget.b0", "frame_edit_budget.b1");
     Check(file.Remove(), "edit budget fixture starts with private empty files");
@@ -1751,10 +1751,10 @@ void RepeatedOneFrameEditsBoundRenderAdmissionCost() {
     // Model the physical capture's 30 ms maximum outer render admission at
     // every existing file boundary; no filesystem or durability call is faked.
     Check(file.SetAccessOps({nullptr,
-        [](void*) { fxe::ManualMillis::AdvanceMs(30U); }, [](void*, firmware::LitchcraftFrameFile::AccessOperation, size_t, uint32_t) {}}),
+        [](void*) { fxc::ManualMillis::AdvanceMs(30U); }, [](void*, firmware::LitchcraftFrameFile::AccessOperation, size_t, uint32_t) {}}),
           "controlled admission wait uses the production file access hook");
     file.ResetAccessTiming();
-    const uint32_t startedMs = fxe::Millis();
+    const uint32_t startedMs = fxc::Millis();
     store::Frame saved{};
     Check(frames.ReadFrame(0U, saved) == store::Status::Ok &&
               Same(saved, Frame(12U)) &&
@@ -1762,7 +1762,7 @@ void RepeatedOneFrameEditsBoundRenderAdmissionCost() {
               frames.ReplaceFrame(token, 0U, Frame(13U)) == store::Status::Ok &&
               frames.Commit(token) == store::Status::Ok,
           "second edit compares, folds and publishes through real Store and FrameFile");
-    const uint32_t elapsedMs = fxe::Millis() - startedMs;
+    const uint32_t elapsedMs = fxc::Millis() - startedMs;
     const auto access = file.GetAccessTiming();
     uint32_t syncCalls = 0U;
     for (const auto& phase : access.sync.phases) syncCalls += phase.calls;
@@ -2122,7 +2122,7 @@ void IncomingWireBatchesDurabilityAndVerifiesPersistedIdentity() {
               "batched incoming starts with a durable old artwork");
         file.readsSeeOnlySyncedBytes = true;
         Check(artwork.BeginWire(manifest, 1U, 2U, body.size(),
-                  fxe::Crc32(body.data(), body.size()), token, rgb
+                  fxc::Crc32(body.data(), body.size()), token, rgb
                       ? store::WireBodyMode::Rgb : store::WireBodyMode::Legacy) ==
                   store::Status::Ok,
               "incoming wire reserves its unpublished bank");
@@ -2186,7 +2186,7 @@ void IncomingWireReadbackFailureCannotPublishOrPoisonOldArtwork() {
               "incoming readback rejection starts with committed authority");
         const auto body = Body({Frame(42U), Frame(43U)});
         Check(artwork.BeginWire(Manifest(2U), 1U, 2U, body.size(),
-                  fxe::Crc32(body.data(), body.size()), token) == store::Status::Ok &&
+                  fxc::Crc32(body.data(), body.size()), token) == store::Status::Ok &&
                   artwork.WriteBodyChunk(token, 0U, body.data(), body.size()) ==
                       store::Status::Ok,
               "verified wire records stage before persisted readback");
@@ -2234,7 +2234,7 @@ void IncomingWirePowerLossNeverRecoversAnUnpublishedBank() {
         store::FrameStore artwork(file.Ops());
         Check(artwork.Recover() == store::Status::Ok &&
                   artwork.BeginWire(Manifest(3U), 1U, 2U, body.size(),
-                      fxe::Crc32(body.data(), body.size()), token) == store::Status::Ok &&
+                      fxc::Crc32(body.data(), body.size()), token) == store::Status::Ok &&
                   artwork.WriteBodyChunk(token, 0U, body.data(), body.size()) ==
                       store::Status::Ok,
               "incoming power-cut writes complete unpublished slots");
@@ -2309,7 +2309,7 @@ void CachedStructuralChecksumsStayBoundedAtEveryPosition() {
             expected.erase(expected.begin() + index);
             auto body = Body(expected, true, true);
             Check(frames.CurrentBodyBytes() == body.size() &&
-                      frames.CurrentBodyCrc32() == fxe::Crc32(body.data(), body.size()),
+                      frames.CurrentBodyCrc32() == fxc::Crc32(body.data(), body.size()),
                   "shifted keyframe anchors match complete canonical encoding");
             const size_t insertBefore = file.frameLoads;
             Check(frames.BeginEdit(2U, 3U, token) == store::Status::Ok &&
@@ -2319,7 +2319,7 @@ void CachedStructuralChecksumsStayBoundedAtEveryPosition() {
                   "insert restores every middle position with adjacent reads only");
             body = Body(source, true, true);
             Check(frames.CurrentBodyBytes() == body.size() &&
-                      frames.CurrentBodyCrc32() == fxe::Crc32(body.data(), body.size()),
+                      frames.CurrentBodyCrc32() == fxc::Crc32(body.data(), body.size()),
                   "insertion checksum restores exact full source identity");
             file.Crash();
             store::FrameStore reboot(file.Ops());
@@ -2338,7 +2338,7 @@ void CachedStructuralChecksumsStayBoundedAtEveryPosition() {
             expected[index] = changed;
             body = Body(expected, true, true);
             Check(reboot.CurrentBodyBytes() == body.size() &&
-                      reboot.CurrentBodyCrc32() == fxe::Crc32(body.data(), body.size()),
+                      reboot.CurrentBodyCrc32() == fxc::Crc32(body.data(), body.size()),
                   "changed duration/color and successor delta match full encoding");
         }
     }
@@ -2487,7 +2487,7 @@ void AliasesAndMultipleStructuralEditsKeepCanonicalAdjacency() {
         expected.insert(expected.begin() + index + 1U, source[index]);
         auto body = Body(expected, true, true);
         Check(frames.CurrentBodyBytes() == body.size() &&
-                  frames.CurrentBodyCrc32() == fxe::Crc32(body.data(), body.size()),
+                  frames.CurrentBodyCrc32() == fxc::Crc32(body.data(), body.size()),
               "physical aliases have correct logical predecessor checksums");
     }
     store::FrameStore frames(baseline.Ops());
@@ -2506,7 +2506,7 @@ void AliasesAndMultipleStructuralEditsKeepCanonicalAdjacency() {
     expected.insert(expected.begin() + 64U, expected[63U]);
     auto body = Body(expected, true, true);
     Check(frames.CurrentBodyBytes() == body.size() &&
-              frames.CurrentBodyCrc32() == fxe::Crc32(body.data(), body.size()),
+              frames.CurrentBodyCrc32() == fxc::Crc32(body.data(), body.size()),
           "multiple structural dirty edges match a full independent re-encode");
     const auto replacement = Frame(999U);
     Check(frames.BeginEdit(2U, 3U, token) == store::Status::Ok &&
@@ -2517,7 +2517,7 @@ void AliasesAndMultipleStructuralEditsKeepCanonicalAdjacency() {
     body = Body(expected, true, true);
     store::Frame shown{};
     Check(frames.CurrentBodyBytes() == body.size() &&
-              frames.CurrentBodyCrc32() == fxe::Crc32(body.data(), body.size()) &&
+              frames.CurrentBodyCrc32() == fxc::Crc32(body.data(), body.size()) &&
               frames.ReadFrame(31U, shown) == store::Status::Ok && Same(shown, expected[31U]),
           "alias edit changes its own delta and successor without painting the source");
     const size_t before = baseline.frameLoads;

@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 
 namespace modules {
 
@@ -28,7 +28,7 @@ class BootFadeIn final {
 
     void Reset() {
         m_started = false;
-        m_elapsed = fxe::ElapsedTime();
+        m_elapsed = fxc::ElapsedTime();
     }
 
     void Start() {
@@ -80,7 +80,7 @@ class BootFadeIn final {
     BootFadeInConfig m_cfg;
 
     bool m_started = false;
-    fxe::ElapsedTime m_elapsed;
+    fxc::ElapsedTime m_elapsed;
 };
 
 } // namespace modules

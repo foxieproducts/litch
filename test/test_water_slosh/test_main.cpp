@@ -321,13 +321,13 @@ void CheckSessionAndMapping() {
     session.SetAdmitted(true, UINT32_MAX - 200U);
     Feed(session, UINT32_MAX - 200U, 400U, {0.4F, 0.0F, 0.9F});
     Check(session.IsActive(), "handling lifecycle survives millisecond wrap");
-    session.ObserveControl({modules::UserButton::P1X, fxe::Button::Event::Press,
+    session.ObserveControl({modules::UserButton::P1X, fxc::Button::Event::Press,
                             modules::UiOwner::P1}, 220U);
     Check(!session.IsActive() && !session.ControlQuiet(2000U),
           "any held control immediately yields the LEDs to its acknowledgement");
     session.Update(1120U);
     Check(!session.IsActive(), "held control cannot revive cosmetic water");
-    session.ObserveControl({modules::UserButton::P1X, fxe::Button::Event::Release,
+    session.ObserveControl({modules::UserButton::P1X, fxc::Button::Event::Release,
                             modules::UiOwner::P1}, 2020U);
     Check(!session.ControlQuiet(2100U) && session.ControlQuiet(3220U),
           "control release needs a quiet interval before automatic reentry");

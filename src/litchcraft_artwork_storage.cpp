@@ -1,9 +1,13 @@
 #include "firmware/litchcraft_artwork_storage.hpp"
+#include "fxc/file_access.hpp"
 
 #include <algorithm>
 #include <array>
 
 #ifdef ARDUINO
+#include <cerrno>
+#include <sys/stat.h>
+#include "fxc/fixed_string.hpp"
 #include <LittleFS.h>
 #include <esp_littlefs.h>
 #endif
@@ -28,23 +32,28 @@ constexpr const char* Path(const LitchcraftArtworkStorage::Artifact artifact) {
     return nullptr;
 }
 
+// Arduino exists() conflates a failed open with absence. Probe through
+// the mounted VFS before initializing, removing or rotating artwork.
+template <typename Result>
+Result ProbeArtwork(const char* path, uint32_t& size) {
+    size = 0;
+    fxc::FixedString<64U> mounted;
+    if (!path || !esp_littlefs_mounted("spiffs") ||
+        !mounted.Assign("/littlefs") || !mounted.Append(path)) return Result::IoFailure;
+    struct stat info {};
+    errno = 0;
+    if (::stat(mounted.CStr(), &info) != 0)
+        return errno == ENOENT ? Result::Missing : Result::IoFailure;
+    return fxc::file_access::Classify<Result>(S_ISREG(info.st_mode), info.st_size, size);
+}
+
 LitchcraftArtworkStorage::Status FsStat(
     void*, const LitchcraftArtworkStorage::Artifact artifact,
     size_t& outSize) {
-    outSize = 0U;
-    const char* const path = Path(artifact);
-    if (path == nullptr || !esp_littlefs_mounted("spiffs")) {
-        return LitchcraftArtworkStorage::Status::IoFailure;
-    }
-    File file = LittleFS.open(path, "r");
-    if (!file) {
-        return LittleFS.exists(path)
-            ? LitchcraftArtworkStorage::Status::IoFailure
-            : LitchcraftArtworkStorage::Status::Missing;
-    }
-    outSize = file.size();
-    file.close();
-    return LitchcraftArtworkStorage::Status::Present;
+    uint32_t size = 0;
+    const auto status = ProbeArtwork<LitchcraftArtworkStorage::Status>(Path(artifact), size);
+    outSize = size;
+    return status;
 }
 
 bool FsRead(void*, const LitchcraftArtworkStorage::Artifact artifact,
@@ -52,12 +61,8 @@ bool FsRead(void*, const LitchcraftArtworkStorage::Artifact artifact,
     const char* const path = Path(artifact);
     if (path == nullptr || (out == nullptr && size != 0U)) return false;
     File file = LittleFS.open(path, "r");
-    if (!file || offset > file.size() || size > file.size() - offset ||
-        !file.seek(offset, SeekSet)) {
-        if (file) file.close();
-        return false;
-    }
-    const bool complete = size == 0U || file.read(out, size) == size;
+    if (!file) return false;
+    const bool complete = fxc::file_access::ReadAt(file, SeekSet, offset, out, size);
     file.close();
     return complete;
 }
@@ -68,8 +73,7 @@ bool FsReplace(void*, const LitchcraftArtworkStorage::Artifact artifact,
     if (path == nullptr || bytes == nullptr || size == 0U) return false;
     File file = LittleFS.open(path, "w");
     if (!file) return false;
-    const bool complete = file.write(bytes, size) == size;
-    file.flush();
+    const bool complete = fxc::file_access::WriteComplete(file, bytes, size);
     const size_t written = file.size();
     file.close();
     return complete && written == size;
@@ -79,47 +83,28 @@ bool FsReplaceChunk(void*, const LitchcraftArtworkStorage::Artifact artifact,
                     const size_t offset, const uint8_t* const bytes,
                     const size_t size, const size_t totalSize) {
     const char* const path = Path(artifact);
-    if (path == nullptr || bytes == nullptr || size == 0U ||
-        size > LitchcraftArtworkStorage::WRITE_CHUNK_BYTES ||
-        offset > totalSize || size > totalSize - offset) {
-        return false;
-    }
-
-    File file = LittleFS.open(path, offset == 0U ? "w" : "a");
-    if (!file || file.size() != offset) {
-        if (file) file.close();
-        return false;
-    }
-    const bool written = file.write(bytes, size) == size;
-    file.flush();
-    const bool correctSize = file.size() == offset + size;
-    file.close();
-    if (!written || !correctSize) return false;
-
     std::array<uint8_t, LitchcraftArtworkStorage::WRITE_CHUNK_BYTES> readback{};
-    File readFile = LittleFS.open(path, "r");
-    if (!readFile || readFile.size() != offset + size ||
-        !readFile.seek(offset, SeekSet)) {
-        if (readFile) readFile.close();
-        return false;
-    }
-    const bool read = readFile.read(readback.data(), size) == size;
-    readFile.close();
-    return read && std::equal(
-        readback.begin(), readback.begin() + size, bytes);
+    return fxc::file_access::WriteVerifiedChunk(
+        LittleFS, SeekSet, path, offset, bytes, size, totalSize,
+        readback.data(), readback.size());
 }
 
 bool FsRemove(void*, const LitchcraftArtworkStorage::Artifact artifact) {
     const char* const path = Path(artifact);
-    return path != nullptr && (!LittleFS.exists(path) || LittleFS.remove(path));
+    uint32_t size = 0;
+    return fxc::file_access::RemoveVerified(
+        [&] { return ProbeArtwork<fxc::file_access::Status>(path, size); },
+        [&] { return LittleFS.remove(path); });
 }
 
 bool FsRename(void*, const LitchcraftArtworkStorage::Artifact from,
               const LitchcraftArtworkStorage::Artifact to) {
     const char* const fromPath = Path(from);
     const char* const toPath = Path(to);
-    return fromPath != nullptr && toPath != nullptr &&
-           LittleFS.exists(fromPath) && !LittleFS.exists(toPath) &&
+    using fxc::file_access::Status;
+    uint32_t size = 0;
+    return ProbeArtwork<Status>(fromPath, size) == Status::Present &&
+           ProbeArtwork<Status>(toPath, size) == Status::Missing &&
            LittleFS.rename(fromPath, toPath);
 }
 #endif

@@ -3,7 +3,7 @@
 #include "hardware/neopixel_led_renderer.hpp"
 #include "rmt_fixture.hpp"
 
-namespace fxe { uint32_t Millis() { return fixture::nowUs / 1000U; } }
+namespace fxc { uint32_t Millis() { return fixture::nowUs / 1000U; } }
 
 bool MatchesWrite(unsigned position, unsigned channel, unsigned pin,
                   unsigned count, unsigned index, unsigned channels,

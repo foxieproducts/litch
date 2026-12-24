@@ -263,7 +263,7 @@ int main() {
                   "4k3/8/8/8/8/8/8/4K2R w - - 0 1", castle, 1U) == 0U,
               "threefold: castling rights remain part of legal identity");
 
-        fxe::FixedString<96> rawEp, rawNoEp;
+        fxc::FixedString<96> rawEp, rawNoEp;
         Check(modules::TryBuildFenPositionKey4(FEN_EP_A3, rawEp) &&
                   modules::TryBuildFenPositionKey4(FEN_NO_EP, rawNoEp) &&
                   !rawEp.Equals(rawNoEp.View()),

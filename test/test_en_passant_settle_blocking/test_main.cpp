@@ -1,7 +1,7 @@
 #include <array>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/engine_derived_state.hpp"
@@ -73,8 +73,8 @@ SquareLeds ComposeSquareLeds(const runtime::GameStateMachine& stateMachine,
 int main() {
     std::puts("[EN_PASSANT_SETTLE_BLOCKING] start");
 
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     runtime::ManualClock clock(0);
     runtime::GameStateMachineConfig cfg;
     cfg.settleDurationMs = 100;
@@ -109,7 +109,7 @@ int main() {
     // Clearing the captured pawn square should finalize immediately even if
     // the settle timer has not yet expired.
     clock.SetNowMs(10);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.HandleSensorChange(29, false);
     Check(sm.GetChessInteractionModel().phase.tag ==
               runtime::ChessInteractionPhase::AwaitingAction,
@@ -127,7 +127,7 @@ int main() {
 
     // After settle duration, finalization is blocked until capture square clears.
     clock.SetNowMs(200);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     Check(sm.IsMoveSettlingActive(),
           "settle blocked while en-passant capture square occupied");
@@ -154,7 +154,7 @@ int main() {
           "LED render engine loads pre-move pieces");
 
     clock.SetNowMs(1000U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     runtime::GameStateMachine cpuCaptureSm(cfg);
     cpuCaptureSm.Reset();
     cpuCaptureSm.DebugSetExpectedPositionModel(position);
@@ -184,7 +184,7 @@ int main() {
           "newly required human and CPU removal cues show the victim's own color before any amber");
 
     clock.SetNowMs(1200U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     runtime::InteractionModelSnapshot blockedSnapshot =
         test_support::BuildInteractionSnapshot(
@@ -200,7 +200,7 @@ int main() {
     // The default 560 ms placement ripple can briefly cross these squares.
     // Check retired move highlights after that separate effect has finished.
     clock.SetNowMs(1600U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     const auto sourcePending = ComposeSquareLeds(sm, settings, 28U, false, false, &renderEngine);
     const auto alternativePending = ComposeSquareLeds(sm, settings, 20U, false, false, &renderEngine);
@@ -226,7 +226,7 @@ int main() {
     const uint32_t start = promptStart + PERIOD_MS;
     for (const auto& sample : SAMPLES) {
         clock.SetNowMs(start + sample.offset);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
         for (const auto* state : {&sm, &cpuCaptureSm}) {
             const auto expectVictim = [&](const bool rotated, const bool firstPlayerIsP2) {
                 const auto leds = ComposeSquareLeds(
@@ -269,7 +269,7 @@ int main() {
     };
     for (const auto& sample : VICTIM_SAMPLES) {
         clock.SetNowMs(promptStart + sample.ageMs);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
         for (const auto* state : {&sm, &cpuCaptureSm}) {
             for (const bool rotated : {false, true}) {
                 for (const bool firstPlayerIsP2 : {false, true}) {
@@ -302,7 +302,7 @@ int main() {
     // which can legitimately pass through the adjacent captured-pawn square.
     for (const uint32_t delay : {600U, 650U}) {
         clock.SetNowMs(removedAtMs + delay);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
         const auto cleared = ComposeSquareLeds(sm, settings, 29U);
         Check(RgbEq(cleared.left, alternativeBefore.left) && RgbEq(cleared.right, alternativeBefore.right) &&
                   RgbEq(cleared.piece, modules::RGB_BLACK),

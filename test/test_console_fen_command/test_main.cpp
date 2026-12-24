@@ -4,8 +4,8 @@
 
 #include "bounded_hint_engine.hpp"
 #include "console.hpp"
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/console_test_helpers.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/console_test_helpers.hpp"
 #include "modules/game_console_commands.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/initial_fen.hpp"
@@ -111,8 +111,8 @@ bool Equals(const GameSnapshot& a, const GameSnapshot& b) {
 } // namespace
 
 int main() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = "build/test_console_fen_command.json";
     settingsConfig.deferredSaveDelayMs = 999999U;
@@ -133,7 +133,7 @@ int main() {
 
     MemoryConsoleTransport transport;
     Console console(transport);
-    fxe::test_support::ConsoleOutputCapture output;
+    fxc::test_support::ConsoleOutputCapture output;
     output.Attach(transport);
     modules::GameConsoleCommandContext context;
     modules::RegisterGameConsoleCommands(console, settings, coordinator, state, context);
@@ -145,7 +145,7 @@ int main() {
               }), "register the legacy helper alias");
 
     state.DebugSetPhysicalOccupancyMask(UINT64_C(0xFFFF00000000FFFF));
-    fxe::test_support::RunCommand(console, transport,
+    fxc::test_support::RunCommand(console, transport,
         "fen rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
     Check(output.Str().find("OK\r\n") != std::string::npos,
           "pasted six-field FEN reaches the real import owner");
@@ -154,7 +154,7 @@ int main() {
     coordinator.Update();
     const uint64_t afterMove =
         (UINT64_C(0xFFFF00000000FFFF) & ~(UINT64_C(1) << 52U)) | (UINT64_C(1) << 36U);
-    fxe::ManualMillis::SetNowMs(1001U);
+    fxc::ManualMillis::SetNowMs(1001U);
     state.HandleBoardObservation(UINT64_C(1) << 36U, afterMove, 1001U, 2U);
     state.Tick();
     coordinator.Update();
@@ -174,7 +174,7 @@ int main() {
     const unsigned cancelCalls = engine.cancelCalls;
     const unsigned fenReads = engine.fenReads;
     output.Clear();
-    fxe::test_support::RunCommand(console, transport, "fen");
+    fxc::test_support::RunCommand(console, transport, "fen");
     Check(output.Str().find(before.fen + "\r\n") != std::string::npos &&
               engine.fenReads == fenReads && Equals(before, Capture(coordinator, settings, state)),
           "query prints authoritative cached FEN without engine reads or mutation");
@@ -198,15 +198,15 @@ int main() {
     Check(!coordinator.LoadExternalFen("8/8/8/8/8/8/8/8 w - - 0 1\t"),
           "C-string control byte rejects before mutation");
     output.Clear();
-    fxe::test_support::RunCommand(console, transport,
+    fxc::test_support::RunCommand(console, transport,
         "engine fen 8/8/8/8/8/8/8/8 w - - 0 1 extra");
     Check(output.Str().find("too many arguments") != std::string::npos,
           "legacy ninth token is rejected by the actual parser before alias dispatch");
     const std::string nulBytes = std::string("fen ") + before.fen + '\0' + "junk";
     transport.PushBytes(nulBytes.data(), nulBytes.size());
     console.Update();
-    fxe::test_support::PressEnter(console, transport);
-    fxe::test_support::RunCommand(console, transport,
+    fxc::test_support::PressEnter(console, transport);
+    fxc::test_support::RunCommand(console, transport,
         "fen 8/8/8/8/8/8/8/8 w - - 0 1\xC3\xA9");
     std::string nulArgument = before.fen + '\0' + "junk";
     Console::Args args;
@@ -233,18 +233,18 @@ int main() {
     const std::string fullmove = "4294967295";
     const std::string maximumFen = prefix + std::string(159U - prefix.size() - fullmove.size(), '0') + fullmove;
     output.Clear();
-    fxe::test_support::RunCommand(console, transport, ("fen \"" + maximumFen + "\"").c_str());
+    fxc::test_support::RunCommand(console, transport, ("fen \"" + maximumFen + "\"").c_str());
     Check(maximumFen.size() == 159U && output.Str().find("OK\r\n") != std::string::npos &&
               coordinator.GetHomePresentationFen() == prefix + fullmove &&
               coordinator.GetUndoHistoryMoveCount() == 0U && !state.HasQueuedCpuMove() &&
               !state.IsHintDisplayRequested(),
           "159-byte complete FEN accepts and performs the existing import reset once");
     const auto accepted = Capture(coordinator, settings, state);
-    fxe::test_support::RunCommand(console, transport, ("fen \"" + maximumFen + "0\"").c_str());
+    fxc::test_support::RunCommand(console, transport, ("fen \"" + maximumFen + "0\"").c_str());
     Check(Equals(accepted, Capture(coordinator, settings, state)),
           "160-byte quoted token is rejected without truncating a valid prefix");
     output.Clear();
-    fxe::test_support::RunCommand(console, transport, "engine fen");
+    fxc::test_support::RunCommand(console, transport, "engine fen");
     Check(output.Str().find(accepted.fen + "\r\n") != std::string::npos,
           "legacy query shares the same authoritative output");
     Check(coordinator.LoadExternalFen("8/8/8/8/8/8/8/8 w - - 0 1"),

@@ -29,7 +29,7 @@ namespace modules::led_frame_composer {
 // Existing empty-board square background, without any claim about occupancy,
 // active player or readiness. Used while authoritative startup is incomplete.
 void ComposeStartupGrid(
-    const fxe::SettingsStore& settings,
+    const fxc::SettingsStore& settings,
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT>& outLedFrame);
 
 constexpr modules::UiOwner OwnerForSideToMove(
@@ -80,7 +80,7 @@ struct ComposeSettings {
     }
 };
 
-ComposeSettings CaptureComposeSettings(const fxe::SettingsStore& settings);
+ComposeSettings CaptureComposeSettings(const fxc::SettingsStore& settings);
 
 struct HintPresentationOutcome {
     runtime::HintPresentationTuple tuple{};
@@ -91,7 +91,7 @@ struct HintPresentationOutcome {
 struct ComposeInputs {
     // Existing synchronous callers may supply settings. Cross-task publication
     // supplies the bounded resolved value instead, with no document pointer.
-    const fxe::SettingsStore* settings = nullptr;
+    const fxc::SettingsStore* settings = nullptr;
     const ComposeSettings* resolvedSettings = nullptr;
     const runtime::InteractionModelSnapshot* interactionSnapshot = nullptr;
     runtime::RuntimeHealthSnapshot runtimeHealth{};
@@ -195,7 +195,7 @@ void Compose(const ComposeInputs& in,
              HintPresentationOutcome* outHint = nullptr,
              uint64_t* outCaptureTapMask = nullptr);
 
-void ComposeStartupGrid(const fxe::SettingsStore& settings, modules::BoardLedFrame& out);
+void ComposeStartupGrid(const fxc::SettingsStore& settings, modules::BoardLedFrame& out);
 
 // Restores warning pixels composed by the shared status owner after Litchcraft
 // replaces its ordinary status baseline. Setup-complete is not a warning and

@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "modules/engine_derived_state.hpp"
 #include "modules/led_frame_composer.hpp"
@@ -40,7 +40,7 @@ void Sensor(runtime::ManualClock& clock, runtime::GameStateMachine& sm, const ui
 
 void PressP1(runtime::ManualClock& clock, runtime::GameStateMachine& sm) {
     runtime::DispatchAppEventToStateMachine(
-        sm, runtime::AppEvent::MakeButton(clock.NowMs(), modules::UserButton::P1X, fxe::Button::Event::Press));
+        sm, runtime::AppEvent::MakeButton(clock.NowMs(), modules::UserButton::P1X, fxc::Button::Event::Press));
 }
 
 std::array<bool, 64> Occ64ToOccupiedPhysical(const uint64_t occ64) {
@@ -90,7 +90,7 @@ uint8_t ChannelSpread(const modules::Rgb c) {
 int main() {
     std::puts("[UNDO_CAPTURE_RESTORE_PHASE_UX] start");
 
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
 
     modules::SettingsStoreConfig settingsCfg;
     settingsCfg.path = "build/test_undo_capture_restore_phase_ux.json";
@@ -161,7 +161,7 @@ int main() {
         in.settings = &settings;
         in.firstPlayerIsP2 = false;
 
-        fxe::ManualMillis::SetNowMs(0);
+        fxc::ManualMillis::SetNowMs(0);
         test_support::ComposeWithSnapshot(
             in, sm, derived, &engine, ledFrame, edgeFrame, gridFrame);
 
@@ -181,7 +181,7 @@ int main() {
         in.settings = &settings;
         in.firstPlayerIsP2 = false;
 
-        fxe::ManualMillis::SetNowMs(pulseBaseMs);
+        fxc::ManualMillis::SetNowMs(pulseBaseMs);
         test_support::ComposeWithSnapshot(
             in, sm, derived, &engine, ledFrame, edgeFrame, gridFrame);
 
@@ -241,14 +241,14 @@ int main() {
               "phase2: same-type restore candidate piece starts fully visible");
         Check(RgbEq(candidateStart, candidateBaseline),
               "phase2: same-type restore candidate piece stays as bright as its normal piece color");
-        fxe::ManualMillis::SetNowMs(pulseBaseMs + 400U);
+        fxc::ManualMillis::SetNowMs(pulseBaseMs + 400U);
         test_support::ComposeWithSnapshot(
             in, sm, derived, &engine, ledFrame, edgeFrame, gridFrame);
         const modules::Rgb candidateDark = PieceLedAtSquare(ledFrame, SAME_TYPE_CANDIDATE_SQUARE);
         Check(RgbEq(candidateDark, modules::RGB_BLACK),
               "phase2: same-type restore candidate piece smoothly pulses down to black");
 
-        fxe::ManualMillis::SetNowMs(pulseBaseMs + 800U);
+        fxc::ManualMillis::SetNowMs(pulseBaseMs + 800U);
         test_support::ComposeWithSnapshot(
             in, sm, derived, &engine, ledFrame, edgeFrame, gridFrame);
         const modules::Rgb candidateReturn = PieceLedAtSquare(ledFrame, SAME_TYPE_CANDIDATE_SQUARE);
@@ -256,7 +256,7 @@ int main() {
               "phase2: same-type restore candidate piece returns to full brightness on the next pulse");
         bool startReferenceVisible = false;
         for (uint32_t sampleMs = 0U; sampleMs <= 1600U; sampleMs += 100U) {
-            fxe::ManualMillis::SetNowMs(pulseBaseMs + sampleMs);
+            fxc::ManualMillis::SetNowMs(pulseBaseMs + sampleMs);
             test_support::ComposeWithSnapshot(
                 in, sm, derived, &engine, ledFrame, edgeFrame, gridFrame);
             // Squares 9 and 18 have the same board parity and are both empty;

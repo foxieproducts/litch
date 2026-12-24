@@ -17,8 +17,8 @@
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/litchcraft_physical_presentation.hpp"
 #include "modules/rgb_optical_calibration.hpp"
-#include "foxie_embedded/checksum.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/checksum.hpp"
+#include "fxc/millis.hpp"
 #include "bounded_hint_engine.hpp"
 #include "virtual_litch_session.hpp"
 
@@ -90,10 +90,10 @@ modules::SettingsStoreConfig RenderConfig() {
 }
 
 struct RenderBackend {
-    static fxe::SettingsStore::AsyncSaveAdmission Enqueue(
+    static fxc::SettingsStore::AsyncSaveAdmission Enqueue(
         void*, const JsonDocument&, uint32_t& receipt) {
         receipt = 1U;
-        return fxe::SettingsStore::AsyncSaveAdmission::Accepted;
+        return fxc::SettingsStore::AsyncSaveAdmission::Accepted;
     }
     static modules::LitchcraftPersistence::SaveOutcome Poll(void*, uint32_t) {
         return modules::LitchcraftPersistence::SaveOutcome::Saved;
@@ -104,10 +104,10 @@ struct RenderBackend {
         size_t&) {
         return modules::LitchcraftPersistence::AdvancedReadOutcome::Missing;
     }
-    static fxe::SettingsStore::AsyncSaveAdmission EnqueueAdvanced(
+    static fxc::SettingsStore::AsyncSaveAdmission EnqueueAdvanced(
         void*, const uint8_t*, size_t, uint32_t& receipt) {
         receipt = 1U;
-        return fxe::SettingsStore::AsyncSaveAdmission::Accepted;
+        return fxc::SettingsStore::AsyncSaveAdmission::Accepted;
     }
 };
 
@@ -162,8 +162,8 @@ struct ProductionRenderFixture {
 
 void RunEffectsWithoutFramePlayback() {
     using namespace modules::litchcraft_animation;
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Document document{};
     document.frameCount = 2U;
     document.playbackOnEntry = false;
@@ -178,7 +178,7 @@ void RunEffectsWithoutFramePlayback() {
     Square square{};
     square[0] = document.frames[0].emitters[0];
     const auto expect = [&](const uint32_t now, const uint8_t frame) {
-        fxe::ManualMillis::SetNowMs(now);
+        fxc::ManualMillis::SetNowMs(now);
         fixture.session.Compose(board, status);
         Check(fixture.session.SelectedFrame() == frame,
               "frame pause/selection preserves the intended frame");
@@ -455,7 +455,7 @@ void RunCodec() {
           "native codec matches every shared canonical byte");
     Check(encoded.crc32 == expectedCrc, "native codec matches shared CRC32");
     const uint8_t crcOracle[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
-    Check(fxe::Crc32(crcOracle, sizeof(crcOracle)) == 0xcbf43926U,
+    Check(fxc::Crc32(crcOracle, sizeof(crcOracle)) == 0xcbf43926U,
           "codec uses repository IEEE CRC32 definition");
 
     ValidatedDocument decoded;
@@ -507,7 +507,7 @@ void RunCodec() {
           "CRC failure leaves prior authority untouched");
     damaged = encoded;
     damaged.bytes[37] = 9U;
-    const uint32_t damagedCrc = fxe::Crc32(damaged.bytes.data(), damaged.size);
+    const uint32_t damagedCrc = fxc::Crc32(damaged.bytes.data(), damaged.size);
     Check(!DecodeDocument(damaged.bytes.data(), damaged.size, damagedCrc,
                           staging, sentinel) &&
               sentinel.Value().sparkleSeed == 99U,
@@ -515,13 +515,13 @@ void RunCodec() {
     damaged = encoded;
     damaged.bytes[3] = 2U;
     Check(!DecodeDocument(damaged.bytes.data(), damaged.size,
-                          fxe::Crc32(damaged.bytes.data(), damaged.size), staging,
+                          fxc::Crc32(damaged.bytes.data(), damaged.size), staging,
                           sentinel),
           "reserved flags fail closed");
     damaged = encoded;
     damaged.bytes[4] = damaged.bytes[5] = damaged.bytes[6] = damaged.bytes[7] = 0U;
     Check(!DecodeDocument(damaged.bytes.data(), damaged.size,
-                          fxe::Crc32(damaged.bytes.data(), damaged.size), staging,
+                          fxc::Crc32(damaged.bytes.data(), damaged.size), staging,
                           sentinel),
           "zero Sparkle seed with valid CRC fails closed");
     damaged = encoded;
@@ -530,7 +530,7 @@ void RunCodec() {
     damaged.bytes[13] = damaged.bytes[10];
     ValidatedDocument duplicateFavorites;
     Check(DecodeDocument(damaged.bytes.data(), damaged.size,
-                          fxe::Crc32(damaged.bytes.data(), damaged.size), staging,
+                          fxc::Crc32(damaged.bytes.data(), damaged.size), staging,
                           duplicateFavorites),
           "ordered duplicate favorites are valid document data");
     EncodedDocument duplicateEncoded;
@@ -543,14 +543,14 @@ void RunCodec() {
     damaged.bytes[32] = 49U;
     damaged.bytes[33] = 0U;
     Check(!DecodeDocument(damaged.bytes.data(), damaged.size,
-                          fxe::Crc32(damaged.bytes.data(), damaged.size), staging,
+                          fxc::Crc32(damaged.bytes.data(), damaged.size), staging,
                           sentinel),
           "below-minimum frame duration with valid CRC fails closed");
     damaged = encoded;
     damaged.bytes[38] = 0xf5U;
     damaged.bytes[39] = 0x01U;
     Check(!DecodeDocument(damaged.bytes.data(), damaged.size,
-                          fxe::Crc32(damaged.bytes.data(), damaged.size), staging,
+                          fxc::Crc32(damaged.bytes.data(), damaged.size), staging,
                           sentinel),
           "off-step effect duration with valid CRC fails closed");
     Check(!DecodeDocument(encoded.bytes.data(), encoded.size - 1U, encoded.crc32,
@@ -733,8 +733,8 @@ bool EqualBoard(const modules::BoardLedFrame& left,
 }
 
 void RunAttachedStaticParity() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1337U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1337U);
     modules::LitchcraftSession::Canvas canvas{};
     for (size_t emitter = 0U; emitter < canvas.size(); ++emitter) {
         canvas[emitter] = {static_cast<uint8_t>(emitter),
@@ -792,7 +792,7 @@ void EnterLitchcraftThroughProductionIngress(
 
 void RunVirtualS3PipelineCapture() {
     using namespace modules::litchcraft_animation;
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     const Document document = PipelineDocument();
     const ValidatedDocument adopted = Adopt(document);
     for (const bool rotated : {false, true}) {
@@ -814,7 +814,7 @@ void RunVirtualS3PipelineCapture() {
         session.ArtPersistence().ConfigureAdvancedStorage(storage);
         // This fixture directly adopts persistence outside VirtualLitch's
         // ingress time scope, so give the shared clock the board's current time.
-        fxe::ManualMillis::SetNowMs(session.State().now_ms);
+        fxc::ManualMillis::SetNowMs(session.State().now_ms);
         Check(session.ArtPersistence().SetAdvancedDocument(adopted, true),
               "VirtualLitch installs advanced authority through its production persistence owner");
         Check(!session.Litchcraft().IsAnimationPlaying(),
@@ -940,8 +940,8 @@ void RunVirtualS3PipelineCapture() {
 void RunStoreToStillVirtualJourney() {
     using Art = modules::LitchcraftSession;
     namespace store = modules::litchcraft_frame_store;
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
 
     virtual_litch_config config{};
     virtual_litch_default_config(&config);
@@ -1107,8 +1107,8 @@ void RunStoreToStillVirtualJourney() {
 
 void RunProductionComposition() {
     using namespace modules::litchcraft_animation;
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     const Document document = ProductionDocument();
     const ValidatedDocument adopted = Adopt(document);
     ProductionRenderFixture fixture(adopted);
@@ -1118,7 +1118,7 @@ void RunProductionComposition() {
     modules::BoardLedFrame board{};
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> status{};
 
-    fxe::ManualMillis::SetNowMs(137U);
+    fxc::ManualMillis::SetNowMs(137U);
     fixture.session.Compose(board, status);
     const ComposedFrame phase137 = ComposeDocument(adopted, 137U);
     Check(EqualBoard(board, phase137),
@@ -1130,7 +1130,7 @@ void RunProductionComposition() {
     uint64_t frameStart = 0U;
     Check(TryFrameStartElapsed(adopted, 4U, frameStart),
           "production selected frame has a deterministic start");
-    fxe::ManualMillis::SetNowMs(9876U);
+    fxc::ManualMillis::SetNowMs(9876U);
     fixture.session.Compose(board, status);
     Check(EqualBoard(board, ComposeDocument(adopted, frameStart, 9876U)),
           "selected frame pauses while its effects retain continuously elapsed time");
@@ -1185,15 +1185,15 @@ void RunProductionComposition() {
 
     constexpr size_t SAMPLES = 128U;
     std::array<uint64_t, SAMPLES> nanos{};
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     ProductionRenderFixture denseFixture(denseAdopted);
     denseFixture.Playback(1U, 0U);
-    fxe::ManualMillis::SetNowMs(777U);
+    fxc::ManualMillis::SetNowMs(777U);
     denseFixture.session.Compose(board, status);
     Check(EqualBoard(board, denseFrame),
           "dense production session composition matches the bounded renderer result");
     for (size_t sample = 0U; sample < nanos.size(); ++sample) {
-        fxe::ManualMillis::SetNowMs(static_cast<uint32_t>(sample * 17U));
+        fxc::ManualMillis::SetNowMs(static_cast<uint32_t>(sample * 17U));
         const auto started = std::chrono::steady_clock::now();
         denseFixture.session.Compose(board, status);
         const auto finished = std::chrono::steady_clock::now();
@@ -1209,8 +1209,8 @@ void RunProductionComposition() {
 void RunRetiredTransferRefusedWithStore() {
     using Art = modules::LitchcraftSession;
     namespace store = modules::litchcraft_frame_store;
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     virtual_litch_config config{};
     virtual_litch_default_config(&config);
     config.hardware = VIRTUAL_LITCH_HARDWARE_V3;

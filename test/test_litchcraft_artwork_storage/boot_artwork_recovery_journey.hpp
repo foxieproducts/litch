@@ -4,7 +4,7 @@ void RunBootArtworkRecoveryRaceWorkerLane(const bool craft = false, const bool w
     (void)::mkdir("build", 0777);
     using Worker = firmware::ArtworkSettingsPersistenceWorker;
     namespace store = modules::litchcraft_frame_store;
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     worker_fixture::notified = false;
     worker_fixture::stopping = false;
     worker_fixture::paused = false;
@@ -31,9 +31,9 @@ void RunBootArtworkRecoveryRaceWorkerLane(const bool craft = false, const bool w
               seed.Commit(token) == store::Status::Ok,
           "boot recovery publishes final frame");
     const auto generation = seed.Generation();
-    fxe::SettingsStoreConfig settingsConfig;
+    fxc::SettingsStoreConfig settingsConfig;
     settingsConfig.path = "build/test_litchcraft_boot_recovery_worker.json";
-    fxe::SettingsStore settings(settingsConfig);
+    fxc::SettingsStore settings(settingsConfig);
     Check(settings.Load(), "boot recovery loads normal settings");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(settingsConfig);
@@ -153,7 +153,7 @@ void RunBootArtworkRecoveryRaceWorkerLane(const bool craft = false, const bool w
         const auto text = board.DisplayText();
         const auto pixel = output.pixels[0U];
         std::printf("[BootArtworkWorkerRecoveryV33] stage=%s t=%u Hall=empty mode=%s selected=%u playing=%u sequence=%u board0=%u/%u/%u/%u text=\"%.*s\" next=%s\n",
-            stage, fxe::Millis(), session.IsActive() ? "Craft" : "Chess", unsigned(session.SelectedFrame()),
+            stage, fxc::Millis(), session.IsActive() ? "Craft" : "Chess", unsigned(session.SelectedFrame()),
             unsigned(session.IsBootArtworkPlaying()), output.frame_sequence,
             unsigned(pixel.r), unsigned(pixel.g), unsigned(pixel.b), unsigned(pixel.w),
             static_cast<int>(text.size()), text.empty() ? "" : text.data(), next);
@@ -161,12 +161,12 @@ void RunBootArtworkRecoveryRaceWorkerLane(const bool craft = false, const bool w
     Check(!session.IsBootArtworkPlaying() && boardIsBlack(),
           "resolved stored-artwork admission keeps the pending physical board black");
     checkpoint("pending", "wait-for-first-artwork-frame");
-    const uint32_t captureAtMs = fxe::Millis();
+    const uint32_t captureAtMs = fxc::Millis();
     bool firstFramePresented = false;
     for (uint8_t capture = 0U; capture < 3U && !firstFramePresented; ++capture) {
         const uint32_t waitEntries = worker_fixture::waitEntries.load();
         const uint32_t sequence = board.PhysicalFrame().frame_sequence;
-        Check(board.Advance(0U) == VIRTUAL_LITCH_OK && fxe::Millis() == captureAtMs,
+        Check(board.Advance(0U) == VIRTUAL_LITCH_OK && fxc::Millis() == captureAtMs,
               "next artwork owner capture does not consume visible dwell");
         firstFramePresented = session.IsBootArtworkPlaying() && session.SelectedFrame() == 0U &&
             board.PhysicalFrame().pixels[0U].r == 20U &&
@@ -180,12 +180,12 @@ void RunBootArtworkRecoveryRaceWorkerLane(const bool craft = false, const bool w
     Check(session.IsBootArtworkPlaying() && session.SelectedFrame() == 0U &&
               board.PhysicalFrame().pixels[0U].r == 20U && firstFramePresented,
           "intermediate recovery success cannot permanently skip the saved first frame");
-    const uint32_t firstFrameAcceptedMs = fxe::Millis();
+    const uint32_t firstFrameAcceptedMs = fxc::Millis();
     checkpoint("frame0", "hold-first-frame-100ms");
     board.Advance(99U);
     Check(session.IsBootArtworkPlaying() && session.SelectedFrame() == 0U &&
               board.PhysicalFrame().pixels[0U].r == 20U &&
-              fxe::Millis() - firstFrameAcceptedMs == 99U,
+              fxc::Millis() - firstFrameAcceptedMs == 99U,
           "worker-backed first frame retains its complete accepted dwell");
     checkpoint("frame0-plus99", "finish-first-frame-dwell");
     const uint32_t waitsBeforeSuccessor = worker_fixture::waitEntries.load();
@@ -195,7 +195,7 @@ void RunBootArtworkRecoveryRaceWorkerLane(const bool craft = false, const bool w
     }, "boot worker successor is serviced");
     board.Advance(0U);
     Check(session.SelectedFrame() == 1U && board.PhysicalFrame().pixels[0U].r == 40U &&
-              fxe::Millis() - firstFrameAcceptedMs == 100U,
+              fxc::Millis() - firstFrameAcceptedMs == 100U,
           "actual worker successor reaches physical output in order");
     checkpoint("frame1", "hold-final-frame-100ms");
     board.Advance(99U);
@@ -242,9 +242,9 @@ void RunWakeModeTerminalWorkerLane(const bool corrupt, const bool disabled = fal
             std::fclose(file);
         }
     }
-    fxe::SettingsStoreConfig settingsConfig;
+    fxc::SettingsStoreConfig settingsConfig;
     settingsConfig.path = "build/test_litchcraft_wake_terminal.json";
-    fxe::SettingsStore settings(settingsConfig);
+    fxc::SettingsStore settings(settingsConfig);
     Check(settings.Load(), "terminal wake loads normal settings");
     if (disabled) settings.DisablePersistenceForSession();
     hardware::ArtworkTestArbiter arbiter;

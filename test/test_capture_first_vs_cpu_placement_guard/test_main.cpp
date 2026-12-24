@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/test_assert.hpp"
 
 #include "modules/game_persistence.hpp"
 #include "modules/game_persistence_coordinator.hpp"
@@ -76,7 +76,7 @@ class FakeEngine final : public modules::IEngine {
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("CAPTURE_FIRST_VS_CPU_PLACEMENT_GUARD");
+    fxc::test_support::TestResults results("CAPTURE_FIRST_VS_CPU_PLACEMENT_GUARD");
     results.Start();
 
     // Repro:

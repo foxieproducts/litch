@@ -1,5 +1,5 @@
 #include "firmware/boot_platform_timing.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #if defined(ARDUINO) && defined(LITCH_HW_VARIANT_S3)
 #include <esp_timer.h>
 #endif
@@ -42,6 +42,6 @@ extern "C" void __wrap_initArduino() {
 // Arduino's weak variant hook runs after CPU/PSRAM/NVS initialization and
 // before creating loopTask. Litch variants otherwise supply pin definitions.
 extern "C" void initVariant() {
-    firmware::PlatformBootTiming().arduinoEndMs = fxe::Millis();
+    firmware::PlatformBootTiming().arduinoEndMs = fxc::Millis();
 }
 #endif

@@ -669,6 +669,46 @@ class FullFlutterExecutionEvidenceTest(unittest.TestCase):
                         GITHUB_RUN_ID="12345", GITHUB_RUN_ATTEMPT="1",
                         LITCH_APP_STAGE_STARTED_EPOCH=str(time.time() - 10))
 
+    def test_local_groups_use_all_backends_and_preserve_the_full_inventory(self):
+        scratch = self.root / "app/.dart_tool"
+        scratch.mkdir()
+        gate = interactive_sync
+        original = self.tests
+        real_command = gate._flutter_command
+
+        def schedule(tests, **options):
+            groups = [name for name in tests if name.startswith(".dart_tool/")]
+            self.assertEqual(len(groups), gate.LOCAL_JOURNEY_GROUPS)
+            self.assertCountEqual([name for name in tests if name not in groups],
+                                  [name for name in original if name != gate.SYNC_JOURNEY])
+            for number, group in enumerate(groups):
+                source = (self.root / "app" / group).read_text()
+                self.assertIn(f"registerInteractiveSyncGroup({number}, {len(groups)})", source)
+            self.tests = tests
+            events = self.events()
+            self.tests = original
+            if missing:
+                events = [event for event in events if event.get("testID") != 100
+                          and event.get("test", {}).get("id") != 100]
+            self.output.write_text("".join(json.dumps(event) + "\n" for event in events))
+            return real_command(tests, **options)
+
+        with mock.patch.object(gate, "_flutter_command", side_effect=schedule), \
+             contextlib.redirect_stdout(io.StringIO()):
+            missing = False
+            summary = gate.run_local_parallel(self.root, self.env, False)
+            self.assertEqual(summary["scope"], "local-parallel")
+            self.assertEqual(set(summary["bodies"]), set(original))
+            self.assertEqual(summary["bodies"][gate.SYNC_JOURNEY], gate.LOCAL_JOURNEY_GROUPS)
+            self.assertEqual(set(summary["backends"]), set(gate.SHARD_BACKEND_KEYS))
+            self.assertEqual(summary["deadline_s"], gate.FULL_FLUTTER_TIMEOUT_SECONDS)
+            self.assertEqual(list(scratch.iterdir()), [])
+            missing = True
+            with self.assertRaisesRegex(ValueError, "no executed bodies"):
+                gate.run_local_parallel(self.root, self.env, False)
+            self.assertEqual(list(scratch.iterdir()), [])
+        self.assertCountEqual(gate._full_tests(self.root), original)
+
     def prepare_shards(self) -> dict:
         source = mock.patch.object(interactive_sync, "_source_sha", return_value="a" * 40)
         source.start()

@@ -9,7 +9,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/hardware.hpp"
 #include "modules/ble_device_capabilities.hpp"
 #include "modules/ble_service_internal.hpp"
@@ -301,7 +301,7 @@ uint8_t BleService::GetOtaProgressPercent() const {
 
 OtaLedPresentation BleService::GetOtaLedPresentation() const {
 #if defined(LITCH_BLE_OTA)
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     auto presentation = ProjectOtaLedPresentation(m_otaTransaction.IsActive(),
         m_otaSimulationMode, m_otaPendingReboot, m_otaProgressPercent);
     if (m_otaPendingReboot) {

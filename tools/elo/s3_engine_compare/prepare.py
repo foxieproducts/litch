@@ -50,8 +50,6 @@ def main():
         subprocess.run(['git', 'apply', '--check', str(overlay)], cwd=out, check=True)
         subprocess.run(['git', 'apply', str(overlay)], cwd=out, check=True)
         shutil.copytree(package / 'stock/native', out / 'stock-uci')
-    for name in ('boards', 'tools', 'variants'):
-        (out / 'app' / name).symlink_to(fw / name, target_is_directory=True)
     (out / 'app/src/board_cases.cpp').symlink_to(fw / 'src/engine_benchmark.cpp')
     (out / 'app/lib').mkdir()
     (out / 'app/lib/litch-max').symlink_to(fw / 'lib/litch-max', target_is_directory=True)

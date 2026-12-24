@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 
 #ifdef ARDUINO
 #include <Wire.h>
@@ -26,6 +26,9 @@ class AmbientLightSensors final {
     void Begin();
 #ifdef ARDUINO
     void Begin(TwoWire& wire);
+    void BeginDeferred(TwoWire& wire);
+    bool PollBegin();
+    bool IsStarting() const { return m_starting; }
 #endif
 
     void PowerOn();
@@ -64,7 +67,7 @@ class AmbientLightSensors final {
     bool m_sensor1ReadOk = true;
     bool m_poweredOn = false;
 
-    fxe::ElapsedTime m_lastSampleElapsed;
+    fxc::ElapsedTime m_lastSampleElapsed;
     uint32_t m_sampleIntervalMs = 50;
 
     bool m_hasSample = false;
@@ -84,6 +87,8 @@ class AmbientLightSensors final {
     uint32_t m_filteredLux = 0;
 
 #ifdef ARDUINO
+    void FinishBegin();
+    bool m_starting = false;
     SparkFun_Ambient_Light m_sensor0 = SparkFun_Ambient_Light(altAddr);
     SparkFun_Ambient_Light m_sensor1 = SparkFun_Ambient_Light(defAddr);
 #endif

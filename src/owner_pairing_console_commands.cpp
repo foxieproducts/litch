@@ -25,7 +25,7 @@ bool ParseUnsigned32(const std::string_view text, uint32_t& out) {
 bool OwnerPairCommand(Console& console, BoardOwnerPairingRuntime& runtime,
                       const Console::Args& args) {
     if (!OWNER_PAIRING_DEVELOPER_CONSENT_ENABLED ||
-        console.CommandInputSource() != fxe::ConsoleInputSource::Local) {
+        console.CommandInputSource() != fxc::ConsoleInputSource::Local) {
         console.PrintLn("ownerpair: private USB console only");
         return false;
     }

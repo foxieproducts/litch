@@ -1,18 +1,18 @@
 #include <cstdio>
 
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "runtime/button_input_event_queue.hpp"
 
 int main() {
-    fxe::test_support::TestResults results("BUTTON_INPUT_EVENT_QUEUE");
+    fxc::test_support::TestResults results("BUTTON_INPUT_EVENT_QUEUE");
     results.Start();
 
     runtime::ButtonInputEventQueue queue;
     results.CheckEqInt(queue.Size(), 0, "queue starts empty");
 
-    const runtime::ButtonInputEvent first{10, modules::UserButton::Left, fxe::Button::Event::Press,
+    const runtime::ButtonInputEvent first{10, modules::UserButton::Left, fxc::Button::Event::Press,
                                           modules::UiOwner::P1};
-    const runtime::ButtonInputEvent second{20, modules::UserButton::Right, fxe::Button::Event::Repeat,
+    const runtime::ButtonInputEvent second{20, modules::UserButton::Right, fxc::Button::Event::Repeat,
                                            modules::UiOwner::P2};
     results.Check(queue.Enqueue(first), "enqueue first event");
     results.Check(queue.Enqueue(second), "enqueue second event");
@@ -23,7 +23,7 @@ int main() {
     results.CheckEqInt(static_cast<int>(out.button), static_cast<int>(modules::UserButton::Left),
                        "first button preserved");
     results.CheckEqInt(static_cast<int>(out.event),
-                       static_cast<int>(fxe::Button::Event::Press),
+                       static_cast<int>(fxc::Button::Event::Press),
                        "first edge preserved");
     results.CheckEqInt(static_cast<int>(out.owner),
                        static_cast<int>(modules::UiOwner::P1),
@@ -33,17 +33,17 @@ int main() {
     results.CheckEqInt(static_cast<int>(out.button), static_cast<int>(modules::UserButton::Right),
                        "second button preserved");
     results.CheckEqInt(static_cast<int>(out.event),
-                       static_cast<int>(fxe::Button::Event::Repeat),
+                       static_cast<int>(fxc::Button::Event::Repeat),
                        "second edge preserved");
     results.CheckEqInt(static_cast<int>(out.owner),
                        static_cast<int>(modules::UiOwner::P2),
                        "second owner preserved");
 
     const runtime::ButtonInputEvent simultaneousP2{
-        30, modules::UserButton::P2X, fxe::Button::Event::Press,
+        30, modules::UserButton::P2X, fxc::Button::Event::Press,
         modules::UiOwner::P2};
     const runtime::ButtonInputEvent simultaneousP1{
-        30, modules::UserButton::Up, fxe::Button::Event::Release,
+        30, modules::UserButton::Up, fxc::Button::Event::Release,
         modules::UiOwner::P1};
     results.Check(queue.Enqueue(simultaneousP2),
                   "enqueue first simultaneous owner event");
@@ -67,17 +67,17 @@ int main() {
                        static_cast<int>(modules::UserButton::Up),
                        "same-timestamp FIFO keeps second button");
     results.CheckEqInt(static_cast<int>(out.event),
-                       static_cast<int>(fxe::Button::Event::Release),
+                       static_cast<int>(fxc::Button::Event::Release),
                        "same-timestamp FIFO keeps second edge");
     results.CheckEqInt(static_cast<int>(out.owner),
                        static_cast<int>(modules::UiOwner::P1),
                        "same-timestamp FIFO keeps second owner");
 
     const runtime::ButtonInputEvent deferred{
-        40, modules::UserButton::P1X, fxe::Button::Event::Release,
+        40, modules::UserButton::P1X, fxc::Button::Event::Release,
         modules::UiOwner::P1};
     const runtime::ButtonInputEvent replay{
-        39, modules::UserButton::P1X, fxe::Button::Event::Press,
+        39, modules::UserButton::P1X, fxc::Button::Event::Press,
         modules::UiOwner::P1, true};
     results.Check(queue.Enqueue(deferred), "enqueue deferred current edge");
     results.Check(queue.EnqueueFront(replay), "prepend replayed first edge");
@@ -91,7 +91,7 @@ int main() {
     for (uint8_t index = 0; index < runtime::ButtonInputEventQueue::CAPACITY; ++index) {
         results.Check(queue.Enqueue(runtime::ButtonInputEvent{index,
                                                               modules::UserButton::P1X,
-                                                              fxe::Button::Event::Press,
+                                                              fxc::Button::Event::Press,
                                                               modules::UiOwner::P1}),
                       "fill queue to capacity");
     }
@@ -99,7 +99,7 @@ int main() {
                        "queue reports full capacity");
     results.Check(!queue.Enqueue(runtime::ButtonInputEvent{99,
                                                            modules::UserButton::Down,
-                                                           fxe::Button::Event::Release,
+                                                           fxc::Button::Event::Release,
                                                            modules::UiOwner::P2}),
                   "overflow drops newest event");
 

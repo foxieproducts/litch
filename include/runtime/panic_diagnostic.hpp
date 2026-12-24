@@ -2,7 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace fxe { class Console; }
+namespace fxc { class Console; }
 namespace runtime::panic_diagnostic {
 // Diagnostic-only private ABI observation. Inline TCB name bytes are raw metadata.
 // Extended details use the old numeric slots as a lossless transport. They
@@ -95,7 +95,7 @@ static_assert(sizeof(StackProbe) == 256U && offsetof(StackProbe, ps) == 32U &&
               offsetof(StackProbe, stack) == 96U, "private stack probe layout");
 extern volatile Capsule g_capsule;
 extern volatile StackProbe g_stackProbe;
-void PrintRetained(fxe::Console& console);
-void RegisterStackProbeCommand(fxe::Console& console);
+void PrintRetained(fxc::Console& console);
+void RegisterStackProbeCommand(fxc::Console& console);
 #endif
 } // namespace runtime::panic_diagnostic

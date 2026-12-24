@@ -338,6 +338,13 @@ callback order. Litchcraft artwork/document packets use shared Object code
 
 ### Firmware transaction boundary
 
+The [Cortex receiver](../../lib/cortex/include/fxc/ota_transaction.hpp)
+owns one transaction. The [Litch adapter](../../include/modules/ble_ota_transaction.hpp)
+selects the bounds and prefix type. A backend that declines resume must
+release its work before the receiver attempts a fresh Begin. A successful
+resume returns the running CRC before the final XOR. The prefix is counted
+exactly once when validating the full image.
+
 - Every accepted begin declares one immutable positive image size. Older
   firmware builds retain the prior compiled `2 MiB` ceiling. New firmware
   running on the historical smaller partition table passes its configured S3 `3264 KiB`
@@ -724,6 +731,15 @@ probe or acquire BLE locks. Exact USB target binding remains required. The
 BLE OTA path retains its explicit target and the full protocol described here.
 
 ### Flutter sender contract
+
+The [Litch uploader](../../app/lib/src/services/ota/litch_firmware_uploader.dart)
+provides the image reader, ESP prefix and connection-scoped receipts to
+[the portable sender](../../app/lib/src/cortex/ota_upload.dart). The maximum
+permitted receive offset includes the chunk currently being submitted since
+its write callback can acknowledge it synchronously. A receipt beyond that
+offset is invalid even when it falls inside the image. It grants no credit
+and cannot trigger a retry or End. A stale notification with a smaller
+offset cannot lower the accepted byte count.
 
 - On Android, discover the GATT table once for each live connection, retain the
   exact service/characteristic instances for that connection only, and renew

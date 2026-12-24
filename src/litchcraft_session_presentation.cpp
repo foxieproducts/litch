@@ -1,6 +1,6 @@
 #include "modules/litchcraft_session.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/litchcraft_persistence.hpp"
 
 namespace modules {
@@ -19,7 +19,7 @@ LitchcraftSession::PresentationAccess LitchcraftSession::ButtonPresentationAcces
     const ButtonEvent& event) const {
     if (!m_active || m_modeChordFormed || m_guidedEntry != GuidedEntry::Ready) return PresentationAccess::Control;
     if (IsXButton(event.button) || IsOButton(event.button))
-        return event.event == fxe::Button::Event::Release
+        return event.event == fxc::Button::Event::Release
             ? FramePresentationAccess() : PresentationAccess::Control;
     return m_occupancy == 0U ? PresentationAccess::Control : FramePresentationAccess();
 }
@@ -78,7 +78,7 @@ void LitchcraftSession::ApplyPresentationPlayback(const presentation::Playback& 
 void LitchcraftSession::SetBulkTransferActive(const bool active) {
     if (m_bulkTransferActive == active) return;
     auto playback = CapturePresentationPlayback();
-    presentation::AdvanceClock(playback, fxe::Millis(), active);
+    presentation::AdvanceClock(playback, fxc::Millis(), active);
     ApplyPresentationPlayback(playback);
     m_bulkTransferActive = active;
     if (++m_bulkTransferEpoch == 0U) ++m_bulkTransferEpoch;
@@ -135,7 +135,7 @@ void LitchcraftSession::CapturePresentation(presentation::Inputs& inputs) {
     } else if (streamed) {
         inputs.sparkleSeed = m_frameStream->SparkleSeed();
     }
-    inputs.capturedAtMs = fxe::Millis();
+    inputs.capturedAtMs = fxc::Millis();
     inputs.blockedOccupancy = m_blockedOccupancy;
     inputs.quickPalette = m_quickPaletteColors;
     inputs.pickBefore = m_pickBefore;

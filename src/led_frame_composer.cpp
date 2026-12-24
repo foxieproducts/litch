@@ -4,7 +4,7 @@
 
 namespace modules::led_frame_composer {
 void ComposeStartupGrid(
-    const fxe::SettingsStore& settings,
+    const fxc::SettingsStore& settings,
     modules::BoardLedFrame& outLedFrame) {
     runtime::InteractionModelSnapshot snapshot{};
     snapshot.render.bootFadeActive = true;
@@ -223,7 +223,7 @@ void Compose(const ComposeInputs& in,
 }
 
 // Existing three-slot callers are compatibility consumers, never the live output owner.
-void ComposeStartupGrid(const fxe::SettingsStore& settings,
+void ComposeStartupGrid(const fxc::SettingsStore& settings,
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT>& out) {
     modules::BoardLedFrame frame{};
     ComposeStartupGrid(settings, frame);

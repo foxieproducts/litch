@@ -91,7 +91,7 @@ void DispatchObservation(Harness& harness,
     runtime::InteractionDispatcher dispatcher(
         harness.stateMachine, harness.coordinator);
     dispatcher.DispatchBoardObservation({
-        .tMs = fxe::Millis(),
+        .tMs = fxc::Millis(),
         .sequence =
             harness.stateMachine.GetLastBoardObservationSequence() + 1U,
         .changedMask = changedMask,
@@ -100,7 +100,7 @@ void DispatchObservation(Harness& harness,
 }
 
 void CheckInitialCandidateRenderBeforeLatch() {
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
     Harness harness("build/test_duck_coord_candidate_render.json");
     Check(harness.LoadFresh(), "candidate-render harness initializes");
 
@@ -111,7 +111,7 @@ void CheckInitialCandidateRenderBeforeLatch() {
     Check(!harness.stateMachine.HasHumanIllegal() &&
               !harness.stateMachine.HasCpuIllegal(),
           "valid Duck addition enters validation before illegal feedback");
-    fxe::ManualMillis::AdvanceMs(199U);
+    fxc::ManualMillis::AdvanceMs(199U);
     harness.coordinator.Update();
 
     const runtime::InteractionModelSnapshot snapshot =
@@ -159,7 +159,7 @@ void CheckInitialCandidateRenderBeforeLatch() {
 }
 
 void CheckInitialDuckRemovalDeactivatesVariant() {
-    fxe::ManualMillis::SetNowMs(1500U);
+    fxc::ManualMillis::SetNowMs(1500U);
     Harness harness("build/test_duck_coord_initial_removal.json");
     Check(harness.LoadFresh(), "initial-removal harness initializes");
     harness.settings.Doc()["P1_AUTO_HINTS"] = false;
@@ -167,7 +167,7 @@ void CheckInitialDuckRemovalDeactivatesVariant() {
     constexpr uint8_t DUCK = 25U; // b5, from the reported untouched opening.
     const uint64_t withDuck = INITIAL_OCCUPANCY | MaskFor(DUCK);
     harness.stateMachine.ApplyPhysicalOccupancySnapshot(withDuck);
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
     Check(harness.coordinator.GetGameVariant() == modules::GameVariant::Duck,
           "initial-removal fixture latches Duck");
@@ -285,25 +285,25 @@ void CheckInitialDuckRemovalDeactivatesVariant() {
     harness.stateMachine.HandleSensorChange(52U, true);
     duck_coordinator_test::Observe(
         harness.stateMachine, MaskFor(DUCK), withDuck);
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
     Check(harness.coordinator.GetGameVariant() == modules::GameVariant::Duck,
           "returning the piece and replacing the duck re-enables Duck");
     Check(queuedSaves == 0U,
           "Duck add/remove burst remains inside the debounce window");
-    fxe::ManualMillis::AdvanceMs(
+    fxc::ManualMillis::AdvanceMs(
         harness.settingsConfig.mustSaveDelayMs - 1U);
     harness.settings.Update();
     Check(queuedSaves == 0U,
           "Duck add/remove burst waits through 99 ms");
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     harness.settings.Update();
     Check(queuedSaves == 1U,
           "Duck add/remove burst coalesces into one 100 ms save request");
 }
 
 void CheckInitialDuckRemovalBeforeLatchNeverFlashesInvalid() {
-    fxe::ManualMillis::SetNowMs(1650U);
+    fxc::ManualMillis::SetNowMs(1650U);
     Harness harness("build/test_duck_coord_candidate_quick_removal.json");
     Check(harness.LoadFresh(), "quick-removal harness initializes");
     constexpr uint8_t DUCK = 18U;
@@ -334,14 +334,14 @@ void CheckInitialDuckRemovalBeforeLatchNeverFlashesInvalid() {
 }
 
 void CheckInitialDuckReplacementPublishesAtomically() {
-    fxe::ManualMillis::SetNowMs(1725U);
+    fxc::ManualMillis::SetNowMs(1725U);
     Harness harness("build/test_duck_coord_initial_replacement.json");
     Check(harness.LoadFresh(), "initial-replacement harness initializes");
     constexpr uint8_t OLD_DUCK = 18U; // c6, logical coordinates.
     constexpr uint8_t NEW_DUCK = 27U; // d5, logical coordinates.
     uint64_t physical = INITIAL_OCCUPANCY | MaskFor(OLD_DUCK);
     harness.stateMachine.ApplyPhysicalOccupancySnapshot(physical);
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
     Check(harness.coordinator.GetGameVariant() == modules::GameVariant::Duck &&
               harness.coordinator.GetDuckSquare() == OLD_DUCK,
@@ -383,7 +383,7 @@ void CheckInitialDuckReplacementPublishesAtomically() {
               !harness.stateMachine.HasCpuIllegal(),
           "first publishable replacement snapshot owns the provisional new Duck");
 
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
     Check(harness.coordinator.GetGameVariant() == modules::GameVariant::Duck &&
               harness.coordinator.GetDuckSquare() == NEW_DUCK,
@@ -391,7 +391,7 @@ void CheckInitialDuckReplacementPublishesAtomically() {
 }
 
 void CheckValidCandidateSupersedesSetupCorrection() {
-    fxe::ManualMillis::SetNowMs(1750U);
+    fxc::ManualMillis::SetNowMs(1750U);
     Harness harness("build/test_duck_coord_validation_cutover.json");
     Check(harness.LoadFresh(), "validation-cutover harness initializes");
     constexpr uint8_t FIRST_EXTRA = 35U;
@@ -423,7 +423,7 @@ void CheckValidCandidateSupersedesSetupCorrection() {
               !harness.stateMachine.HasCpuIllegal(),
           "valid candidate transitions out of prior setup correction");
 
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
     Check(harness.coordinator.GetGameVariant() == modules::GameVariant::Duck &&
               harness.coordinator.GetDuckSquare() == VALID_RANK3,
@@ -431,7 +431,7 @@ void CheckValidCandidateSupersedesSetupCorrection() {
 }
 
 void CheckDuckRelocationPreservesTurnPresentation() {
-    fxe::ManualMillis::SetNowMs(2250U);
+    fxc::ManualMillis::SetNowMs(2250U);
     Harness harness("build/test_duck_coord_turn_presentation.json");
     Check(harness.LoadFresh(), "turn-presentation harness initializes");
     constexpr uint8_t DUCK = 24U;
@@ -439,7 +439,7 @@ void CheckDuckRelocationPreservesTurnPresentation() {
     constexpr uint8_t MOVE_TO = 36U;
     uint64_t physical = INITIAL_OCCUPANCY | MaskFor(DUCK);
     harness.stateMachine.ApplyPhysicalOccupancySnapshot(physical);
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
 
     physical &= ~MaskFor(MOVE_FROM);
@@ -448,7 +448,7 @@ void CheckDuckRelocationPreservesTurnPresentation() {
     physical |= MaskFor(MOVE_TO);
     duck_coordinator_test::Observe(
         harness.stateMachine, MaskFor(MOVE_TO), physical);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     harness.coordinator.Update();
 
@@ -514,7 +514,7 @@ void CheckDuckRelocationPreservesTurnPresentation() {
 void CheckTerminalOutcomeRejectsLosingPiecePickup(
     const modules::VariantOutcomeReason reason,
     const char* path) {
-    fxe::ManualMillis::SetNowMs(2000U);
+    fxc::ManualMillis::SetNowMs(2000U);
     Harness harness(path);
     static constexpr char FEN[] =
         "r7/8/8/8/8/8/8/4K3 b - - 0 1";
@@ -563,7 +563,7 @@ void CheckTerminalOutcomeRejectsLosingPiecePickup(
         harness.stateMachine,
         MaskFor(LOSING_ROOK) | MaskFor(ROOK_DESTINATION),
         atomicMove);
-    fxe::ManualMillis::AdvanceMs(10U);
+    fxc::ManualMillis::AdvanceMs(10U);
     harness.stateMachine.Tick();
     Check(harness.stateMachine.HasCommittedMovePending(),
           "atomic terminal move reaches the coordinator action boundary");

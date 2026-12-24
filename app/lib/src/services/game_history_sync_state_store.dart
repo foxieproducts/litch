@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../cortex/storage_io.dart';
 import 'game_history_protocol.dart';
 
 const int gameHistorySyncStateSchemaVersion = 1;
@@ -117,25 +118,15 @@ class GameHistorySyncStateStore {
       return const GameHistorySyncStateRead();
     }
 
-    final File current = _currentFile(boardIdentity);
-    try {
-      return GameHistorySyncStateRead(cursor: await _read(current));
-    } on FormatException {
-      // Recover the last validated cursor without trusting the current file.
-    } on FileSystemException {
-      // Recover the last validated cursor without trusting the current file.
-    }
-    final File previous = _previousFile(boardIdentity);
-    try {
-      return GameHistorySyncStateRead(
-        cursor: await _read(previous),
-        recovered: true,
-      );
-    } on FormatException {
-      return const GameHistorySyncStateRead();
-    } on FileSystemException {
-      return const GameHistorySyncStateRead();
-    }
+    final current = _currentFile(boardIdentity);
+    final record = await readFirstValid([
+      current,
+      _previousFile(boardIdentity),
+    ], _read);
+    return GameHistorySyncStateRead(
+      cursor: record?.value,
+      recovered: record != null && record.source.path != current.path,
+    );
   }
 
   Future<void> save(String boardIdentity, GameHistorySyncCursor cursor) async {
@@ -153,71 +144,38 @@ class GameHistorySyncStateStore {
 
     await directory.create(recursive: true);
     final File target = _currentFile(boardIdentity);
-    final File temporary = _temporaryFile(boardIdentity);
     final File previous = _previousFile(boardIdentity);
     final String encoded = '${jsonEncode(cursor.toJson())}\n';
     if (utf8.encode(encoded).length > _maximumSyncStateBytes) {
       throw const FileSystemException('Game-history sync state is too large.');
     }
 
-    try {
-      await temporary.writeAsString(encoded, flush: true);
-      await _read(temporary);
-      if (await target.exists()) {
-        try {
-          await _read(target);
-          await target.copy(previous.path);
-        } on FormatException {
-          // Keep the earlier validated backup.
-        } on FileSystemException {
-          // Keep the earlier validated backup.
-        }
-      }
-      await temporary.rename(target.path);
-    } finally {
-      if (await temporary.exists()) {
-        await temporary.delete();
-      }
-    }
+    await StagedFile(
+      target,
+    ).replace(utf8.encode(encoded), previous: previous, validate: _read);
   }
 
   Future<void> clear(String boardIdentity) async {
     _validateBoardIdentity(boardIdentity);
-    for (final File file in <File>[
-      _currentFile(boardIdentity),
-      _temporaryFile(boardIdentity),
-      _previousFile(boardIdentity),
+    final current = _currentFile(boardIdentity);
+    final previous = _previousFile(boardIdentity);
+    for (final file in [
+      current,
+      StagedFile(current).temporary,
+      previous,
+      StagedFile(previous).temporary,
     ]) {
-      if (await file.exists()) {
-        await file.delete();
-      }
+      await removeFile(file);
     }
   }
 
   Future<GameHistorySyncCursor> _read(File file) async {
-    if (!await file.exists()) {
-      throw FileSystemException(
-        'Game-history sync state is unavailable.',
-        file.path,
-      );
-    }
-    final int length = await file.length();
-    if (length <= 0 || length > _maximumSyncStateBytes) {
-      throw const FormatException('Game-history sync state size is invalid.');
-    }
-    final Object? decoded = jsonDecode(await file.readAsString());
-    if (decoded is! Map<String, Object?>) {
-      throw const FormatException('Game-history sync state must be an object.');
-    }
+    final decoded = await readJsonObject(file, _maximumSyncStateBytes);
     return GameHistorySyncCursor.fromJson(decoded);
   }
 
   File _currentFile(String boardIdentity) {
     return File('${directory.path}/history-sync-$boardIdentity.json');
-  }
-
-  File _temporaryFile(String boardIdentity) {
-    return File('${_currentFile(boardIdentity).path}.tmp');
   }
 
   File _previousFile(String boardIdentity) {

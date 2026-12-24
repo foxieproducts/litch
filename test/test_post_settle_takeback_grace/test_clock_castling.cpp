@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/settings_store.hpp"
@@ -34,7 +34,7 @@ void DispatchObservation(runtime::InteractionDispatcher& dispatcher,
                          const uint64_t before,
                          const uint64_t after) {
     dispatcher.DispatchBoardObservation(runtime::BoardObservationEvent{
-        fxe::Millis(), sequence++, before ^ after, after});
+        fxc::Millis(), sequence++, before ^ after, after});
 }
 
 void CommitQuietMove(runtime::GameStateMachine& stateMachine,
@@ -48,8 +48,8 @@ void CommitQuietMove(runtime::GameStateMachine& stateMachine,
     DispatchObservation(dispatcher, sequence, start, lifted);
     const uint64_t placed = lifted | (1ULL << to);
     DispatchObservation(dispatcher, sequence, lifted, placed);
-    fxe::ManualMillis::AdvanceMs(11U);
-    dispatcher.DispatchTick(fxe::Millis());
+    fxc::ManualMillis::AdvanceMs(11U);
+    dispatcher.DispatchTick(fxc::Millis());
     coordinator.Update();
 }
 
@@ -57,7 +57,7 @@ void TestSecondMoveRestoresItsImmediatePreMoveMask() {
     constexpr const char* path =
         "build/test_post_settle_takeback_second_mask.json";
     (void)std::remove(path);
-    fxe::ManualMillis::SetNowMs(54000U);
+    fxc::ManualMillis::SetNowMs(54000U);
 
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = path;
@@ -103,7 +103,7 @@ void TestP2KingsideCastleCanBeTakenBackAtomically() {
     constexpr const char* fen =
         "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1";
     (void)std::remove(path);
-    fxe::ManualMillis::SetNowMs(55000U);
+    fxc::ManualMillis::SetNowMs(55000U);
 
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = path;
@@ -139,8 +139,8 @@ void TestP2KingsideCastleCanBeTakenBackAtomically() {
     const uint64_t bothPlaced =
         bothLifted | (1ULL << 6U) | (1ULL << 5U);
     DispatchObservation(dispatcher, sequence, bothLifted, bothPlaced);
-    fxe::ManualMillis::AdvanceMs(11U);
-    dispatcher.DispatchTick(fxe::Millis());
+    fxc::ManualMillis::AdvanceMs(11U);
+    dispatcher.DispatchTick(fxc::Millis());
     coordinator.Update();
     Check(coordinator.GetUndoHistoryMoveCount() == 1U,
           "P2 castle: simultaneous king and rook pickup commits castle");
@@ -176,8 +176,8 @@ void TestP2KingsideCastleCanBeTakenBackAtomically() {
         castleLifted | (1ULL << 6U) | (1ULL << 5U);
     DispatchObservation(
         dispatcher, sequence, castleLifted, castleForward);
-    fxe::ManualMillis::AdvanceMs(11U);
-    dispatcher.DispatchTick(fxe::Millis());
+    fxc::ManualMillis::AdvanceMs(11U);
+    dispatcher.DispatchTick(fxc::Millis());
     coordinator.Update();
     char castleFen[160] = {};
     Check(engine.GetFen(castleFen, sizeof(castleFen)),
@@ -207,7 +207,7 @@ void TestGraceTakebackRefundsIncrementAndOpponentTime() {
     constexpr const char* path =
         "build/test_post_settle_takeback_clock.json";
     (void)std::remove(path);
-    fxe::ManualMillis::SetNowMs(60000U);
+    fxc::ManualMillis::SetNowMs(60000U);
 
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = path;
@@ -229,7 +229,7 @@ void TestGraceTakebackRefundsIncrementAndOpponentTime() {
     uint32_t sequence =
         stateMachine.GetLastBoardObservationSequence() + 1U;
 
-    fxe::ManualMillis::AdvanceMs(750U);
+    fxc::ManualMillis::AdvanceMs(750U);
     coordinator.Update();
     const uint64_t start = stateMachine.GetExpectedOccupancyMask();
     const uint64_t lifted = start & ~(1ULL << 52U);
@@ -238,8 +238,8 @@ void TestGraceTakebackRefundsIncrementAndOpponentTime() {
     const uint64_t placed = lifted | (1ULL << 44U);
     DispatchObservation(dispatcher, sequence, lifted, placed);
     coordinator.Update();
-    fxe::ManualMillis::AdvanceMs(11U);
-    dispatcher.DispatchTick(fxe::Millis());
+    fxc::ManualMillis::AdvanceMs(11U);
+    dispatcher.DispatchTick(fxc::Millis());
     coordinator.Update();
     // The commit cadence still carries the pre-ack pause. The next normal
     // cadence sees the acknowledged/matched board and starts the opponent.
@@ -253,7 +253,7 @@ void TestGraceTakebackRefundsIncrementAndOpponentTime() {
     Check(clock.GetActiveSide() == runtime::ClockSide::Black,
           "clock: forward move switches to opponent");
 
-    fxe::ManualMillis::AdvanceMs(500U);
+    fxc::ManualMillis::AdvanceMs(500U);
     coordinator.Update();
     Check(clock.GetRemainingMs(runtime::ClockSide::Black) <
               forwardBlack,

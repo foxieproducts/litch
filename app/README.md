@@ -29,7 +29,7 @@ The app uses Flutter 3.41.2. Install Xcode for iOS or the Android development to
 
 To run on a connected device, use `./litch app run ios` or `./litch app run android`. If several devices are connected, use `./litch app run --device <flutter-device-id>`. Use `./litch app analyze` for static analysis and `./litch app test -- test/owner_pairing_session_test.dart` to run a selected test.
 
-For the complete app suite, prepare the [host test backends](../tools/qa/README.md#interactive-sync-backend-preparation) and run `./litch app test --all`. This runs Flutter without a test filter and checks that the app-to-firmware and native phone-engine cases executed.
+For the complete app suite, prepare the [host test backends](../tools/qa/README.md#interactive-sync-backend-preparation) and run `./litch app test --all`. Local runs spread the longest journey across Flutter workers and check that the app-to-firmware and native phone-engine cases executed. Use `LITCH_DEV_FAST=0 ./litch app test --all` for unfiltered qualification.
 
 The iOS and Android builds compile the connected move engine from the pinned
 `lib/litch-max` submodule. Initialize submodules before building. iOS Runner

@@ -66,6 +66,26 @@ void main() {
     expect(assembler.accept(complete), <int>[1, 2, 3, 4, 5, 6, 7, 8]);
   });
 
+  test(
+    'a new Begin rejects a partial history frame and permits clean retry',
+    () {
+      final frame = Uint8List.fromList(List<int>.generate(20, (i) => i));
+      final split = ConnectionGameHistoryCodec.encodeFrame(
+        frame,
+        maximumBodyBytes: 10,
+      );
+      final complete = ConnectionGameHistoryCodec.encodeFrame(
+        frame,
+        maximumBodyBytes: 24,
+      ).single;
+      final assembler = ConnectionGameHistoryAssembler();
+      expect(assembler.accept(split.first), isNull);
+      expect(() => assembler.accept(complete), throwsFormatException);
+      expect(() => assembler.accept(split.last), throwsFormatException);
+      expect(assembler.accept(complete), frame);
+    },
+  );
+
   test('encoder rejects impossible bounds', () {
     expect(
       () => ConnectionGameHistoryCodec.encodeFrame(

@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <string_view>
 
-#include "foxie_embedded/fixed_string.hpp"
+#include "fxc/fixed_string.hpp"
 #include "modules/game_display_icon_overlay.hpp"
 #include "modules/game_display_text_overlay.hpp"
 #include "modules/grid_foreground_layer.hpp"
@@ -144,7 +144,7 @@ class MenuLevelOverlay final {
         const bool iconOk = TryStartIconOverlay(optionIndex, background, iconPixels);
 
         // Compute value text now so it is deterministic and independent of any later mutations.
-        fxe::FixedString<3> text;
+        fxc::FixedString<3> text;
         Rgb color = RGB_WHITE;
         if (!ComputeValueOverlay(optionIndex, value, uptimeMs, settingsLoaded, fwVersion, text, color)) {
             // Unsupported option: no icon/value overlay.
@@ -187,7 +187,7 @@ class MenuLevelOverlay final {
             m_lastVsCpuLevel = ClampVsCpuLevel(value);
         }
 
-        fxe::FixedString<3> text;
+        fxc::FixedString<3> text;
         Rgb color = RGB_WHITE;
         if (!ComputeValueOverlay(optionIndex, value, uptimeMs, settingsLoaded, fwVersion, text, color)) {
             return;
@@ -223,7 +223,7 @@ class MenuLevelOverlay final {
     void OnVsCpuLevelChanged(const int level,
                              const std::array<Rgb, led_text_renderer::GRID_PIXELS>& currentFrame) {
         m_lastVsCpuLevel = ClampVsCpuLevel(level);
-        fxe::FixedString<3> text;
+        fxc::FixedString<3> text;
         (void)text.Format("%d", m_lastVsCpuLevel);
         if (!m_pendingValueAfterIcon && !m_iconOverlay.IsActive() &&
             m_textOverlay.IsActive() && m_textCanPin && m_lastText.View() == text.View() &&
@@ -362,7 +362,7 @@ class MenuLevelOverlay final {
                                     const uint32_t uptimeMs,
                                     const bool settingsLoaded,
                                     const std::string_view fwVersion,
-                                    fxe::FixedString<3>& outText,
+                                    fxc::FixedString<3>& outText,
                                     Rgb& outColor) {
         switch (optionIndex) {
             case menu_option_indices::VS_CPU: {
@@ -432,10 +432,10 @@ class MenuLevelOverlay final {
 
     bool m_pendingValueAfterIcon = false;
     bool m_textCanPin = false;
-    fxe::FixedString<3> m_pendingValueText;
+    fxc::FixedString<3> m_pendingValueText;
     Rgb m_pendingValueColor = RGB_WHITE;
 
-    fxe::FixedString<3> m_lastText;
+    fxc::FixedString<3> m_lastText;
     Rgb m_lastColor = RGB_WHITE;
 
     int m_lastVsCpuLevel = 0;

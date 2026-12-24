@@ -1,60 +1,38 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import '../cortex/support_snapshot.dart';
 import 'board_health_status.dart';
 import 'runtime_health_snapshot.dart';
 import 'support_action.dart';
 
-class SupportPublicHealth {
+class SupportPublicHealth extends PublicHealthSnapshot {
   const SupportPublicHealth({
-    required this.request,
-    required this.validity,
-    required this.healthRevision,
-    required this.healthState,
-    required this.healthCauses,
-    required this.resetReason,
-    required this.storageError,
-    required this.bootLoadError,
-    required this.uptimeMs,
-    required this.hardwareMajor,
-    required this.hardwareMinor,
-    required this.digestAvailability,
-    required this.firmwareDigest,
-    required this.releaseLabel,
-    required this.recoveryMode,
-    required this.recoveryCause,
-    required this.recoveryState,
-    required this.recoveryFailure,
-    required this.boots,
-    required this.earlyCrashes,
-    required this.updater,
-    required this.storageAccess,
-    required this.priorStage,
-    required this.priorStageAtMs,
-    required this.priorStageValid,
+    required super.request,
+    required super.validity,
+    required super.healthRevision,
+    required super.healthState,
+    required super.healthCauses,
+    required super.resetReason,
+    required super.storageError,
+    required super.bootLoadError,
+    required super.uptimeMs,
+    required super.hardwareMajor,
+    required super.hardwareMinor,
+    required super.digestAvailability,
+    required super.firmwareDigest,
+    required super.releaseLabel,
+    required super.recoveryMode,
+    required super.recoveryCause,
+    required super.recoveryState,
+    required super.recoveryFailure,
+    required super.boots,
+    required super.earlyCrashes,
+    required super.updater,
+    required super.storageAccess,
+    required super.priorStage,
+    required super.priorStageAtMs,
+    required super.priorStageValid,
   });
-  final int request,
-      validity,
-      healthRevision,
-      healthState,
-      healthCauses,
-      resetReason,
-      storageError,
-      bootLoadError,
-      uptimeMs,
-      hardwareMajor,
-      hardwareMinor,
-      digestAvailability;
-  final int recoveryMode,
-      recoveryCause,
-      recoveryState,
-      recoveryFailure,
-      boots,
-      earlyCrashes,
-      updater,
-      storageAccess,
-      priorStage,
-      priorStageAtMs;
-  final bool priorStageValid;
   String get recoveryReason => switch (recoveryCause) {
     1 => 'earlyCrash',
     2 => 'storage',
@@ -70,8 +48,6 @@ class SupportPublicHealth {
     5 => 'manual_factory_reset',
     _ => 'unavailable',
   };
-  final String? firmwareDigest;
-  final String releaseLabel;
   RuntimeHealthResult? get runtimeHealth => validity & 1 == 0
       ? null
       : RuntimeHealthAvailable(
@@ -83,63 +59,33 @@ class SupportPublicHealth {
           ),
         );
   static SupportPublicHealth decode(Uint8List bytes, int request) {
-    if (bytes.length != 106 || bytes[0] != 2) {
-      throw const FormatException('Invalid public support snapshot');
-    }
-    final d = ByteData.sublistView(bytes);
-    if (d.getUint32(82, Endian.little) != request ||
-        bytes[1] & ~15 != 0 ||
-        bytes[4] > 3 ||
-        bytes[20] > 3 ||
-        bytes[53] > 28 ||
-        bytes[86] > 1 ||
-        bytes[87] > 5 ||
-        bytes[88] > 8 ||
-        bytes[89] > 2 ||
-        bytes[98] > 3 ||
-        bytes[99] > 2 ||
-        bytes[105] > 1 ||
-        (bytes[105] == 1 && bytes[100] > 18)) {
-      throw const FormatException('Invalid public support fields');
-    }
-    if (d.getUint64(10, Endian.little) < 0) {
-      throw const FormatException('Unsupported support uptime');
-    }
-    final label = bytes.sublist(54, 54 + bytes[53]);
-    if (label.any((b) => b < 32 || b > 126)) {
-      throw const FormatException('Invalid firmware label');
-    }
+    final health = PublicHealthSnapshot.decode(bytes, request, lastStage: 18);
     return SupportPublicHealth(
-      request: request,
-      validity: bytes[1],
-      healthRevision: d.getUint16(2, Endian.little),
-      healthState: bytes[4],
-      healthCauses: d.getUint16(5, Endian.little),
-      resetReason: bytes[7],
-      storageError: bytes[8],
-      bootLoadError: bytes[9],
-      uptimeMs: d.getUint64(10, Endian.little),
-      hardwareMajor: bytes[18],
-      hardwareMinor: bytes[19],
-      digestAvailability: bytes[20],
-      firmwareDigest: bytes[20] == 2
-          ? bytes
-                .sublist(21, 53)
-                .map((b) => b.toRadixString(16).padLeft(2, '0'))
-                .join()
-          : null,
-      releaseLabel: ascii.decode(label),
-      recoveryMode: bytes[86],
-      recoveryCause: bytes[87],
-      recoveryState: bytes[88],
-      recoveryFailure: bytes[89],
-      boots: d.getUint32(90, Endian.little),
-      earlyCrashes: d.getUint32(94, Endian.little),
-      updater: bytes[98],
-      storageAccess: bytes[99],
-      priorStage: bytes[100],
-      priorStageAtMs: d.getUint32(101, Endian.little),
-      priorStageValid: bytes[105] == 1,
+      request: health.request,
+      validity: health.validity,
+      healthRevision: health.healthRevision,
+      healthState: health.healthState,
+      healthCauses: health.healthCauses,
+      resetReason: health.resetReason,
+      storageError: health.storageError,
+      bootLoadError: health.bootLoadError,
+      uptimeMs: health.uptimeMs,
+      hardwareMajor: health.hardwareMajor,
+      hardwareMinor: health.hardwareMinor,
+      digestAvailability: health.digestAvailability,
+      firmwareDigest: health.firmwareDigest,
+      releaseLabel: health.releaseLabel,
+      recoveryMode: health.recoveryMode,
+      recoveryCause: health.recoveryCause,
+      recoveryState: health.recoveryState,
+      recoveryFailure: health.recoveryFailure,
+      boots: health.boots,
+      earlyCrashes: health.earlyCrashes,
+      updater: health.updater,
+      storageAccess: health.storageAccess,
+      priorStage: health.priorStage,
+      priorStageAtMs: health.priorStageAtMs,
+      priorStageValid: health.priorStageValid,
     );
   }
 }
@@ -184,72 +130,37 @@ class SupportBoardHistory {
     int? appReceivedMs,
     int? bootNonce,
   }) {
-    if (bytes.length < 80 ||
-        bytes.length > 480 ||
-        bytes[0] != 1 ||
-        bytes[1] != 0) {
-      throw const FormatException('Invalid support history');
-    }
-    final d = ByteData.sublistView(bytes);
-    if (d.getUint32(2, Endian.little) != request ||
-        bytes[6] > 1 ||
-        bytes[7] > 20 ||
-        bytes.length != 80 + bytes[7] * 20) {
-      throw const FormatException('Invalid support history fields');
-    }
-    // Native Dart integers cannot represent uint64 values above INT64_MAX.
-    // Reject an unrepresentable snapshot rather than print negative metrics.
-    for (final at in [12, 20, 28, 36, 44, 52, 60]) {
-      if (d.getUint64(at, Endian.little) < 0) {
-        throw const FormatException('Unsupported support counter');
-      }
-    }
-    final actions = <SupportAction>[];
-    for (var i = 0; i < bytes[7]; i++) {
-      final p = 80 + i * 20;
-      final kind = bytes[p + 16], outcome = bytes[p + 17] & 15;
-      if (kind < 1 ||
-          kind > SupportActionKind.values.length ||
-          outcome > 8 ||
-          bytes[p + 17] >> 4 > 2) {
-        throw const FormatException('Unknown support action');
-      }
-      final at = d.getUint64(p, Endian.little);
-      final sequence = d.getUint32(p + 8, Endian.little);
-      if (at < 0 ||
-          at > d.getUint64(28, Endian.little) ||
-          sequence == 0 ||
-          actions.any((a) => a.sequence == sequence) ||
-          (actions.isNotEmpty && at < actions.last.uptimeMs)) {
-        throw const FormatException('Invalid support chronology');
-      }
-      final duration = d.getUint32(p + 12, Endian.little);
-      actions.add(
-        SupportAction(
-          sequence: sequence,
-          uptimeMs: at,
-          durationMs: duration == 0xffffffff ? null : duration,
-          kind: SupportActionKind.values[kind - 1],
-          outcome: SupportActionOutcome.values[outcome],
-          count: bytes[p + 18],
-          secondCount: bytes[p + 19],
-        ),
-      );
-    }
+    final history = SupportHistorySnapshot.decode(
+      bytes,
+      request,
+      lastAction: SupportActionKind.values.length,
+    );
     return SupportBoardHistory(
-      available: bytes[6] == 1,
-      omitted: d.getUint32(8, Endian.little),
-      boots: d.getUint64(12, Endian.little),
-      priorRuntimeMs: d.getUint64(20, Endian.little),
-      uptimeMs: d.getUint64(28, Endian.little),
-      savedCheckpointMs: d.getUint64(36, Endian.little),
-      automaticSleeps: d.getUint64(44, Endian.little),
-      manualSleeps: d.getUint64(52, Endian.little),
-      otherSleeps: d.getUint64(60, Endian.little),
-      saveTotal: d.getUint32(68, Endian.little),
-      savesThisBoot: d.getUint32(72, Endian.little),
-      errorsThisBoot: d.getUint32(76, Endian.little),
-      actions: List.unmodifiable(actions),
+      available: history.available,
+      boots: history.boots,
+      priorRuntimeMs: history.priorRuntimeMs,
+      uptimeMs: history.uptimeMs,
+      savedCheckpointMs: history.savedCheckpointMs,
+      automaticSleeps: history.automaticSleeps,
+      manualSleeps: history.manualSleeps,
+      otherSleeps: history.otherSleeps,
+      saveTotal: history.saveTotal,
+      savesThisBoot: history.savesThisBoot,
+      errorsThisBoot: history.errorsThisBoot,
+      omitted: history.omitted,
+      actions: List.unmodifiable(
+        history.actions.map(
+          (row) => SupportAction(
+            sequence: row.sequence,
+            uptimeMs: row.uptimeMs,
+            durationMs: row.durationMs,
+            kind: SupportActionKind.values[row.kind - 1],
+            outcome: SupportActionOutcome.values[row.outcome],
+            count: row.count,
+            secondCount: row.secondCount,
+          ),
+        ),
+      ),
       appRequestedMs: appRequestedMs,
       appReceivedMs: appReceivedMs,
       bootNonce: bootNonce,
@@ -258,18 +169,8 @@ class SupportBoardHistory {
 }
 
 SupportIncident decodeSupportIncident(Uint8List bytes, int request) {
-  final optedIn = request & 0xff000000 == 0xd1000000 && request & 0xffffff != 0;
-  if ((bytes.length != 136 && !(optedIn && bytes.length == 180)) ||
-      bytes[0] != 1 ||
-      bytes[1] != 1) {
-    throw const FormatException('Invalid support incident');
-  }
+  final extension = incidentExtension(bytes, request, panicResetReason: 4);
   final d = ByteData.sublistView(bytes);
-  if (d.getUint32(2, Endian.little) != request ||
-      bytes[18] > 1 ||
-      (bytes.length == 180 && d.getUint32(6, Endian.little) != 4)) {
-    throw const FormatException('Invalid incident request');
-  }
   final fields = <String, Object>{
     'event': 'support_incident',
     'v': 1,
@@ -307,8 +208,8 @@ SupportIncident decodeSupportIncident(Uint8List bytes, int request) {
   fields['saved'] = d.getUint32(127, Endian.little);
   fields['failed'] = d.getUint32(131, Endian.little);
   fields['be'] = bytes[135];
-  final crash = bytes.length == 180
-      ? SupportCrashEvidence.decode(Uint8List.sublistView(bytes, 136))
+  final crash = extension != null
+      ? SupportCrashEvidence.decode(extension)
       : null;
   final result = SupportIncident.tryParse(jsonEncode(fields), crash: crash);
   if (result == null) throw const FormatException('Invalid incident field');

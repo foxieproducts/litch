@@ -105,7 +105,7 @@ bool GameStateMachine::BeginUndoPrompt(
     }
 
     m_renderState.promotionConfirmation = {};
-    m_undoPromptStartMs = fxe::Millis();
+    m_undoPromptStartMs = fxc::Millis();
     m_undoPromptMetadataConfigured = true;
     m_undoPromptMoverSidePersist = moverSidePersist;
     m_undoPromptMoverPieceFen = movedPieceFen;

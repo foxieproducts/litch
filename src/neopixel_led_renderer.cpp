@@ -14,7 +14,7 @@
 #include <driver/rmt.h>
 #endif
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "logger.hpp"
 #include "modules/rgbw_auto_map.hpp"
 
@@ -94,7 +94,7 @@ PixelColor MakeBlack() {
 
 template <typename TStrip>
 bool WaitCanShowTrueBounded(TStrip& strip, const uint32_t timeoutMs) {
-    const fxe::ElapsedTime elapsed = fxe::ElapsedTime::StartNow();
+    const fxc::ElapsedTime elapsed = fxc::ElapsedTime::StartNow();
     uint32_t spins = 0;
     while (!strip.CanShow()) {
         if (elapsed.HasElapsed(timeoutMs)) {
@@ -332,7 +332,7 @@ bool NeoPixelLedRenderer::RestoreOutputPinRouting() {
 }
 
 void NeoPixelLedRenderer::LogShowFailure(const char* reason) {
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     if (!m_failureLogged || nowMs - m_lastFailureLogMs >= 1000U) {
         logger::Warn("led: %s", reason);
         m_failureLogged = true;
@@ -347,23 +347,23 @@ void NeoPixelLedRenderer::Show() {
     if (!IsOutputEnabled()) {
         return;
     }
-    m_deliveryTelemetry.OnAttempt(fxe::Millis());
+    m_deliveryTelemetry.OnAttempt(fxc::Millis());
     RmtRenderLease renderLease(m_rmtFlashArbiter);
     if (!renderLease.IsAcquired()) {
-        m_deliveryTelemetry.OnOutcome(LedDeliveryOutcome::FlashDenied, fxe::Millis());
+        m_deliveryTelemetry.OnOutcome(LedDeliveryOutcome::FlashDenied, fxc::Millis());
         return;
     }
 
     // Do not overlap Show calls; wait until the bus is ready.
     if (!WaitCanShowTrueBounded(m_boardStrip, CAN_SHOW_TIMEOUT_MS)) {
         LogShowFailure("timeout waiting CanShow before Show(board)");
-        m_deliveryTelemetry.OnOutcome(LedDeliveryOutcome::BusWaitTimedOut, fxe::Millis());
+        m_deliveryTelemetry.OnOutcome(LedDeliveryOutcome::BusWaitTimedOut, fxc::Millis());
         return;
     }
 
     if (m_splitStrips && !WaitCanShowTrueBounded(m_edgeStrip, CAN_SHOW_TIMEOUT_MS)) {
         LogShowFailure("timeout waiting CanShow before Show(edge)");
-        m_deliveryTelemetry.OnOutcome(LedDeliveryOutcome::BusWaitTimedOut, fxe::Millis());
+        m_deliveryTelemetry.OnOutcome(LedDeliveryOutcome::BusWaitTimedOut, fxc::Millis());
         return;
     }
 
@@ -373,14 +373,14 @@ void NeoPixelLedRenderer::Show() {
     const bool edgeUnchanged = !m_splitStrips || !m_edgeStrip.IsDirty();
 
     if (boardUnchanged && edgeUnchanged) {
-        m_deliveryTelemetry.OnOutcome(LedDeliveryOutcome::Unchanged, fxe::Millis());
+        m_deliveryTelemetry.OnOutcome(LedDeliveryOutcome::Unchanged, fxc::Millis());
         m_lastShowCompleted = true;
         renderLease.MarkCompleted();
         return;
     }
     // On S3, interrupts must remain enabled while starting the second RMT
     // strip so the first strip can refill its 24-symbol half every 30 us.
-    m_deliveryTelemetry.OnSubmission(fxe::Millis());
+    m_deliveryTelemetry.OnSubmission(fxc::Millis());
     const bool boardStarted = SubmitStrip(m_boardStrip, boardUnchanged);
     const bool edgeStarted = !m_splitStrips || SubmitStrip(m_edgeStrip, edgeUnchanged);
 
@@ -394,7 +394,7 @@ void NeoPixelLedRenderer::Show() {
         // scheduling during TX; the think task on core 0 continues normally.
         // Show, leases, task locks and logging stay outside this scope.
         RmtTransferSchedulingGuard schedulingGuard;
-        const fxe::ElapsedTime elapsed = fxe::ElapsedTime::StartNow();
+        const fxc::ElapsedTime elapsed = fxc::ElapsedTime::StartNow();
         while (true) {
             boardCompleted = m_boardStrip.CanShow();
             edgeCompleted = !m_splitStrips || m_edgeStrip.CanShow();
@@ -410,10 +410,10 @@ void NeoPixelLedRenderer::Show() {
 #endif
     if (!boardStarted || !edgeStarted || !boardCompleted || !edgeCompleted) {
         LogShowFailure("transfer start or completion unconfirmed");
-        m_deliveryTelemetry.OnOutcome(LedDeliveryOutcome::Unconfirmed, fxe::Millis());
+        m_deliveryTelemetry.OnOutcome(LedDeliveryOutcome::Unconfirmed, fxc::Millis());
         return;
     }
-    m_deliveryTelemetry.OnOutcome(LedDeliveryOutcome::Confirmed, fxe::Millis());
+    m_deliveryTelemetry.OnOutcome(LedDeliveryOutcome::Confirmed, fxc::Millis());
     m_lastShowCompleted = true;
     renderLease.MarkCompleted();
 }
@@ -422,7 +422,7 @@ void NeoPixelLedRenderer::Show() {
 
 #else
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace hardware {
 
@@ -467,7 +467,7 @@ void NeoPixelLedRenderer::Show() {
     if (!m_nativeOutput || !IsOutputEnabled()) return;
     m_nativeOutput->Show();
     m_lastShowCompleted = true;
-    m_deliveryTelemetry.OnOutcome(LedDeliveryOutcome::Confirmed, fxe::Millis());
+    m_deliveryTelemetry.OnOutcome(LedDeliveryOutcome::Confirmed, fxc::Millis());
 }
 
 } // namespace hardware

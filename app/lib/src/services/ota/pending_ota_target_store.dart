@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../../cortex/storage_io.dart';
 import 'ota_post_reboot_verifier.dart';
 
 abstract interface class OtaPendingTargetStore {
@@ -29,25 +30,21 @@ class FilePendingOtaTargetStore implements OtaPendingTargetStore {
   FilePendingOtaTargetStore(this.file);
 
   final File file;
-  File get _temporary => File('${file.path}.tmp');
+  File get _temporary => StagedFile(file).temporary;
   static const int _maximumBytes = 4096;
 
   @override
   Future<OtaVerificationTarget?> load() async {
-    if (await file.exists()) return _read(file);
-    if (await _temporary.exists()) return _read(_temporary);
+    if (!await confirmedMissing(file)) return _read(file);
+    if (!await confirmedMissing(_temporary)) return _read(_temporary);
     return null;
   }
 
   Future<OtaVerificationTarget> _read(File input) async {
-    final reader = await input.open();
     final List<int> bytes;
     try {
-      bytes = await reader.read(_maximumBytes + 1);
-    } finally {
-      await reader.close();
-    }
-    if (bytes.length > _maximumBytes) {
+      bytes = await readBounded(input, _maximumBytes);
+    } on FormatException {
       throw const PendingOtaTargetStoreException(
         'Stored update intent exceeds its bound.',
       );
@@ -71,7 +68,7 @@ class FilePendingOtaTargetStore implements OtaPendingTargetStore {
         'Update intent is incomplete.',
       );
     }
-    if (await _temporary.exists()) {
+    if (!await confirmedMissing(_temporary)) {
       throw const PendingOtaTargetStoreException(
         'An interrupted intent must be resolved before another transfer.',
       );
@@ -114,28 +111,26 @@ class FilePendingOtaTargetStore implements OtaPendingTargetStore {
     Map<String, Object?> payload, {
     Future<void> Function()? beforeRename,
   }) async {
-    if (await _temporary.exists()) {
+    if (!await confirmedMissing(_temporary)) {
       throw const PendingOtaTargetStoreException(
         'An interrupted intent must be resolved before another transfer.',
       );
     }
     await file.parent.create(recursive: true);
-    final output = await _temporary.open(mode: FileMode.writeOnly);
-    try {
-      await output.writeString(jsonEncode(payload));
-      await output.flush();
-    } finally {
-      await output.close();
+    final stage = StagedFile(file);
+    final bytes = utf8.encode(jsonEncode(payload));
+    if (beforeRename == null) {
+      await stage.createIntent(bytes);
+    } else {
+      await stage.replaceIntent(bytes, verifyPrimary: beforeRename);
     }
-    await beforeRename?.call();
-    await _temporary.rename(file.path);
   }
 
   Future<void> _promoteKnownExpectedTemporary(
     OtaVerificationTarget expected,
   ) async {
-    if (!await _temporary.exists()) return;
-    if (await file.exists()) {
+    if (await confirmedMissing(_temporary)) return;
+    if (!await confirmedMissing(file)) {
       final primary = await _read(file);
       if (!_same(primary, expected)) {
         throw const PendingOtaTargetStoreException(
@@ -145,7 +140,7 @@ class FilePendingOtaTargetStore implements OtaPendingTargetStore {
       // A durable primary is authoritative. Validate the staged record before
       // discarding it, then make room for this explicitly admitted successor.
       await _read(_temporary);
-      await _temporary.delete();
+      await removeFile(_temporary);
       return;
     }
 
@@ -155,7 +150,7 @@ class FilePendingOtaTargetStore implements OtaPendingTargetStore {
         'An interrupted intent must be resolved before another transfer.',
       );
     }
-    if (!await file.exists()) {
+    if (await confirmedMissing(file)) {
       await _temporary.rename(file.path);
     }
   }
@@ -179,7 +174,7 @@ class FilePendingOtaTargetStore implements OtaPendingTargetStore {
     final matching = <File>[];
     bool retained = false;
     for (final candidate in [file, _temporary]) {
-      if (!await candidate.exists()) continue;
+      if (await confirmedMissing(candidate)) continue;
       try {
         if (_same(await _read(candidate), target)) {
           matching.add(candidate);
@@ -192,7 +187,7 @@ class FilePendingOtaTargetStore implements OtaPendingTargetStore {
     }
     if (stillValid != null && !stillValid()) return false;
     for (final candidate in matching) {
-      await candidate.delete();
+      await removeFile(candidate);
     }
     if (retained) {
       throw const PendingOtaTargetStoreException(

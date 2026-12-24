@@ -107,9 +107,9 @@ class NativeSuiteTimingProcessTest(unittest.TestCase):
             (root / "litch_suite_registry.hpp").write_text(
                 "#define ALL_NATIVE_TEST_SUITES(X) " + " ".join(f"X({name})" for name in suites) + "\n"
             )
-            (root / "foxie_embedded").mkdir()
-            (root / "foxie_embedded/millis.hpp").write_text(
-                "namespace fxe { inline unsigned ManualMillisProvider() { return 0; } "
+            (root / "fxc").mkdir()
+            (root / "fxc/millis.hpp").write_text(
+                "namespace fxc { inline unsigned ManualMillisProvider() { return 0; } "
                 "inline void SetMillisProviderForTests(unsigned (*)()) {} "
                 "struct ManualMillis { static void SetNowMs(unsigned) {} }; }\n"
             )

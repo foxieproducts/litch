@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "modules/ui_types.hpp"
 #include "modules/user_input.hpp"
 
@@ -40,13 +40,13 @@ class QuickSettingsOverlayController final {
     void Reset() {
         m_p1State = HoldState{};
         m_p2State = HoldState{};
-        m_verticalInputElapsed = fxe::ElapsedTime();
+        m_verticalInputElapsed = fxc::ElapsedTime();
     }
 
     bool HandleButtonEvent(const ButtonEvent& event,
                            const bool overlayActive,
                            QuickSettingsAction& outAction) {
-        return HandleButtonEvent(event, overlayActive, outAction, fxe::Millis());
+        return HandleButtonEvent(event, overlayActive, outAction, fxc::Millis());
     }
 
     bool HandleButtonEvent(const ButtonEvent& event,
@@ -82,7 +82,7 @@ class QuickSettingsOverlayController final {
             return HandleOverlayEvent(event, outAction, eventTimeMs);
         }
 
-        m_verticalInputElapsed = fxe::ElapsedTime();
+        m_verticalInputElapsed = fxc::ElapsedTime();
         return HandleOpenButtonEvent(event,
                                      undoTapOnPress,
                                      directOpenAllowed,
@@ -96,7 +96,7 @@ class QuickSettingsOverlayController final {
 
     bool Tick(QuickSettingsAction& outAction,
               const bool directOpenAllowed) {
-        return Tick(outAction, directOpenAllowed, fxe::Millis());
+        return Tick(outAction, directOpenAllowed, fxc::Millis());
     }
 
     bool Tick(QuickSettingsAction& outAction, const bool directOpenAllowed,
@@ -141,7 +141,7 @@ class QuickSettingsOverlayController final {
     // Presentation also borrows a press buffered by mode-chord arbitration.
     // Both previews use the controller's configured threshold and original edge.
     uint8_t GetOpenHoldProgress01_255(const uint32_t pressedAtMs) const {
-        const uint32_t elapsed = fxe::Millis() - pressedAtMs;
+        const uint32_t elapsed = fxc::Millis() - pressedAtMs;
         if (m_config.holdMs == 0U || elapsed >= m_config.holdMs) return 255U;
         return static_cast<uint8_t>(
             (static_cast<uint64_t>(elapsed) * 255ULL) / m_config.holdMs);
@@ -152,11 +152,11 @@ class QuickSettingsOverlayController final {
         bool down = false;
         bool holdFired = false;
         bool holdOpenAllowed = true;
-        fxe::ElapsedTime holdElapsed;
+        fxc::ElapsedTime holdElapsed;
     };
 
-    static bool IsPressLike(const fxe::Button::Event event) {
-        return event == fxe::Button::Event::Press || event == fxe::Button::Event::Repeat;
+    static bool IsPressLike(const fxc::Button::Event event) {
+        return event == fxc::Button::Event::Press || event == fxc::Button::Event::Repeat;
     }
 
     static HoldState& StateForOwner(const UiOwner owner,
@@ -184,13 +184,13 @@ class QuickSettingsOverlayController final {
                             QuickSettingsAction& outAction,
                             const uint32_t eventTimeMs) {
         outAction.owner = event.owner;
-        outAction.isRepeat = (event.event == fxe::Button::Event::Repeat);
+        outAction.isRepeat = (event.event == fxc::Button::Event::Repeat);
         if (!IsPressLike(event.event)) {
             return true;
         }
 
         if (IsXButton(event.button)) {
-            m_verticalInputElapsed = fxe::ElapsedTime();
+            m_verticalInputElapsed = fxc::ElapsedTime();
             outAction.type = QuickSettingsActionType::CloseOverlay;
             return true;
         }
@@ -198,7 +198,7 @@ class QuickSettingsOverlayController final {
         if (event.button == UserButton::Left || event.button == UserButton::Right) {
             // Side repeats are always discarded, including those following a
             // press ignored while the user was adjusting the current value.
-            if (event.event == fxe::Button::Event::Press &&
+            if (event.event == fxc::Button::Event::Press &&
                 (!m_verticalInputElapsed.Started() ||
                  eventTimeMs - m_verticalInputElapsed.StartMs() >=
                      QUICK_SETTINGS_VERTICAL_GUARD_MS)) {
@@ -210,13 +210,13 @@ class QuickSettingsOverlayController final {
         }
 
         if (event.button == UserButton::Up) {
-            m_verticalInputElapsed = fxe::ElapsedTime(eventTimeMs);
+            m_verticalInputElapsed = fxc::ElapsedTime(eventTimeMs);
             outAction.type = QuickSettingsActionType::AdjustIncrease;
             return true;
         }
 
         if (event.button == UserButton::Down) {
-            m_verticalInputElapsed = fxe::ElapsedTime(eventTimeMs);
+            m_verticalInputElapsed = fxc::ElapsedTime(eventTimeMs);
             outAction.type = QuickSettingsActionType::AdjustDecrease;
             return true;
         }
@@ -239,7 +239,7 @@ class QuickSettingsOverlayController final {
         }
 
         HoldState& state = StateForOwner(owner, m_p1State, m_p2State);
-        if (event.event == fxe::Button::Event::Press) {
+        if (event.event == fxc::Button::Event::Press) {
             if (undoTapOnPress) {
                 state = HoldState{};
                 outAction.type = QuickSettingsActionType::UndoTap;
@@ -249,7 +249,7 @@ class QuickSettingsOverlayController final {
             state.down = true;
             state.holdFired = false;
             state.holdOpenAllowed = directOpenAllowed;
-            state.holdElapsed = fxe::ElapsedTime(eventTimeMs);
+            state.holdElapsed = fxc::ElapsedTime(eventTimeMs);
             return true;
         }
 
@@ -257,7 +257,7 @@ class QuickSettingsOverlayController final {
             return true;
         }
 
-        if (event.event == fxe::Button::Event::LongHold && !state.holdFired) {
+        if (event.event == fxc::Button::Event::LongHold && !state.holdFired) {
             state.holdFired = true;
             if (state.holdOpenAllowed && directOpenAllowed) {
                 outAction.type = QuickSettingsActionType::OpenOverlay;
@@ -266,14 +266,14 @@ class QuickSettingsOverlayController final {
             return true;
         }
 
-        if (event.event == fxe::Button::Event::Release) {
+        if (event.event == fxc::Button::Event::Release) {
             if (!state.holdFired) {
                 outAction.type = QuickSettingsActionType::UndoTap;
                 outAction.owner = owner;
             }
             state.down = false;
             state.holdFired = false;
-            state.holdElapsed = fxe::ElapsedTime();
+            state.holdElapsed = fxc::ElapsedTime();
             return true;
         }
 
@@ -310,7 +310,7 @@ class QuickSettingsOverlayController final {
     HoldState m_p1State;
     HoldState m_p2State;
 
-    fxe::ElapsedTime m_verticalInputElapsed;
+    fxc::ElapsedTime m_verticalInputElapsed;
 };
 
 } // namespace modules

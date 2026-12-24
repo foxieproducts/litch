@@ -4,7 +4,7 @@
 
 #include "logger.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/settings_store.hpp"
@@ -29,7 +29,7 @@ void Check(const bool cond, const char* msg) {
 int main() {
     std::puts("[LEGALITY_MASK_INTEGRATION] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
 
     modules::SettingsStoreConfig cfg;
     cfg.path = "build/test_legality_mask_integration.json";
@@ -40,11 +40,11 @@ int main() {
     (void)std::remove("build/test_legality_mask_integration.json.tmp");
 
     runtime::ManualClock clock(1000);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
 
     const auto advanceTime = [&](const uint32_t deltaMs) {
         clock.AdvanceMs(deltaMs);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
     };
 
     runtime::GameStateMachineConfig smCfg;

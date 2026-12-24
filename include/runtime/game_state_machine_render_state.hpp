@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <utility>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "modules/settle_animation_setting.hpp"
 #include "modules/control_led_thinking_feedback.hpp"
 #include "modules/animation_timing.hpp"
@@ -65,7 +65,7 @@ struct HintPresentationTuple {
 };
 
 struct HintRefinementPresentation {
-    fxe::ElapsedTime elapsed;
+    fxc::ElapsedTime elapsed;
     uint32_t durationMs = HINT_REFINEMENT_DURATION_MS;
     HintPresentationTuple outgoing{};
     HintPresentationTuple incoming{};
@@ -83,9 +83,9 @@ struct TurnIndicatorPresentation {
     Levels from{};
     Levels fromOther{};
     uint16_t fadeMs = 180U;
-    fxe::ElapsedTime transition;
-    fxe::ElapsedTime motion;
-    fxe::ElapsedTime otherMotion;
+    fxc::ElapsedTime transition;
+    fxc::ElapsedTime motion;
+    fxc::ElapsedTime otherMotion;
 
     Levels SampleLayer(const uint32_t nowMs, const bool other) const {
         if (!initialized) return {};
@@ -108,7 +108,7 @@ struct TurnIndicatorPresentation {
     void Request(const Cue desired, const bool black) {
         const bool handoff = initialized && previousBlack != black;
         if (initialized && cue == desired && !handoff) return;
-        const uint32_t nowMs = fxe::Millis();
+        const uint32_t nowMs = fxc::Millis();
         Levels current = Sample(nowMs);
         Levels other = SampleOther(nowMs);
         if (handoff) {
@@ -138,10 +138,10 @@ struct CpuLandingPresentation {
     uint8_t square = 255U;
     uint8_t initialAlpha = 255U;
     bool black = false;
-    fxe::ElapsedTime elapsed;
+    fxc::ElapsedTime elapsed;
     uint8_t liftedSquare = 255U;
     uint8_t liftAlpha = 255U;
-    fxe::ElapsedTime sinceLift;
+    fxc::ElapsedTime sinceLift;
 };
 
 inline uint8_t CpuPromptAlpha(const uint32_t elapsedMs) {
@@ -151,7 +151,7 @@ inline uint8_t CpuPromptAlpha(const uint32_t elapsedMs) {
 }
 
 struct AllPiecesFlashPresentation {
-    fxe::ElapsedTime elapsed;
+    fxc::ElapsedTime elapsed;
     uint32_t durationMs = 0U;
 
     bool IsActive(const uint32_t nowMs) const {
@@ -182,23 +182,23 @@ struct GameStateMachineRenderState {
 
     uint64_t initialKingPlacementPromptMask64 = 0;
     bool initialKingPlacementPromptActive = false;
-    fxe::ElapsedTime initialKingPlacementPromptElapsed;
+    fxc::ElapsedTime initialKingPlacementPromptElapsed;
 
-    fxe::ElapsedTime legalDestinationReveal;
+    fxc::ElapsedTime legalDestinationReveal;
 
     bool settleAfterglowActive = false;
     bool settleAfterglowAcceptedPlacement = false;
     bool acceptedPlacementHandoffActive = false;
-    fxe::ElapsedTime acceptedPlacementHandoffElapsed;
+    fxc::ElapsedTime acceptedPlacementHandoffElapsed;
     uint8_t settleAfterglowSquare = 255;
     bool settleAfterglowAbort = false;
-    fxe::ElapsedTime settleAfterglowElapsed;
+    fxc::ElapsedTime settleAfterglowElapsed;
 
     uint8_t settleSquare = 255;
     uint8_t promotionArrivalSquare = 255U;
     uint8_t settleAnimVariant = 0;
     bool settleAnimStartEvent = false;
-    fxe::ElapsedTime settleVisualElapsed;
+    fxc::ElapsedTime settleVisualElapsed;
     bool settleMoverSideKnown = false;
     bool settleMoverIsBlack = false;
 
@@ -221,12 +221,12 @@ struct GameStateMachineRenderState {
     modules::ControlLedThinkingPresentation thinkingControls;
     bool thinkingControlsCpu = false;
     bool hintFeedbackPending = false;
-    fxe::ElapsedTime hintFeedbackElapsed;
+    fxc::ElapsedTime hintFeedbackElapsed;
     // Removal is owned by a physical victim, independently of Hint replays.
     uint8_t hintRemovalSquare = 255U;
     uint8_t previousHintRemovalSquare = 255U;
-    fxe::ElapsedTime hintRemovalElapsed;
-    fxe::ElapsedTime previousHintRemovalElapsed;
+    fxc::ElapsedTime hintRemovalElapsed;
+    fxc::ElapsedTime previousHintRemovalElapsed;
     uint32_t hintRemovalDelayMs = 0U;
     uint32_t previousHintRemovalDelayMs = 0U;
     bool hintCancelRequested = false;
@@ -248,22 +248,22 @@ inline void ResetGameStateMachineRenderState(GameStateMachineRenderState& state,
 
     state.initialKingPlacementPromptMask64 = 0;
     state.initialKingPlacementPromptActive = false;
-    state.initialKingPlacementPromptElapsed = fxe::ElapsedTime();
+    state.initialKingPlacementPromptElapsed = fxc::ElapsedTime();
     state.legalDestinationReveal = {};
 
     state.settleAfterglowActive = false;
     state.settleAfterglowAcceptedPlacement = false;
     state.acceptedPlacementHandoffActive = false;
-    state.acceptedPlacementHandoffElapsed = fxe::ElapsedTime();
+    state.acceptedPlacementHandoffElapsed = fxc::ElapsedTime();
     state.settleAfterglowSquare = invalidSquare;
     state.settleAfterglowAbort = false;
-    state.settleAfterglowElapsed = fxe::ElapsedTime();
+    state.settleAfterglowElapsed = fxc::ElapsedTime();
 
     state.settleSquare = invalidSquare;
     state.settleAnimVariant = 0;
     state.settleAnimStartEvent = false;
     state.promotionArrivalSquare = 255U;
-    state.settleVisualElapsed = fxe::ElapsedTime();
+    state.settleVisualElapsed = fxc::ElapsedTime();
     state.settleMoverSideKnown = false;
     state.settleMoverIsBlack = false;
     state.moveTransition = MoveRenderTransition{};
@@ -284,7 +284,7 @@ inline void ResetGameStateMachineRenderState(GameStateMachineRenderState& state,
     state.thinkingControls = modules::ControlLedThinkingPresentation{};
     state.thinkingControlsCpu = false;
     state.hintFeedbackPending = false;
-    state.hintFeedbackElapsed = fxe::ElapsedTime{};
+    state.hintFeedbackElapsed = fxc::ElapsedTime{};
     state.hintRemovalSquare = 255U;
     state.previousHintRemovalSquare = 255U;
     state.hintRemovalElapsed = {};
@@ -305,7 +305,7 @@ inline void ResetGameStateMachineRenderState(GameStateMachineRenderState& state,
 inline void TriggerAllPiecesFlash(GameStateMachineRenderState& state,
                                   const uint32_t nowMs,
                                   const uint32_t durationMs) {
-    state.allPiecesFlash.elapsed = fxe::ElapsedTime(nowMs);
+    state.allPiecesFlash.elapsed = fxc::ElapsedTime(nowMs);
     state.allPiecesFlash.durationMs = (durationMs == 0U) ? 1U : durationMs;
 }
 
@@ -325,7 +325,7 @@ inline void TriggerInitialKingPlacementPrompt(
     if (state.initialKingPlacementPromptActive) {
         state.initialKingPlacementPromptElapsed.Reset();
     } else {
-        state.initialKingPlacementPromptElapsed = fxe::ElapsedTime();
+        state.initialKingPlacementPromptElapsed = fxc::ElapsedTime();
     }
 }
 
@@ -333,7 +333,7 @@ inline void CancelInitialKingPlacementPrompt(
     GameStateMachineRenderState& state) {
     state.initialKingPlacementPromptMask64 = 0ULL;
     state.initialKingPlacementPromptActive = false;
-    state.initialKingPlacementPromptElapsed = fxe::ElapsedTime();
+    state.initialKingPlacementPromptElapsed = fxc::ElapsedTime();
 }
 
 inline bool TryGetInitialKingPlacementPrompt(
@@ -369,7 +369,7 @@ inline void StartSettleAfterglow(GameStateMachineRenderState& state,
 
 inline void ClearAcceptedPlacementHandoff(GameStateMachineRenderState& state) {
     state.acceptedPlacementHandoffActive = false;
-    state.acceptedPlacementHandoffElapsed = fxe::ElapsedTime();
+    state.acceptedPlacementHandoffElapsed = fxc::ElapsedTime();
     state.settleAfterglowAcceptedPlacement = false;
 }
 
@@ -486,7 +486,7 @@ inline void BeginHintRefinement(GameStateMachineRenderState& state) {
     // Coalesce roots before fade-in, then retain the single already visible tuple.
     if (state.hintRefinement.elapsed.Started()) return;
     const auto tuple = CurrentHintPresentation(state);
-    state.hintRefinement = {fxe::ElapsedTime::StartNow(),
+    state.hintRefinement = {fxc::ElapsedTime::StartNow(),
         HINT_REFINEMENT_DURATION_MS, tuple, tuple};
 }
 
@@ -509,7 +509,7 @@ inline void AdvanceHintRefinement(HintRefinementPresentation& refinement,
         // Sampling late must neither restart nor slow its presentation clock.
         const uint32_t startedMs = refinement.elapsed.StartMs() + refinement.durationMs;
         const auto outgoing = refinement.incoming;
-        refinement = {fxe::ElapsedTime(startedMs),
+        refinement = {fxc::ElapsedTime(startedMs),
             HINT_REFINEMENT_DURATION_MS / 2U, outgoing, latest};
         if (nowMs - startedMs < refinement.durationMs) return;
     }
@@ -517,7 +517,7 @@ inline void AdvanceHintRefinement(HintRefinementPresentation& refinement,
 }
 
 inline void AdvanceHintRefinement(GameStateMachineRenderState& state) {
-    AdvanceHintRefinement(state.hintRefinement, CurrentHintPresentation(state), fxe::Millis());
+    AdvanceHintRefinement(state.hintRefinement, CurrentHintPresentation(state), fxc::Millis());
 }
 
 // Shared by synchronous state queries and immutable presentation sampling.
@@ -541,8 +541,8 @@ inline void SetHintDisplayRequested(GameStateMachineRenderState& state, const bo
     ClearHintRefinement(state);
     ++state.hintPresentationEpoch;
     state.hintDisplayRequested = requested;
-    state.hintFeedbackElapsed = requested ? fxe::ElapsedTime::StartNow()
-                                         : fxe::ElapsedTime{};
+    state.hintFeedbackElapsed = requested ? fxc::ElapsedTime::StartNow()
+                                         : fxc::ElapsedTime{};
 }
 
 inline void ToggleHintDisplayRequested(GameStateMachineRenderState& state) {
@@ -610,7 +610,7 @@ inline void ClearHintMove(GameStateMachineRenderState& state) {
     state.hintMoveValid = false;
     state.hintDuckMoveValid = false;
     state.hintFeedbackElapsed = state.hintDisplayRequested && state.hintFeedbackPending
-        ? fxe::ElapsedTime::StartNow() : fxe::ElapsedTime{};
+        ? fxc::ElapsedTime::StartNow() : fxc::ElapsedTime{};
 }
 
 inline void SetHintMoveSquares(GameStateMachineRenderState& state,

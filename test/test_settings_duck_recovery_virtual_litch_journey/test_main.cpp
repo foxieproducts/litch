@@ -3,7 +3,7 @@
 #include <cstdio>
 #include <string>
 
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "modules/duck_game_persistence.hpp"
 #include "modules/settings_store.hpp"
 
@@ -31,7 +31,7 @@ void Checkpoint(const runtime::VirtualLitchSession& board, const char* input,
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("SETTINGS_DUCK_RECOVERY_VIRTUAL_LITCH_JOURNEY");
+    fxc::test_support::TestResults results("SETTINGS_DUCK_RECOVERY_VIRTUAL_LITCH_JOURNEY");
     results.Start();
     virtual_litch_config config{};
     virtual_litch_default_config(&config);

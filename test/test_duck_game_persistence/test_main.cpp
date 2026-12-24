@@ -1,11 +1,11 @@
 #include <cstring>
 
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "modules/duck_game_persistence.hpp"
 
 namespace {
 
-void TestVariantRoundTrips(fxe::test_support::TestResults& results) {
+void TestVariantRoundTrips(fxc::test_support::TestResults& results) {
     modules::DuckGameDurableState undecided;
     char encoded[32] = {};
     results.Check(modules::EncodeDuckGameDurableState(
@@ -52,7 +52,7 @@ void TestVariantRoundTrips(fxe::test_support::TestResults& results) {
 }
 
 void TestVariantRejectsMalformedState(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     modules::DuckGameDurableState state;
     char encoded[32] = {};
     state.variant = modules::GameVariant::Duck;
@@ -86,7 +86,7 @@ void TestVariantRejectsMalformedState(
                   "terminal reason requires winner");
 }
 
-void TestUndoHistoryCodec(fxe::test_support::TestResults& results) {
+void TestUndoHistoryCodec(fxc::test_support::TestResults& results) {
     const uint8_t from[] = {18U, modules::INVALID_DUCK_SQUARE, 44U};
     const uint8_t to[] = {27U, modules::INVALID_DUCK_SQUARE, 7U};
     char encoded[32] = {};
@@ -122,7 +122,7 @@ void TestUndoHistoryCodec(fxe::test_support::TestResults& results) {
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("DUCK_GAME_PERSISTENCE");
+    fxc::test_support::TestResults results("DUCK_GAME_PERSISTENCE");
     results.Start();
     TestVariantRoundTrips(results);
     TestVariantRejectsMalformedState(results);

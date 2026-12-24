@@ -5,17 +5,30 @@ A failed, signaled or stalled suite cannot hide the remaining registered suites.
 """
 
 import os
+from pathlib import Path
 import re
 import selectors
+import shutil
 import signal
 import subprocess
+import tempfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
 from typing import NamedTuple, Optional
 
 
 class UnitTestError(RuntimeError):
     pass
+
+
+class SuiteCancelled(RuntimeError):
+    pass
+
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+MAX_SUITE_JOBS = 8
 
 
 class Case(NamedTuple):
@@ -39,12 +52,14 @@ class NativeAggregateReader:
     termination_grace = 1.0
     reap_timeout = 5.0
 
-    def __init__(self, test_runner):
+    def __init__(self, test_runner, *, cancel_event=None):
         self.test_runner = test_runner
+        self.cancel_event = cancel_event
 
     def _stop(self, process):
         # A descendant may retain the pipe after its leader has already exited.
-        previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+        previous = ({sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+                    if threading.current_thread() is threading.main_thread() else {})
         try:
             for sig in previous:
                 signal.signal(sig, signal.SIG_IGN)
@@ -63,9 +78,10 @@ class NativeAggregateReader:
             for sig, handler in previous.items():
                 signal.signal(sig, handler)
 
-    def _run(self, command, environment, timeout, *, capture=False):
+    def _run(self, command, environment, timeout, *, capture=False, cwd=None):
         process = None
-        handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+        handlers = ({sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+                    if threading.current_thread() is threading.main_thread() else {})
         pending = []
 
         def defer(signum, _frame):
@@ -81,7 +97,7 @@ class NativeAggregateReader:
                 signal.signal(sig, defer)
             process = subprocess.Popen(
                 command, env=environment, stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, start_new_session=True,
+                stderr=subprocess.STDOUT, start_new_session=True, cwd=cwd,
             )
             for sig, handler in handlers.items():
                 signal.signal(sig, handler)
@@ -94,6 +110,8 @@ class NativeAggregateReader:
             with selectors.DefaultSelector() as selector:
                 selector.register(process.stdout, selectors.EVENT_READ)
                 while selector.get_map():
+                    if self.cancel_event is not None and self.cancel_event.is_set():
+                        raise SuiteCancelled("Native suite cancelled")
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise subprocess.TimeoutExpired(command, timeout)
@@ -109,10 +127,18 @@ class NativeAggregateReader:
                             output.extend(data)
                             del output[:-self.diagnostic_limit]
                             self.test_runner.on_testing_data_output(data)
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise subprocess.TimeoutExpired(command, timeout)
-            return process.wait(timeout=remaining), bytes(output)
+            while True:
+                if self.cancel_event is not None and self.cancel_event.is_set():
+                    raise SuiteCancelled("Native suite cancelled")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                try:
+                    interval = min(remaining, 0.2) if self.cancel_event is not None else remaining
+                    return process.wait(timeout=interval), bytes(output)
+                except subprocess.TimeoutExpired:
+                    if self.cancel_event is None or time.monotonic() >= deadline:
+                        raise
         except BaseException as error:
             if isinstance(error, subprocess.TimeoutExpired):
                 error.output = bytes(output)
@@ -143,9 +169,134 @@ class NativeAggregateReader:
             raise UnitTestError("Empty or duplicate native suite registry")
         return names
 
-    def begin(self):
+    def _suite(self, name, command, environment, *, cwd=None):
+        self.test_runner.on_testing_line_output(f"[ALL_NATIVE] launch {name}\n")
+        started = time.monotonic()
+        first_case = len(self.test_runner.cases)
+        self.test_runner._native_begun = None
+        status, message = "PASS", None
+        code = None
+        output = b""
+        try:
+            code, output = self._run(
+                command, {**environment, "LITCH_NATIVE_TEST_FILTER": name},
+                self.suite_timeout, cwd=cwd,
+            )
+        except subprocess.TimeoutExpired as timeout:
+            status = "ERROR"
+            message = f"timed out after {self.suite_timeout:g}s"
+            output = timeout.output or b""
+        finally:
+            if self.test_runner._testing_output_buffer:
+                self.test_runner.on_testing_data_output("\n")
+        if status == "PASS":
+            if code < 0:
+                status = "ERROR"
+                message = f"terminated by signal {-code}"
+            elif code != 0:
+                status, message = "FAIL", f"exited with {code}"
+            elif self.test_runner._native_begun != name:
+                status = "ERROR"
+                message = "did not enter its registered body"
+            elif any(case.status in ("FAIL", "ERROR")
+                     for case in self.test_runner.cases[first_case:]):
+                status, message = "FAIL", "reported failed assertions"
+        if status != "PASS":
+            if output and not self.test_runner.verbose:
+                self.test_runner._emit(f"[ALL_NATIVE] diagnostics {name}: last {len(output)} output bytes\n")
+                self.test_runner._emit(ANSI.sub("", output.decode("utf-8", errors="replace")))
+                if not output.endswith(b"\n"):
+                    self.test_runner._emit("\n")
+            prefix = "TIMEOUT" if message.startswith("timed out") else "FAIL"
+            self.test_runner.on_testing_line_output(f"[ALL_NATIVE] {prefix}: {name} ({message})\n")
+        self.test_runner.cases.append(Case(
+            name=name, status=status, message=message,
+            duration=time.monotonic() - started,
+        ))
+        return status != "PASS"
+
+    def _parallel(self, names, command, environment, jobs):
+        if not Path(command[0]).is_absolute():
+            raise UnitTestError("Parallel native execution requires an absolute executable path")
+        cancelled = threading.Event()
+        failures = 0
+
+        with tempfile.TemporaryDirectory(prefix="litch-native-") as temporary:
+            root = Path(temporary)
+
+            def execute(name):
+                if cancelled.is_set():
+                    raise SuiteCancelled("Native suite cancelled")
+                directory = root / name
+                directory.mkdir()
+                (directory / "build").mkdir()
+                # Some suites use paths relative to the repo root. Keep their
+                # data private too, including the app's shared watchdog oracle.
+                for relative in ("test/data", "test/fixtures"):
+                    shutil.copytree(REPOSITORY / relative, directory / relative)
+                health = Path("app/test/fixtures/board_health_console.jsonl")
+                (directory / health.parent).mkdir(parents=True)
+                shutil.copyfile(REPOSITORY / health, directory / health)
+                (directory / "tmp").mkdir()
+                local_env = {**environment, **{key: str(directory / "tmp") for key in ("TMPDIR", "TMP", "TEMP")}}
+                with (directory / "output.log").open("w", encoding="utf-8") as output:
+                    child = NativeResults(command, self.test_runner.verbose, emit=output.write)
+                    reader = NativeAggregateReader(child, cancel_event=cancelled)
+                    reader.suite_timeout = self.suite_timeout
+                    reader.termination_grace = self.termination_grace
+                    reader.reap_timeout = self.reap_timeout
+                    reader.diagnostic_limit = self.diagnostic_limit
+                    try:
+                        reader._suite(name, command, local_env, cwd=directory)
+                    except (OSError, UnitTestError) as error:
+                        child.on_testing_line_output(f"[ALL_NATIVE] FAIL: {name} ({error})\n")
+                        child.cases.append(Case(name, "ERROR", str(error)))
+                return child.cases
+
+            executor = ThreadPoolExecutor(max_workers=jobs)
+            try:
+                futures = [executor.submit(execute, name) for name in names]
+                # Report in registry order even when workers finish out of order.
+                for name, future in zip(names, futures):
+                    while True:
+                        try:
+                            cases = future.result(timeout=0.2)
+                            break
+                        except FutureTimeout:
+                            if future.done():
+                                cases = future.result()
+                                break
+                            continue
+                    with (root / name / "output.log").open(encoding="utf-8") as output:
+                        for line in output:
+                            self.test_runner._emit(line)
+                    self.test_runner.cases.extend(cases)
+                    failures += cases[-1].status != "PASS"
+            finally:
+                cancelled.set()
+                # A second interrupt must not strand worker process groups.
+                handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+                try:
+                    for sig in handlers:
+                        signal.signal(sig, signal.SIG_IGN)
+                    executor.shutdown(wait=True, cancel_futures=True)
+                finally:
+                    for sig, handler in handlers.items():
+                        signal.signal(sig, handler)
+        return failures
+
+    def begin(self, suite_jobs=1):
         if os.name != "posix":
             raise UnitTestError("Native aggregate supervision requires macOS or Linux")
+        if not isinstance(suite_jobs, int) or not 1 <= suite_jobs <= MAX_SUITE_JOBS:
+            raise UnitTestError(f"Native suite jobs must be between 1 and {MAX_SUITE_JOBS}")
+        if suite_jobs > 1:
+            if os.getenv("LITCH_NATIVE_TEST_FILTER"):
+                raise UnitTestError("Parallel execution requires the unfiltered aggregate")
+            for key in ("LITCH_UPDATE_HEALTH_FIXTURE", "LITCH_FACTORY_PLAYBACK_PATH",
+                        "LITCH_FACTORY_MINIMAL_PLAYBACK_PATH"):
+                if key in os.environ:
+                    raise UnitTestError(f"Use serial mode for fixture output with {key}")
         previous_term = signal.getsignal(signal.SIGTERM)
 
         def interrupted(signum, _frame):
@@ -171,57 +322,10 @@ class NativeAggregateReader:
                 if selected not in names:
                     raise UnitTestError(f"No native suite matched {selected!r}")
                 names = [selected]
-            failures = 0
-            for name in names:
-                self.test_runner.on_testing_line_output(f"[ALL_NATIVE] launch {name}\n")
-                started = time.monotonic()
-                first_case = len(self.test_runner.cases)
-                self.test_runner._native_begun = None
-                status, message = "PASS", None
-                code = None
-                output = b""
-                try:
-                    code, output = self._run(
-                        command, {**environment, "LITCH_NATIVE_TEST_FILTER": name},
-                        self.suite_timeout,
-                    )
-                except subprocess.TimeoutExpired as timeout:
-                    status = "ERROR"
-                    message = f"timed out after {self.suite_timeout:g}s"
-                    output = timeout.output or b""
-                finally:
-                    if self.test_runner._testing_output_buffer:
-                        self.test_runner.on_testing_data_output("\n")
-                if status == "PASS":
-                    if code < 0:
-                        status = "ERROR"
-                        message = f"terminated by signal {-code}"
-                    elif code != 0:
-                        status, message = "FAIL", f"exited with {code}"
-                    elif self.test_runner._native_begun != name:
-                        status = "ERROR"
-                        message = "did not enter its registered body"
-                    elif any(case.status in ("FAIL", "ERROR")
-                             for case in self.test_runner.cases[first_case:]):
-                        status, message = "FAIL", "reported failed assertions"
-                if status != "PASS":
-                    failures += 1
-                    if output and not self.test_runner.verbose:
-                        print(
-                            f"[ALL_NATIVE] diagnostics {name}: last {len(output)} output bytes"
-                        )
-                        print(ANSI.sub("", output.decode("utf-8", errors="replace")),
-                              end="")
-                        if not output.endswith(b"\n"):
-                            print()
-                    prefix = "TIMEOUT" if message.startswith("timed out") else "FAIL"
-                    self.test_runner.on_testing_line_output(
-                        f"[ALL_NATIVE] {prefix}: {name} ({message})\n"
-                    )
-                self.test_runner.cases.append(Case(
-                    name=name, status=status, message=message,
-                    duration=time.monotonic() - started,
-                ))
+            if suite_jobs == 1:
+                failures = sum(self._suite(name, command, environment) for name in names)
+            else:
+                failures = self._parallel(names, command, environment, suite_jobs)
             self.test_runner.on_testing_line_output(
                 f"[ALL_NATIVE] failures={failures}\n" if failures else "[ALL_NATIVE] ok\n"
             )
@@ -230,12 +334,17 @@ class NativeAggregateReader:
 
 
 class NativeResults:
-    def __init__(self, command, verbose=False):
+    def __init__(self, command, verbose=False, *, emit=None):
         self.command = command
         self.verbose = verbose
         self.cases = []
         self._native_begun = None
         self._testing_output_buffer = b""
+        self._emit = emit or self._print
+
+    @staticmethod
+    def _print(text):
+        print(text, end="", flush=True)
 
     def on_testing_data_output(self, data):
         if isinstance(data, str):
@@ -256,12 +365,12 @@ class NativeResults:
             "[FAIL]", "[ALL_NATIVE] FAIL:", "[ALL_NATIVE] failures=", "[ALL_NATIVE] begin ",
             "[ALL_NATIVE] launch ", "[ALL_NATIVE] TIMEOUT:", "[ALL_NATIVE] suite ",
         )):
-            print(line, end="", flush=True)
+            self._emit(line)
 
-    def run(self, aggregate, timeout=120):
+    def run(self, aggregate, timeout=120, suite_jobs=1):
         reader = NativeAggregateReader(self)
         if aggregate:
-            reader.begin()
+            reader.begin(suite_jobs=suite_jobs)
         else:
             code, output = reader._run(self.command, dict(os.environ), timeout)
             if self._testing_output_buffer:

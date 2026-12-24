@@ -126,7 +126,7 @@ bool TrySummarizeMaterial(const char* fen, MaterialSummary& outSummary, char* bo
 
 } // namespace
 
-bool TryBuildFenPositionKey4(const char* fen, fxe::FixedString<96>& outKey) {
+bool TryBuildFenPositionKey4(const char* fen, fxc::FixedString<96>& outKey) {
     outKey.Clear();
 
     if (fen == nullptr || fen[0] == '\0') {
@@ -189,7 +189,7 @@ uint8_t CountThreefoldRepetition(const char* currentFen,
 }
 
 bool SameClassicRepetitionPosition(const char* leftFen, const char* rightFen) {
-    fxe::FixedString<96> left, right;
+    fxc::FixedString<96> left, right;
     if (!TryBuildFenPositionKey4(leftFen, left) ||
         !TryBuildFenPositionKey4(rightFen, right)) return false;
     if (left.Equals(right.View())) return true;

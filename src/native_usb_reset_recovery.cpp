@@ -15,7 +15,7 @@
 #include <soc/usb_struct.h>
 #include <tusb.h>
 #include <atomic>
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace {
 constexpr uint32_t NATIVE_USB_HOST_RECONNECT_DELAY_MS = 500U;
@@ -181,7 +181,7 @@ void BeginNativeUsbResetRecovery() {
     if (reason != ESP_RST_SW && reason != ESP_RST_DEEPSLEEP)
         return;
     (void)tud_disconnect();
-    g_detachedAtMs = fxe::Millis();
+    g_detachedAtMs = fxc::Millis();
     g_warmRecoveryPending = true;
 #endif
 }
@@ -189,7 +189,7 @@ void PollNativeUsbResetRecovery() {
 #if defined(ARDUINO) && defined(LITCH_HW_VARIANT_S3) && defined(ARDUINO_USB_MODE) && !(ARDUINO_USB_MODE)
     if (g_stage == TaskStage::Idle && g_irqState.load(std::memory_order_acquire) == IrqState::Held) {
         (void)tud_disconnect();
-        g_detachedAtMs = fxe::Millis();
+        g_detachedAtMs = fxc::Millis();
         g_warmRecoveryPending = false;
         g_taskGeneration = g_generation.load(std::memory_order_acquire);
         g_stage = TaskStage::Drain;
@@ -234,7 +234,7 @@ void PollNativeUsbResetRecovery() {
     }
     if (g_stage == TaskStage::Acknowledge) {
         if (g_acknowledged.load(std::memory_order_acquire) != g_taskGeneration ||
-            static_cast<uint32_t>(fxe::Millis() - g_detachedAtMs) < NATIVE_USB_HOST_RECONNECT_DELAY_MS)
+            static_cast<uint32_t>(fxc::Millis() - g_detachedAtMs) < NATIVE_USB_HOST_RECONNECT_DELAY_MS)
             return;
         // This SDK owner clears pending GINT without reallocating its IRQ.
         // Its normal branch attaches internally after cleanup and the dwell.
@@ -268,7 +268,7 @@ void PollNativeUsbResetRecovery() {
         g_stage = TaskStage::Idle;
         return;
     }
-    if (g_warmRecoveryPending && static_cast<uint32_t>(fxe::Millis() - g_detachedAtMs) >= NATIVE_USB_HOST_RECONNECT_DELAY_MS) {
+    if (g_warmRecoveryPending && static_cast<uint32_t>(fxc::Millis() - g_detachedAtMs) >= NATIVE_USB_HOST_RECONNECT_DELAY_MS) {
         (void)tud_connect();
         g_warmRecoveryPending = false;
     }

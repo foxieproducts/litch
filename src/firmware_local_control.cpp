@@ -203,7 +203,7 @@ void ShowBoardControlFeedback(FirmwareSystem& sys,
         sys.stateMachine.TriggerAllPiecesFlash(1000U);
     }
     sys.edgeCue.Show(
-        feedback.edgeCue, modules::UiOwner::None, fxe::Millis());
+        feedback.edgeCue, modules::UiOwner::None, fxc::Millis());
 }
 
 } // namespace

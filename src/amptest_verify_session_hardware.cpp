@@ -147,7 +147,7 @@ void VerifySession::ApplyCurrentHardwareState() {
     const bool ambientShouldBeOn = CurrentAmbientShouldBeOn();
     const bool railShouldBeOn = CurrentRailShouldBeOn();
 
-    firmware_internal::RefreshLedPowerSourceStatus(sys, fxe::Millis(), true);
+    firmware_internal::RefreshLedPowerSourceStatus(sys, fxc::Millis(), true);
     sys.ledPowerLimitMa = firmware_internal::GetActiveLedCurrentLimitMa(sys);
 
     if (!m_appliedAmbientKnown || ambientShouldBeOn != m_appliedAmbientOn) {

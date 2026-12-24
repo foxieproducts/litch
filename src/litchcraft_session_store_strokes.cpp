@@ -1,6 +1,6 @@
 #include "modules/litchcraft_session.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace modules {
 
@@ -114,7 +114,7 @@ LitchcraftSession::Status LitchcraftSession::ApplyStoreCanvas(
     } else {
         // Admission chose this frame; a second sample could select its successor.
         SetAnimationPlaying(false);
-        m_streamPausedAtMs = fxe::Millis();
+        m_streamPausedAtMs = fxc::Millis();
     }
     if (action == Stream::CanvasAction::Fill) {
         SelectTool(false, payload[1U], {payload[2U], payload[3U], payload[4U]},
@@ -181,7 +181,7 @@ LitchcraftSession::Status LitchcraftSession::ApplyStoreFrameEdit(
         m_pendingPhysicalHistoryFrame = source;
         m_pendingPhysicalHistoryRevision = m_storeGuardRevision;
         SetAnimationPlaying(false);
-        m_streamPausedAtMs = fxe::Millis();
+        m_streamPausedAtMs = fxc::Millis();
         (void)m_frameStream->Request(source);
         WakeStreamedStorage();
         return Status::Busy;
@@ -201,7 +201,7 @@ LitchcraftSession::Status LitchcraftSession::ApplyStoreFrameEdit(
         EndStroke();
         m_storeGuardRevision = revision;
         SetAnimationPlaying(false);
-        m_streamPausedAtMs = fxe::Millis();
+        m_streamPausedAtMs = fxc::Millis();
         if (result == Stream::GuardedEditResult::Changed) WakeStreamedStorage();
         m_activity = true;
         return Status::Ok;
@@ -217,7 +217,7 @@ LitchcraftSession::Status LitchcraftSession::ApplyStoreFrameEdit(
     m_pendingPhysicalHistoryFrame = source;
     m_pendingPhysicalHistoryRevision = m_storeGuardRevision;
     SetAnimationPlaying(false);
-    m_streamPausedAtMs = fxe::Millis();
+    m_streamPausedAtMs = fxc::Millis();
     WakeStreamedStorage();
     return CompleteStoreStructural();
 }

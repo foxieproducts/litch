@@ -2516,6 +2516,119 @@ void main() {
     );
   }
 
+  testWidgets('wake settings share help only while each switch is enabled', (
+    tester,
+  ) async {
+    const sharedHelp =
+        'Lorsqu’elle est activée, l’échiquier consomme un peu plus d’énergie en veille.';
+    final service = _FakeLitchBleService(
+      settings: [
+        ..._defaultSettings,
+        const LitchSetting(
+          key: 'MOTION_WAKE_ENABLED',
+          type: 'bool',
+          category: 'hardware',
+          value: false,
+          defaultValue: false,
+        ),
+        const LitchSetting(
+          key: 'PIECE_WAKE_ENABLED',
+          type: 'bool',
+          category: 'hardware',
+          value: true,
+          defaultValue: true,
+        ),
+      ],
+    );
+    addTearDown(service.dispose);
+    await tester.pumpWidget(
+      localizationHarness(
+        locale: const Locale('fr'),
+        home: Scaffold(
+          body: SettingsScreen(
+            bleService: service,
+            boardId: 'board-1',
+            enableAppConsole: false,
+            onEnableAppConsoleChanged: (_) async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _openSettingsPage(tester, 'advanced');
+    final pieceCard = find.byKey(
+      const ValueKey('setting:PIECE_WAKE_ENABLED'),
+    );
+    final motionCard = find.byKey(
+      const ValueKey('setting:MOTION_WAKE_ENABLED'),
+    );
+    final Finder pieceHelp = find.descendant(
+      of: pieceCard,
+      matching: find.text(sharedHelp),
+    );
+    final Finder motionHelp = find.descendant(
+      of: motionCard,
+      matching: find.text(sharedHelp),
+    );
+    expect(pieceCard, findsOneWidget);
+    expect(motionCard, findsOneWidget);
+    expect(find.text('Réveil au déplacement d’une pièce'), findsOneWidget);
+    expect(pieceHelp, findsOneWidget);
+    expect(motionHelp, findsNothing);
+    expect(service.settingWrites, isEmpty);
+    final editor = find.byKey(
+      const ValueKey('setting-editor:PIECE_WAKE_ENABLED'),
+    );
+    await tester.ensureVisible(editor);
+    await tester.tap(editor);
+    await tester.pumpAndSettle();
+    expect(pieceHelp, findsNothing);
+    expect(motionHelp, findsNothing);
+    expect(service.settingWrites.single.key, 'PIECE_WAKE_ENABLED');
+    expect(service.settingWrites.single.value, isFalse);
+    final motionEditor = find.byKey(
+      const ValueKey('setting-editor:MOTION_WAKE_ENABLED'),
+    );
+    await tester.ensureVisible(motionEditor);
+    await tester.tap(motionEditor);
+    await tester.pumpAndSettle();
+    expect(motionHelp, findsOneWidget);
+    expect(pieceHelp, findsNothing);
+    final pieceEditor = find.byKey(
+      const ValueKey('setting-editor:PIECE_WAKE_ENABLED'),
+    );
+    await tester.ensureVisible(pieceEditor);
+    await tester.tap(pieceEditor);
+    await tester.pumpAndSettle();
+    expect(pieceHelp, findsOneWidget);
+    expect(motionHelp, findsOneWidget);
+    service.emitSettingValue('MOTION_WAKE_ENABLED', false);
+    await tester.pumpAndSettle();
+    expect(motionHelp, findsNothing);
+    expect(pieceHelp, findsOneWidget);
+    service.emitSettingValue('PIECE_WAKE_ENABLED', false);
+    await tester.pumpAndSettle();
+    expect(pieceHelp, findsNothing);
+    expect(
+      service.settingWrites.map((write) => (write.key, write.value)),
+      [
+        ('PIECE_WAKE_ENABLED', false),
+        ('MOTION_WAKE_ENABLED', true),
+        ('PIECE_WAKE_ENABLED', true),
+      ],
+    );
+    service.connectionController.add(
+      const ConnectionStateUpdate(
+        deviceId: 'board-1',
+        connectionState: DeviceConnectionState.disconnected,
+        failure: null,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(pieceCard, findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final scale in [1.0, 2.0]) {
     testWidgets(
       'startup choice retains accessibility identity during delayed extension at $scale',
@@ -10333,6 +10446,10 @@ void main() {
             ? _withValue(setting, 85)
             : setting;
       }).toList();
+      // The fake connection stream only drives the UI. Retire the real
+      // session owner as a native disconnect does before installing B.
+      await service.disconnect();
+      expect((await openingA)?.isActivated, isFalse);
       service.debugSetConnectedDevice('board-b');
       service.activeBoardId = 'board-b';
       service.connectionController.add(
@@ -10345,6 +10462,7 @@ void main() {
       final openingB = service.openConnectionSession('board-b');
       await tester.pump();
       expect((await openingB)?.isActivated, isTrue);
+      expect(await openingB, isNot(same(await openingA)));
       expect(service.productReady, isTrue);
       await tester.pumpWidget(harness(service, boardId: 'board-b'));
       await tester.pumpAndSettle();
@@ -10374,7 +10492,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(service.settingWrites, hasLength(1));
       expect(service.settingWrites.single.deviceId, 'board-b');
-      expect(service.settingWrites.single.key, 'P1_PIECE_WHEEL');
+      // The logical Player 1 control writes the assigned physical end.
+      expect(service.settingWrites.single.key, 'P1_END_PIECE_WHEEL');
+      expect(service.settingWrites.single.value, 43);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await service.disconnect();
+      expect((await openingB)?.isActivated, isFalse);
     } finally {
       semantics.dispose();
     }

@@ -18,10 +18,10 @@
 
 #include "firmware/litchcraft_artwork_storage.hpp"
 #include "firmware/litchcraft_frame_file.hpp"
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/checksum.hpp"
-#include "foxie_embedded/settings_store.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/checksum.hpp"
+#include "fxc/settings_store.hpp"
+#include "fxc/millis.hpp"
 #include "freertos/task.h"
 #include "current_line_memory_storage.hpp"
 #include "modules/current_game_log_persistence.hpp"
@@ -308,7 +308,7 @@ struct DirectAdvancedLane {
         return {
             this,
             [](void*, const JsonDocument&, uint32_t&) {
-                return fxe::SettingsStore::AsyncSaveAdmission::Rejected;
+                return fxc::SettingsStore::AsyncSaveAdmission::Rejected;
             },
             [](void* context, const uint32_t receipt) {
                 auto& self = *static_cast<DirectAdvancedLane*>(context);
@@ -342,20 +342,20 @@ struct DirectAdvancedLane {
                uint32_t& receipt) {
                 auto& self = *static_cast<DirectAdvancedLane*>(context);
                 if (self.receipt != 0U) {
-                    return fxe::SettingsStore::AsyncSaveAdmission::Deferred;
+                    return fxc::SettingsStore::AsyncSaveAdmission::Deferred;
                 }
                 receipt = self.receipt = 1U;
                 self.outcome = self.storage.Save(bytes, size)
                     ? Persistence::SaveOutcome::Saved
                     : Persistence::SaveOutcome::Failed;
-                return fxe::SettingsStore::AsyncSaveAdmission::Accepted;
+                return fxc::SettingsStore::AsyncSaveAdmission::Accepted;
             }};
     }
 };
 
 modules::LitchcraftPersistence::AdvancedRecordStatus RestoreAdvanced(
     MemoryStorage& memory, uint32_t& marker) {
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_artwork_reboot.json";
     modules::SettingsStore settings(config);
     (void)settings.Load();
@@ -381,7 +381,7 @@ void RunPromotionPowerLossRecovery() {
     constexpr uint32_t NEW_MARKER = 83U;
     MemoryStorage seed;
     {
-        fxe::SettingsStoreConfig config;
+        fxc::SettingsStoreConfig config;
         config.path = "build/test_litchcraft_artwork_seed.json";
         modules::SettingsStore settings(config);
         (void)settings.Load();
@@ -394,11 +394,11 @@ void RunPromotionPowerLossRecovery() {
         persistence.ConfigureAdvancedStorage(*activation);
         Check(lane.storage.SetCurrentKnowledge(Knowledge::InvalidOrMissing),
               "empty boot source permits its first transaction");
-        fxe::ManualMillis::SetNowMs(0U);
+        fxc::ManualMillis::SetNowMs(0U);
         Check(persistence.SetAdvancedDocument(
                   AdvancedDocument(OLD_MARKER), true),
               "old validated artwork enters the production envelope owner");
-        fxe::ManualMillis::SetNowMs(5000U);
+        fxc::ManualMillis::SetNowMs(5000U);
         persistence.Update();
         persistence.Update();
         Check(!persistence.HasFailure() && !seed.files[0U].empty(),
@@ -414,7 +414,7 @@ void RunPromotionPowerLossRecovery() {
         memory.files[0U].back() ^= 0x80U;
         memory.files[1U] = oldEnvelope;
         DirectAdvancedLane lane(memory);
-        fxe::SettingsStoreConfig config;
+        fxc::SettingsStoreConfig config;
         config.path = "build/test_litchcraft_artwork_recovered_save.json";
         modules::SettingsStore settings(config);
         (void)settings.Load();
@@ -430,12 +430,12 @@ void RunPromotionPowerLossRecovery() {
                       OLD_MARKER &&
                   lane.storage.SetCurrentKnowledge(Knowledge::InvalidOrMissing),
               "corrupt Current recovers explicit validated LastGood knowledge");
-        fxe::ManualMillis::SetNowMs(100U);
+        fxc::ManualMillis::SetNowMs(100U);
         Check(persistence.SetAdvancedDocument(
                   AdvancedDocument(NEW_MARKER), true),
               "new edit remains admissible after scoped recovery");
         memory.faultPoint = fault;
-        fxe::ManualMillis::SetNowMs(5100U);
+        fxc::ManualMillis::SetNowMs(5100U);
         persistence.Update();
         persistence.Update();
         uint32_t restoredMarker = 0U;
@@ -462,7 +462,7 @@ void RunPromotionPowerLossRecovery() {
         memory.faultPoint = fault;
         const auto newer = AdvancedDocument(NEW_MARKER);
         auto activation = std::make_unique<Persistence::AdvancedStorage>();
-        fxe::SettingsStoreConfig config;
+        fxc::SettingsStoreConfig config;
         config.path = "build/test_litchcraft_artwork_clean_save.json";
         modules::SettingsStore settings(config);
         (void)settings.Load();
@@ -474,10 +474,10 @@ void RunPromotionPowerLossRecovery() {
         Check(persistence.RestoreAdvanced() ==
                   Persistence::AdvancedRecordStatus::Valid,
               "clean fault fixture restores validated Current");
-        fxe::ManualMillis::SetNowMs(100U);
+        fxc::ManualMillis::SetNowMs(100U);
         Check(persistence.SetAdvancedDocument(newer, true),
               "clean fault fixture accepts newer artwork");
-        fxe::ManualMillis::SetNowMs(5100U);
+        fxc::ManualMillis::SetNowMs(5100U);
         persistence.Update();
         persistence.Update();
         uint32_t restoredMarker = 0U;
@@ -600,7 +600,7 @@ void ArtworkTaskDelay(const uint32_t ms) {
     std::this_thread::yield();
 }
 void ArtworkTaskDelete(TaskHandle_t) {}
-TickType_t ArtworkTickCount() { return fxe::Millis(); }
+TickType_t ArtworkTickCount() { return fxc::Millis(); }
 TaskHandle_t ArtworkCurrentTaskHandle() {
     return std::this_thread::get_id() == worker_fixture::worker.get_id()
         ? reinterpret_cast<TaskHandle_t>(1U) : nullptr;
@@ -672,7 +672,7 @@ using UBaseType_t = uint32_t;
 // The aggregate gets this real SDK observer from the Arduino save fixture.
 // Standalone worker runs retain that same owner; POSIX file work must never
 // escape into an unmodeled partition operation.
-extern "C" int64_t esp_timer_get_time() { return int64_t(fxe::Millis()) * 1000; }
+extern "C" int64_t esp_timer_get_time() { return int64_t(fxc::Millis()) * 1000; }
 extern "C" esp_err_t __real_esp_partition_read(const esp_partition_t*, size_t, void*, size_t) { std::abort(); }
 extern "C" esp_err_t __real_esp_partition_write(const esp_partition_t*, size_t, const void*, size_t) { std::abort(); }
 extern "C" esp_err_t __real_esp_partition_erase_range(const esp_partition_t*, size_t, size_t) { std::abort(); }
@@ -716,7 +716,7 @@ bool CorruptStoredFramePayload(const char* const path,
             std::fread(header.data(), 1U, header.size(), file) ==
                 header.size();
         if (!valid) break;
-        const uint16_t encodedBytes = fxe::ReadU16LE(header.data());
+        const uint16_t encodedBytes = fxc::ReadU16LE(header.data());
         if (index == localFrame) {
             uint8_t byte = 0U;
             const long payloadOffset = static_cast<long>(
@@ -787,9 +787,9 @@ void RunPredecessorPlaybackWorkerLane() {
     Check(seed.Commit(token) == store::Status::Ok,
           "predecessor worker seed commits");
 
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_predecessor_playback_worker.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "predecessor worker fixture loads settings");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(config);
@@ -876,7 +876,7 @@ void RunReverseSnapshotCreditPrefetch() {
     worker_fixture::stopping = false;
     worker_fixture::paused = false;
     worker_fixture::atWait.store(false);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
 
     firmware::LitchcraftFrameFile frameFiles;
     Check(frameFiles.Remove(), "reverse prefetch starts with blank banks");
@@ -906,9 +906,9 @@ void RunReverseSnapshotCreditPrefetch() {
     Check(seed.CurrentBodyBytes() > 4U * 170U,
           "reverse prefetch fixture spans more than four receipts");
 
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_reverse_prefetch_worker.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "reverse prefetch settings load");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(config);
@@ -923,9 +923,9 @@ void RunReverseSnapshotCreditPrefetch() {
     snapshot[0U] = 0x4dU;
     snapshot[1U] = 2U;
     snapshot[2U] = store::STORE_SNAPSHOT;
-    fxe::WriteU32LE(SESSION, snapshot.data() + 3U);
-    fxe::WriteU16LE(1U, snapshot.data() + 7U);
-    fxe::WriteU32LE(1U, snapshot.data() + 9U);
+    fxc::WriteU32LE(SESSION, snapshot.data() + 3U);
+    fxc::WriteU16LE(1U, snapshot.data() + 7U);
+    fxc::WriteU32LE(1U, snapshot.data() + 9U);
     Check(queue.Enqueue(snapshot.data(), snapshot.size(), 1U),
           "reverse prefetch request enqueues");
     const store::StoreProjection projection{SESSION, 0U, 3U, true, false};
@@ -949,7 +949,7 @@ void RunReverseSnapshotCreditPrefetch() {
         if (!worker.PeekLitchcraftFrameResponse(
                 response.data(), response.size(), responseSize)) break;
         if (responseSize <= 60U || response[2U] != store::STORE_SNAPSHOT_CHUNK ||
-            fxe::ReadU32LE(response.data() + 28U) != expectedCursor) break;
+            fxc::ReadU32LE(response.data() + 28U) != expectedCursor) break;
         expectedCursor += static_cast<uint32_t>(responseSize - 60U);
         if (ready < 3U) {
             worker.AcceptLitchcraftFrameResponse();
@@ -959,8 +959,8 @@ void RunReverseSnapshotCreditPrefetch() {
     Check(ready == 4U && expectedCursor >= 4U * 170U,
           "one worker service fills four ordered reverse credits without a wake");
     auto resumed = snapshot;
-    fxe::WriteU16LE(2U, resumed.data() + 7U);
-    fxe::WriteU32LE(verifiedCursor, resumed.data() + 13U);
+    fxc::WriteU16LE(2U, resumed.data() + 7U);
+    fxc::WriteU32LE(verifiedCursor, resumed.data() + 13U);
     Check(queue.Enqueue(resumed.data(), resumed.size(), 2U),
           "read interruption queues a new request at the verified cursor");
     worker.NotifyLitchcraftFrameIngress(queue, projection, OWNER);
@@ -974,11 +974,11 @@ void RunReverseSnapshotCreditPrefetch() {
         responseSize = 0U;
         return worker.PeekLitchcraftFrameResponse(
                    response.data(), response.size(), responseSize) &&
-            fxe::ReadU16LE(response.data() + 11U) == 2U &&
+            fxc::ReadU16LE(response.data() + 11U) == 2U &&
             worker_fixture::atWait.load();
     }, "reverse read resumes at the verified cursor");
     Check(response[2U] == store::STORE_SNAPSHOT_CHUNK &&
-              fxe::ReadU32LE(response.data() + 28U) == verifiedCursor,
+              fxc::ReadU32LE(response.data() + 28U) == verifiedCursor,
           "new read replaces the old suffix without a cursor gap");
     worker.NotifyLitchcraftFrameIngress(queue, projection, OWNER + 1U);
     responseSize = 0U;
@@ -1002,7 +1002,7 @@ void NormalFirstSnapshotWindowDrainRefillsWithoutNewRequest() {
     worker_fixture::atWait.store(false);
     worker_fixture::holdTimedFallback.store(false);
     worker_fixture::heldFallbackWaits.store(0U);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     firmware::LitchcraftFrameFile files;
     Check(files.Remove(), "normal refill isolates production frame banks");
     store::FrameStore seed(files.StoreOps());
@@ -1026,8 +1026,8 @@ void NormalFirstSnapshotWindowDrainRefillsWithoutNewRequest() {
               encoded == expected.size() && expected.size() > 4U * 438U,
           "normal saved body necessarily outlives its first four-response window");
     files.CloseCachedHandles();
-    fxe::SettingsStoreConfig config; config.path = "build/test_snapshot_normal_refill.json";
-    fxe::SettingsStore settings(config); Check(settings.Load(), "normal refill settings load");
+    fxc::SettingsStoreConfig config; config.path = "build/test_snapshot_normal_refill.json";
+    fxc::SettingsStore settings(config); Check(settings.Load(), "normal refill settings load");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(config); Check((worker.SetStorageAccessTestHook(&hardware::ArtworkTestArbiter::ObserveStorage, &arbiter), worker.Begin(settings)), "normal refill starts actual worker");
     worker.NotifyLitchcraftFrameRuntimeReady();
@@ -1037,7 +1037,7 @@ void NormalFirstSnapshotWindowDrainRefillsWithoutNewRequest() {
             worker_fixture::atWait.load();
     }, "normal boot recovery presents its saved first frame");
     virtual_litch_config virtualConfig{}; virtual_litch_default_config(&virtualConfig);
-    virtualConfig.initial_time_ms = fxe::Millis();
+    virtualConfig.initial_time_ms = fxc::Millis();
     virtualConfig.hardware = VIRTUAL_LITCH_HARDWARE_V3;
     runtime::VirtualLitchSession board(virtualConfig);
     board.ObserveBootHallMask(0U);
@@ -1063,8 +1063,8 @@ void NormalFirstSnapshotWindowDrainRefillsWithoutNewRequest() {
     constexpr uint32_t OWNER = 91U;
     const uint32_t SESSION = board.Litchcraft().SessionId();
     std::array<uint8_t, 17U> request{{0x4dU, 2U, store::STORE_SNAPSHOT}};
-    fxe::WriteU32LE(SESSION, request.data() + 3U); fxe::WriteU16LE(1U, request.data() + 7U);
-    fxe::WriteU32LE(1U, request.data() + 9U);
+    fxc::WriteU32LE(SESSION, request.data() + 3U); fxc::WriteU16LE(1U, request.data() + 7U);
+    fxc::WriteU32LE(1U, request.data() + 9U);
     Check(queue.Enqueue(request.data(), request.size(), 1U), "one normal Snapshot request enters production");
     const store::StoreProjection projection{SESSION, 0U, 3U, true, false};
     worker.NotifyLitchcraftFrameIngress(queue, projection, OWNER);
@@ -1095,10 +1095,10 @@ void NormalFirstSnapshotWindowDrainRefillsWithoutNewRequest() {
             size = 0U;
             if (!worker.PeekLitchcraftFrameResponse(response.data(), response.size(), size)) break;
             Check(size > 60U && response[2U] == store::STORE_SNAPSHOT_CHUNK && response[13U] == 0U &&
-                      fxe::ReadU32LE(response.data() + 7U) == 1U &&
-                      fxe::ReadU32LE(response.data() + 20U) == expected.size() &&
-                      fxe::ReadU32LE(response.data() + 24U) == fxe::Crc32(expected.data(), expected.size()) &&
-                      fxe::ReadU32LE(response.data() + 28U) == received.size(),
+                      fxc::ReadU32LE(response.data() + 7U) == 1U &&
+                      fxc::ReadU32LE(response.data() + 20U) == expected.size() &&
+                      fxc::ReadU32LE(response.data() + 24U) == fxc::Crc32(expected.data(), expected.size()) &&
+                      fxc::ReadU32LE(response.data() + 28U) == received.size(),
                   "each consumed response retains authoritative identity and contiguous cursor");
             Check(worker.IsLitchcraftBulkTransferActive(),
                   "prepared snapshot tail stays bulk until the final counted response is handed off");
@@ -1121,12 +1121,12 @@ void NormalFirstSnapshotWindowDrainRefillsWithoutNewRequest() {
             break;
         }
         bool notified = false;
-        const uint32_t start = fxe::Millis();
+        const uint32_t start = fxc::Millis();
         {
             std::lock_guard<std::mutex> lock(worker_fixture::mutex);
             notified = worker_fixture::notified;
             Check(notified, "normal first-window drain must notify refill without another request");
-            fxe::ManualMillis::AdvanceMs(10U);
+            fxc::ManualMillis::AdvanceMs(10U);
             worker_fixture::paused = false;
             worker_fixture::changed.notify_all();
         }
@@ -1143,8 +1143,8 @@ void NormalFirstSnapshotWindowDrainRefillsWithoutNewRequest() {
         }
         std::printf("[NORMAL_SNAPSHOT_REFILL] window=%u cursor=%zu notified=%u next=%u "
                     "controlled_ms=%u fallback_denied=%u\n", windows, received.size(), notified, next,
-                    fxe::Millis() - start, worker_fixture::heldFallbackWaits.load());
-        Check(next && fxe::Millis() - start <= 10U && worker_fixture::heldFallbackWaits.load() != 0U,
+                    fxc::Millis() - start, worker_fixture::heldFallbackWaits.load());
+        Check(next && fxc::Millis() - start <= 10U && worker_fixture::heldFallbackWaits.load() != 0U,
               "normal refill meets controlled deadline without100ms fallback or resumed Snapshot");
         if (!next) { delivered = false; break; }
     }
@@ -1158,21 +1158,21 @@ void NormalFirstSnapshotWindowDrainRefillsWithoutNewRequest() {
                 !worker_fixture::notified && worker_fixture::atWait.load();
         }, "complete read and any legitimate mode/playback bookkeeping converge");
         // Existing cancellation path must still outrank a buffered fresh read.
-        fxe::WriteU16LE(2U, request.data() + 7U);
+        fxc::WriteU16LE(2U, request.data() + 7U);
         Check(queue.Enqueue(request.data(), request.size(), 2U), "control case starts another read");
         worker.NotifyLitchcraftFrameIngress(queue, projection, OWNER);
         worker_fixture::Wait([&] { size = 0U; return worker.PeekLitchcraftFrameResponse(response.data(), response.size(), size) &&
-            fxe::ReadU16LE(response.data() + 11U) == 2U && worker_fixture::atWait.load(); }, "control window ready");
+            fxc::ReadU16LE(response.data() + 11U) == 2U && worker_fixture::atWait.load(); }, "control window ready");
         { std::lock_guard<std::mutex> lock(worker_fixture::mutex); worker_fixture::paused = true; }
         worker.NotifyLitchcraftFrameIngress(queue, projection, OWNER + 1U);
         Check(!worker.PeekLitchcraftFrameResponse(response.data(), response.size(), size),
               "replacement owner immediately revokes buffered previous-read responses");
         std::array<uint8_t, 9U> cancel{{0x4dU, 2U, store::STORE_CANCEL}};
-        fxe::WriteU32LE(SESSION, cancel.data() + 3U); fxe::WriteU16LE(7U, cancel.data() + 7U);
+        fxc::WriteU32LE(SESSION, cancel.data() + 3U); fxc::WriteU16LE(7U, cancel.data() + 7U);
         worker.NotifyLitchcraftFramePriority(cancel.data(), cancel.size(), OWNER + 1U);
         { std::lock_guard<std::mutex> lock(worker_fixture::mutex); worker_fixture::paused = false; worker_fixture::changed.notify_all(); }
         worker_fixture::Wait([&] { size = 0U; return worker.PeekLitchcraftFrameResponse(response.data(), response.size(), size) &&
-            response[2U] == store::STORE_STATE && fxe::ReadU16LE(response.data() + 11U) == 7U &&
+            response[2U] == store::STORE_STATE && fxc::ReadU16LE(response.data() + 11U) == 7U &&
             worker_fixture::atWait.load(); }, "priority Cancel progresses after owner replacement");
         Check(response[13U] == static_cast<uint8_t>(store::WireStatus::Incomplete),
               "priority Cancel reports no active upload instead of stalling behind readback");
@@ -1193,7 +1193,7 @@ void RunFrameSaveFailureRetryWorkerLane() {
     worker_fixture::stopping = false;
     worker_fixture::paused = false;
     worker_fixture::atWait.store(false);
-    fxe::ManualMillis::SetNowMs(20000U);
+    fxc::ManualMillis::SetNowMs(20000U);
 
     firmware::LitchcraftFrameFile frameFiles;
     Check(frameFiles.Remove(), "save retry fixture starts from blank banks");
@@ -1216,9 +1216,9 @@ void RunFrameSaveFailureRetryWorkerLane() {
     Check(seed.Commit(token) == store::Status::Ok,
           "save retry fixture commits its source artwork");
 
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_frame_save_retry_worker.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "save retry fixture loads settings");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(config);
@@ -1262,7 +1262,7 @@ void RunFrameSaveFailureRetryWorkerLane() {
         ::rename(savedRoot, blockedRoot) == 0;
     Check(stream.DisplayedIndex() == 2U && blockedRootRestored,
           "failed save preserves the displayed frame and releases the fault");
-    fxe::ManualMillis::SetNowMs(22000U);
+    fxc::ManualMillis::SetNowMs(22000U);
     worker_fixture::Wait([&] {
         return stream.TryPresentRequested() && stream.DisplayedIndex() == 3U &&
             worker_fixture::atWait.load();
@@ -1312,9 +1312,9 @@ void RunUnpublishedResponseWorkerLane() {
           "response lease fixture publishes its baseline");
     const uint32_t bodyBytes = seed.CurrentBodyBytes();
     const uint32_t bodyCrc = seed.CurrentBodyCrc32();
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_response_worker.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "response lease fixture loads settings");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(config);
@@ -1331,8 +1331,8 @@ void RunUnpublishedResponseWorkerLane() {
     modules::BleOtaChunkQueue queue;
     Check(queue.Begin(), "response lease queue starts");
     std::array<uint8_t, 10U> inspect{0x4dU, 2U, 1U};
-    fxe::WriteU32LE(SESSION, inspect.data() + 3U);
-    fxe::WriteU16LE(1U, inspect.data() + 7U);
+    fxc::WriteU32LE(SESSION, inspect.data() + 3U);
+    fxc::WriteU16LE(1U, inspect.data() + 7U);
     inspect[9U] = store::RESIDENT_LISTING_PROBE;
     Check(queue.Enqueue(inspect.data(), inspect.size(), 1U),
           "response lease queues Inspect");
@@ -1348,9 +1348,9 @@ void RunUnpublishedResponseWorkerLane() {
     const size_t inspectSize = responseSize;
     worker.AcceptLitchcraftFrameResponse();
     std::array<uint8_t, 17U> snapshot{0x4dU, 2U, store::STORE_SNAPSHOT};
-    fxe::WriteU32LE(SESSION, snapshot.data() + 3U);
-    fxe::WriteU16LE(2U, snapshot.data() + 7U);
-    fxe::WriteU32LE(1U, snapshot.data() + 9U);
+    fxc::WriteU32LE(SESSION, snapshot.data() + 3U);
+    fxc::WriteU16LE(2U, snapshot.data() + 7U);
+    fxc::WriteU32LE(1U, snapshot.data() + 9U);
     arbiter.BlockNextFlash();
     Check(queue.Enqueue(snapshot.data(), snapshot.size(), 2U),
           "response lease queues Snapshot");
@@ -1372,7 +1372,7 @@ void RunUnpublishedResponseWorkerLane() {
         }, "response lease drains one bounded read window");
         Check(response[2U] == store::STORE_SNAPSHOT_CHUNK &&
                   response[13U] == 0U &&
-                  fxe::ReadU32LE(response.data() + 28U) == downloaded.size() &&
+                  fxc::ReadU32LE(response.data() + 28U) == downloaded.size() &&
                   responseSize == 60U + std::min<size_t>(438U,
                       bodyBytes - downloaded.size()),
               "prefetched maximum-size responses retain exact ordered cursors");
@@ -1382,20 +1382,20 @@ void RunUnpublishedResponseWorkerLane() {
         worker.AcceptLitchcraftFrameResponse();
     }
     Check(downloaded.size() == bodyBytes &&
-              fxe::Crc32(downloaded.data(), downloaded.size()) == bodyCrc,
+              fxc::Crc32(downloaded.data(), downloaded.size()) == bodyCrc,
           "full credit-window drains reproduce the exact committed body");
     // A priority request arriving during read I/O retires the old visibility.
     // Snapshot-only Cancel currently returns Incomplete; it must still run,
     // rather than be hidden behind the response that was being prepared.
-    fxe::WriteU16LE(3U, snapshot.data() + 7U);
+    fxc::WriteU16LE(3U, snapshot.data() + 7U);
     arbiter.BlockNextFlash();
     Check(queue.Enqueue(snapshot.data(), snapshot.size(), 3U),
           "response lease queues interrupted read");
     worker.NotifyLitchcraftFrameIngress(queue, projection, OWNER);
     arbiter.WaitForBlockedFlash();
     std::array<uint8_t, 9U> cancel{0x4dU, 2U, store::STORE_CANCEL};
-    fxe::WriteU32LE(SESSION, cancel.data() + 3U);
-    fxe::WriteU16LE(3U, cancel.data() + 7U);
+    fxc::WriteU32LE(SESSION, cancel.data() + 3U);
+    fxc::WriteU16LE(3U, cancel.data() + 7U);
     worker.NotifyLitchcraftFramePriority(cancel.data(), cancel.size(), OWNER);
     arbiter.ReleaseBlockedFlash();
     worker_fixture::Wait([&] {
@@ -1407,7 +1407,7 @@ void RunUnpublishedResponseWorkerLane() {
               response[13U] == static_cast<uint8_t>(store::WireStatus::Incomplete),
           "priority outcome supersedes the response prepared before Cancel");
     worker.AcceptLitchcraftFrameResponse();
-    fxe::WriteU16LE(4U, snapshot.data() + 7U);
+    fxc::WriteU16LE(4U, snapshot.data() + 7U);
     arbiter.BlockNextFlash();
     Check(queue.Enqueue(snapshot.data(), snapshot.size(), 4U),
           "response lease queues a read from the retiring connection");
@@ -1415,7 +1415,7 @@ void RunUnpublishedResponseWorkerLane() {
     arbiter.WaitForBlockedFlash();
     modules::BleOtaChunkQueue replacement;
     Check(replacement.Begin(), "replacement connection queue starts");
-    fxe::WriteU16LE(5U, inspect.data() + 7U);
+    fxc::WriteU16LE(5U, inspect.data() + 7U);
     Check(replacement.Enqueue(inspect.data(), inspect.size(), 1U),
           "replacement connection queues its own Inspect");
     worker.NotifyLitchcraftFrameIngress(replacement, projection, OWNER + 1U);
@@ -1429,7 +1429,7 @@ void RunUnpublishedResponseWorkerLane() {
             worker_fixture::atWait.load();
     }, "replacement connection receives its own response");
     Check(response[2U] == store::STORE_STATE && response[13U] == 0U &&
-              fxe::ReadU16LE(response.data() + 11U) == 5U &&
+              fxc::ReadU16LE(response.data() + 11U) == 5U &&
               !worker.ReplayLitchcraftFrameResponse(4U, OWNER),
           "old read bytes and Query cannot cross the owner lifetime boundary");
     worker.AcceptLitchcraftFrameResponse();
@@ -1454,9 +1454,9 @@ void RunFreshStoreEntryWorkerJourney() {
         firmware::LitchcraftFrameFile::DEFAULT_ROOT0_PATH;
     (void)::rmdir(root0);
     Check(files.Remove(), "fresh journey starts with no Store root");
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_fresh_entry_worker.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "fresh journey loads settings");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(config);
@@ -1541,8 +1541,8 @@ void RunFreshStoreEntryWorkerJourney() {
     inspect[0U] = 0x4dU;
     inspect[1U] = 2U;
     inspect[2U] = 1U; // Store Inspect
-    fxe::WriteU32LE(readSession, inspect.data() + 3U);
-    fxe::WriteU16LE(1U, inspect.data() + 7U);
+    fxc::WriteU32LE(readSession, inspect.data() + 3U);
+    fxc::WriteU16LE(1U, inspect.data() + 7U);
     inspect[9U] = store::RESIDENT_LISTING_PROBE;
     Check(readQueue.Enqueue(inspect.data(), inspect.size(), 1U),
           "app Inspect queues during the pending physical Enter root");
@@ -1569,14 +1569,14 @@ void RunFreshStoreEntryWorkerJourney() {
     worker.AcceptLitchcraftFrameResponse();
     Check(::rmdir(root0) == 0,
           "fresh journey removes its temporary root-write fault");
-    fxe::ManualMillis::SetNowMs(fxe::Millis() + 2000U);
+    fxc::ManualMillis::SetNowMs(fxc::Millis() + 2000U);
     worker.NotifyLitchcraftFramePlayback();
     worker_fixture::Wait([&] {
         return stream.Generation() == 1U &&
                !worker.LitchcraftFrameModeSavePending() &&
                worker_fixture::atWait.load();
     }, "fresh Store retries after transient root failure");
-    fxe::WriteU16LE(2U, inspect.data() + 7U);
+    fxc::WriteU16LE(2U, inspect.data() + 7U);
     Check(readQueue.Enqueue(inspect.data(), inspect.size(), 2U),
           "app retries Inspect after the visible storage error");
     worker.NotifyLitchcraftFrameIngress(
@@ -1586,15 +1586,15 @@ void RunFreshStoreEntryWorkerJourney() {
         return worker.PeekLitchcraftFrameResponse(
                    readResponse.data(), readResponse.size(),
                    readResponseSize) &&
-               fxe::ReadU16LE(readResponse.data() + 11U) == 2U &&
+               fxc::ReadU16LE(readResponse.data() + 11U) == 2U &&
                worker_fixture::atWait.load();
     }, "retried Inspect sees the entered Store root");
     const uint32_t inspectedGeneration =
-        fxe::ReadU32LE(readResponse.data() + 7U);
+        fxc::ReadU32LE(readResponse.data() + 7U);
     Check(readResponse[2U] == store::STORE_STATE &&
               readResponse[13U] == 0U &&
               inspectedGeneration == 1U &&
-              fxe::ReadU16LE(readResponse.data() + 15U) == 1U,
+              fxc::ReadU16LE(readResponse.data() + 15U) == 1U,
           "Inspect observes the committed one-frame root after Enter");
     std::puts("[FRESH_STORE_ENTRY_JOURNEY] root-retry | "
               "Inspect=frame1/generation1 next=Snapshot");
@@ -1603,9 +1603,9 @@ void RunFreshStoreEntryWorkerJourney() {
     snapshot[0U] = 0x4dU;
     snapshot[1U] = 2U;
     snapshot[2U] = store::STORE_SNAPSHOT;
-    fxe::WriteU32LE(readSession, snapshot.data() + 3U);
-    fxe::WriteU16LE(3U, snapshot.data() + 7U);
-    fxe::WriteU32LE(inspectedGeneration, snapshot.data() + 9U);
+    fxc::WriteU32LE(readSession, snapshot.data() + 3U);
+    fxc::WriteU16LE(3U, snapshot.data() + 7U);
+    fxc::WriteU32LE(inspectedGeneration, snapshot.data() + 9U);
     Check(readQueue.Enqueue(snapshot.data(), snapshot.size(), 3U),
           "app Snapshot requests the inspected Store generation");
     worker.NotifyLitchcraftFrameIngress(
@@ -1615,16 +1615,16 @@ void RunFreshStoreEntryWorkerJourney() {
         return worker.PeekLitchcraftFrameResponse(
                    readResponse.data(), readResponse.size(),
                    readResponseSize) &&
-               fxe::ReadU16LE(readResponse.data() + 11U) == 3U &&
+               fxc::ReadU16LE(readResponse.data() + 11U) == 3U &&
                worker_fixture::atWait.load();
     }, "snapshot of the just-inspected root responds without conflict");
     Check(readResponse[2U] == store::STORE_SNAPSHOT_CHUNK &&
               readResponse[13U] == 0U &&
-              fxe::ReadU32LE(readResponse.data() + 7U) ==
+              fxc::ReadU32LE(readResponse.data() + 7U) ==
                   inspectedGeneration,
           "near-immediate Inspect to Snapshot reads one stable generation");
     const uint32_t snapshotBytes =
-        fxe::ReadU32LE(readResponse.data() + 20U);
+        fxc::ReadU32LE(readResponse.data() + 20U);
     uint32_t received = static_cast<uint32_t>(readResponseSize - 60U);
     worker.AcceptLitchcraftFrameResponse();
     while (received < snapshotBytes) {
@@ -1633,12 +1633,12 @@ void RunFreshStoreEntryWorkerJourney() {
             return worker.PeekLitchcraftFrameResponse(
                        readResponse.data(), readResponse.size(),
                        readResponseSize) &&
-                   fxe::ReadU16LE(readResponse.data() + 11U) == 3U &&
+                   fxc::ReadU16LE(readResponse.data() + 11U) == 3U &&
                    worker_fixture::atWait.load();
         }, "fresh snapshot continues through the verified body");
         Check(readResponse[2U] == store::STORE_SNAPSHOT_CHUNK &&
                   readResponse[13U] == 0U &&
-                  fxe::ReadU32LE(readResponse.data() + 28U) == received &&
+                  fxc::ReadU32LE(readResponse.data() + 28U) == received &&
                   readResponseSize > 60U,
               "snapshot suffix retains its inspected generation and cursor");
         if (readResponseSize <= 60U) break;
@@ -1772,7 +1772,7 @@ void RunDevelopmentFormatResetWorkerJourney() {
     worker_fixture::stopping = false;
     worker_fixture::paused = false;
     worker_fixture::atWait.store(false);
-    fxe::ManualMillis::SetNowMs(20000U);
+    fxc::ManualMillis::SetNowMs(20000U);
     File files;
     Check(files.Remove(), "development reset starts with isolated artwork files");
     {
@@ -1790,7 +1790,7 @@ void RunDevelopmentFormatResetWorkerJourney() {
     Check(ops.read(ops.context, 0U, root.data(), root.size()),
           "development reset reads its committed production root");
     root[2U] = '5'; root[4U] = 5U;
-    fxe::WriteU32LE(fxe::Crc32(root.data(), root.size() - 4U),
+    fxc::WriteU32LE(fxc::Crc32(root.data(), root.size() - 4U),
                     root.data() + root.size() - 4U);
     Check(ops.write(ops.context, 0U, root.data(), root.size()) && ops.sync(ops.context),
           "development reset seeds the recognized CRC-valid LC5 root");
@@ -1805,10 +1805,10 @@ void RunDevelopmentFormatResetWorkerJourney() {
     const auto rootBefore = ResidentFileBytes(File::DEFAULT_ROOT0_PATH);
     const auto bodyBefore = ResidentFileBytes(File::DEFAULT_BODY0_PATH);
     const auto orphanBefore = ResidentFileBytes(File::DEFAULT_BODY1_PATH);
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_development_reset.json";
     (void)::unlink(config.path);
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "development reset loads isolated settings");
     settings.Doc()["FEN"] = "8/8/8/8/8/8/4K3/7k w - - 0 1";
     settings.Doc()["BRIGHTNESS"] = 13U;
@@ -1904,7 +1904,7 @@ void RunPrelaunchRootIoFailureWorkerCountercheck() {
     worker_fixture::stopping = false;
     worker_fixture::paused = false;
     worker_fixture::atWait.store(false);
-    fxe::ManualMillis::SetNowMs(20000U);
+    fxc::ManualMillis::SetNowMs(20000U);
     File files;
     Check(files.Remove(), "root I/O countercheck starts isolated files");
     {
@@ -1921,7 +1921,7 @@ void RunPrelaunchRootIoFailureWorkerCountercheck() {
     Check(ops.read(ops.context, 0U, root.data(), root.size()),
           "root I/O countercheck reads seed root");
     root[2U] = '5'; root[4U] = 5U; root[6U] = 1U;
-    fxe::WriteU32LE(fxe::Crc32(root.data(), root.size() - 4U),
+    fxc::WriteU32LE(fxc::Crc32(root.data(), root.size() - 4U),
                     root.data() + root.size() - 4U);
     Check(ops.write(ops.context, layout::Layout::RootOffset(1U, 0U), root.data(), root.size()) &&
               ops.sync(ops.context), "root I/O countercheck seeds recognized old alternate root");
@@ -1932,9 +1932,9 @@ void RunPrelaunchRootIoFailureWorkerCountercheck() {
     Check(::unlink(File::DEFAULT_ROOT0_PATH) == 0 &&
               ::mkdir(File::DEFAULT_ROOT0_PATH, 0700) == 0,
           "root I/O countercheck forces a real filesystem read failure");
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_prelaunch_io.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "root I/O countercheck loads settings");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(config);
@@ -1967,7 +1967,7 @@ void RunCorruptStoreReplacementWorkerJourney(const bool retryRoot) {
     worker_fixture::stopping = false;
     worker_fixture::paused = false;
     worker_fixture::atWait.store(false);
-    fxe::ManualMillis::SetNowMs(20000U);
+    fxc::ManualMillis::SetNowMs(20000U);
     firmware::LitchcraftFrameFile files;
     Check(files.Remove(), "corrupt journey starts with isolated Store files");
     const char* const root = firmware::LitchcraftFrameFile::DEFAULT_ROOT0_PATH;
@@ -1987,9 +1987,9 @@ void RunCorruptStoreReplacementWorkerJourney(const bool retryRoot) {
                 bytes.size() && std::fgetc(current) == EOF && bytes == damaged;
         return std::fclose(current) == 0 && same;
     };
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_corrupt_replacement_worker.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "corrupt journey loads settings");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(config);
@@ -2071,23 +2071,23 @@ void RunCorruptStoreReplacementWorkerJourney(const bool retryRoot) {
         responseSize = 0U;
         worker_fixture::Wait([&] {
             return worker.PeekLitchcraftFrameResponse(response.data(), response.size(),
-                       responseSize) && fxe::ReadU16LE(response.data() + 11U) == request &&
+                       responseSize) && fxc::ReadU16LE(response.data() + 11U) == request &&
                    worker_fixture::atWait.load();
         }, "corrupt journey receives fenced Store response");
     };
     std::array<uint8_t, 10U> inspect{{0x4dU, 2U, 1U}};
-    fxe::WriteU32LE(session, inspect.data() + 3U);
-    fxe::WriteU16LE(1U, inspect.data() + 7U);
+    fxc::WriteU32LE(session, inspect.data() + 3U);
+    fxc::WriteU16LE(1U, inspect.data() + 7U);
     inspect[9U] = store::RESIDENT_LISTING_PROBE;
     enqueue(inspect.data(), inspect.size());
     waitResponse(1U);
     Check(response[2U] == store::STORE_STATE && response[13U] == 0U &&
-              fxe::ReadU32LE(response.data() + 7U) == 0U &&
-              fxe::ReadU16LE(response.data() + 15U) == 0U && rootUnchanged(),
+              fxc::ReadU32LE(response.data() + 7U) == 0U &&
+              fxc::ReadU16LE(response.data() + 15U) == 0U && rootUnchanged(),
           "corrupt active Store permits observational Inspect for explicit replacement");
     std::printf("[CORRUPT_STORE_REPLACEMENT_JOURNEY] Inspect status=%u frames=%u generation=%lu\n",
-                response[13U], fxe::ReadU16LE(response.data() + 15U),
-                static_cast<unsigned long>(fxe::ReadU32LE(response.data() + 7U)));
+                response[13U], fxc::ReadU16LE(response.data() + 15U),
+                static_cast<unsigned long>(fxc::ReadU32LE(response.data() + 7U)));
     worker.AcceptLitchcraftFrameResponse();
     if (response[13U] != 0U) { stop(); return; }
 
@@ -2105,19 +2105,19 @@ void RunCorruptStoreReplacementWorkerJourney(const bool retryRoot) {
               "corrupt journey encodes canonical 256-frame artwork");
         const size_t offset = body.size();
         body.resize(offset + store::WIRE_RECORD_HEADER_BYTES + size);
-        fxe::WriteU16LE(static_cast<uint16_t>(size), body.data() + offset);
-        fxe::WriteU32LE(fxe::Crc32(encoded.data(), size), body.data() + offset + 2U);
+        fxc::WriteU16LE(static_cast<uint16_t>(size), body.data() + offset);
+        fxc::WriteU32LE(fxc::Crc32(encoded.data(), size), body.data() + offset + 2U);
         std::copy_n(encoded.data(), size, body.data() + offset + store::WIRE_RECORD_HEADER_BYTES);
         previous = frame;
     }
     std::array<uint8_t, 53U> begin{{0x4dU, 2U, store::STORE_BEGIN}};
-    fxe::WriteU32LE(session, begin.data() + 3U);
-    fxe::WriteU16LE(TRANSFER, begin.data() + 7U);
-    fxe::WriteU32LE(static_cast<uint32_t>(body.size()), begin.data() + 13U);
-    fxe::WriteU32LE(fxe::Crc32(body.data(), body.size()), begin.data() + 17U);
-    fxe::WriteU16LE(store::FRAME_COUNT, begin.data() + 21U);
+    fxc::WriteU32LE(session, begin.data() + 3U);
+    fxc::WriteU16LE(TRANSFER, begin.data() + 7U);
+    fxc::WriteU32LE(static_cast<uint32_t>(body.size()), begin.data() + 13U);
+    fxc::WriteU32LE(fxc::Crc32(body.data(), body.size()), begin.data() + 17U);
+    fxc::WriteU16LE(store::FRAME_COUNT, begin.data() + 21U);
     begin[23U] = 3U;
-    fxe::WriteU32LE(1U, begin.data() + 25U);
+    fxc::WriteU32LE(1U, begin.data() + 25U);
     begin[24U] = 0x15U; // Invalid reserved bit, then active/paused predecessor records.
     enqueue(begin.data(), begin.size());
     waitResponse(TRANSFER);
@@ -2140,7 +2140,7 @@ void RunCorruptStoreReplacementWorkerJourney(const bool retryRoot) {
         std::array<uint8_t, 413U> chunk{};
         std::copy_n(begin.data(), 9U, chunk.data());
         chunk[2U] = store::STORE_CHUNK;
-        fxe::WriteU32LE(static_cast<uint32_t>(offset), chunk.data() + 9U);
+        fxc::WriteU32LE(static_cast<uint32_t>(offset), chunk.data() + 9U);
         std::copy_n(body.data() + offset, count, chunk.data() + 13U);
         enqueue(chunk.data(), 13U + count);
         worker_fixture::Wait([&] {
@@ -2169,7 +2169,7 @@ void RunCorruptStoreReplacementWorkerJourney(const bool retryRoot) {
     std::array<uint8_t, 13U> commit{};
     std::copy_n(begin.data(), 9U, commit.data());
     commit[2U] = store::STORE_COMMIT;
-    fxe::WriteU32LE(static_cast<uint32_t>(body.size()), commit.data() + 9U);
+    fxc::WriteU32LE(static_cast<uint32_t>(body.size()), commit.data() + 9U);
     enqueue(commit.data(), commit.size());
     if (retryRoot) {
         worker_fixture::Wait([&] { return worker.LitchcraftFrameCommitPending() &&
@@ -2185,14 +2185,14 @@ void RunCorruptStoreReplacementWorkerJourney(const bool retryRoot) {
               "clear refuses an irrevocably accepted Commit publication");
         Check(worker.BlockLitchcraftFrameRootWritesForTest(false),
               "corrupt journey releases root publication fault");
-        fxe::ManualMillis::SetNowMs(fxe::Millis() + 2000U);
+        fxc::ManualMillis::SetNowMs(fxc::Millis() + 2000U);
         worker.NotifyLitchcraftFrameIngress(queue, projection, OWNER);
     }
     waitResponse(TRANSFER);
     Check(response[13U] == 0U && !worker.LitchcraftFrameCommitPending(),
           "corrupt replacement receives durable Commit acknowledgement");
     worker.AcceptLitchcraftFrameResponse();
-    fxe::ManualMillis::SetNowMs(fxe::Millis() + 2000U);
+    fxc::ManualMillis::SetNowMs(fxc::Millis() + 2000U);
     worker.NotifyLitchcraftFramePlayback();
     worker_fixture::Wait([&] {
         return !worker.LitchcraftFrameModeSavePending() &&
@@ -2217,16 +2217,16 @@ void RunCorruptStoreReplacementWorkerJourney(const bool retryRoot) {
                 retryRoot ? "retry-durable" : "immediate-durable");
 
     std::array<uint8_t, 17U> snapshot{{0x4dU, 2U, store::STORE_SNAPSHOT}};
-    fxe::WriteU32LE(session, snapshot.data() + 3U);
-    fxe::WriteU16LE(20U, snapshot.data() + 7U);
-    fxe::WriteU32LE(stream.Generation(), snapshot.data() + 9U);
+    fxc::WriteU32LE(session, snapshot.data() + 3U);
+    fxc::WriteU16LE(20U, snapshot.data() + 7U);
+    fxc::WriteU32LE(stream.Generation(), snapshot.data() + 9U);
     enqueue(snapshot.data(), snapshot.size());
     std::vector<uint8_t> downloaded;
     do {
         waitResponse(20U);
         Check(response[2U] == store::STORE_SNAPSHOT_CHUNK && response[13U] == 0U &&
                   responseSize > 60U &&
-                  fxe::ReadU32LE(response.data() + 28U) == downloaded.size(),
+                  fxc::ReadU32LE(response.data() + 28U) == downloaded.size(),
               "reverse256 snapshot uses exact authoritative cursor and successful response");
         if (responseSize <= 60U) { stop(); return; }
         downloaded.insert(downloaded.end(), response.begin() + 60U,
@@ -2236,7 +2236,7 @@ void RunCorruptStoreReplacementWorkerJourney(const bool retryRoot) {
     Check(downloaded == body, "production worker reverse sync returns identical canonical256 artwork");
     const auto readTiming = worker.GetDiagnostics();
     Check(readTiming.storageReadState == 7U && readTiming.storageReadBytes >= 256U * layout::FRAME_SLOT_BYTES &&
-              readTiming.storageReadCalls != 0U && readTiming.storageReadHash == fxe::Crc32(body.data(), body.size()),
+              readTiming.storageReadCalls != 0U && readTiming.storageReadHash == fxc::Crc32(body.data(), body.size()),
           "actual reverse Store producer records complete request-local file bytes and canonical CRC");
 
     const uint32_t priorGeneration = stream.Generation();
@@ -2256,8 +2256,8 @@ void RunCorruptStoreReplacementWorkerJourney(const bool retryRoot) {
     }
     Check(worker.RequestLitchcraftFrameClear() && stream.FrameCount() == 0U,
           "console clear retires live artwork immediately before worker flash");
-    fxe::WriteU16LE(42U, begin.data() + 7U);
-    fxe::WriteU32LE(priorGeneration, begin.data() + 9U);
+    fxc::WriteU16LE(42U, begin.data() + 7U);
+    fxc::WriteU32LE(priorGeneration, begin.data() + 9U);
     enqueue(begin.data(), begin.size());
     const uint32_t newerEpoch = retryRoot ? queue.AdvanceEpoch() : 0U;
     Check(worker.LitchcraftFrameClearPending(), "queued clear retains its lifecycle barrier");
@@ -2379,9 +2379,9 @@ void RunNoRootReentryRaceWorkerLane() {
     worker_fixture::atWait.store(false);
     firmware::LitchcraftFrameFile files;
     Check(files.Remove(), "reentry race starts with no Store root");
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_no_root_reentry_worker.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "reentry race loads settings");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(config);
@@ -2446,7 +2446,7 @@ std::vector<uint8_t> ResidentRgb(const char* const encoded, const size_t size,
         rgb.push_back(static_cast<uint8_t>(accumulator >> bits));
         accumulator &= bits == 0U ? 0U : (1U << bits) - 1U;
     }
-    Check(rgb.size() == size && fxe::Crc32(rgb.data(), rgb.size()) == crc,
+    Check(rgb.size() == size && fxc::Crc32(rgb.data(), rgb.size()) == crc,
           "resident lifetime corpus matches exact app RGB payload");
     return rgb;
 }
@@ -2514,13 +2514,13 @@ void RunSettingsReadDiagnosticWorkerJourney() {
     using Worker = firmware::ArtworkSettingsPersistenceWorker;
     worker_fixture::notified = false; worker_fixture::stopping = false;
     worker_fixture::paused = false; worker_fixture::atWait.store(false);
-    fxe::ManualMillis::SetNowMs(60000U);
+    fxc::ManualMillis::SetNowMs(60000U);
     firmware::LitchcraftFrameFile files;
     Check(files.Remove(), "readonly worker starts with no artwork fixture");
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_settings_read_diagnostic_worker.json";
     (void)::unlink(config.path);
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "readonly worker loads its live settings owner");
     settings.Doc()["FEN"] = "8/8/8/8/8/8/4K3/7k w - - 0 1";
     settings.Doc()["BRIGHTNESS"] = 13U;
@@ -2599,7 +2599,7 @@ void RunBoundedIngressWorkerJourney() {
     Check(::mkdir("build", 0777) == 0 || errno == EEXIST, "bounded ingress fixture directory exists");
     worker_fixture::notified = worker_fixture::stopping = false;
     worker_fixture::paused = true; worker_fixture::atWait.store(false);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     firmware::LitchcraftFrameFile files; Check(files.Remove(), "bounded ingress isolates frame banks");
     store::FrameStore baseline(files.StoreOps()); store::Manifest saved{};
     saved.frameCount = 1U; saved.active = true; store::TransactionToken savedToken{};
@@ -2609,8 +2609,8 @@ void RunBoundedIngressWorkerJourney() {
         baseline.Commit(savedToken) == store::Status::Ok,
         "bounded ingress starts with a real prior resident to preserve");
     const uint32_t priorGeneration = baseline.Generation();
-    fxe::SettingsStoreConfig config; config.path = "build/test_bounded_ingress.json";
-    fxe::SettingsStore settings(config); Check(settings.Load(), "bounded ingress loads settings");
+    fxc::SettingsStoreConfig config; config.path = "build/test_bounded_ingress.json";
+    fxc::SettingsStore settings(config); Check(settings.Load(), "bounded ingress loads settings");
     modules::BleOtaChunkQueue queue; Check(queue.Begin(), "bounded ingress starts actual domain FIFO");
     struct Model {
         std::mutex mutex; std::condition_variable changed;
@@ -2619,7 +2619,7 @@ void RunBoundedIngressWorkerJourney() {
         uint32_t frames = 0U;
         void AfterWrite() {
             if (!active.load()) return;
-            fxe::ManualMillis::AdvanceMs(100U);
+            fxc::ManualMillis::AdvanceMs(100U);
             std::unique_lock<std::mutex> lock(mutex);
             ++frames; waiting = true; changed.notify_all();
             if (!changed.wait_for(lock, std::chrono::seconds(3), [&] { return resume; })) std::abort();
@@ -2651,7 +2651,7 @@ void RunBoundedIngressWorkerJourney() {
         body.resize(static_cast<size_t>(size));
         Check(std::fread(body.data(), 1U, body.size(), input) == body.size(), "temporary Rainbow body is complete");
         std::fclose(input);
-        Check(body.size() == 69683U && fxe::Crc32(body.data(), body.size()) == 3175823813U,
+        Check(body.size() == 69683U && fxc::Crc32(body.data(), body.size()) == 3175823813U,
               "temporary Rainbow body matches exported production identity, not phone verification");
     } else for (uint16_t index = 0U; index < 256U; ++index) {
         store::Frame frame{}; frame.durationMs = 50U;
@@ -2662,19 +2662,19 @@ void RunBoundedIngressWorkerJourney() {
         Check(modules::litchcraft_wire_codec::FrameCodec::Encode(index % store::KEYFRAME_INTERVAL == 0U
             ? nullptr : &previous, frame, encoded.data(), encoded.size(), size), "bounded corpus uses real FrameCodec");
         const size_t at = body.size(); body.resize(at + 6U + size);
-        fxe::WriteU16LE(static_cast<uint16_t>(size), body.data() + at);
-        fxe::WriteU32LE(fxe::Crc32(encoded.data(), size), body.data() + at + 2U);
+        fxc::WriteU16LE(static_cast<uint16_t>(size), body.data() + at);
+        fxc::WriteU32LE(fxc::Crc32(encoded.data(), size), body.data() + at + 2U);
         std::copy_n(encoded.data(), size, body.data() + at + 6U); previous = frame;
     }
     constexpr uint32_t SESSION = 191U, OWNER = 91U;
     const store::StoreProjection projection{SESSION, 0U, 3U, true, false};
     std::array<uint8_t, 53U> begin{{0x4dU, 2U, store::STORE_BEGIN}};
-    fxe::WriteU32LE(SESSION, begin.data() + 3U); fxe::WriteU16LE(9U, begin.data() + 7U);
-    fxe::WriteU32LE(priorGeneration, begin.data() + 9U);
-    fxe::WriteU32LE(static_cast<uint32_t>(body.size()), begin.data() + 13U);
-    fxe::WriteU32LE(fxe::Crc32(body.data(), body.size()), begin.data() + 17U);
-    fxe::WriteU16LE(256U, begin.data() + 21U); begin[23U] = 3U; begin[24U] = rainbowPath ? 13U : 5U;
-    fxe::WriteU32LE(23U, begin.data() + 25U);
+    fxc::WriteU32LE(SESSION, begin.data() + 3U); fxc::WriteU16LE(9U, begin.data() + 7U);
+    fxc::WriteU32LE(priorGeneration, begin.data() + 9U);
+    fxc::WriteU32LE(static_cast<uint32_t>(body.size()), begin.data() + 13U);
+    fxc::WriteU32LE(fxc::Crc32(body.data(), body.size()), begin.data() + 17U);
+    fxc::WriteU16LE(256U, begin.data() + 21U); begin[23U] = 3U; begin[24U] = rainbowPath ? 13U : 5U;
+    fxc::WriteU32LE(23U, begin.data() + 25U);
     Check(queue.EnqueueReserved(begin.data(), begin.size(), 1U) == modules::BleOtaChunkQueue::Admission::Accepted,
           "bounded ingress admits Begin");
     worker.NotifyLitchcraftFrameIngress(queue, projection, OWNER);
@@ -2707,11 +2707,11 @@ void RunBoundedIngressWorkerJourney() {
     for (size_t at = 0U; at < body.size(); at += 217U) {
         const size_t count = std::min<size_t>(217U, body.size() - at);
         std::vector<uint8_t> packet(13U + count); std::copy_n(begin.data(), 9U, packet.data());
-        packet[2U] = store::STORE_CHUNK; fxe::WriteU32LE(static_cast<uint32_t>(at), packet.data() + 9U);
+        packet[2U] = store::STORE_CHUNK; fxc::WriteU32LE(static_cast<uint32_t>(at), packet.data() + 9U);
         std::copy_n(body.data() + at, count, packet.data() + 13U); packets.push_back(std::move(packet));
     }
     std::vector<uint8_t> commit(13U); std::copy_n(begin.data(), 9U, commit.data());
-    commit[2U] = store::STORE_COMMIT; fxe::WriteU32LE(static_cast<uint32_t>(body.size()), commit.data() + 9U);
+    commit[2U] = store::STORE_COMMIT; fxc::WriteU32LE(static_cast<uint32_t>(body.size()), commit.data() + 9U);
     packets.push_back(std::move(commit));
     size_t accepted = 0U; uint32_t deferrals = 0U, lastAdmission = 0U, maximumGap = 0U, commitAdmission = 0U;
     const auto fill = [&] {
@@ -2722,8 +2722,8 @@ void RunBoundedIngressWorkerJourney() {
                 modules::BleOtaChunkQueue::Admission::Accepted) { ++deferrals; break; }
             ++accepted; worker.NotifyLitchcraftFrameIngress(queue, projection, OWNER);
         }
-        if (accepted != before) lastAdmission = fxe::Millis();
-        if (before != packets.size() && accepted == packets.size()) commitAdmission = fxe::Millis();
+        if (accepted != before) lastAdmission = fxc::Millis();
+        if (before != packets.size() && accepted == packets.size()) commitAdmission = fxc::Millis();
     };
     { std::lock_guard<std::mutex> lock(worker_fixture::mutex); worker_fixture::paused = true; }
     fill(); Check(accepted == modules::BleOtaChunkQueue::CAPACITY && accepted < packets.size(), "real FIFO starts full with retained upload suffix");
@@ -2734,7 +2734,7 @@ void RunBoundedIngressWorkerJourney() {
         std::unique_lock<std::mutex> lock(model.mutex);
         model.changed.wait_for(lock, std::chrono::milliseconds(10), [&] { return model.waiting; });
         if (model.waiting) {
-            if (accepted < packets.size()) maximumGap = std::max(maximumGap, fxe::Millis() - lastAdmission);
+            if (accepted < packets.size()) maximumGap = std::max(maximumGap, fxc::Millis() - lastAdmission);
             fill();
             if (model.frames == 256U && !commitHeld) {
                 presentationSession.CapturePresentation(commitInputs);
@@ -2754,15 +2754,15 @@ void RunBoundedIngressWorkerJourney() {
             }
             if (settled) {
                 std::array<uint8_t, 9U> unrelatedCancel{0x4dU, 2U, store::STORE_CANCEL};
-                fxe::WriteU32LE(SESSION, unrelatedCancel.data() + 3U);
-                fxe::WriteU16LE(10U, unrelatedCancel.data() + 7U);
+                fxc::WriteU32LE(SESSION, unrelatedCancel.data() + 3U);
+                fxc::WriteU16LE(10U, unrelatedCancel.data() + 7U);
                 worker.NotifyLitchcraftFramePriority(unrelatedCancel.data(), unrelatedCancel.size(), OWNER);
                 worker_fixture::Wait([&] {
                     return worker.PeekLitchcraftFrameResponse(response.data(), response.size(), responseSize) &&
                         worker_fixture::atWait.load();
                 }, "unrelated priority Cancel resolves while original Commit stays queued");
                 const bool unrelatedRejected = response[13U] == 6U &&
-                    fxe::ReadU16LE(response.data() + 11U) == 10U && queue.TryPeekLitchcraftFrameStore();
+                    fxc::ReadU16LE(response.data() + 11U) == 10U && queue.TryPeekLitchcraftFrameStore();
                 worker.AcceptLitchcraftFrameResponse();
                 worker_fixture::Wait([&] {
                     return worker_fixture::atWait.load() && !worker_fixture::notified &&
@@ -2785,7 +2785,7 @@ void RunBoundedIngressWorkerJourney() {
     // Release even on a failed observation; no retained Show can hang cleanup.
     commitRenderer.Cancel(heldCommit, commitPort);
     presentationSession.SetIndependentPresentation(false);
-    const uint32_t commitTail = fxe::Millis() - commitAdmission;
+    const uint32_t commitTail = fxc::Millis() - commitAdmission;
     model.active.store(false);
     Check(commitHeld && commitReleased && commitWaited,
           "original prepared Commit waits for transient Show with prior root protected");
@@ -2804,7 +2804,7 @@ void RunBoundedIngressWorkerJourney() {
     worker_fixture::worker.join();
     store::FrameStore recovered(files.StoreOps());
     Check(recovered.Recover() == store::Status::Ok && recovered.CurrentManifest().frameCount == 256U &&
-        recovered.CurrentBodyCrc32() == (rainbowPath ? 271692598U : fxe::Crc32(body.data(), body.size())),
+        recovered.CurrentBodyCrc32() == (rainbowPath ? 271692598U : fxc::Crc32(body.data(), body.size())),
         "bounded ingress preserves canonical CRC and durable root identity");
     Check(files.Remove(), "bounded ingress removes isolated frame files");
 }
@@ -2816,7 +2816,7 @@ void RunResidentSelectionReleaseWorkerJourney() {
     worker_fixture::stopping = false;
     worker_fixture::paused = false;
     worker_fixture::atWait.store(false);
-    fxe::ManualMillis::SetNowMs(40000U);
+    fxc::ManualMillis::SetNowMs(40000U);
     firmware::LitchcraftFrameFile files;
     Check(files.Remove(), "resident release journey starts with empty banks");
     const auto rr = ResidentRgb(rickroll_fixture::RGB_BASE64,
@@ -2852,9 +2852,9 @@ void RunResidentSelectionReleaseWorkerJourney() {
     for (size_t index = 0U; index < paths.size(); ++index) {
         beforeSelection[index] = ResidentFileBytes(paths[index].c_str());
     }
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_resident_release_worker.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "resident release journey loads settings");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(config);
@@ -2889,29 +2889,29 @@ void RunResidentSelectionReleaseWorkerJourney() {
     };
     for (const uint8_t slot : {0U, 1U, 0U}) {
         std::array<uint8_t, 18U> select{0x4dU, 2U, store::STORE_SELECT};
-        fxe::WriteU32LE(SESSION, select.data() + 3U);
-        fxe::WriteU16LE(++request, select.data() + 7U);
+        fxc::WriteU32LE(SESSION, select.data() + 3U);
+        fxc::WriteU16LE(++request, select.data() + 7U);
         select[9U] = resident[slot].rootSlot;
-        fxe::WriteU32LE(resident[slot].generation, select.data() + 10U);
-        fxe::WriteU32LE(resident[slot].bodyCrc32, select.data() + 14U);
+        fxc::WriteU32LE(resident[slot].generation, select.data() + 10U);
+        fxc::WriteU32LE(resident[slot].bodyCrc32, select.data() + 14U);
         send(select.data(), select.size());
         Check(responseSize > 15U && response[13U] == 0U &&
                   response[14U] == resident[slot].rootSlot &&
-                  fxe::ReadU32LE(response.data() + 7U) == resident[slot].generation,
+                  fxc::ReadU32LE(response.data() + 7U) == resident[slot].generation,
               "exact resident selection receipt names intended RR/Balls root");
         worker.AcceptLitchcraftFrameResponse();
         worker_fixture::Wait([&] {
             return stream.TryPresentRequested() && released();
         }, "selected paused resident destroys real Store union");
         std::array<uint8_t, 9U> inspect{0x4dU, 2U, store::STORE_RESIDENTS};
-        fxe::WriteU32LE(SESSION, inspect.data() + 3U);
-        fxe::WriteU16LE(++request, inspect.data() + 7U);
+        fxc::WriteU32LE(SESSION, inspect.data() + 3U);
+        fxc::WriteU16LE(++request, inspect.data() + 7U);
         send(inspect.data(), inspect.size());
         store::Frame displayed{};
         uint16_t displayedIndex = 99U;
         const bool correct = responseSize > 15U && response[13U] == 0U &&
             response[14U] == resident[slot].rootSlot &&
-            fxe::ReadU32LE(response.data() + 7U) == resident[slot].generation &&
+            fxc::ReadU32LE(response.data() + 7U) == resident[slot].generation &&
             stream.Generation() == resident[slot].generation &&
             stream.CopyDisplayed(displayed, displayedIndex) && displayedIndex == 0U &&
             SameResidentFrame(displayed, ResidentFrame(slot == 0U ? rr : balls, 0U, slot == 0U));
@@ -2919,7 +2919,7 @@ void RunResidentSelectionReleaseWorkerJourney() {
         std::printf("[RESIDENT_RELEASE_JOURNEY] %s receipt_generation=%lu stream_generation=%lu "
                     "expected=%lu root=%u body_crc=%08lx result=%s storage=recreated next=Play\n",
                     slot == 0U ? "RR" : "Balls",
-                    static_cast<unsigned long>(fxe::ReadU32LE(response.data() + 7U)),
+                    static_cast<unsigned long>(fxc::ReadU32LE(response.data() + 7U)),
                     static_cast<unsigned long>(stream.Generation()),
                     static_cast<unsigned long>(resident[slot].generation), response[14U],
                     static_cast<unsigned long>(resident[slot].bodyCrc32), correct ? "accepted" : "WRONG_ROOT");
@@ -2946,8 +2946,8 @@ void RunResidentSelectionReleaseWorkerJourney() {
     Check(rootStorage.PublishRoot(staleRoot, staleCopy ^ 1U) == layout::Status::Ok,
           "resident proof fault publishes valid metadata with mismatched content identity");
     std::array<uint8_t, 9U> faultInspect{0x4dU, 2U, store::STORE_RESIDENTS};
-    fxe::WriteU32LE(SESSION, faultInspect.data() + 3U);
-    fxe::WriteU16LE(++request, faultInspect.data() + 7U);
+    fxc::WriteU32LE(SESSION, faultInspect.data() + 3U);
+    fxc::WriteU16LE(++request, faultInspect.data() + 7U);
     send(faultInspect.data(), faultInspect.size());
     store::Frame faultDisplay{};
     uint16_t faultIndex = 99U;
@@ -2998,7 +2998,7 @@ void RunResidentSelectionReleaseWorkerJourney() {
         return !worker.LitchcraftFrameModeSavePending() && released();
     }, "RR renderer settles entry and destroys Store before ordered Play");
     std::array<uint8_t, 6U> runtimeCommand{1U, 0U};
-    fxe::WriteU32LE(resident[0U].generation, runtimeCommand.data() + 2U);
+    fxc::WriteU32LE(resident[0U].generation, runtimeCommand.data() + 2U);
     const uint32_t presentationsBeforePlay = stream.PresentationCount();
     Check(board.Litchcraft().ApplyConnectionOrdered(
               2U, runtimeCommand.data(), runtimeCommand.size()) ==
@@ -3080,14 +3080,14 @@ void RunResidentSelectionReleaseWorkerJourney() {
     const uint32_t editedGeneration = stream.Generation();
     const auto inspectCurrent = [&] {
         std::array<uint8_t, 9U> inspect{0x4dU, 2U, store::STORE_RESIDENTS};
-        fxe::WriteU32LE(projection.session, inspect.data() + 3U);
-        fxe::WriteU16LE(++request, inspect.data() + 7U);
+        fxc::WriteU32LE(projection.session, inspect.data() + 3U);
+        fxc::WriteU16LE(++request, inspect.data() + 7U);
         send(inspect.data(), inspect.size());
     };
     inspectCurrent();
     store::Frame afterEdit{};
     Check(editedGeneration > resident[1U].generation && response[13U] == 0U &&
-              fxe::ReadU32LE(response.data() + 7U) == editedGeneration &&
+              fxc::ReadU32LE(response.data() + 7U) == editedGeneration &&
               stream.FrameCount() == 32U && stream.CopyDisplayed(afterEdit, displayedIndex) &&
               SameResidentFrame(afterEdit, painted),
           "retained identity follows physical edit generation and preserves painted RR");
@@ -3120,7 +3120,7 @@ void RunResidentSelectionReleaseWorkerJourney() {
     const uint32_t exitedGeneration = stream.Generation();
     inspectCurrent();
     Check(!board.Litchcraft().IsActive() && response[13U] == 0U &&
-              fxe::ReadU32LE(response.data() + 7U) == exitedGeneration &&
+              fxc::ReadU32LE(response.data() + 7U) == exitedGeneration &&
               exitedGeneration > editedGeneration && stream.FrameCount() == 32U &&
               stream.CopyDisplayed(afterEdit, displayedIndex) &&
               SameResidentFrame(afterEdit, painted),
@@ -3173,7 +3173,7 @@ void RunArbitraryResidentReleasePlayWorkerJourney(const bool holdRecovery = fals
     worker_fixture::stopping = false;
     worker_fixture::paused = false;
     worker_fixture::atWait.store(false);
-    fxe::ManualMillis::SetNowMs(50000U);
+    fxc::ManualMillis::SetNowMs(50000U);
     firmware::LitchcraftFrameFile files;
     Check(files.Remove(), "arbitrary resident journey starts from empty banks");
     const uint16_t authoredFrames = holdRecovery ? 8U : 3U;
@@ -3213,9 +3213,9 @@ void RunArbitraryResidentReleasePlayWorkerJourney(const bool holdRecovery = fals
     for (size_t index = 0U; index < paths.size(); ++index) {
         beforeSelection[index] = ResidentFileBytes(paths[index].c_str());
     }
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_arbitrary_resident_worker.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "arbitrary resident loads settings");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(config);
@@ -3263,11 +3263,11 @@ void RunArbitraryResidentReleasePlayWorkerJourney(const bool holdRecovery = fals
         }, "arbitrary exact Store receipt");
     };
     std::array<uint8_t, 18U> select{0x4dU, 2U, store::STORE_SELECT};
-    fxe::WriteU32LE(session, select.data() + 3U);
-    fxe::WriteU16LE(1U, select.data() + 7U);
+    fxc::WriteU32LE(session, select.data() + 3U);
+    fxc::WriteU16LE(1U, select.data() + 7U);
     select[9U] = chosen.rootSlot;
-    fxe::WriteU32LE(chosen.generation, select.data() + 10U);
-    fxe::WriteU32LE(chosen.bodyCrc32, select.data() + 14U);
+    fxc::WriteU32LE(chosen.generation, select.data() + 10U);
+    fxc::WriteU32LE(chosen.bodyCrc32, select.data() + 14U);
     if (!holdRecovery) {
         store::Frame previous{};
         uint16_t previousIndex = UINT16_MAX;
@@ -3327,8 +3327,8 @@ void RunArbitraryResidentReleasePlayWorkerJourney(const bool holdRecovery = fals
                 worker_fixture::atWait.load();
         }, "original Select completes after Show release without another request");
         const bool completed = response[13U] == 0U &&
-            fxe::ReadU16LE(response.data() + 11U) == 1U &&
-            fxe::ReadU32LE(response.data() + 7U) == chosen.generation;
+            fxc::ReadU16LE(response.data() + 11U) == 1U &&
+            fxc::ReadU32LE(response.data() + 7U) == chosen.generation;
         std::printf("[HELD_SHOW_SELECT] request=1 enqueued=1 held=%u terminal_while_held=%u held_status=%u "
                     "prior_generation=%lu wanted_generation=%lu prior_protected=%u released=%u "
                     "after_release_status=%u completed=%u resubmits=0 body_packets=0 Show=controlled\n",
@@ -3356,15 +3356,15 @@ void RunArbitraryResidentReleasePlayWorkerJourney(const bool holdRecovery = fals
     worker_fixture::Wait([&] { return stream.TryPresentRequested() && released(); },
                          "arbitrary selected resident destroys actual Store union");
     std::array<uint8_t, 10U> inspect{0x4dU, 2U, 1U};
-    fxe::WriteU32LE(session, inspect.data() + 3U);
-    fxe::WriteU16LE(2U, inspect.data() + 7U);
+    fxc::WriteU32LE(session, inspect.data() + 3U);
+    fxc::WriteU16LE(2U, inspect.data() + 7U);
     inspect[9U] = store::RESIDENT_LISTING_PROBE;
     send(inspect.data(), inspect.size());
     Check(responseSize >= 66U && response[13U] == 0U &&
               response[19U] == chosen.rootSlot &&
-              fxe::ReadU32LE(response.data() + 7U) == chosen.generation &&
-              fxe::ReadU16LE(response.data() + 15U) == authoredFrames &&
-              fxe::ReadU32LE(response.data() + 26U) == chosen.bodyCrc32 &&
+              fxc::ReadU32LE(response.data() + 7U) == chosen.generation &&
+              fxc::ReadU16LE(response.data() + 15U) == authoredFrames &&
+              fxc::ReadU32LE(response.data() + 26U) == chosen.bodyCrc32 &&
               stream.Topology() == 2U,
           "Inspect after real release proves exact arbitrary digest, shape and topology");
     worker.AcceptLitchcraftFrameResponse();
@@ -3378,7 +3378,7 @@ void RunArbitraryResidentReleasePlayWorkerJourney(const bool holdRecovery = fals
         worker_fixture::Wait(released, "paused settled canvas releases Store before ordered Play");
     }
     std::array<uint8_t, 6U> play{1U, 0U};
-    fxe::WriteU32LE(chosen.generation, play.data() + 2U);
+    fxc::WriteU32LE(chosen.generation, play.data() + 2U);
     struct RecoveryHold {
         hardware::ArtworkTestArbiter& arbiter;
         bool armed;
@@ -3433,8 +3433,8 @@ void RunArbitraryResidentReleasePlayWorkerJourney(const bool holdRecovery = fals
                     output.boardEnergy += channel;
                 }
             }
-            output.semanticCrc = fxe::Crc32(output.semanticRgb.data(), output.semanticRgb.size());
-            output.producedCrc = fxe::Crc32(output.producedRgbw.data(), output.producedRgbw.size());
+            output.semanticCrc = fxc::Crc32(output.semanticRgb.data(), output.semanticRgb.size());
+            output.producedCrc = fxc::Crc32(output.producedRgbw.data(), output.producedRgbw.size());
             Check(std::any_of(output.semanticRgb.begin(), output.semanticRgb.end(),
                              [](const uint8_t value) { return value != 0U; }) && output.boardEnergy != 0U,
                   "authored semantic board and fitted produced board are nonblank");
@@ -3598,10 +3598,10 @@ void RunArbitraryResidentReleasePlayWorkerJourney(const bool holdRecovery = fals
         const bool held = retirementShow.ready && stream.HasPresentationCandidate();
         const uint32_t prior = stream.Generation();
         select[9U] = otherResident.rootSlot;
-        fxe::WriteU32LE(otherResident.generation, select.data() + 10U);
-        fxe::WriteU32LE(otherResident.bodyCrc32, select.data() + 14U);
+        fxc::WriteU32LE(otherResident.generation, select.data() + 10U);
+        fxc::WriteU32LE(otherResident.bodyCrc32, select.data() + 14U);
         const uint16_t retiredRequest = 40U + retirement;
-        fxe::WriteU16LE(retiredRequest, select.data() + 7U);
+        fxc::WriteU16LE(retiredRequest, select.data() + 7U);
         const uint32_t beforePass = worker_fixture::waitEntries.load();
         if (retirement == 0U) arbiter.BlockNextFlash();
         Check(queue.Enqueue(select.data(), select.size(), ordinal++), "retirement queues one original Select");
@@ -3620,8 +3620,8 @@ void RunArbitraryResidentReleasePlayWorkerJourney(const bool holdRecovery = fals
             response.data(), response.size(), responseSize) && queue.TryPeekLitchcraftFrameStore();
         if (retirement == 0U) {
             std::array<uint8_t, 9U> cancel{0x4dU, 2U, store::STORE_CANCEL};
-            fxe::WriteU32LE(session, cancel.data() + 3U);
-            fxe::WriteU16LE(retiredRequest, cancel.data() + 7U);
+            fxc::WriteU32LE(session, cancel.data() + 3U);
+            fxc::WriteU16LE(retiredRequest, cancel.data() + 7U);
             worker.NotifyLitchcraftFramePriority(cancel.data(), cancel.size(), OWNER);
             // Cancel is already published before the first Stage admission.
             arbiter.ReleaseBlockedFlash();
@@ -3638,7 +3638,7 @@ void RunArbitraryResidentReleasePlayWorkerJourney(const bool holdRecovery = fals
         }, "retired held Select reaches its original terminal response");
         const unsigned expectedStatus = retirement == 0U ? 0U : 2U;
         const bool retired = response[13U] == expectedStatus &&
-            fxe::ReadU16LE(response.data() + 11U) == retiredRequest &&
+            fxc::ReadU16LE(response.data() + 11U) == retiredRequest &&
             !queue.TryPeekLitchcraftFrameStore() && stream.FrameCount() == authoredFrames &&
             stream.Topology() == 2U && (retirement == 2U || stream.Generation() == prior);
         Check(held && workerRan && pending && retired,
@@ -3666,7 +3666,7 @@ uint32_t PlaybackProbeRgbCrc(const modules::litchcraft_frame_store::Frame& frame
         rgb[index * 3U + 1U] = frame.emitters[index].color.g;
         rgb[index * 3U + 2U] = frame.emitters[index].color.b;
     }
-    return fxe::Crc32(rgb.data(), rgb.size());
+    return fxc::Crc32(rgb.data(), rgb.size());
 }
 
 uint32_t H3BoardRgbCrc(const modules::BoardLedFrame& board) {
@@ -3679,7 +3679,7 @@ uint32_t H3BoardRgbCrc(const modules::BoardLedFrame& board) {
             bytes[cursor++] = color.b;
         }
     }
-    return fxe::Crc32(bytes.data(), bytes.size());
+    return fxc::Crc32(bytes.data(), bytes.size());
 }
 
 void RunStructuralComposeCoherenceProbe() {
@@ -3689,7 +3689,7 @@ void RunStructuralComposeCoherenceProbe() {
     using Worker = firmware::ArtworkSettingsPersistenceWorker;
     using Status = modules::LitchcraftSession::Status;
     namespace store = modules::litchcraft_frame_store;
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     worker_fixture::notified = false;
     worker_fixture::stopping = false;
     worker_fixture::paused = false;
@@ -3719,9 +3719,9 @@ void RunStructuralComposeCoherenceProbe() {
               "H3 writes distinct complete four-direction frames");
     }
     Check(seed.Commit(token) == store::Status::Ok, "H3 commits corpus before observation");
-    fxe::SettingsStoreConfig settingsConfig;
+    fxc::SettingsStoreConfig settingsConfig;
     settingsConfig.path = "build/test_litchcraft_h3_probe.json";
-    fxe::SettingsStore settings(settingsConfig);
+    fxc::SettingsStore settings(settingsConfig);
     Check(settings.Load(), "H3 loads settings");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(settingsConfig);
@@ -3771,8 +3771,8 @@ void RunStructuralComposeCoherenceProbe() {
         const uint8_t* payload = step == 0U ? erase : nullptr;
         const size_t payloadSize = step == 0U ? sizeof(erase) : 0U;
         std::array<uint8_t, 8U> guard{};
-        fxe::WriteU32LE(stream.Generation(), guard.data());
-        fxe::WriteU32LE(stream.LiveRevision(), guard.data() + 4U);
+        fxc::WriteU32LE(stream.Generation(), guard.data());
+        fxc::WriteU32LE(stream.LiveRevision(), guard.data() + 4U);
         Check(board.Litchcraft().ApplyConnectionOrdered(8U, guard.data(), guard.size(), 101U) == Status::Ok,
               "H3 guards actual structural operation");
         store::Frame before{};
@@ -3886,14 +3886,14 @@ void RunStructuralComposeCoherenceProbe() {
     };
     const auto guarded = [&](const uint8_t operation, const uint8_t* payload, size_t size) {
         std::array<uint8_t, 8U> guard{};
-        fxe::WriteU32LE(stream.Generation(), guard.data());
-        fxe::WriteU32LE(stream.LiveRevision(), guard.data() + 4U);
+        fxc::WriteU32LE(stream.Generation(), guard.data());
+        fxc::WriteU32LE(stream.LiveRevision(), guard.data() + 4U);
         return board.Litchcraft().ApplyConnectionOrdered(8U, guard.data(), guard.size(), 101U) == Status::Ok &&
             board.Litchcraft().ApplyConnectionOrdered(operation, payload, size, 101U) == Status::Ok;
     };
     const auto select = [&](const uint8_t index) {
         std::array<uint8_t, 6U> payload{2U, index};
-        fxe::WriteU32LE(stream.Generation(), payload.data() + 2U);
+        fxc::WriteU32LE(stream.Generation(), payload.data() + 2U);
         return board.Litchcraft().ApplyConnectionOrdered(2U, payload.data(), payload.size(), 101U) == Status::Ok &&
             board.Advance(0U) == VIRTUAL_LITCH_OK && stream.DisplayedIndex() == index;
     };
@@ -3968,8 +3968,8 @@ void RunStructuralComposeCoherenceProbe() {
     Check(select(3U), "pressure returns Timeline to third copied frame before fourth Add");
     const uint8_t addD[] = {0U, 3U, 4U, 0U, 0U};
     std::array<uint8_t, 8U> pressureGuard{};
-    fxe::WriteU32LE(stream.Generation(), pressureGuard.data());
-    fxe::WriteU32LE(stream.LiveRevision(), pressureGuard.data() + 4U);
+    fxc::WriteU32LE(stream.Generation(), pressureGuard.data());
+    fxc::WriteU32LE(stream.LiveRevision(), pressureGuard.data() + 4U);
     Check(board.Litchcraft().ApplyConnectionOrdered(8U, pressureGuard.data(), pressureGuard.size(), 101U) == Status::Ok,
           "pressure guards the exact fourth Add predecessor");
     const auto pressureRevision = stream.LiveRevision();
@@ -3999,8 +3999,8 @@ void RunStructuralComposeCoherenceProbe() {
         const uint8_t add[] = {0U, static_cast<uint8_t>(copy - 1U), copy, 0U, 0U};
         auto status = Status::Busy;
         if (copy != 4U) {
-            fxe::WriteU32LE(stream.Generation(), pressureGuard.data());
-            fxe::WriteU32LE(stream.LiveRevision(), pressureGuard.data() + 4U);
+            fxc::WriteU32LE(stream.Generation(), pressureGuard.data());
+            fxc::WriteU32LE(stream.LiveRevision(), pressureGuard.data() + 4U);
             Check(board.Litchcraft().ApplyConnectionOrdered(8U, pressureGuard.data(), pressureGuard.size(), 101U) == Status::Ok,
                   "pressure retains exact guard for each subsequent Add intent");
         }
@@ -4063,7 +4063,7 @@ void RunQuietEditPlaybackProbe() {
         for (const unsigned history : {0U, 1U, 2U}) {
             const char* const label = history == 0U ? "clean"
                 : history == 1U ? "Rotate" : "Rotate-Undo";
-            fxe::ManualMillis::SetNowMs(0U);
+            fxc::ManualMillis::SetNowMs(0U);
             worker_fixture::notified = false;
             worker_fixture::stopping = false;
             worker_fixture::paused = false;
@@ -4088,9 +4088,9 @@ void RunQuietEditPlaybackProbe() {
             }
             Check(seed.Commit(token) == store::Status::Ok,
                   "H1 probe commits initial corpus before observation");
-            fxe::SettingsStoreConfig settingsConfig;
+            fxc::SettingsStoreConfig settingsConfig;
             settingsConfig.path = "build/test_litchcraft_h1_probe.json";
-            fxe::SettingsStore settings(settingsConfig);
+            fxc::SettingsStore settings(settingsConfig);
             Check(settings.Load(), "H1 probe loads settings");
             hardware::ArtworkTestArbiter arbiter;
             Worker worker(settingsConfig);
@@ -4120,7 +4120,7 @@ void RunQuietEditPlaybackProbe() {
                 if (!complete) {
                     const auto d = worker.GetDiagnostics();
                     std::printf("[H1_PROBE_TIMEOUT] history=%s dwell=%u now=%lu wait_before=%lu waits=%lu atWait=%u notified=%u paused=%u pending=%u resident_active=%u dirty=%u requested=%u displayed=%u flash=%lu\n",
-                        label, dwell, static_cast<unsigned long>(fxe::Millis()), static_cast<unsigned long>(before),
+                        label, dwell, static_cast<unsigned long>(fxc::Millis()), static_cast<unsigned long>(before),
                         static_cast<unsigned long>(worker_fixture::waitEntries.load()), worker_fixture::atWait.load() ? 1U : 0U,
                         worker_fixture::notified ? 1U : 0U, worker_fixture::paused ? 1U : 0U,
                         d.frameStorePlaybackPending ? 1U : 0U, d.frameStoreStorageActive ? 1U : 0U,
@@ -4176,8 +4176,8 @@ void RunQuietEditPlaybackProbe() {
                   "H1 begins with a clean committed generation-one preimage");
             if (history != 0U) {
                 std::array<uint8_t, 8U> guard{};
-                fxe::WriteU32LE(stream.Generation(), guard.data());
-                fxe::WriteU32LE(stream.LiveRevision(), guard.data() + 4U);
+                fxc::WriteU32LE(stream.Generation(), guard.data());
+                fxc::WriteU32LE(stream.LiveRevision(), guard.data() + 4U);
                 const uint8_t rotate[] = {0U, 15U, 0U, 0U, 0U, 2U};
                 Check(board.Litchcraft().ApplyConnectionOrdered(8U, guard.data(), guard.size(), 101U) == Status::Ok &&
                           board.Litchcraft().ApplyConnectionOrdered(9U, rotate, sizeof(rotate), 101U) == Status::Ok,
@@ -4200,7 +4200,7 @@ void RunQuietEditPlaybackProbe() {
                       stream.DocumentEpoch() == initialEpoch,
                   "H1 Rotate is a real difference and Undo restores every persisted semantic field");
             const uint32_t expectedGeneration = restoresPreimage ? 1U : 2U;
-            const uint32_t playStartedAt = fxe::Millis();
+            const uint32_t playStartedAt = fxc::Millis();
             const uint32_t playAccesses = worker.GetDiagnostics().flashAccesses;
             const uint8_t play[] = {1U, 0U, 1U, 0U, 0U, 0U};
             Check(board.Litchcraft().ApplyConnectionOrdered(2U, play, sizeof(play), 101U) == Status::Ok &&
@@ -4219,7 +4219,7 @@ void RunQuietEditPlaybackProbe() {
             const auto physicalBoardCrc = [&] {
                 const auto& output = board.PhysicalFrame();
                 Check(output.led_count >= 256U, "H1 physical output has all 256 V3 board LEDs");
-                return fxe::Crc32(reinterpret_cast<const uint8_t*>(output.pixels),
+                return fxc::Crc32(reinterpret_cast<const uint8_t*>(output.pixels),
                     256U * sizeof(output.pixels[0]));
             };
             const uint32_t frame1Crc = displayedCrc();
@@ -4239,7 +4239,7 @@ void RunQuietEditPlaybackProbe() {
             }
             const bool beforeBoundaryCached = cached(2U);
             std::printf("[H1_SCHEDULING] history=%s dwell=%u now=%lu before_boundary2 cached2=%u dirty=%u generation=%lu flash=%lu\n",
-                label, dwell, static_cast<unsigned long>(fxe::Millis()), beforeBoundaryCached ? 1U : 0U,
+                label, dwell, static_cast<unsigned long>(fxc::Millis()), beforeBoundaryCached ? 1U : 0U,
                 stream.HasUnpersistedEdit() ? 1U : 0U, static_cast<unsigned long>(stream.Generation()),
                 static_cast<unsigned long>(worker.GetDiagnostics().flashAccesses - playAccesses));
             pauseWorker();
@@ -4267,13 +4267,13 @@ void RunQuietEditPlaybackProbe() {
                       displayedCrc() == PlaybackProbeRgbCrc(ResidentFrame(rgb, 2U, false)),
                   "H1 released demand publishes complete frame two");
             std::printf("[H1_SCHEDULING] history=%s dwell=%u boundary2_ready=%u after_gate now=%lu requested=%u displayed=%u crc256=%08lx physical256=%08lx generation=%lu dirty=%u\n",
-                label, dwell, boundary2Ready ? 1U : 0U, static_cast<unsigned long>(fxe::Millis()),
+                label, dwell, boundary2Ready ? 1U : 0U, static_cast<unsigned long>(fxc::Millis()),
                 stream.RequestedIndex(), stream.DisplayedIndex(), static_cast<unsigned long>(displayedCrc()),
                 static_cast<unsigned long>(physicalBoardCrc()), static_cast<unsigned long>(stream.Generation()), stream.HasUnpersistedEdit() ? 1U : 0U);
             const uint8_t expectedUndo = stream.UndoCount();
             const uint8_t expectedRedo = stream.RedoCount();
             uint32_t priorGeneration = stream.Generation();
-            while (static_cast<uint32_t>(fxe::Millis() - playStartedAt) < 6000U) {
+            while (static_cast<uint32_t>(fxc::Millis() - playStartedAt) < 6000U) {
                 const uint32_t before = worker_fixture::waitEntries.load();
                 Check(board.Advance(dwell) == VIRTUAL_LITCH_OK, "H1 bounded six-second timeline observation");
                 resumeWorker();
@@ -4289,13 +4289,13 @@ void RunQuietEditPlaybackProbe() {
                 worker.NotifyLitchcraftFramePlayback(true);
                 if (!observePass(settledPass)) std::abort();
                 pauseWorker();
-                if (history != 0U && static_cast<uint32_t>(fxe::Millis() - playStartedAt) < 5000U) {
+                if (history != 0U && static_cast<uint32_t>(fxc::Millis() - playStartedAt) < 5000U) {
                     Check(stream.Generation() == 1U && stream.HasUnpersistedEdit(),
                           "H1 paging cannot persist dirty artwork before five-second quiet deadline");
                 }
                 if (stream.Generation() != priorGeneration) {
                     std::printf("[H1_SCHEDULING] history=%s dwell=%u durable_change now=%lu generation=%lu dirty=%u flash=%lu\n",
-                        label, dwell, static_cast<unsigned long>(fxe::Millis()),
+                        label, dwell, static_cast<unsigned long>(fxc::Millis()),
                         static_cast<unsigned long>(stream.Generation()), stream.HasUnpersistedEdit() ? 1U : 0U,
                         static_cast<unsigned long>(worker.GetDiagnostics().flashAccesses - playAccesses));
                     priorGeneration = stream.Generation();
@@ -4314,7 +4314,7 @@ void RunQuietEditPlaybackProbe() {
                       SameResidentFrame(recoveredFrame, expectedSavedFrame),
                   "H1 recovered root retains exact RGB, effects, effect durations and dwell");
             std::printf("[H1_SCHEDULING] history=%s dwell=%u observation_end now=%lu requested=%u displayed=%u generation=%lu dirty=%u\n",
-                label, dwell, static_cast<unsigned long>(fxe::Millis()), stream.RequestedIndex(), stream.DisplayedIndex(),
+                label, dwell, static_cast<unsigned long>(fxc::Millis()), stream.RequestedIndex(), stream.DisplayedIndex(),
                 static_cast<unsigned long>(stream.Generation()), stream.HasUnpersistedEdit() ? 1U : 0U);
             {
                 std::lock_guard<std::mutex> lock(worker_fixture::mutex);
@@ -4368,10 +4368,10 @@ void RunSupersededSettingsWarningJourney() {
         Check(settings.SaveNowBlocking(), "warning journey seeds verified primary7");
         const uint32_t initialTotal = settings.GetPersistedSaveTotal();
         const std::string initialFen = board.HomeStateSnapshot().fen;
-        fxe::SettingsStoreConfig config;
+        fxc::SettingsStoreConfig config;
         config.path = path.c_str();
         auto primary = [&] {
-            fxe::SettingsStore disk(config);
+            fxc::SettingsStore disk(config);
             Check(disk.Load() && disk.ReadValue("UNRELATED", "") == std::string("retained") &&
                       disk.ReadValue("LED_BROWNOUT_LIMIT_LATCH", false),
                   "verified document retains unrelated preference and known protection");
@@ -4565,7 +4565,7 @@ void RunSupersededSettingsWarningJourney() {
                 settings.IsDisabled() ? "session-only" : "worker-enabled");
             std::printf("[SAVING_CLASSIFICATION_HOME] %s\n", board.HomeStateLine().CStr());
         };
-        Check(worker.GetLastError() != fxe::SettingsStoreError::None,
+        Check(worker.GetLastError() != fxc::SettingsStoreError::None,
               "failed attempt remains visible in worker diagnostics");
         Check(settings.HasTerminalSaveFailure() == terminal && primary() == 7U &&
                   settings.GetPersistedSaveTotal() == initialTotal,
@@ -4659,18 +4659,18 @@ void RunSettingsDuringPlaybackWorkerJourney(const bool artworkStall = false) {
     for (const char* suffix : {"", ".tmp", ".bak", ".retry"}) {
         std::remove((std::string(path) + suffix).c_str());
     }
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = path;
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "settings during playback loads usable preferences");
     size_t descriptorCount = 0U;
     const auto* descriptors = modules::settings_registry::EnumerateAll(descriptorCount);
     for (size_t i = 0U; i < descriptorCount; ++i) {
         const auto& descriptor = descriptors[i];
         if (!descriptor.IsPersisted() || descriptor.IsRetired()) continue;
-        if (descriptor.type == fxe::SettingType::Bool) {
+        if (descriptor.type == fxc::SettingType::Bool) {
             settings.Doc()[descriptor.key] = descriptor.defaultUint != 0U;
-        } else if (descriptor.type == fxe::SettingType::UInt32) {
+        } else if (descriptor.type == fxc::SettingType::UInt32) {
             settings.Doc()[descriptor.key] = descriptor.defaultUint;
         } else {
             settings.Doc()[descriptor.key] = descriptor.defaultStr != nullptr
@@ -4751,10 +4751,10 @@ void RunSettingsDuringPlaybackWorkerJourney(const bool artworkStall = false) {
             worker_fixture::Wait([&] {
                 return worker.GetCompletedSaveCount() > completed && worker_fixture::atWait.load();
             }, "settings during playback verified completion");
-            fxe::SettingsStore reboot(config);
+            fxc::SettingsStore reboot(config);
             Check(reboot.Load() && reboot.ReadValue("BRIGHTNESS", 0U) == (brownoutLatched ? 7U : 6U) &&
                       reboot.ReadValue("LED_BROWNOUT_LIMIT_LATCH", false) == brownoutLatched &&
-                      settings.GetLastError() == fxe::SettingsStoreError::None,
+                      settings.GetLastError() == fxc::SettingsStoreError::None,
                   "save survives reboot and retains independent power protection");
         }
         Check(paging.requested && paging.accesses > 0U &&
@@ -4797,11 +4797,11 @@ void RunSettingsDuringPlaybackWorkerJourney(const bool artworkStall = false) {
         settings.Doc()["BRIGHTNESS"] = 13U;
         settings.MarkMustSaveDirty();
         Check(settings.SaveNow(), "newest pending brightness coalesces without allocating or overwriting an in-flight settings writer");
-        fxe::ManualMillis::AdvanceMs(19318U);
+        fxc::ManualMillis::AdvanceMs(19318U);
         Check(worker.GetCompletedSaveCount() == completed && !settings.IsDisabled() &&
                   !settings.HasTerminalSaveFailure() && settings.GetErrorCount() == 0U,
               "nineteen-second artwork stall delays both receipts but is not a terminal settings failure or SessionOnly transition");
-        fxe::SettingsStore beforeResume(config);
+        fxc::SettingsStore beforeResume(config);
         modules::GamePersistenceState oldGame;
         Check(beforeResume.Load() && beforeResume.ReadValue("BRIGHTNESS", 0U) == 7U &&
                   modules::ReadGamePersistenceState(beforeResume.Doc(), oldGame) &&
@@ -4813,7 +4813,7 @@ void RunSettingsDuringPlaybackWorkerJourney(const bool artworkStall = false) {
             return worker.GetCompletedSaveCount() == completed + 1U &&
                 !stream.HasUnpersistedEdit() && worker_fixture::atWait.load();
         }, "artwork release lets the same worker save coalesced settings and real current-game transaction");
-        fxe::SettingsStore afterResume(config);
+        fxc::SettingsStore afterResume(config);
         modules::GamePersistenceState newestGame;
         Check(afterResume.Load() && afterResume.ReadValue("BRIGHTNESS", 0U) == 13U &&
                   modules::ReadGamePersistenceState(afterResume.Doc(), newestGame) &&
@@ -4835,21 +4835,21 @@ void RunSettingsDuringPlaybackWorkerJourney(const bool artworkStall = false) {
         settings.Doc()["BRIGHTNESS"] = 9U;
         settings.MarkDirty();
         Check(!settings.SaveNow() && settings.GetErrorCount() == 0U &&
-                  settings.GetLastError() == fxe::SettingsStoreError::None,
+                  settings.GetLastError() == fxc::SettingsStoreError::None,
               "occupied resident slot defers a newer edit without overwriting or reporting failure");
         arbiter.ReleaseBlockedFlash();
         worker_fixture::Wait([&] {
             return worker.GetCompletedSaveCount() == completed + 1U && worker_fixture::atWait.load();
         }, "resident slot completes its accepted snapshot");
-        fxe::SettingsStore firstSaved(config);
+        fxc::SettingsStore firstSaved(config);
         Check(firstSaved.Load() && firstSaved.ReadValue("BRIGHTNESS", 0U) == 8U,
               "an edit while the worker writes cannot mutate the accepted snapshot");
-        fxe::ManualMillis::AdvanceMs(config.deferredSaveDelayMs);
+        fxc::ManualMillis::AdvanceMs(config.deferredSaveDelayMs);
         settings.Update();
         worker_fixture::Wait([&] {
             return worker.GetCompletedSaveCount() == completed + 2U && worker_fixture::atWait.load();
         }, "newest deferred preference is saved during playback");
-        fxe::SettingsStore latestSaved(config);
+        fxc::SettingsStore latestSaved(config);
         Check(latestSaved.Load() && latestSaved.ReadValue("BRIGHTNESS", 0U) == 9U,
               "normal deferred retry persists the newest preference without stopping animation");
 
@@ -4866,9 +4866,9 @@ void RunSettingsDuringPlaybackWorkerJourney(const bool artworkStall = false) {
         worker_fixture::Wait([&] {
             return worker.GetSaveOutcome(receipt) == Worker::SaveOutcome::Failed && worker_fixture::atWait.load();
         }, "resident settings terminal write failure");
-        fxe::SettingsStore afterFailure(config);
+        fxc::SettingsStore afterFailure(config);
         Check(afterFailure.Load() && afterFailure.ReadValue("BRIGHTNESS", 0U) == 9U &&
-                  settings.GetLastError() != fxe::SettingsStoreError::None &&
+                  settings.GetLastError() != fxc::SettingsStoreError::None &&
                   !settings.IsDisabled() && worker.GetFailureCount() == 3U,
               "three bounded failed attempts retain prior saved preference and truthful recoverable failure");
         Check(::rmdir(pending.c_str()) == 0 && ::rmdir(retry.c_str()) == 0 &&
@@ -4877,16 +4877,16 @@ void RunSettingsDuringPlaybackWorkerJourney(const bool artworkStall = false) {
         settings.Doc()["BRIGHTNESS"] = 11U;
         settings.MarkDirty();
         settings.Update();
-        fxe::ManualMillis::AdvanceMs(config.mustSaveDelayMs);
+        fxc::ManualMillis::AdvanceMs(config.mustSaveDelayMs);
         settings.Update();
         worker_fixture::Wait([&] {
             return worker.GetCompletedSaveCount() == completed + 3U && worker_fixture::atWait.load();
         }, "healthy storage recovers while playback remains resident");
-        fxe::SettingsStore recovered(config);
+        fxc::SettingsStore recovered(config);
         Check(recovered.Load() && recovered.ReadValue("BRIGHTNESS", 0U) == 11U &&
                   recovered.ReadValue("LED_BROWNOUT_LIMIT_LATCH", false) &&
                   recovered.ReadValue("LED_BROWNOUT_INCIDENT_COUNT", 0U) == 2U &&
-                  settings.GetLastError() == fxe::SettingsStoreError::None &&
+                  settings.GetLastError() == fxc::SettingsStoreError::None &&
                   worker.GetDiagnostics().frameStoreStorageActive && stream.Generation() == 1U,
               "verified retry saves latest preference, clears only storage failure, and preserves protection and artwork");
         std::puts("[SETTINGS_DURING_PLAYBACK] occupied=deferred failures=3 recovered=verified brightness=11 brownout=retained artwork_generation=1 next=continue_playback");
@@ -4897,7 +4897,7 @@ void RunSettingsDuringPlaybackWorkerJourney(const bool artworkStall = false) {
         worker_fixture::changed.notify_all();
     }
     worker_fixture::worker.join();
-    fxe::SettingsStore gameDisk(config);
+    fxc::SettingsStore gameDisk(config);
     modules::GamePersistenceState durableGame;
     modules::current_game_log::CommitPointer durablePointer;
     Check(gameDisk.Load() && modules::ReadGamePersistenceState(gameDisk.Doc(), durableGame) &&
@@ -4957,9 +4957,9 @@ void RunSlowSettingsPlaybackWorkerJourney(const bool failWrites,
     for (const char* suffix : {"", ".tmp", ".bak", ".retry"}) {
         std::remove((std::string(path) + suffix).c_str());
     }
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = path;
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "slow settings journey loads healthy settings");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(config);
@@ -5126,7 +5126,7 @@ void RunSlowSettingsPlaybackWorkerJourney(const bool failWrites,
               (!failWrites || cadence.retryDelayMs == 500U),
           "paging preserves exact receipt and three attempts with two 250 ms retry waits");
     if (!failWrites) {
-        fxe::SettingsStore reboot(config);
+        fxc::SettingsStore reboot(config);
         Check(reboot.Load() && reboot.ReadValue("BRIGHTNESS", 0U) == 13U &&
                   reboot.ReadValue("LED_BROWNOUT_LIMIT_LATCH", false) &&
                   reboot.ReadValue("LED_BROWNOUT_INCIDENT_COUNT", 0U) == 2U,
@@ -5222,9 +5222,9 @@ void RunNewDuringConfigureWorkerJourney() {
               seed.WriteFrame(token, 1U, first) == store::Status::Ok &&
               seed.Commit(token) == store::Status::Ok,
           "New sync race seeds committed predecessor root");
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_new_during_configure.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "New sync race loads healthy settings");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(config);
@@ -5475,7 +5475,7 @@ void RunOrdinaryPaintRealFileIoCorpus() {
 }
 
 void RunInterruptedStrokeReplacementJourney() {
-    const uint32_t entryNowMs = fxe::Millis();
+    const uint32_t entryNowMs = fxc::Millis();
     namespace store = modules::litchcraft_frame_store;
     using Stream = modules::litchcraft_frame_stream::FrameStream;
     firmware::LitchcraftFrameFile files;
@@ -5512,8 +5512,8 @@ void RunInterruptedStrokeReplacementJourney() {
               board.Litchcraft().IsActive() && !stream.HasPendingBlankDocument(),
           "interrupted replacement adopts persisted New through production runtime");
     std::array<uint8_t, 8U> guard{};
-    fxe::WriteU32LE(frames.Generation(), guard.data());
-    fxe::WriteU32LE(stream.LiveRevision(), guard.data() + 4U);
+    fxc::WriteU32LE(frames.Generation(), guard.data());
+    fxc::WriteU32LE(stream.LiveRevision(), guard.data() + 4U);
     const uint8_t paint[] = {0U, 1U, 0U, 1U, 15U, 99U, 17U, 44U, 7U};
     Check(board.Litchcraft().ApplyConnectionOrdered(8U, guard.data(), guard.size(), 101U) ==
               modules::LitchcraftSession::Status::Ok &&
@@ -5534,14 +5534,14 @@ void RunInterruptedStrokeReplacementJourney() {
               nullptr, incoming, body.data() + store::WIRE_RECORD_HEADER_BYTES,
               store::WIRE_FRAME_MAX_BYTES, encoded),
           "New replacement probe encodes app's one-frame replacement");
-    fxe::WriteU16LE(static_cast<uint16_t>(encoded), body.data());
-    fxe::WriteU32LE(fxe::Crc32(body.data() + store::WIRE_RECORD_HEADER_BYTES, encoded),
+    fxc::WriteU16LE(static_cast<uint16_t>(encoded), body.data());
+    fxc::WriteU32LE(fxc::Crc32(body.data() + store::WIRE_RECORD_HEADER_BYTES, encoded),
                     body.data() + 2U);
     const size_t bodySize = encoded + store::WIRE_RECORD_HEADER_BYTES;
     manifest.frameCount = 1U;
     store::TransactionToken transfer{};
     const auto begin = frames.BeginWire(manifest, frames.Generation(), 2U,
-        static_cast<uint32_t>(bodySize), fxe::Crc32(body.data(), bodySize), transfer);
+        static_cast<uint32_t>(bodySize), fxc::Crc32(body.data(), bodySize), transfer);
     const auto write = frames.WriteBodyChunk(transfer, 0U, body.data(), bodySize);
     const auto prepare = frames.PrepareCommit(transfer);
     const bool openAccepted = stream.ReserveReplacement(frames.Generation(), manifest,
@@ -5566,7 +5566,7 @@ void RunInterruptedStrokeReplacementJourney() {
         openAccepted ? 1U : 0U, closedAccepted ? 1U : 0U, frames.Generation());
     Check(frames.Abort(transfer) == store::Status::Ok && files.Remove(),
           "New replacement probe removes isolated banks");
-    fxe::ManualMillis::SetNowMs(entryNowMs);
+    fxc::ManualMillis::SetNowMs(entryNowMs);
 }
 
 void RunQuietPlaybackExpiryWorkerJourney() {
@@ -5576,8 +5576,8 @@ void RunQuietPlaybackExpiryWorkerJourney() {
     worker_fixture::stopping = false;
     worker_fixture::paused = false;
     worker_fixture::atWait.store(false);
-    const uint32_t entryNowMs = fxe::Millis();
-    fxe::ManualMillis::SetNowMs(0U);
+    const uint32_t entryNowMs = fxc::Millis();
+    fxc::ManualMillis::SetNowMs(0U);
     firmware::LitchcraftFrameFile frameFiles;
     Check(frameFiles.Remove(), "quiet playback starts from blank banks");
     store::FrameStore seed(frameFiles.StoreOps());
@@ -5600,9 +5600,9 @@ void RunQuietPlaybackExpiryWorkerJourney() {
     }
     Check(seed.Commit(token) == store::Status::Ok,
           "quiet playback seed commits");
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_quiet_playback_worker.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "quiet playback loads settings");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(config);
@@ -5707,14 +5707,14 @@ void RunQuietPlaybackExpiryWorkerJourney() {
     begin[0U] = 0x4dU;
     begin[1U] = 2U;
     begin[2U] = store::STORE_BEGIN;
-    fxe::WriteU32LE(SESSION, begin.data() + 3U);
-    fxe::WriteU16LE(2U, begin.data() + 7U);
-    fxe::WriteU32LE(1U, begin.data() + 9U);
-    fxe::WriteU32LE(6U, begin.data() + 13U);
-    fxe::WriteU16LE(1U, begin.data() + 21U);
+    fxc::WriteU32LE(SESSION, begin.data() + 3U);
+    fxc::WriteU16LE(2U, begin.data() + 7U);
+    fxc::WriteU32LE(1U, begin.data() + 9U);
+    fxc::WriteU32LE(6U, begin.data() + 13U);
+    fxc::WriteU16LE(1U, begin.data() + 21U);
     begin[23U] = 3U;
     begin[24U] = 3U;
-    fxe::WriteU32LE(1U, begin.data() + 25U);
+    fxc::WriteU32LE(1U, begin.data() + 25U);
     Check(queue.Enqueue(begin.data(), begin.size(), 1U),
           "playing timeout admits replacement Begin");
     worker.NotifyLitchcraftFrameIngress(queue, projection, OWNER);
@@ -5728,8 +5728,8 @@ void RunQuietPlaybackExpiryWorkerJourney() {
     checkpoint[0U] = 0x4dU;
     checkpoint[1U] = 2U;
     checkpoint[2U] = store::STORE_CHECKPOINT;
-    fxe::WriteU32LE(SESSION, checkpoint.data() + 3U);
-    fxe::WriteU16LE(2U, checkpoint.data() + 7U);
+    fxc::WriteU32LE(SESSION, checkpoint.data() + 3U);
+    fxc::WriteU16LE(2U, checkpoint.data() + 7U);
     Check(queue.Enqueue(checkpoint.data(), checkpoint.size(), 2U),
           "playing timeout verifies the admitted transaction");
     worker.NotifyLitchcraftFrameIngress(queue, projection, OWNER);
@@ -5741,7 +5741,7 @@ void RunQuietPlaybackExpiryWorkerJourney() {
     Check(responseSize > 13U && response[13U] == 0U &&
               board.Litchcraft().IsAnimationPlaying(),
           "abandoned upload is real and playback remains desired");
-    fxe::ManualMillis::AdvanceMs(10001U);
+    fxc::ManualMillis::AdvanceMs(10001U);
     worker_fixture::Wait([&] {
         return !worker.GetDiagnostics().frameStoreStorageActive &&
             !worker.PeekLitchcraftFrameResponse(response.data(), response.size(), responseSize) &&
@@ -5759,9 +5759,9 @@ void RunQuietPlaybackExpiryWorkerJourney() {
     snapshot[0U] = 0x4dU;
     snapshot[1U] = 2U;
     snapshot[2U] = store::STORE_SNAPSHOT;
-    fxe::WriteU32LE(SESSION, snapshot.data() + 3U);
-    fxe::WriteU16LE(3U, snapshot.data() + 7U);
-    fxe::WriteU32LE(1U, snapshot.data() + 9U);
+    fxc::WriteU32LE(SESSION, snapshot.data() + 3U);
+    fxc::WriteU16LE(3U, snapshot.data() + 7U);
+    fxc::WriteU32LE(1U, snapshot.data() + 9U);
     Check(queue.Enqueue(snapshot.data(), snapshot.size(), 3U),
           "playing timeout admits reverse Snapshot");
     worker.NotifyLitchcraftFrameIngress(queue, projection, OWNER);
@@ -5772,7 +5772,7 @@ void RunQuietPlaybackExpiryWorkerJourney() {
     Check(responseSize > 60U && response[2U] == store::STORE_SNAPSHOT_CHUNK &&
               response[13U] == 0U && board.Litchcraft().IsAnimationPlaying(),
           "abandoned read is real and playback remains desired");
-    fxe::ManualMillis::AdvanceMs(10001U);
+    fxc::ManualMillis::AdvanceMs(10001U);
     worker_fixture::Wait([&] {
         return !worker.GetDiagnostics().frameStoreStorageActive &&
             !worker.PeekLitchcraftFrameResponse(response.data(), response.size(), responseSize) &&
@@ -5794,7 +5794,7 @@ void RunQuietPlaybackExpiryWorkerJourney() {
     }
     worker_fixture::worker.join();
     Check(frameFiles.Remove(), "quiet playback removes internal banks");
-    fxe::ManualMillis::SetNowMs(entryNowMs);
+    fxc::ManualMillis::SetNowMs(entryNowMs);
 }
 
 void RunFramePlaybackWorkerLane() {
@@ -5829,9 +5829,9 @@ void RunFramePlaybackWorkerLane() {
     Check(seed.Commit(token) == store::Status::Ok,
           "playback worker seed commits");
 
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_frame_playback_worker.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "playback worker fixture loads settings");
     hardware::ArtworkTestArbiter arbiter;
     Worker worker(config);
@@ -5885,10 +5885,10 @@ void RunFramePlaybackWorkerLane() {
     snapshot[0U] = 0x4dU;
     snapshot[1U] = 2U;
     snapshot[2U] = modules::litchcraft_frame_store::STORE_SNAPSHOT;
-    fxe::WriteU32LE(SNAPSHOT_SESSION, snapshot.data() + 3U);
-    fxe::WriteU16LE(1U, snapshot.data() + 7U);
-    fxe::WriteU32LE(1U, snapshot.data() + 9U);
-    fxe::WriteU32LE(0U, snapshot.data() + 13U);
+    fxc::WriteU32LE(SNAPSHOT_SESSION, snapshot.data() + 3U);
+    fxc::WriteU16LE(1U, snapshot.data() + 7U);
+    fxc::WriteU32LE(1U, snapshot.data() + 9U);
+    fxc::WriteU32LE(0U, snapshot.data() + 13U);
     Check(snapshotQueue.Enqueue(snapshot.data(), snapshot.size(), 1U),
           "playing snapshot fixture enqueues reconciliation readback");
     arbiter.BlockNextFlash();
@@ -5949,14 +5949,14 @@ void RunFramePlaybackWorkerLane() {
     replacementBegin[0U] = 0x4dU;
     replacementBegin[1U] = 2U;
     replacementBegin[2U] = modules::litchcraft_frame_store::STORE_BEGIN;
-    fxe::WriteU32LE(SNAPSHOT_SESSION, replacementBegin.data() + 3U);
-    fxe::WriteU16LE(2U, replacementBegin.data() + 7U);
-    fxe::WriteU32LE(1U, replacementBegin.data() + 9U);
-    fxe::WriteU32LE(6U, replacementBegin.data() + 13U);
-    fxe::WriteU16LE(1U, replacementBegin.data() + 21U);
+    fxc::WriteU32LE(SNAPSHOT_SESSION, replacementBegin.data() + 3U);
+    fxc::WriteU16LE(2U, replacementBegin.data() + 7U);
+    fxc::WriteU32LE(1U, replacementBegin.data() + 9U);
+    fxc::WriteU32LE(6U, replacementBegin.data() + 13U);
+    fxc::WriteU16LE(1U, replacementBegin.data() + 21U);
     replacementBegin[23U] = 3U;
     replacementBegin[24U] = 3U;
-    fxe::WriteU32LE(1U, replacementBegin.data() + 25U);
+    fxc::WriteU32LE(1U, replacementBegin.data() + 25U);
     Check(snapshotQueue.Enqueue(replacementBegin.data(), replacementBegin.size(),
                                 2U),
           "playing replacement fixture begins a background transaction");
@@ -5988,7 +5988,7 @@ void RunFramePlaybackWorkerLane() {
     worker_fixture::Wait([&] {
         return worker.GetCompletedSaveCount() > savesBeforeUploadPreference && worker_fixture::atWait.load();
     }, "preference saves without cancelling replacement upload");
-    fxe::SettingsStore uploadPreference(config);
+    fxc::SettingsStore uploadPreference(config);
     Check(uploadPreference.Load() && uploadPreference.ReadValue("BRIGHTNESS", 0U) == 12U &&
               stream.Generation() == 1U && worker.GetDiagnostics().frameStoreStorageActive,
           "preference persists while playback and incoming Store authority remain intact");
@@ -5996,13 +5996,13 @@ void RunFramePlaybackWorkerLane() {
     transferInspect[0U] = 0x4dU;
     transferInspect[1U] = 2U;
     transferInspect[2U] = 1U;
-    fxe::WriteU32LE(SNAPSHOT_SESSION, transferInspect.data() + 3U);
+    fxc::WriteU32LE(SNAPSHOT_SESSION, transferInspect.data() + 3U);
     transferInspect[9U] = modules::litchcraft_frame_store::RESIDENT_LISTING_PROBE;
-    fxe::WriteU16LE(3U, transferInspect.data() + 7U);
+    fxc::WriteU16LE(3U, transferInspect.data() + 7U);
     Check(snapshotQueue.Enqueue(transferInspect.data(), transferInspect.size(),
                                 3U),
           "open upload queues its first foreground Inspect");
-    fxe::WriteU16LE(4U, transferInspect.data() + 7U);
+    fxc::WriteU16LE(4U, transferInspect.data() + 7U);
     Check(snapshotQueue.Enqueue(transferInspect.data(), transferInspect.size(),
                                 4U),
           "open upload leaves another foreground request pending");
@@ -6032,7 +6032,7 @@ void RunFramePlaybackWorkerLane() {
         return worker.PeekLitchcraftFrameResponse(
                    snapshotResponse.data(), snapshotResponse.size(),
                    snapshotResponseSize) &&
-            fxe::ReadU16LE(snapshotResponse.data() + 11U) == 4U &&
+            fxc::ReadU16LE(snapshotResponse.data() + 11U) == 4U &&
             worker_fixture::atWait.load();
     }, "second Inspect completes while artwork is held");
     worker.AcceptLitchcraftFrameResponse();
@@ -6054,8 +6054,8 @@ void RunFramePlaybackWorkerLane() {
             checkpoint[1U] = 2U;
             checkpoint[2U] =
                 modules::litchcraft_frame_store::STORE_CHECKPOINT;
-            fxe::WriteU32LE(SNAPSHOT_SESSION, checkpoint.data() + 3U);
-            fxe::WriteU16LE(2U, checkpoint.data() + 7U);
+            fxc::WriteU32LE(SNAPSHOT_SESSION, checkpoint.data() + 3U);
+            fxc::WriteU16LE(2U, checkpoint.data() + 7U);
             fullPlaybackHealthy = snapshotQueue.Enqueue(
                 checkpoint.data(), checkpoint.size(), nextOrdinal++);
             worker.NotifyLitchcraftFrameIngress(
@@ -6094,8 +6094,8 @@ void RunFramePlaybackWorkerLane() {
     replacementCancel[0U] = 0x4dU;
     replacementCancel[1U] = 2U;
     replacementCancel[2U] = modules::litchcraft_frame_store::STORE_CANCEL;
-    fxe::WriteU32LE(SNAPSHOT_SESSION, replacementCancel.data() + 3U);
-    fxe::WriteU16LE(2U, replacementCancel.data() + 7U);
+    fxc::WriteU32LE(SNAPSHOT_SESSION, replacementCancel.data() + 3U);
+    fxc::WriteU16LE(2U, replacementCancel.data() + 7U);
     worker.NotifyLitchcraftFramePriority(
         replacementCancel.data(), replacementCancel.size(), SNAPSHOT_OWNER);
     worker_fixture::Wait([&] {
@@ -6355,9 +6355,9 @@ void RunSchema3RetirementWorkerLane(const bool publishBeforeReplacement) {
               seed.WriteFrame(token, 0U, frame) == store::Status::Ok &&
               seed.Commit(token) == store::Status::Ok,
           "retirement worker seeds a durable streamed artwork");
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_retirement_worker.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "retirement worker loads settings");
     hardware::ArtworkTestArbiter arbiter;
     MemoryStorage memory;
@@ -6422,8 +6422,8 @@ void RunSchema3RetirementWorkerLane(const bool publishBeforeReplacement) {
               "retired Store fixture encodes a new frame");
         std::array<uint8_t,
                    store::WIRE_RECORD_HEADER_BYTES + store::WIRE_FRAME_MAX_BYTES> body{};
-        fxe::WriteU16LE(static_cast<uint16_t>(encodedSize), body.data());
-        fxe::WriteU32LE(fxe::Crc32(encoded.data(), encodedSize), body.data() + 2U);
+        fxc::WriteU16LE(static_cast<uint16_t>(encodedSize), body.data());
+        fxc::WriteU32LE(fxc::Crc32(encoded.data(), encodedSize), body.data() + 2U);
         std::copy_n(encoded.data(), encodedSize,
                     body.data() + store::WIRE_RECORD_HEADER_BYTES);
         const size_t bodySize = store::WIRE_RECORD_HEADER_BYTES + encodedSize;
@@ -6437,19 +6437,19 @@ void RunSchema3RetirementWorkerLane(const bool publishBeforeReplacement) {
         begin[0] = 0x4dU;
         begin[1] = 2U;
         begin[2] = store::STORE_BEGIN;
-        fxe::WriteU32LE(session, begin.data() + 3U);
-        fxe::WriteU16LE(transfer, begin.data() + 7U);
-        fxe::WriteU32LE(2U, begin.data() + 9U);
-        fxe::WriteU32LE(static_cast<uint32_t>(bodySize), begin.data() + 13U);
-        fxe::WriteU32LE(fxe::Crc32(body.data(), bodySize), begin.data() + 17U);
-        fxe::WriteU16LE(1U, begin.data() + 21U);
+        fxc::WriteU32LE(session, begin.data() + 3U);
+        fxc::WriteU16LE(transfer, begin.data() + 7U);
+        fxc::WriteU32LE(2U, begin.data() + 9U);
+        fxc::WriteU32LE(static_cast<uint32_t>(bodySize), begin.data() + 13U);
+        fxc::WriteU32LE(fxc::Crc32(body.data(), bodySize), begin.data() + 17U);
+        fxc::WriteU16LE(1U, begin.data() + 21U);
         begin[23] = 3U;
         begin[24] = 3U;
-        fxe::WriteU32LE(1U, begin.data() + 25U);
+        fxc::WriteU32LE(1U, begin.data() + 25U);
         std::array<uint8_t, 13U> commit{};
         std::copy_n(begin.data(), 9U, commit.data());
         commit[2] = store::STORE_COMMIT;
-        fxe::WriteU32LE(static_cast<uint32_t>(bodySize), commit.data() + 9U);
+        fxc::WriteU32LE(static_cast<uint32_t>(bodySize), commit.data() + 9U);
         bool queued = queue.Enqueue(begin.data(), begin.size(), 1U);
         uint32_t ordinal = 2U;
         for (size_t offset = 0U; offset < bodySize; offset += 400U) {
@@ -6457,7 +6457,7 @@ void RunSchema3RetirementWorkerLane(const bool publishBeforeReplacement) {
             std::array<uint8_t, 413U> chunk{};
             std::copy_n(begin.data(), 9U, chunk.data());
             chunk[2] = store::STORE_CHUNK;
-            fxe::WriteU32LE(static_cast<uint32_t>(offset),
+            fxc::WriteU32LE(static_cast<uint32_t>(offset),
                             chunk.data() + 9U);
             std::copy_n(body.data() + offset, count, chunk.data() + 13U);
             queued = queue.Enqueue(chunk.data(), 13U + count, ordinal++) &&
@@ -6491,7 +6491,7 @@ void RunSchema3RetirementWorkerLane(const bool publishBeforeReplacement) {
                   "failed root publication leaves the prior durable root");
             Check(worker.BlockLitchcraftFrameRootWritesForTest(false),
                   "retired Store releases root publication retry");
-            fxe::ManualMillis::SetNowMs(fxe::Millis() + 1000U);
+            fxc::ManualMillis::SetNowMs(fxc::Millis() + 1000U);
             worker.NotifyLitchcraftFrameIngress(queue, projection, owner);
         }
         std::array<uint8_t, store::STORE_RESPONSE_MAX_BYTES> response{};
@@ -6518,14 +6518,14 @@ void RunSchema3RetirementWorkerLane(const bool publishBeforeReplacement) {
 
 void RunWorkerLane() {
     using Worker = firmware::ArtworkSettingsPersistenceWorker;
-    using Admission = fxe::SettingsStore::AsyncSaveAdmission;
+    using Admission = fxc::SettingsStore::AsyncSaveAdmission;
     worker_fixture::notified = false;
     worker_fixture::stopping = false;
     worker_fixture::paused = false;
     worker_fixture::atWait.store(false);
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = "build/test_litchcraft_artwork_worker.json";
-    fxe::SettingsStore settings(config);
+    fxc::SettingsStore settings(config);
     Check(settings.Load(), "worker fixture loads settings");
     hardware::ArtworkTestArbiter arbiter;
     MemoryStorage memory;
@@ -6619,9 +6619,9 @@ void RunWorkerLane() {
               firmware::LitchcraftArtworkStorage::CurrentKnowledge::InvalidOrMissing),
           "eight-frame worker regression seeds an empty valid envelope lane");
     const auto eightFrames = AdvancedDocument(0x12345678U);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     seedPersistence.SetAdvancedDocument(eightFrames, true);
-    fxe::ManualMillis::SetNowMs(5000U);
+    fxc::ManualMillis::SetNowMs(5000U);
     seedPersistence.Update(); seedPersistence.Update();
     const auto envelope = seed.files[0U];
     Check(worker.SetLitchcraftArtworkCurrentKnowledge(
@@ -6802,8 +6802,8 @@ void RunWorkerLane() {
     inspect[0] = 0x4dU;
     inspect[1] = 2U;
     inspect[2] = 1U;
-    fxe::WriteU32LE(FRAME_SESSION, inspect.data() + 3U);
-    fxe::WriteU16LE(9U, inspect.data() + 7U);
+    fxc::WriteU32LE(FRAME_SESSION, inspect.data() + 3U);
+    fxc::WriteU16LE(9U, inspect.data() + 7U);
     inspect[9] = modules::litchcraft_frame_store::RESIDENT_LISTING_PROBE;
     Check(queueEpoch != FRAME_OWNER &&
               frameQueue.Enqueue(inspect.data(), inspect.size(), 1U),
@@ -6864,15 +6864,15 @@ void RunWorkerLane() {
     immediateBegin[0] = 0x4dU;
     immediateBegin[1] = 2U;
     immediateBegin[2] = modules::litchcraft_frame_store::STORE_BEGIN;
-    fxe::WriteU32LE(FRAME_SESSION, immediateBegin.data() + 3U);
-    fxe::WriteU16LE(10U, immediateBegin.data() + 7U);
-    fxe::WriteU32LE(1U, immediateBegin.data() + 9U);
-    fxe::WriteU32LE(6U, immediateBegin.data() + 13U);
-    fxe::WriteU32LE(0U, immediateBegin.data() + 17U);
-    fxe::WriteU16LE(1U, immediateBegin.data() + 21U);
+    fxc::WriteU32LE(FRAME_SESSION, immediateBegin.data() + 3U);
+    fxc::WriteU16LE(10U, immediateBegin.data() + 7U);
+    fxc::WriteU32LE(1U, immediateBegin.data() + 9U);
+    fxc::WriteU32LE(6U, immediateBegin.data() + 13U);
+    fxc::WriteU32LE(0U, immediateBegin.data() + 17U);
+    fxc::WriteU16LE(1U, immediateBegin.data() + 21U);
     immediateBegin[23] = 3U;
     immediateBegin[24] = 1U;
-    fxe::WriteU32LE(1U, immediateBegin.data() + 25U);
+    fxc::WriteU32LE(1U, immediateBegin.data() + 25U);
     Check(frameQueue.Enqueue(immediateBegin.data(), immediateBegin.size(), 2U),
           "persisted-artwork fixture enqueues Begin immediately after Inspect");
     worker.NotifyLitchcraftFrameIngress(
@@ -6890,8 +6890,8 @@ void RunWorkerLane() {
     immediateCancel[0] = 0x4dU;
     immediateCancel[1] = 2U;
     immediateCancel[2] = modules::litchcraft_frame_store::STORE_CANCEL;
-    fxe::WriteU32LE(FRAME_SESSION, immediateCancel.data() + 3U);
-    fxe::WriteU16LE(10U, immediateCancel.data() + 7U);
+    fxc::WriteU32LE(FRAME_SESSION, immediateCancel.data() + 3U);
+    fxc::WriteU16LE(10U, immediateCancel.data() + 7U);
     worker.NotifyLitchcraftFramePriority(
         immediateCancel.data(), immediateCancel.size(), FRAME_OWNER);
     worker_fixture::Wait([&] {
@@ -6929,9 +6929,9 @@ void RunWorkerLane() {
         provisionalBody.resize(
             offset + modules::litchcraft_frame_store::WIRE_RECORD_HEADER_BYTES +
             size);
-        fxe::WriteU16LE(static_cast<uint16_t>(size),
+        fxc::WriteU16LE(static_cast<uint16_t>(size),
                         provisionalBody.data() + offset);
-        fxe::WriteU32LE(fxe::Crc32(bytes, size),
+        fxc::WriteU32LE(fxc::Crc32(bytes, size),
                         provisionalBody.data() + offset + 2U);
         std::copy_n(
             bytes, size,
@@ -6957,19 +6957,19 @@ void RunWorkerLane() {
     previewBegin[0] = 0x4dU;
     previewBegin[1] = 2U;
     previewBegin[2] = modules::litchcraft_frame_store::STORE_BEGIN;
-    fxe::WriteU32LE(FRAME_SESSION, previewBegin.data() + 3U);
-    fxe::WriteU16LE(12U, previewBegin.data() + 7U);
-    fxe::WriteU32LE(1U, previewBegin.data() + 9U);
-    fxe::WriteU32LE(static_cast<uint32_t>(provisionalBody.size()),
+    fxc::WriteU32LE(FRAME_SESSION, previewBegin.data() + 3U);
+    fxc::WriteU16LE(12U, previewBegin.data() + 7U);
+    fxc::WriteU32LE(1U, previewBegin.data() + 9U);
+    fxc::WriteU32LE(static_cast<uint32_t>(provisionalBody.size()),
                     previewBegin.data() + 13U);
-    fxe::WriteU32LE(
-        fxe::Crc32(provisionalBody.data(), provisionalBody.size()),
+    fxc::WriteU32LE(
+        fxc::Crc32(provisionalBody.data(), provisionalBody.size()),
         previewBegin.data() + 17U);
-    fxe::WriteU16LE(modules::litchcraft_frame_store::FRAME_COUNT,
+    fxc::WriteU16LE(modules::litchcraft_frame_store::FRAME_COUNT,
                     previewBegin.data() + 21U);
     previewBegin[23] = 3U;
     previewBegin[24] = 3U;
-    fxe::WriteU32LE(1U, previewBegin.data() + 25U);
+    fxc::WriteU32LE(1U, previewBegin.data() + 25U);
     Check(frameQueue.Enqueue(previewBegin.data(), previewBegin.size(), 3U),
           "preview rollback fixture enqueues Begin");
     uint32_t previewCursor = 0U;
@@ -6986,9 +6986,9 @@ void RunWorkerLane() {
         chunk[0] = 0x4dU;
         chunk[1] = 2U;
         chunk[2] = modules::litchcraft_frame_store::STORE_CHUNK;
-        fxe::WriteU32LE(FRAME_SESSION, chunk.data() + 3U);
-        fxe::WriteU16LE(12U, chunk.data() + 7U);
-        fxe::WriteU32LE(previewCursor, chunk.data() + 9U);
+        fxc::WriteU32LE(FRAME_SESSION, chunk.data() + 3U);
+        fxc::WriteU16LE(12U, chunk.data() + 7U);
+        fxc::WriteU32LE(previewCursor, chunk.data() + 9U);
         std::copy_n(provisionalBody.data() + previewCursor, count,
                     chunk.data() + 13U);
         Check(frameQueue.Enqueue(chunk.data(), 13U + count,
@@ -7013,7 +7013,7 @@ void RunWorkerLane() {
                provisionalDisplay.emitters[0].color.r != 99U) &&
               previewCursor < provisionalBody.size(),
           "a complete frame-zero record stays staged until the whole upload is validated");
-    fxe::WriteU16LE(12U, immediateCancel.data() + 7U);
+    fxc::WriteU16LE(12U, immediateCancel.data() + 7U);
     worker.NotifyLitchcraftFramePriority(
         immediateCancel.data(), immediateCancel.size(), FRAME_OWNER);
     worker_fixture::Wait([&] {
@@ -7051,18 +7051,18 @@ void RunWorkerLane() {
     begin[0] = 0x4dU;
     begin[1] = 2U;
     begin[2] = modules::litchcraft_frame_store::STORE_BEGIN;
-    fxe::WriteU32LE(FRAME_SESSION, begin.data() + 3U);
-    fxe::WriteU16LE(10U, begin.data() + 7U);
-    fxe::WriteU32LE(1U, begin.data() + 9U);
-    fxe::WriteU32LE(6U, begin.data() + 13U);
-    fxe::WriteU32LE(0U, begin.data() + 17U);
-    fxe::WriteU16LE(1U, begin.data() + 21U);
+    fxc::WriteU32LE(FRAME_SESSION, begin.data() + 3U);
+    fxc::WriteU16LE(10U, begin.data() + 7U);
+    fxc::WriteU32LE(1U, begin.data() + 9U);
+    fxc::WriteU32LE(6U, begin.data() + 13U);
+    fxc::WriteU32LE(0U, begin.data() + 17U);
+    fxc::WriteU16LE(1U, begin.data() + 21U);
     begin[23] = 3U;
     begin[24] = 1U;
-    fxe::WriteU32LE(1U, begin.data() + 25U);
+    fxc::WriteU32LE(1U, begin.data() + 25U);
     Check(replacementQueue.Enqueue(begin.data(), begin.size(), 2U),
           "abandoned-transfer fixture enqueues Begin");
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ManualMillis::SetNowMs(100U);
     worker.NotifyLitchcraftFrameIngress(
         replacementQueue, changedProjection, FRAME_OWNER + 1U);
     worker_fixture::Wait([&] {
@@ -7077,8 +7077,8 @@ void RunWorkerLane() {
     cancel[0] = 0x4dU;
     cancel[1] = 2U;
     cancel[2] = modules::litchcraft_frame_store::STORE_CANCEL;
-    fxe::WriteU32LE(FRAME_SESSION, cancel.data() + 3U);
-    fxe::WriteU16LE(10U, cancel.data() + 7U);
+    fxc::WriteU32LE(FRAME_SESSION, cancel.data() + 3U);
+    fxc::WriteU16LE(10U, cancel.data() + 7U);
     worker.NotifyLitchcraftFramePriority(
         cancel.data(), cancel.size(), FRAME_OWNER + 1U);
     worker_fixture::Wait([&] {
@@ -7110,17 +7110,17 @@ void RunWorkerLane() {
 
     // An abandoned transfer with no Cancel still expires while its Begin
     // response remains pending.
-    fxe::WriteU16LE(11U, begin.data() + 7U);
+    fxc::WriteU16LE(11U, begin.data() + 7U);
     Check(replacementQueue.Enqueue(begin.data(), begin.size(), 3U),
           "uncancelled timeout fixture enqueues a second Begin");
-    fxe::ManualMillis::SetNowMs(200U);
+    fxc::ManualMillis::SetNowMs(200U);
     worker.NotifyLitchcraftFrameIngress(
         replacementQueue, changedProjection, FRAME_OWNER + 1U);
     worker_fixture::Wait([&] {
         return !replacementQueue.TryPeekLitchcraftFrameStore() &&
             !worker.IsIdle() && worker_fixture::atWait.load();
     }, "uncancelled optimistic Begin admission");
-    fxe::ManualMillis::SetNowMs(10201U);
+    fxc::ManualMillis::SetNowMs(10201U);
     worker_fixture::Wait([&] {
         frameResponseSize = 0U;
         return worker.IsIdle() &&
@@ -7145,7 +7145,7 @@ void RunWorkerLane() {
 #include "boot_artwork_recovery_journey.hpp"
 
 int main() {
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
     if (std::getenv("LITCH_WORKER_RR_HOLD_PROBE") != nullptr) {
         RunBoundedIngressWorkerJourney(); return failures == 0 ? 0 : 1;
     }

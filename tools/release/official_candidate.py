@@ -372,6 +372,7 @@ def prepare(root: Path, firmware: Path, channel: str,
     compliance = firmware_compliance.inspect_bundle(
         compliance_bundle, firmware_info.sha256, expected_sha,
         expected_license_sha256=sha256(license_bytes),
+        expected_cortex_pin_sha256=sha256(git(root, "show", f"{expected_sha}:lib/cortex/SOURCE.json")),
         expected_litch_max_license_sha256=sha256(litch_max_license),
         expected_litch_max_snapshot_sha256=sha256(litch_max_snapshot),
         expected_native_source_policy_sha256=policy_sha)

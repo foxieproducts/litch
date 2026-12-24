@@ -20,12 +20,12 @@ void Check(const bool condition, const char* message) {
 
 modules::ButtonEvent Button(const modules::UserButton button,
                             const modules::UiOwner owner) {
-    return modules::ButtonEvent{button, fxe::Button::Event::Press, owner};
+    return modules::ButtonEvent{button, fxc::Button::Event::Press, owner};
 }
 
 void Tap(modules::ManufacturingTestSession& session, modules::ButtonEvent event, uint32_t nowMs) {
     session.ObserveButton(event, nowMs);
-    event.event = fxe::Button::Event::Release;
+    event.event = fxc::Button::Event::Release;
     session.ObserveButton(event, nowMs);
 }
 
@@ -204,7 +204,7 @@ int main() {
           "physical P1 pressed state uses its own control bank");
     pressed.ObserveButton(
         modules::ButtonEvent{modules::UserButton::P1O,
-                             fxe::Button::Event::Release,
+                             fxc::Button::Event::Release,
                              modules::UiOwner::P1},
         2U);
     Check(pressed.GetProgress().pressedButtonMask == 0U,

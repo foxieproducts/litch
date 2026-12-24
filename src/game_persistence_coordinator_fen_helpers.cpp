@@ -40,8 +40,8 @@ bool GamePersistenceCoordinator::IsCurrentEngineFenEquivalent(
         return false;
     }
 
-    fxe::FixedString<96> cachedPosition;
-    fxe::FixedString<96> enginePosition;
+    fxc::FixedString<96> cachedPosition;
+    fxc::FixedString<96> enginePosition;
     return TryBuildFenPositionKey4(
                m_cachedFen.CStr(), cachedPosition) &&
            TryBuildFenPositionKey4(nowFen.CStr(), enginePosition) &&

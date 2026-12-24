@@ -5,7 +5,7 @@
 #include "hardware/board_hardware_profile.hpp"
 #include "hardware/hardware_test_boot_entry.hpp"
 #include "modules/board_identity_persistence.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "nvs.h"
 void FactoryProvisioningDelay(unsigned){}
 #define ARDUINO 1
@@ -23,7 +23,7 @@ void Check(bool ok,const char* msg){if(!ok){++failures;std::printf("[FAIL] %s\n"
 }
 int main(){
     using S=modules::FactoryProvisioningState;using R=modules::ManufacturingTestRadioResult;
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);fxc::ManualMillis::SetNowMs(0U);
     for (const bool unknown : {true, false}) {
         const auto runtime = hardware::RuntimeProfileForS3Sample({false, unknown, false});
         factory_provisioning_sdk::Reset();

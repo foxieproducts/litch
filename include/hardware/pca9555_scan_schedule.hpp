@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "hardware/pca9555_occupancy_decode.hpp"
 
 namespace hardware {
@@ -66,7 +66,7 @@ class Pca9555ScanSchedule final {
     volatile uint32_t m_interruptEpoch[PCA9555_EXPANDER_COUNT] = {};
     uint32_t m_acknowledgedEpoch[PCA9555_EXPANDER_COUNT] = {};
     bool m_forceFullRead = true;
-    fxe::ElapsedTime m_sinceLastScan;
+    fxc::ElapsedTime m_sinceLastScan;
 };
 
 } // namespace hardware

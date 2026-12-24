@@ -2,7 +2,7 @@
 #include <cstdio>
 
 #include "duck_coordinator_test_support.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_variant.hpp"
 #include "modules/led_frame_composer_internal.hpp"
 #include "runtime/interaction_model_snapshot_builder.hpp"
@@ -27,13 +27,13 @@ uint64_t MaskFor(const uint8_t square) {
 }
 
 void SetTime() {
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ManualMillis::SetNowMs(1000U);
 }
 
 void LatchDuck(Harness& harness, const uint8_t duckSquare) {
     harness.stateMachine.ApplyPhysicalOccupancySnapshot(
         INITIAL_OCCUPANCY | MaskFor(duckSquare));
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     harness.coordinator.Update();
 }
 

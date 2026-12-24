@@ -487,6 +487,32 @@ void main() {
     },
   );
 
+  test('private crash evidence requires opt-in, panic and valid S3 fields', () {
+    final board = _CrashBoard();
+    const request = 0xd1000007;
+    final valid = board.incidentBytes(request);
+    expect(decodeSupportIncident(valid, request).crash?.pc, 0x42001234);
+    for (final id in [7, 0xd1000000]) {
+      expect(
+        () => decodeSupportIncident(board.incidentBytes(id), id),
+        throwsFormatException,
+      );
+    }
+    for (final corrupt in <void Function(ByteData)>[
+      (data) => data.setUint32(6, 1, Endian.little),
+      (data) => data.setUint8(138, 2),
+      (data) => data.setUint8(139, 1),
+      (data) => data.setUint32(144, 0x3fc90000, Endian.little),
+    ]) {
+      final bytes = Uint8List.fromList(valid);
+      corrupt(ByteData.sublistView(bytes));
+      expect(
+        () => decodeSupportIncident(bytes, request),
+        throwsFormatException,
+      );
+    }
+  });
+
   test(
     'public default fields never fabricate healthy authority or image identity',
     () {

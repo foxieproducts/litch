@@ -2,7 +2,7 @@
 
 #include <type_traits>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "runtime/progress_watchdog.hpp"
 
 namespace firmware {
@@ -81,7 +81,7 @@ bool LedAnimationTask::Start() {
 }
 HintPresentationObservation LedAnimationTask::ObserveHint(const bool retire) {
     if (m_stopRequested.load(std::memory_order_acquire)) return {};
-    const uint32_t startedMs = fxe::Millis();
+    const uint32_t startedMs = fxc::Millis();
     do {
         Lock();
         if (!retire || !m_frameInFlight) {
@@ -95,7 +95,7 @@ HintPresentationObservation LedAnimationTask::ObserveHint(const bool retire) {
         }
         Unlock();
         WaitOneTick();
-    } while (fxe::Millis() - startedMs < COMMAND_TIMEOUT_MS);
+    } while (fxc::Millis() - startedMs < COMMAND_TIMEOUT_MS);
     // An unresolved transfer is never evidence that a newer tuple appeared.
     return {};
 }
@@ -125,7 +125,7 @@ uint32_t LedAnimationTask::Publish(const LedAnimationPresentation& presentation)
 }
 bool LedAnimationTask::WaitForPresentation(const uint32_t sequence) {
     if (sequence == 0U || !IsStarted()) return false;
-    const uint32_t startedMs = fxe::Millis();
+    const uint32_t startedMs = fxc::Millis();
     do {
         Lock();
         const bool matching = m_attemptedSequence == sequence;
@@ -133,7 +133,7 @@ bool LedAnimationTask::WaitForPresentation(const uint32_t sequence) {
         Unlock();
         if (matching) return completed;
         WaitOneTick();
-    } while (fxe::Millis() - startedMs < COMMAND_TIMEOUT_MS);
+    } while (fxc::Millis() - startedMs < COMMAND_TIMEOUT_MS);
     return false;
 }
 bool LedAnimationTask::TakePublication() {
@@ -171,7 +171,7 @@ bool LedAnimationTask::Submit(const RawDieLedCommand& command) {
 }
 bool LedAnimationTask::SubmitCommand(const Command& command,
                                      const LedCommandUrgency urgency) {
-    const uint32_t startedMs = fxe::Millis();
+    const uint32_t startedMs = fxc::Millis();
     uint32_t sequence = 0U;
     do {
         Lock();
@@ -188,7 +188,7 @@ bool LedAnimationTask::SubmitCommand(const Command& command,
         Wake();
         if (sequence != 0U) break;
         WaitOneTick();
-    } while (fxe::Millis() - startedMs < COMMAND_TIMEOUT_MS);
+    } while (fxc::Millis() - startedMs < COMMAND_TIMEOUT_MS);
     if (sequence == 0U) return false;
     do {
         Lock();
@@ -197,7 +197,7 @@ bool LedAnimationTask::SubmitCommand(const Command& command,
         Unlock();
         if (matching) return succeeded;
         WaitOneTick();
-    } while (fxe::Millis() - startedMs < COMMAND_TIMEOUT_MS);
+    } while (fxc::Millis() - startedMs < COMMAND_TIMEOUT_MS);
     // Only an unconsumed command can be cancelled here. An active transfer
     // stays owned by the task until its bounded driver operation resolves.
     Lock();
@@ -211,7 +211,7 @@ bool LedAnimationTask::TakeCommand(Command& command, uint32_t& sequence,
     if (!m_commandPending || m_capturePending) { Unlock(); return false; }
     urgency = m_commandUrgency;
     const bool due = !m_haveFrameStart ||
-        fxe::Millis() - m_lastFrameStartMs >= FRAME_PERIOD_MS;
+        fxc::Millis() - m_lastFrameStartMs >= FRAME_PERIOD_MS;
     if (!due && urgency != LedCommandUrgency::Required) { Unlock(); return false; }
     if (const auto* frame = std::get_if<PhysicalLedCommand>(&m_pending.scene)) command = *frame;
     else if (const auto* raw = std::get_if<RawDieLedCommand>(&m_pending.scene)) command = *raw;
@@ -226,11 +226,11 @@ bool LedAnimationTask::Quiesce() {
     if (!IsStarted()) return m_renderer.Quiesce();
     m_stopRequested.store(true, std::memory_order_release);
     Wake();
-    const uint32_t startedMs = fxe::Millis();
+    const uint32_t startedMs = fxc::Millis();
     do {
         if (IsQuiescent()) return true;
         WaitOneTick();
-    } while (fxe::Millis() - startedMs < COMMAND_TIMEOUT_MS);
+    } while (fxc::Millis() - startedMs < COMMAND_TIMEOUT_MS);
     return false;
 }
 void LedAnimationTask::Resume() {
@@ -327,7 +327,7 @@ bool LedAnimationTask::ProcessCommand() {
     uint32_t commandSequence = 0U;
     LedCommandUrgency urgency = LedCommandUrgency::Normal;
     if (!TakeCommand(command, commandSequence, urgency)) return false;
-    m_lastFrameStartMs = fxe::Millis();
+    m_lastFrameStartMs = fxc::Millis();
     m_haveFrameStart = true;
     m_havePresentation = false;
     m_renderer.CancelArtwork();
@@ -367,7 +367,7 @@ void LedAnimationTask::Run() {
     for (;;) {
         if (m_stopRequested.load(std::memory_order_acquire)) {
             if (!IsQuiescent()) {
-                m_lastFrameStartMs = fxe::Millis();
+                m_lastFrameStartMs = fxc::Millis();
                 m_haveFrameStart = true;
                 Lock();
                 m_frameInFlight = true;
@@ -403,14 +403,14 @@ void LedAnimationTask::Run() {
         if (ProcessCommand()) {
             // The command owns this frame-start slot.
         } else if (m_havePresentation && (!m_haveFrameStart ||
-                   fxe::Millis() - m_lastFrameStartMs >= (m_retryPending ? 1U : CadenceMs()))) {
+                   fxc::Millis() - m_lastFrameStartMs >= (m_retryPending ? 1U : CadenceMs()))) {
             Lock();
             const bool current = m_current.contextEpoch == ContextEpoch() &&
                 m_artworkMutationLease == 0U;
             m_frameInFlight = current;
             Unlock();
             if (current) {
-                m_lastFrameStartMs = fxe::Millis();
+                m_lastFrameStartMs = fxc::Millis();
                 m_haveFrameStart = true;
                 LedAnimationFrameResult result;
                 result.menuBackground = m_presented.menuBackground;
@@ -422,7 +422,7 @@ void LedAnimationTask::Run() {
             }
         }
         runtime::FeedProgressWatchdog();
-        const uint32_t elapsed = m_haveFrameStart ? fxe::Millis() - m_lastFrameStartMs : 0U;
+        const uint32_t elapsed = m_haveFrameStart ? fxc::Millis() - m_lastFrameStartMs : 0U;
         const uint32_t cadence = m_retryPending ? 1U : CadenceMs();
         // Deadline is measured from frame START, including composition/Show.
         // An overrun yields once and then samples current absolute time; no

@@ -7,7 +7,7 @@
 
 #include "current_line_memory_storage.hpp"
 #include "firmware/hybrid_console_transport.hpp"
-#include "foxie_embedded/console.hpp"
+#include "fxc/console.hpp"
 #include "modules/ble_service.hpp"
 #include "modules/board_state_notification.hpp"
 #include "modules/current_game_sync_transfer.hpp"
@@ -130,7 +130,7 @@ class VirtualLitchBleAdapter final {
     BleService m_ble;
     DisconnectedSerial m_serial;
     firmware_internal::HybridConsoleTransport<DisconnectedSerial, BleService> m_transport;
-    fxe::Console m_consoleWriter;
+    fxc::Console m_consoleWriter;
     BoardHealthLine m_lastHealth;
     NimBLEService m_settingsService;
     NimBLECharacteristic m_console;

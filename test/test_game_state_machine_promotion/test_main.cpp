@@ -25,9 +25,9 @@ int main() {
     std::puts("[GAME_STATE_MACHINE_PROMOTION] start");
 
 #ifndef ARDUINO
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
     runtime::ManualClock clock(1000);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
 
     runtime::GameStateMachineConfig cfg;
     cfg.cpuIdleDelayMs = 999999;
@@ -46,7 +46,7 @@ int main() {
     // Feed a Right press via the AppEvent dispatcher (integration with event bus).
     runtime::EventBus<8> bus;
     bus.Reset();
-    (void)bus.Push(runtime::AppEvent::MakeButton(clock.NowMs(), modules::UserButton::Right, fxe::Button::Event::Press));
+    (void)bus.Push(runtime::AppEvent::MakeButton(clock.NowMs(), modules::UserButton::Right, fxc::Button::Event::Press));
 
     runtime::AppEvent e;
     while (bus.TryPop(e)) {
@@ -56,7 +56,7 @@ int main() {
     Check(sm.GetPromotionSelection() == modules::PromotionPiece::Rook, "right selects rook");
 
     // Confirm with P1O.
-    sm.HandleButtonEvent(modules::UserButton::P1O, fxe::Button::Event::Press);
+    sm.HandleButtonEvent(modules::UserButton::P1O, fxc::Button::Event::Press);
 
     modules::PromotionChoice choice;
     Check(sm.ConsumePromotionChoice(choice), "choice produced");
@@ -67,10 +67,10 @@ int main() {
 
     // Underpromotion choice (Bishop): Q -> R -> B.
     Check(sm.StartPromotion(), "StartPromotion for underpromotion");
-    sm.HandleButtonEvent(modules::UserButton::Right, fxe::Button::Event::Press);
-    sm.HandleButtonEvent(modules::UserButton::Right, fxe::Button::Event::Press);
+    sm.HandleButtonEvent(modules::UserButton::Right, fxc::Button::Event::Press);
+    sm.HandleButtonEvent(modules::UserButton::Right, fxc::Button::Event::Press);
     Check(sm.GetPromotionSelection() == modules::PromotionPiece::Bishop, "right selects bishop");
-    sm.HandleButtonEvent(modules::UserButton::P1O, fxe::Button::Event::Press);
+    sm.HandleButtonEvent(modules::UserButton::P1O, fxc::Button::Event::Press);
     Check(sm.ConsumePromotionChoice(choice), "bishop choice produced");
     Check(choice.piece == modules::PromotionPiece::Bishop, "bishop choice bishop");
     Check(!choice.wasCancelled, "bishop not cancelled");
@@ -79,12 +79,12 @@ int main() {
 
     // Handler restore / stale input isolation: Right pressed while idle must not
     // affect the next promotion modal.
-    sm.HandleButtonEvent(modules::UserButton::Right, fxe::Button::Event::Press);
+    sm.HandleButtonEvent(modules::UserButton::Right, fxc::Button::Event::Press);
     Check(sm.StartPromotion(), "StartPromotion after idle Right");
     sm.Tick();
     Check(sm.GetPromotionSelection() == modules::PromotionPiece::Queen, "stale idle Right ignored");
 
-    sm.HandleButtonEvent(modules::UserButton::P1O, fxe::Button::Event::Press);
+    sm.HandleButtonEvent(modules::UserButton::P1O, fxc::Button::Event::Press);
     Check(sm.ConsumePromotionChoice(choice), "stale isolation confirm produced");
     Check(choice.piece == modules::PromotionPiece::Queen, "stale isolation confirm => queen");
     Check(!choice.wasTimeout, "stale isolation confirm not timeout");

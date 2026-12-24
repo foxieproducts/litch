@@ -2,9 +2,12 @@
 
 #include <algorithm>
 
+#include "fxc/millis.hpp"
+
 namespace hardware {
 namespace {
 
+constexpr uint32_t RESET_MS = 2U;
 constexpr uint8_t CTRL2_SOFT_RESET = 0x40U;
 constexpr uint8_t CTRL2_BDU_AUTO_INCREMENT = 0x0CU;
 constexpr uint8_t CTRL3_ACTIVE_LOW_LATCHED_PUSH_PULL = 0x18U;
@@ -63,6 +66,7 @@ bool Lis2dw12::Write(const uint8_t reg, const uint8_t value) {
 bool Lis2dw12::Fail(const Lis2dw12Error error) {
     m_available = false;
     m_wakeArmed = false;
+    m_startup = Startup::Idle;
     m_lastError = error;
     return false;
 }
@@ -94,6 +98,14 @@ int32_t Lis2dw12::RawToMilliG(const int16_t raw,
 
 bool Lis2dw12::Begin(const Lis2dw12Transport& transport,
                      const Lis2dw12Config& config) {
+    if (!BeginDeferred(transport) || !ResetDevice()) return false;
+    m_transport.delay(m_transport.context, RESET_MS);
+    m_startup = Startup::Idle;
+    m_available = true;
+    return ApplyConfig(config);
+}
+
+bool Lis2dw12::BeginDeferred(const Lis2dw12Transport& transport) {
     m_transport = transport;
     m_applied = {};
     m_deviceId = 0U;
@@ -105,6 +117,11 @@ bool Lis2dw12::Begin(const Lis2dw12Transport& transport,
         m_transport.delay == nullptr) {
         return Fail(Lis2dw12Error::InvalidTransport);
     }
+    m_startup = Startup::Reset;
+    return true;
+}
+
+bool Lis2dw12::ResetDevice() {
     if (!Read(lis2dw12_register::WHO_AM_I, &m_deviceId, 1U)) {
         return Fail(Lis2dw12Error::Transport);
     }
@@ -114,16 +131,49 @@ bool Lis2dw12::Begin(const Lis2dw12Transport& transport,
     if (!Write(lis2dw12_register::CTRL2, CTRL2_SOFT_RESET)) {
         return Fail(Lis2dw12Error::Transport);
     }
-    m_transport.delay(m_transport.context, 2U);
+    return true;
+}
+
+bool Lis2dw12::PollBegin(const Lis2dw12Config& config) {
+    // Start each interval after the last bus write. A late poll may finish a
+    // wait, but must never consume time owed after the next register change.
+    switch (m_startup) {
+        case Startup::Idle:
+            return m_available;
+        case Startup::Reset:
+            if (!ResetDevice()) return false;
+            m_stepStartedMs = fxc::Millis();
+            m_startup = Startup::Configure;
+            return true;
+        case Startup::Configure:
+            if (fxc::Millis() - m_stepStartedMs < RESET_MS) return true;
+            if (!WriteConfig(config)) return false;
+            m_stepStartedMs = fxc::Millis();
+            m_startup = Startup::Enable;
+            if (config.enabled) return true;
+            break;
+        case Startup::Enable:
+            if (fxc::Millis() - m_stepStartedMs < SettlingMs()) return true;
+            if (!FinishConfig()) return false;
+            break;
+    }
     m_available = true;
-    return ApplyConfig(config);
+    m_startup = Startup::Idle;
+    return true;
+}
+
+uint32_t Lis2dw12::SettlingMs() const {
+    return m_applied.tapExperimental ? 3U : 80U;
 }
 
 bool Lis2dw12::ApplyConfig(const Lis2dw12Config& config) {
-    if (!m_available) {
-        return false;
-    }
+    if (!m_available || !WriteConfig(config)) return false;
+    if (!config.enabled) return true;
+    m_transport.delay(m_transport.context, SettlingMs());
+    return FinishConfig();
+}
 
+bool Lis2dw12::WriteConfig(const Lis2dw12Config& config) {
     m_wakeArmed = false;
     if (!Write(lis2dw12_register::CTRL7, 0U) ||
         !Write(lis2dw12_register::CTRL1, 0U) ||
@@ -189,12 +239,6 @@ bool Lis2dw12::ApplyConfig(const Lis2dw12Config& config) {
         return Fail(Lis2dw12Error::Transport);
     }
 
-    m_transport.delay(m_transport.context, tap ? 3U : 80U);
-    if (!Write(lis2dw12_register::CTRL7, CTRL7_INTERRUPTS_ENABLE)) {
-        (void)Write(lis2dw12_register::CTRL1, 0U);
-        return Fail(Lis2dw12Error::Transport);
-    }
-
     m_applied.enabled = true;
     m_applied.mode = config.mode;
     m_applied.odrTenthsHz =
@@ -212,6 +256,14 @@ bool Lis2dw12::ApplyConfig(const Lis2dw12Config& config) {
     m_applied.tapExperimental = tap;
     m_motionDurationMs = config.motionDurationMs;
     m_lastError = Lis2dw12Error::None;
+    return true;
+}
+
+bool Lis2dw12::FinishConfig() {
+    if (!Write(lis2dw12_register::CTRL7, CTRL7_INTERRUPTS_ENABLE)) {
+        (void)Write(lis2dw12_register::CTRL1, 0U);
+        return Fail(Lis2dw12Error::Transport);
+    }
     m_wakeArmed = true;
     return true;
 }

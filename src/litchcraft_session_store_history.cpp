@@ -1,6 +1,6 @@
 #include "modules/litchcraft_session.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace modules {
 
@@ -54,7 +54,7 @@ LitchcraftSession::Status LitchcraftSession::ApplyStoreHistory(
         m_pendingPhysicalHistoryFrame = m_advancedSelectedFrame;
         m_pendingPhysicalHistoryRevision = m_storeGuardRevision;
         SetAnimationPlaying(false);
-        m_streamPausedAtMs = fxe::Millis();
+        m_streamPausedAtMs = fxc::Millis();
         WakeStreamedStorage();
         return CompleteStoreStructural();
     }
@@ -65,7 +65,7 @@ LitchcraftSession::Status LitchcraftSession::ApplyStoreHistory(
             m_advancedSelectedFrame != frame ||
             m_frameStream->LiveRevision() != m_pendingPhysicalHistoryRevision;
         const bool failed = m_frameStream->RequestedFrameFailed() ||
-            static_cast<uint32_t>(fxe::Millis() - m_pendingPhysicalHistoryAtMs) >= 5000U;
+            static_cast<uint32_t>(fxc::Millis() - m_pendingPhysicalHistoryAtMs) >= 5000U;
         if (cancelled || failed) {
             CancelPendingStoreHistory();
             return cancelled ? Status::RevisionConflict : Status::ResourceLimit;
@@ -78,12 +78,12 @@ LitchcraftSession::Status LitchcraftSession::ApplyStoreHistory(
         if (frame != m_advancedSelectedFrame ||
             m_frameStream->DisplayedIndex() != frame) {
             SetAnimationPlaying(false);
-            m_streamPausedAtMs = fxe::Millis();
+            m_streamPausedAtMs = fxc::Millis();
             m_streamFrameStarted = false;
             m_advancedSelectedFrame = static_cast<uint8_t>(frame);
             m_pendingPhysicalHistoryFrame = frame;
             m_pendingPhysicalHistoryRevision = m_storeGuardRevision;
-            m_pendingPhysicalHistoryAtMs = fxe::Millis();
+            m_pendingPhysicalHistoryAtMs = fxc::Millis();
             m_pendingStoreHistoryOrdered = true;
             (void)m_frameStream->Request(frame);
             WakeStreamedStorage();
@@ -127,7 +127,7 @@ LitchcraftSession::Status LitchcraftSession::ApplyPhysicalStoreHistory(const boo
         m_pendingPhysicalHistoryFrame = m_advancedSelectedFrame;
         m_pendingPhysicalHistoryRevision = m_frameStream->LiveRevision();
         SetAnimationPlaying(false);
-        m_streamPausedAtMs = fxe::Millis();
+        m_streamPausedAtMs = fxc::Millis();
         WakeStreamedStorage();
         return Status::Ok;
     }
@@ -137,12 +137,12 @@ LitchcraftSession::Status LitchcraftSession::ApplyPhysicalStoreHistory(const boo
     if (frame != m_advancedSelectedFrame ||
         m_frameStream->DisplayedIndex() != frame) {
         SetAnimationPlaying(false);
-        m_streamPausedAtMs = fxe::Millis();
+        m_streamPausedAtMs = fxc::Millis();
         m_streamFrameStarted = false;
         m_advancedSelectedFrame = static_cast<uint8_t>(frame);
         m_pendingPhysicalHistoryFrame = frame;
         m_pendingPhysicalHistoryRevision = revision;
-        m_pendingPhysicalHistoryAtMs = fxe::Millis();
+        m_pendingPhysicalHistoryAtMs = fxc::Millis();
         (void)m_frameStream->Request(frame);
         WakeStreamedStorage();
         return Status::Ok;
@@ -159,7 +159,7 @@ LitchcraftSession::Status LitchcraftSession::ApplyPhysicalStoreHistory(const boo
         PinStreamedFrameForEdit();
     } else {
         SetAnimationPlaying(false);
-        m_streamPausedAtMs = fxe::Millis();
+        m_streamPausedAtMs = fxc::Millis();
     }
     ReportPhysicalFeedback(redo ? ControlFeedbackAction::Redo : ControlFeedbackAction::Undo,
         owner, redo ? ControlRole::O : ControlRole::X);

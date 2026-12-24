@@ -15,7 +15,7 @@
 #include "modules/board_owner_pairing_feature.hpp"
 #include "firmware/recovery_led_frame.hpp"
 #include "firmware/recovery_status.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/board_hardware_profile.hpp"
 #include "hardware/led_layout.hpp"
 #include "logger.hpp"
@@ -107,10 +107,10 @@ void BeginRecoverySession(FirmwareSystem& sys,
                           const firmware::RecoveryBeginMode beginMode) {
     ConfigureRecoveryControlPins(sys);
     EnsureRecoveryOutputInitialized(sys);
-    sys.recoveryPolicy.Begin(cause, beginMode, fxe::Millis());
+    sys.recoveryPolicy.Begin(cause, beginMode, fxc::Millis());
     sys.recoveryConsoleCadence.initialized = false;
     sys.recoveryFrameInitialized = false;
-    RenderRecoverySurface(sys, fxe::Millis(), true);
+    RenderRecoverySurface(sys, fxc::Millis(), true);
 }
 
 void ReportRecoveryActionFailure(FirmwareSystem& sys,
@@ -119,7 +119,7 @@ void ReportRecoveryActionFailure(FirmwareSystem& sys,
                   firmware::RecoveryActionFailureToken(failure));
     sys.safeModeActive = true;
     BeginRecoveryUpdater(sys);
-    RenderRecoverySurface(sys, fxe::Millis(), true);
+    RenderRecoverySurface(sys, fxc::Millis(), true);
 }
 
 class FirmwareRecoveryActionTarget final
@@ -192,7 +192,7 @@ void ExecuteRecoveryAction(FirmwareSystem& sys,
     FirmwareRecoveryActionTarget target(sys);
     const auto failure = firmware::ExecuteRecoveryActionSequence(action, target);
     if (failure != firmware::RecoveryActionFailure::None) {
-        sys.recoveryPolicy.ReportActionFailure(failure, fxe::Millis());
+        sys.recoveryPolicy.ReportActionFailure(failure, fxc::Millis());
         ReportRecoveryActionFailure(sys, failure);
     }
 }
@@ -253,7 +253,7 @@ void RunSafeModeRecovery(FirmwareSystem& sys) {
         sys.recoveryConsoleCadence.RescheduleFromNow();
     }
 
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     const firmware::RecoveryUpdate update = sys.recoveryPolicy.Update(
         firmware::NormalizeSafeRecoveryInput(ReadFaceControlLevels(sys)), nowMs);
     if (update.action != firmware::RecoveryAction::None) {

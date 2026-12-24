@@ -60,7 +60,7 @@
       "origin": "Exact reviewed tracked firmware dependency evidence",
       "path": "docs/vendor/sparkfun_veml6030.md",
       "role": "notice-text",
-      "sha256": "720731588f822de9a407c0c440c9d23a0c2d3e3eeb69e68969a1607b7edd6861",
+      "sha256": "129f94dce4c6740956e533e07d211ecf224c5e9822ae42b9abeff0b5e10ca37d",
       "source_url": "https://github.com/sparkfun/SparkFun_Ambient_Light_Sensor_Arduino_Library/tree/efde0817bd6857863067bd1653a2cfafe6c68732"
     },
     {

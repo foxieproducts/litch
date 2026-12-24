@@ -100,9 +100,9 @@ uint32_t LitchSdkAttTxErrors(void);
 #ifdef __cplusplus
 }
 #if defined(LITCH_ESP32S3)
-namespace fxe { class Console; }
+namespace fxc { class Console; }
 namespace modules {
-void PrintSdkAttDiagnostics(fxe::Console& console);
+void PrintSdkAttDiagnostics(fxc::Console& console);
 }
 #endif
 #endif

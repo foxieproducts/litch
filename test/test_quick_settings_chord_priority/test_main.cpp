@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/quick_settings_orchestration.hpp"
 #include "modules/hint_button_gesture_controller.hpp"
 #include "modules/quick_settings_overlay_controller.hpp"
@@ -20,7 +20,7 @@ void Check(const bool cond, const char* msg) {
 }
 
 modules::ButtonEvent MakeEvent(const modules::UserButton button,
-                               const fxe::Button::Event event,
+                               const fxc::Button::Event event,
                                const modules::UiOwner owner) {
     modules::ButtonEvent e;
     e.button = button;
@@ -62,7 +62,7 @@ class ControlHarness final {
     }
 
     void Feed(const modules::ButtonEvent& event, const uint32_t eventTimeMs) {
-        fxe::ManualMillis::SetNowMs(eventTimeMs);
+        fxc::ManualMillis::SetNowMs(eventTimeMs);
 
         modules::ResetHoldAction resetAction;
         const bool resetConsumed = m_resetController.HandleButtonEvent(
@@ -105,7 +105,7 @@ class ControlHarness final {
     }
 
     void Tick(const uint32_t nowMs) {
-        fxe::ManualMillis::SetNowMs(nowMs);
+        fxc::ManualMillis::SetNowMs(nowMs);
 
         modules::ResetHoldAction resetAction;
         while (m_resetController.Tick(resetAction)) {
@@ -176,19 +176,19 @@ void CheckChordPath(const FacePressOrder pressOrder,
     ControlHarness harness;
     const modules::ButtonEvent xPress =
         MakeEvent(modules::UserButton::P1X,
-                  fxe::Button::Event::Press,
+                  fxc::Button::Event::Press,
                   modules::UiOwner::P1);
     const modules::ButtonEvent oPress =
         MakeEvent(modules::UserButton::P1O,
-                  fxe::Button::Event::Press,
+                  fxc::Button::Event::Press,
                   modules::UiOwner::P1);
     const modules::ButtonEvent xRelease =
         MakeEvent(modules::UserButton::P1X,
-                  fxe::Button::Event::Release,
+                  fxc::Button::Event::Release,
                   modules::UiOwner::P1);
     const modules::ButtonEvent oRelease =
         MakeEvent(modules::UserButton::P1O,
-                  fxe::Button::Event::Release,
+                  fxc::Button::Event::Release,
                   modules::UiOwner::P1);
 
     harness.Feed(pressOrder == FacePressOrder::XThenO ? xPress : oPress,
@@ -198,11 +198,11 @@ void CheckChordPath(const FacePressOrder pressOrder,
     Check(harness.observed.resetStarts == 1U,
           "each X+O press ordering starts one reset hold");
     harness.Feed(MakeEvent(modules::UserButton::P1X,
-                           fxe::Button::Event::Repeat,
+                           fxc::Button::Event::Repeat,
                            modules::UiOwner::P1),
                  201U);
     harness.Feed(MakeEvent(modules::UserButton::P1O,
-                           fxe::Button::Event::Repeat,
+                           fxc::Button::Event::Repeat,
                            modules::UiOwner::P1),
                  202U);
     Check(harness.observed.resetStarts == 1U,
@@ -273,7 +273,7 @@ void CheckImmediateSidePressAndVerticalGuard() {
     using modules::UserButton;
     using modules::UiOwner;
     using modules::QuickSettingsActionType;
-    using Event = fxe::Button::Event;
+    using Event = fxc::Button::Event;
     modules::QuickSettingsOverlayController controller;
     const auto feed = [&](const UserButton button, const Event event,
                           const uint32_t time, const UiOwner owner = UiOwner::P1) {
@@ -322,7 +322,7 @@ void CheckImmediateSidePressAndVerticalGuard() {
               feed(UserButton::Left, Event::Press, 149U) == QuickSettingsActionType::SelectPrevious,
           "239ms rejection and 250ms acceptance survive millis rollover");
     controller.Reset();
-    fxe::ManualMillis::SetNowMs(9000U);
+    fxc::ManualMillis::SetNowMs(9000U);
     modules::QuickSettingsAction action;
     controller.HandleButtonEvent(MakeEvent(UserButton::Up, Event::Press, UiOwner::P1), true, action, 6000U);
     controller.HandleButtonEvent(MakeEvent(UserButton::Right, Event::Press, UiOwner::P1), true, action, 6239U);
@@ -339,19 +339,19 @@ void CheckResetRequiresFullReleaseBeforeRetrigger() {
     modules::ResetHoldAction action;
     const modules::ButtonEvent xPress =
         MakeEvent(modules::UserButton::P1X,
-                  fxe::Button::Event::Press,
+                  fxc::Button::Event::Press,
                   modules::UiOwner::P1);
     const modules::ButtonEvent oPress =
         MakeEvent(modules::UserButton::P1O,
-                  fxe::Button::Event::Press,
+                  fxc::Button::Event::Press,
                   modules::UiOwner::P1);
     const modules::ButtonEvent xRelease =
         MakeEvent(modules::UserButton::P1X,
-                  fxe::Button::Event::Release,
+                  fxc::Button::Event::Release,
                   modules::UiOwner::P1);
     const modules::ButtonEvent oRelease =
         MakeEvent(modules::UserButton::P1O,
-                  fxe::Button::Event::Release,
+                  fxc::Button::Event::Release,
                   modules::UiOwner::P1);
 
     Check(!controller.HandleButtonEvent(xPress, action, 100U),
@@ -359,7 +359,7 @@ void CheckResetRequiresFullReleaseBeforeRetrigger() {
     Check(controller.HandleButtonEvent(oPress, action, 200U) &&
               action.type == modules::ResetHoldActionType::StartHold,
           "second face press starts the reset chord");
-    fxe::ManualMillis::SetNowMs(2200U);
+    fxc::ManualMillis::SetNowMs(2200U);
     Check(controller.Tick(action) &&
               action.type == modules::ResetHoldActionType::TriggerReset,
           "completed reset chord fires once");
@@ -370,7 +370,7 @@ void CheckResetRequiresFullReleaseBeforeRetrigger() {
     Check(controller.HandleButtonEvent(xPress, action, 2301U) &&
               action.type == modules::ResetHoldActionType::None,
           "re-press before full release cannot restart reset hold");
-    fxe::ManualMillis::SetNowMs(5000U);
+    fxc::ManualMillis::SetNowMs(5000U);
     Check(!controller.Tick(action),
           "partial release and re-press cannot trigger a second reset");
 
@@ -388,16 +388,16 @@ void CheckResetChordUsesBoundedHumanStagger() {
         modules::ResetHoldGestureControllerConfig{2000U, 750U});
     modules::ResetHoldAction action;
     const auto xPress = MakeEvent(modules::UserButton::P1X,
-                                  fxe::Button::Event::Press,
+                                  fxc::Button::Event::Press,
                                   modules::UiOwner::P1);
     const auto oPress = MakeEvent(modules::UserButton::P1O,
-                                  fxe::Button::Event::Press,
+                                  fxc::Button::Event::Press,
                                   modules::UiOwner::P1);
     const auto xRelease = MakeEvent(modules::UserButton::P1X,
-                                    fxe::Button::Event::Release,
+                                    fxc::Button::Event::Release,
                                     modules::UiOwner::P1);
     const auto oRelease = MakeEvent(modules::UserButton::P1O,
-                                    fxe::Button::Event::Release,
+                                    fxc::Button::Event::Release,
                                     modules::UiOwner::P1);
 
     Check(!controller.HandleButtonEvent(xPress, action, 100U) &&
@@ -411,7 +411,7 @@ void CheckResetChordUsesBoundedHumanStagger() {
               !controller.HandleButtonEvent(oPress, action, 1751U) &&
               action.type == modules::ResetHoldActionType::None,
           "same-owner face buttons beyond 750ms do not form New Game");
-    fxe::ManualMillis::SetNowMs(5000U);
+    fxc::ManualMillis::SetNowMs(5000U);
     Check(!controller.Tick(action),
           "an over-window pair cannot accumulate into a delayed New Game");
     (void)controller.HandleButtonEvent(xRelease, action, 5001U);
@@ -423,13 +423,13 @@ void CheckGuidedResetUsesCapturedOneSecondHold() {
         modules::ResetHoldGestureControllerConfig{2000U, 750U});
     modules::ResetHoldAction action;
     const auto xPress = MakeEvent(modules::UserButton::P1X,
-        fxe::Button::Event::Press, modules::UiOwner::P1);
+        fxc::Button::Event::Press, modules::UiOwner::P1);
     const auto oPress = MakeEvent(modules::UserButton::P1O,
-        fxe::Button::Event::Press, modules::UiOwner::P1);
+        fxc::Button::Event::Press, modules::UiOwner::P1);
     const auto xRelease = MakeEvent(modules::UserButton::P1X,
-        fxe::Button::Event::Release, modules::UiOwner::P1);
+        fxc::Button::Event::Release, modules::UiOwner::P1);
     const auto oRelease = MakeEvent(modules::UserButton::P1O,
-        fxe::Button::Event::Release, modules::UiOwner::P1);
+        fxc::Button::Event::Release, modules::UiOwner::P1);
 
     Check(!controller.HandleButtonEvent(xPress, action, 100U, 1000U),
           "single guided X press remains available to its normal action");
@@ -508,21 +508,21 @@ void CheckDirectEntryContexts() {
 void CheckUnusedCenterAndFaceFallbacks() {
     const modules::ButtonEvent p1Center =
         MakeEvent(modules::UserButton::Press,
-                  fxe::Button::Event::Press,
+                  fxc::Button::Event::Press,
                   modules::UiOwner::P1);
     const modules::ButtonEvent p2Center =
         MakeEvent(modules::UserButton::Press,
-                  fxe::Button::Event::Press,
+                  fxc::Button::Event::Press,
                   modules::UiOwner::P2);
 
     ControlHarness p1;
     p1.Feed(p1Center, 100U);
     p1.Feed(MakeEvent(modules::UserButton::Press,
-                      fxe::Button::Event::Repeat,
+                      fxc::Button::Event::Repeat,
                       modules::UiOwner::P1),
             101U);
     p1.Feed(MakeEvent(modules::UserButton::Press,
-                      fxe::Button::Event::Release,
+                      fxc::Button::Event::Release,
                       modules::UiOwner::P1),
             102U);
     Check(p1.observed.quickSetupOpens == 0U,
@@ -544,11 +544,11 @@ void CheckUnusedCenterAndFaceFallbacks() {
 
     const modules::ButtonEvent xPress =
         MakeEvent(modules::UserButton::P1X,
-                  fxe::Button::Event::Press,
+                  fxc::Button::Event::Press,
                   modules::UiOwner::P1);
     const modules::ButtonEvent xRelease =
         MakeEvent(modules::UserButton::P1X,
-                  fxe::Button::Event::Release,
+                  fxc::Button::Event::Release,
                   modules::UiOwner::P1);
     blocked.SetDirectOpenAllowed(true);
     blocked.Feed(xPress, 400U);
@@ -603,11 +603,11 @@ void CheckUnusedCenterAndFaceFallbacks() {
 
     const modules::ButtonEvent oPress =
         MakeEvent(modules::UserButton::P1O,
-                  fxe::Button::Event::Press,
+                  fxc::Button::Event::Press,
                   modules::UiOwner::P1);
     const modules::ButtonEvent oRelease =
         MakeEvent(modules::UserButton::P1O,
-                  fxe::Button::Event::Release,
+                  fxc::Button::Event::Release,
                   modules::UiOwner::P1);
     ControlHarness oHold;
     oHold.Feed(oPress, 7000U);
@@ -621,12 +621,12 @@ void CheckUnusedCenterAndFaceFallbacks() {
     ControlHarness crossOwner;
     crossOwner.Feed(xPress, 9000U);
     crossOwner.Feed(MakeEvent(modules::UserButton::P2O,
-                              fxe::Button::Event::Press,
+                              fxc::Button::Event::Press,
                               modules::UiOwner::P2),
                     9001U);
     crossOwner.Feed(xRelease, 9050U);
     crossOwner.Feed(MakeEvent(modules::UserButton::P2O,
-                              fxe::Button::Event::Release,
+                              fxc::Button::Event::Release,
                               modules::UiOwner::P2),
                     9051U);
     Check(crossOwner.observed.resetStarts == 0U &&
@@ -639,11 +639,11 @@ void CheckUnusedCenterAndFaceFallbacks() {
     simultaneous.Feed(xPress, 10000U);
     simultaneous.Feed(oPress, 10010U);
     simultaneous.Feed(MakeEvent(modules::UserButton::P2O,
-                                fxe::Button::Event::Press,
+                                fxc::Button::Event::Press,
                                 modules::UiOwner::P2),
                       10020U);
     simultaneous.Feed(MakeEvent(modules::UserButton::P2X,
-                                fxe::Button::Event::Press,
+                                fxc::Button::Event::Press,
                                 modules::UiOwner::P2),
                       10030U);
     simultaneous.Tick(12030U);
@@ -658,8 +658,8 @@ void CheckUnusedCenterAndFaceFallbacks() {
 int main() {
     std::puts("[BUTTON_HOLD_PRIORITY] start");
 
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0);
 
     modules::QuickSettingsOverlayController quickController(modules::QuickSettingsOverlayControllerConfig{1000U});
     modules::ResetHoldGestureController resetController(modules::ResetHoldGestureControllerConfig{2000U});
@@ -670,7 +670,7 @@ int main() {
     modules::HintButtonAction hintAction;
 
     const modules::ButtonEvent xPress =
-        MakeEvent(modules::UserButton::P1X, fxe::Button::Event::Press, modules::UiOwner::P1);
+        MakeEvent(modules::UserButton::P1X, fxc::Button::Event::Press, modules::UiOwner::P1);
 
     modules::QuickSettingsOverlayController cancelController(
         modules::QuickSettingsOverlayControllerConfig{1000U});
@@ -682,24 +682,24 @@ int main() {
           "active undo cancels on X press without waiting for release");
     const modules::ButtonEvent cancelRelease =
         MakeEvent(modules::UserButton::P1X,
-                  fxe::Button::Event::Release,
+                  fxc::Button::Event::Release,
                   modules::UiOwner::P1);
     Check(cancelController.HandleButtonEvent(
               cancelRelease, false, false, quickAction, 100U),
           "release after immediate cancel is consumed");
     Check(quickAction.type == modules::QuickSettingsActionType::None,
           "release after immediate cancel does not request a second undo");
-    fxe::ManualMillis::SetNowMs(1200U);
+    fxc::ManualMillis::SetNowMs(1200U);
     Check(!cancelController.Tick(quickAction),
           "immediate cancel cannot become a quick-settings hold");
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
 
     const bool consumedByResetXPress = resetController.HandleButtonEvent(xPress, resetAction);
     const bool consumedByQuickXPress = quickController.HandleButtonEvent(xPress, false, quickAction);
     Check(!consumedByResetXPress, "single X press not consumed by reset chord");
     Check(consumedByQuickXPress, "single X press consumed by quick settings controller");
 
-    fxe::ManualMillis::AdvanceMs(1200U);
+    fxc::ManualMillis::AdvanceMs(1200U);
 
     const bool quickTicked = quickController.Tick(quickAction);
     Check(quickTicked, "X hold opens quick settings");
@@ -709,15 +709,15 @@ int main() {
 
     quickController.Reset();
     resetController.Reset();
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
 
     (void)resetController.HandleButtonEvent(xPress, resetAction);
     (void)quickController.HandleButtonEvent(xPress, false, quickAction);
 
-    fxe::ManualMillis::AdvanceMs(700U);
+    fxc::ManualMillis::AdvanceMs(700U);
 
     const modules::ButtonEvent oPress =
-        MakeEvent(modules::UserButton::P1O, fxe::Button::Event::Press, modules::UiOwner::P1);
+        MakeEvent(modules::UserButton::P1O, fxc::Button::Event::Press, modules::UiOwner::P1);
     const bool consumedByResetOPress = resetController.HandleButtonEvent(oPress, resetAction);
     Check(consumedByResetOPress, "X+O chord consumed by reset controller");
     Check(resetAction.type == modules::ResetHoldActionType::StartHold,
@@ -725,11 +725,11 @@ int main() {
 
     quickController.Reset();
 
-    fxe::ManualMillis::AdvanceMs(1500U);
+    fxc::ManualMillis::AdvanceMs(1500U);
     const bool quickTickBlocked = quickController.Tick(quickAction);
     Check(!quickTickBlocked, "quick settings stays blocked while reset chord is active");
 
-    fxe::ManualMillis::AdvanceMs(600U);
+    fxc::ManualMillis::AdvanceMs(600U);
     const bool resetTicked = resetController.Tick(resetAction);
     Check(resetTicked, "reset controller triggers reset after hold elapsed");
     Check(resetAction.type == modules::ResetHoldActionType::TriggerReset,
@@ -737,7 +737,7 @@ int main() {
     Check(resetAction.owner == modules::UiOwner::P1, "reset tick targets P1 owner");
 
     const modules::ButtonEvent oRelease =
-        MakeEvent(modules::UserButton::P1O, fxe::Button::Event::Release, modules::UiOwner::P1);
+        MakeEvent(modules::UserButton::P1O, fxc::Button::Event::Release, modules::UiOwner::P1);
     const bool consumedByResetORelease = resetController.HandleButtonEvent(oRelease, resetAction);
     Check(consumedByResetORelease, "reset controller consumes chord release");
     Check(resetAction.type == modules::ResetHoldActionType::CancelHold,
@@ -745,10 +745,10 @@ int main() {
 
     quickController.Reset();
     resetController.Reset();
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
 
     const modules::ButtonEvent xRelease =
-        MakeEvent(modules::UserButton::P1X, fxe::Button::Event::Release, modules::UiOwner::P1);
+        MakeEvent(modules::UserButton::P1X, fxc::Button::Event::Release, modules::UiOwner::P1);
     (void)quickController.HandleButtonEvent(xPress, false, quickAction);
     const bool consumedByQuickRelease = quickController.HandleButtonEvent(xRelease, false, quickAction);
     Check(consumedByQuickRelease, "X release consumed by quick settings controller");
@@ -756,23 +756,23 @@ int main() {
           "short X press still emits undo tap");
 
     hintController.Reset();
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
 
     const bool consumedByHintPress = hintController.HandleButtonEvent(oPress, hintAction);
     Check(consumedByHintPress, "Circle press consumed by hint controller");
     Check(hintAction.type == modules::HintButtonActionType::None,
           "Circle press alone does not toggle hint immediately");
 
-    fxe::ManualMillis::AdvanceMs(100U);
+    fxc::ManualMillis::AdvanceMs(100U);
     const bool consumedByHintRelease = hintController.HandleButtonEvent(oRelease, hintAction);
     Check(consumedByHintRelease, "Circle release consumed by hint controller");
     Check(hintAction.type == modules::HintButtonActionType::ToggleHint,
           "short Circle press toggles hint on release");
 
     hintController.Reset();
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     (void)hintController.HandleButtonEvent(oPress, hintAction);
-    fxe::ManualMillis::AdvanceMs(1200U);
+    fxc::ManualMillis::AdvanceMs(1200U);
     const bool hintTicked = hintController.Tick(hintAction);
     Check(hintTicked, "Circle hold reaches beginner-mode hold path");
     Check(hintAction.type == modules::HintButtonActionType::BeginnerModeHold,
@@ -782,29 +782,29 @@ int main() {
           "releasing after Circle hold does not also toggle hint");
 
     quickController.Reset();
-    fxe::ManualMillis::SetNowMs(500U);
+    fxc::ManualMillis::SetNowMs(500U);
     (void)quickController.HandleButtonEvent(xPress, false, quickAction, 0U);
-    fxe::ManualMillis::SetNowMs(1001U);
+    fxc::ManualMillis::SetNowMs(1001U);
     Check(quickController.Tick(quickAction),
           "queued X press uses capture timestamp for quick-settings hold timing");
     Check(quickAction.type == modules::QuickSettingsActionType::OpenOverlay,
           "queued X press still opens quick settings");
 
     resetController.Reset();
-    fxe::ManualMillis::SetNowMs(700U);
+    fxc::ManualMillis::SetNowMs(700U);
     (void)resetController.HandleButtonEvent(xPress, resetAction, 0U);
-    fxe::ManualMillis::SetNowMs(800U);
+    fxc::ManualMillis::SetNowMs(800U);
     (void)resetController.HandleButtonEvent(oPress, resetAction, 100U);
-    fxe::ManualMillis::SetNowMs(2101U);
+    fxc::ManualMillis::SetNowMs(2101U);
     Check(resetController.Tick(resetAction),
           "queued reset chord uses capture timestamp for hold timing");
     Check(resetAction.type == modules::ResetHoldActionType::TriggerReset,
           "queued reset chord still triggers reset action");
 
     hintController.Reset();
-    fxe::ManualMillis::SetNowMs(700U);
+    fxc::ManualMillis::SetNowMs(700U);
     (void)hintController.HandleButtonEvent(oPress, hintAction, 0U);
-    fxe::ManualMillis::SetNowMs(1001U);
+    fxc::ManualMillis::SetNowMs(1001U);
     Check(hintController.Tick(hintAction),
           "queued Circle press uses capture timestamp for beginner hold timing");
     Check(hintAction.type == modules::HintButtonActionType::BeginnerModeHold,
@@ -814,13 +814,13 @@ int main() {
     // preserve a physical P1/P2 button ID while retagging the logical owner;
     // gesture actions must follow the owner tag instead of reconstructing it.
     quickController.Reset();
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     const modules::ButtonEvent rotatedXPress =
         MakeEvent(modules::UserButton::P1X,
-                  fxe::Button::Event::Press,
+                  fxc::Button::Event::Press,
                   modules::UiOwner::P2);
     (void)quickController.HandleButtonEvent(rotatedXPress, false, quickAction, 0U);
-    fxe::ManualMillis::SetNowMs(1001U);
+    fxc::ManualMillis::SetNowMs(1001U);
     Check(quickController.Tick(quickAction),
           "owner-retagged X hold opens quick settings");
     Check(quickAction.owner == modules::UiOwner::P2,
@@ -829,11 +829,11 @@ int main() {
     hintController.Reset();
     const modules::ButtonEvent rotatedOPress =
         MakeEvent(modules::UserButton::P1O,
-                  fxe::Button::Event::Press,
+                  fxc::Button::Event::Press,
                   modules::UiOwner::P2);
     const modules::ButtonEvent rotatedORelease =
         MakeEvent(modules::UserButton::P1O,
-                  fxe::Button::Event::Release,
+                  fxc::Button::Event::Release,
                   modules::UiOwner::P2);
     (void)hintController.HandleButtonEvent(rotatedOPress, hintAction, 0U);
     (void)hintController.HandleButtonEvent(rotatedORelease, hintAction, 100U);

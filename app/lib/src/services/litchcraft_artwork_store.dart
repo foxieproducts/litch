@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,6 +5,8 @@ import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../cortex/storage.dart';
+import '../cortex/storage_io.dart';
 import '../models/litchcraft_artwork.dart';
 import '../models/litchcraft_state.dart';
 import 'app_litchcraft_preferences.dart';
@@ -90,7 +91,7 @@ class LitchcraftArtworkStore {
   final SharedPreferences preferences;
   final _LitchcraftArtworkFiles? _files;
   final int Function()? _storageLimitProvider;
-  Future<void> _tail = Future<void>.value();
+  final _writes = StorageQueue();
 
   static Future<LitchcraftArtworkStore> open({
     SharedPreferences? preferences,
@@ -160,13 +161,13 @@ class LitchcraftArtworkStore {
   Future<void> save(LitchcraftLibrarySnapshot snapshot) {
     _validateLibraryMetadata(snapshot);
     if (_files case final files?) {
-      return _serialize(() => files.save(snapshot, storageLimitBytes));
+      return _writes.run(() => files.save(snapshot, storageLimitBytes));
     }
     // The injected preferences backend keeps its original synchronous ingress
     // validation. It shares the dynamic byte allowance and has no count cap.
     final encoded = jsonEncode(snapshot.toJson());
     _decodeLegacyLibrary(encoded);
-    return _serialize(() async {
+    return _writes.run(() async {
       final current = preferences.getString(currentKey);
       final retained = <String>{
         ?current,
@@ -210,19 +211,6 @@ class LitchcraftArtworkStore {
         throw StateError('Could not save artwork.');
       }
     });
-  }
-
-  Future<void> _serialize(Future<void> Function() action) {
-    final completer = Completer<void>();
-    _tail = _tail.then((_) async {
-      try {
-        await action();
-        completer.complete();
-      } catch (error, stack) {
-        completer.completeError(error, stack);
-      }
-    });
-    return completer.future;
   }
 }
 

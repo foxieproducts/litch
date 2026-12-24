@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "bounded_hint_engine.hpp"
-#include "foxie_embedded/logger.hpp"
+#include "fxc/logger.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "litch_max/chess_notation.hpp"
 #include "litch_max/chess_strings.hpp"
@@ -335,7 +335,7 @@ int main(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--no-prime") == 0) prime = false;
         else return 2;
     }
-    fxe::SetMinLevel(fxe::Level::ERROR);
+    fxc::SetMinLevel(fxc::Level::ERROR);
     std::puts("DUCK_HINT_CONFIG {\"version\":1,\"engine\":\"production_bounded\",\"duckNodes\":4096,"
         "\"minimumCalculationMs\":0,\"timingEvidence\":false,\"async\":false,\"confirmation\":\"settle_2s\","
         "\"hardware\":\"V3_3S3\",\"rotation\":false,\"historyCapacity\":256,\"postStagePollMs\":100}");

@@ -120,22 +120,21 @@ void main() {
       );
       expect(
         preparedNotes.single['notes'],
-        'Improved Bluetooth reconnection and firmware update reliability. '
-        'Fixed an issue that could leave the app stuck on the Board update '
-        'screen after installation. Added firmware update diagnostics and '
-        'improved status messages.',
+        'Choose whether lifting a piece or moving the board wakes your Litch. '
+        'Recent Games now marks your previous game as unfinished when you '
+        'start a new one on a connected board.',
       );
       expect(releases.first, preparedNotes.single);
-      expect(litchAppReleaseIdentity.version, '1.0.7');
-      expect(litchAppReleaseIdentity.nativeVersion, '1.0.7');
-      expect(litchAppReleaseIdentity.buildNumber, '57');
+      expect(litchAppReleaseIdentity.version, '1.0.8');
+      expect(litchAppReleaseIdentity.nativeVersion, '1.0.8');
+      expect(litchAppReleaseIdentity.buildNumber, '58');
       expect(
         (preparedNotes.single['source'] as Map<String, dynamic>)['status'],
-        'not_uploaded',
+        'pending_owner_review',
       );
       expect(
         (preparedNotes.single['source'] as Map<String, dynamic>)['kind'],
-        'prepared_shared_listing_copy',
+        'draft_app_release_text',
       );
       final installed = DateTime.utc(2026, 11, 20);
       String? observed;
@@ -212,23 +211,23 @@ void main() {
         'installed': fresh.millisecondsSinceEpoch,
       });
       metadata = package(
-        version: '1.0.7',
-        build: '57',
+        version: '1.0.8',
+        build: '58',
         installed: fresh,
         updated: fresh.add(const Duration(days: 1)),
       );
       final currentUpgrade = service();
       final currentNotes = await currentUpgrade.pendingNotice();
-      expect(currentNotes?.version, '1.0.7');
-      expect(currentNotes?.buildNumber, '57');
+      expect(currentNotes?.version, '1.0.8');
+      expect(currentNotes?.buildNumber, '58');
       expect(currentNotes?.notes, preparedNotes.single['notes']);
       expect(jsonDecode(observed!)['build'], '52');
       expect(await currentUpgrade.acknowledge(currentNotes!), isTrue);
       expect(await service().pendingNotice(), isNull);
       final cleanInstall = fresh.add(const Duration(days: 2));
       metadata = package(
-        version: '1.0.7',
-        build: '57',
+        version: '1.0.8',
+        build: '58',
         installed: cleanInstall,
         updated: cleanInstall,
       );
@@ -397,8 +396,8 @@ void main() {
       expect(jsonDecode(nativeIdentity!)['build'], '52');
       expect(await nativeService().pendingNotice(), isNull);
 
-      nativeVersion = '1.0.7';
-      nativeBuild = '57';
+      nativeVersion = '1.0.8';
+      nativeBuild = '58';
       final currentRelease = (storeCatalog['releases'] as List<dynamic>)
           .whereType<Map<String, dynamic>>()
           .singleWhere(
@@ -406,12 +405,16 @@ void main() {
                 release['version'] == nativeVersion &&
                 release['build_number'] == nativeBuild,
           );
-      for (final priorBuild in ['51', '52']) {
+      for (final priorBuild in ['51', '52', '57']) {
         nativeIdentity = jsonEncode({
           'schema': 1,
           'platform': 'iOS',
           'package': 'com.foxieproducts.litchMobile',
-          'version': priorBuild == '51' ? '1.0.2' : '1.0.3',
+          'version': switch (priorBuild) {
+            '51' => '1.0.2',
+            '52' => '1.0.3',
+            _ => '1.0.7',
+          },
           'build': priorBuild,
           'installed': null,
         });

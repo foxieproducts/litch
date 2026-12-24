@@ -17,8 +17,8 @@ void Check(bool ok, const char* message) {
 using Store = modules::SettingsStore;
 using Record = modules::BoardOwnerRecord;
 using Controller = modules::BoardOwnerPairingController;
-using Kind = fxe::SettingsSaveOperationKind;
-using Role = fxe::SettingsSavePathRole;
+using Kind = fxc::SettingsSaveOperationKind;
+using Role = fxc::SettingsSavePathRole;
 
 struct Persistence : modules::BoardOwnerPersistence {
     Store& store;
@@ -68,7 +68,7 @@ void Run(const std::string& path, bool pairing, bool pending, unsigned cutAfterR
     std::filesystem::copy_file(path, path + ".retry");
     if (safeMode) original.DisableForBoot();
     unsigned renames = 0;
-    original.SetSaveOperationCallback([&](const fxe::SettingsSaveOperation& operation) {
+    original.SetSaveOperationCallback([&](const fxc::SettingsSaveOperation& operation) {
         if (operation.kind == Kind::Rename && operation.succeeded && ++renames == cutAfterRename) _exit(75);
     });
     const pid_t child = fork();

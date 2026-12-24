@@ -12,7 +12,7 @@ namespace runtime { struct InteractionModelSnapshot; }
 
 namespace modules {
 struct ControlFeedbackProjection {
-    const fxe::SettingsStore& settings;
+    const fxc::SettingsStore& settings;
     const LitchcraftSession* craft = nullptr;
     const HintButtonGestureController* hint = nullptr;
     EdgeLedIntent holdPreview{};

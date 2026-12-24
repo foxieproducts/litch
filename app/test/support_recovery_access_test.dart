@@ -24,8 +24,10 @@ import 'support/support_session_board.dart';
 // production discovery, session, recovery routing, Setup health, updater, collector
 // and report screen run unchanged. Recovery uses its shared transport directly.
 class _RecoverySupportService extends LitchBleService {
-  _RecoverySupportService(SupportSessionBoard board)
-    : super(ble: board, pendingOtaStore: MemoryOtaTargetStore());
+  _RecoverySupportService(
+    SupportSessionBoard board, {
+    MemoryOtaTargetStore? store,
+  }) : super(ble: board, pendingOtaStore: store ?? MemoryOtaTargetStore());
 
   @override
   Future<void> startScan() async {}
@@ -317,10 +319,22 @@ void main() {
     );
   }
   testWidgets(
-    'RecoveryPendingUpdateSetupJourney cold pending update activates public health on Back to Setup once per session',
+    'RecoveryPendingUpdateSetupJourney restored update opens public Setup health once per session',
     (tester) async {
       final board = SupportSessionBoard()..recoveryOnly = true;
-      final service = _RecoverySupportService(board);
+      // The offer itself is covered above. A restored record is evidence,
+      // not authority to route a cold start into Board update.
+      SharedPreferences.setMockInitialValues({
+        'firmware_update_notices_disabled': true,
+      });
+      final target = OtaVerificationTarget(
+        deviceId: 'board-1',
+        uploadConnectionToken: -1,
+        version: '0.9.5',
+        imageSha256: 'a' * 64,
+      );
+      final store = MemoryOtaTargetStore()..target = target;
+      final service = _RecoverySupportService(board, store: store);
       final trace = AppTraceRecorder.disabled();
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -330,17 +344,7 @@ void main() {
           () => service.fetchDeviceCapabilities(deviceId: 'board-1'),
         );
         final generation = service.connectionSessionToken;
-        // A restored target without exact attempt evidence remains pending in
-        // the production verifier. It must not prevent opening public health.
-        final target = OtaVerificationTarget(
-          deviceId: 'board-1',
-          uploadConnectionToken: generation,
-          version: '0.9.5',
-          imageSha256: 'a' * 64,
-        );
-        await tester.runAsync(
-          () => service.rememberPendingOtaVerification(target),
-        );
+        await tester.runAsync(service.restorePendingOtaVerification);
         await tester.pumpWidget(
           MaterialApp(
             home: ConnectionGateScreen(
@@ -358,23 +362,6 @@ void main() {
             ),
           ),
         );
-        final back = find.byKey(const ValueKey('firmware-back'));
-        await _until(
-          tester,
-          () =>
-              back.evaluate().isNotEmpty &&
-              tester.widget<IconButton>(back).onPressed != null,
-        );
-        expect(find.byType(FirmwareScreen).hitTestable(), findsOneWidget);
-        expect(find.text('Board update'), findsOneWidget);
-        expect(service.pendingOtaVerification, same(target));
-        expect(
-          board.requests,
-          isEmpty,
-          reason: 'Hidden Setup defers its public read',
-        );
-        await tester.tap(back);
-        await tester.pump();
         await _until(tester, () => board.requests.isNotEmpty);
         await _until(
           tester,
@@ -403,8 +390,20 @@ void main() {
         );
         await tester.tap(find.byKey(const ValueKey('open-board-software')));
         await tester.pump();
+        final back = find.byKey(const ValueKey('firmware-back'));
+        await _until(
+          tester,
+          () =>
+              back.evaluate().isNotEmpty &&
+              tester.widget<IconButton>(back).onPressed != null,
+        );
+        expect(find.byType(FirmwareScreen).hitTestable(), findsOneWidget);
         await tester.tap(back);
         await tester.pump();
+        expect(find.byType(SettingsScreen).hitTestable(), findsOneWidget);
+        expect(store.target, same(target));
+        expect(service.pendingOtaVerification, same(target));
+        _expectPublicRecoveryAccess(service, board);
         expect(
           board.requests,
           hasLength(1),
@@ -417,7 +416,7 @@ void main() {
           findsOneWidget,
         );
         debugPrint(
-          '[RECOVERY_PENDING_SETUP] cold=update back=Setup public=earlyCrash reads=${board.requests.length} pairing_commands=${board.pairingCommands.length} connections=${board.connections.length} target=retained',
+          '[RECOVERY_PENDING_SETUP] cold=Setup manual=update back=Setup public=earlyCrash reads=${board.requests.length} pairing_commands=${board.pairingCommands.length} connections=${board.connections.length} target=retained',
         );
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());

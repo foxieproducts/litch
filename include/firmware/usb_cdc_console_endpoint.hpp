@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <limits>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace firmware_internal {
 
@@ -41,7 +41,7 @@ class UsbCdcConsoleEndpoint final {
         const int value = m_serial.read();
         if (value >= 0) {
             AddCount(m_diagnostics.rxBytes, 1U);
-            m_diagnostics.lastRxMs = fxe::Millis();
+            m_diagnostics.lastRxMs = fxc::Millis();
         }
         return value;
     }
@@ -70,7 +70,7 @@ class UsbCdcConsoleEndpoint final {
         if (requested == 0U) return 0U;
         const size_t written = m_usb.Write(data, requested);
         AddCount(m_diagnostics.txAcceptedBytes, written);
-        if (written != 0U) m_diagnostics.lastTxMs = fxe::Millis();
+        if (written != 0U) m_diagnostics.lastTxMs = fxc::Millis();
         m_usb.Flush();
         return written;
     }
@@ -89,7 +89,7 @@ class UsbCdcConsoleEndpoint final {
     static void ObserveWait(const bool waiting, WaitObservation& wait,
                             uint32_t& longestMs) {
         if (!waiting && !wait.active) return;
-        const uint32_t nowMs = fxe::Millis();
+        const uint32_t nowMs = fxc::Millis();
         if (!wait.active) wait.startedMs = nowMs;
         const uint32_t elapsedMs = nowMs - wait.startedMs;
         if (elapsedMs > longestMs) longestMs = elapsedMs;

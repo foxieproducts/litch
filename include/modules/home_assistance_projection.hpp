@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/fixed_string.hpp"
+#include "fxc/fixed_string.hpp"
 #include "modules/game_variant.hpp"
 #include "runtime/chess_interaction_model.hpp"
 
@@ -62,7 +62,7 @@ struct HomeAssistanceProjection {
     }
 };
 
-using HomeAssistanceExtra = fxe::FixedString<32>;
+using HomeAssistanceExtra = fxc::FixedString<32>;
 
 bool TryFormatHomeAssistanceProjection(
     const HomeAssistanceProjection& assistance,

@@ -6,10 +6,10 @@
 #include <soc/usb_struct.h>
 #include <tusb.h>
 
-#include "foxie_embedded/console.hpp"
-#include "foxie_embedded/console_transport_memory.hpp"
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/console_test_helpers.hpp"
+#include "fxc/console.hpp"
+#include "fxc/console_transport_memory.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/console_test_helpers.hpp"
 
 namespace {
 usb_dev_t g_observedBootUsb;
@@ -25,7 +25,7 @@ void Check(const bool condition, const char* message) {
 } // namespace
 
 namespace firmware {
-void ObservedBootIrqPrint(fxe::Console&) {}
+void ObservedBootIrqPrint(fxc::Console&) {}
 }
 
 // Actual retained record owner and console formatter. SDK registers and USB
@@ -58,14 +58,14 @@ extern "C" bool __real_tud_connect() { return true; }
 extern "C" void __real_tud_mount_cb() {}
 
 int main() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     firmware::RecordUsbBootPrecharge(0x01000000U, 134U);
     Check(g_usbProbeCount.load() == 0U, "out-of-range parameters cannot alias a valid record");
-    fxe::ManualMillis::SetNowMs(376U);
+    fxc::ManualMillis::SetNowMs(376U);
     firmware::RecordUsbBootPrecharge(1000U, 134U);
-    fxe::ManualMillis::SetNowMs(472U);
+    fxc::ManualMillis::SetNowMs(472U);
     firmware::RecordUsbBootFirstNonzeroRender();
-    fxe::ManualMillis::SetNowMs(1091U);
+    fxc::ManualMillis::SetNowMs(1091U);
     firmware::RecordUsbBootServicesReady();
     Check(g_usbProbeCount.load() == 5U &&
               g_usbProbePublished[0].load() == 0x1FU &&
@@ -79,7 +79,7 @@ int main() {
           "selected parameters and actual return times retained");
     // The host attaches after all early logger lines have gone. Later control
     // traffic can fill the record, but cannot overwrite these startup words.
-    fxe::ManualMillis::SetNowMs(6500U);
+    fxc::ManualMillis::SetNowMs(6500U);
     for (unsigned i = 0U; i < 80U; ++i) {
         dcd_event_t event{};
         event.event_id = DCD_EVENT_SETUP_RECEIVED;
@@ -90,9 +90,9 @@ int main() {
               g_usbProbeWords[0].load() == 0xF70003E8U &&
               g_usbProbeWords[4].load() == 0xF4000443U,
           "late attachment and bounded tail drop preserve first startup witnesses");
-    fxe::MemoryConsoleTransport transport;
-    fxe::Console console(transport);
-    fxe::test_support::ConsoleOutputCapture output;
+    fxc::MemoryConsoleTransport transport;
+    fxc::Console console(transport);
+    fxc::test_support::ConsoleOutputCapture output;
     output.Attach(transport);
     firmware::PrintUsbBootProbe(console);
     Check(output.Str().find("seen=85 retained=64") != std::string::npos &&

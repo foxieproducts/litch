@@ -3666,6 +3666,13 @@ void main() {
       ]);
       await tester.pumpAndSettle();
 
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey<String>('home-board-actions')),
+        300,
+        scrollable: _homeDetailsScrollable(),
+      );
+      await tester.pumpAndSettle();
+
       final Finder dropdown = find.byType(DropdownButton<int>);
       await tester.ensureVisible(dropdown);
       await tester.pumpAndSettle();

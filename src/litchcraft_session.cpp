@@ -1,7 +1,7 @@
 #include "modules/litchcraft_session.hpp"
 
 #include <algorithm>
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/litchcraft_persistence.hpp"
 #include "modules/ui_color_wheel.hpp"
 
@@ -56,7 +56,7 @@ void LitchcraftSession::SelectTool(const bool erase, const uint8_t target,
                                   const bool rememberColor) {
     if (erase && !m_erase) {
         m_eraseCueStarted = true;
-        m_eraseSelectedMs = fxe::Millis();
+        m_eraseSelectedMs = fxc::Millis();
     } else if (!erase) {
         m_eraseCueStarted = false;
     }
@@ -130,7 +130,7 @@ void LitchcraftSession::ObserveOccupancy(const uint64_t occupancy) {
         }
     }
     const uint64_t previous = m_occupancy;
-    const uint32_t observedAtMs = fxe::Millis();
+    const uint32_t observedAtMs = fxc::Millis();
     if (m_pickPending && (occupancy & (UINT64_C(1) << m_pickSquare)) == 0U &&
         observedAtMs - m_pickStartedMs > PICK_ARM_MS) {
         // Freeze the visible semantic blend before lift resets the gesture or
@@ -147,7 +147,7 @@ void LitchcraftSession::ObserveOccupancy(const uint64_t occupancy) {
     }
     const uint64_t newFootprint = occupancy & ~previous & ~m_blockedOccupancy;
     if (newFootprint != 0U) {
-        if (m_releasePending && fxe::Millis() - m_releaseAtMs >= PHYSICAL_RELEASE_MS) {
+        if (m_releasePending && fxc::Millis() - m_releaseAtMs >= PHYSICAL_RELEASE_MS) {
             EndStroke();
         }
         StartStroke(Source::Board);
@@ -180,7 +180,7 @@ void LitchcraftSession::ObserveOccupancy(const uint64_t occupancy) {
                                     m_pickBefore.begin());
                     }
                     m_pickPriorStrokeChanged = m_strokeChanged;
-                    m_pickStartedMs = fxe::Millis();
+                    m_pickStartedMs = fxc::Millis();
                     m_pickPending = pickReady;
                     break;
                 }
@@ -190,7 +190,7 @@ void LitchcraftSession::ObserveOccupancy(const uint64_t occupancy) {
     }
     if ((occupancy & ~m_blockedOccupancy) == 0U && m_strokeSource == Source::Board &&
         !m_releasePending) {
-        m_releaseAtMs = fxe::Millis();
+        m_releaseAtMs = fxc::Millis();
         m_releasePending = true;
     }
     if (previous != occupancy) {
@@ -228,7 +228,7 @@ LitchcraftSession::ModeChordResult LitchcraftSession::ObserveEntryButton(
         (!IsXButton(event.button) && !IsOButton(event.button))) {
         return ModeChordResult::Ignored;
     }
-    if (event.event == fxe::Button::Event::Press) {
+    if (event.event == fxc::Button::Event::Press) {
         if (!m_modeChordPending) {
             m_modeChordReleasePending = false;
             m_modeChordEvent = event;
@@ -260,7 +260,7 @@ LitchcraftSession::ModeChordResult LitchcraftSession::ObserveEntryButton(
         // both captured edges into the bounded New Game hold controller.
         return ModeChordResult::Replay;
     }
-    if (m_modeChordFormed && event.event == fxe::Button::Event::Release &&
+    if (m_modeChordFormed && event.event == fxc::Button::Event::Release &&
         event.owner == m_modeChordEvent.owner &&
         (IsXButton(event.button) || IsOButton(event.button))) {
         const bool complete = eventTimeMs - m_modeChordStartedMs >= ENTRY_HOLD_MS;
@@ -270,7 +270,7 @@ LitchcraftSession::ModeChordResult LitchcraftSession::ObserveEntryButton(
         if (complete && eligible && !m_modeChordBoardChanged && occupancy == 0U) {
             if (verifyOnScan) {
                 m_modeChordReleasePending = true;
-                m_modeChordStartedMs = fxe::Millis(); // start the scan deadline when ingress claims the release
+                m_modeChordStartedMs = fxc::Millis(); // start the scan deadline when ingress claims the release
             } else {
                 EnterFromEmptyBoard();
             }
@@ -412,7 +412,7 @@ void LitchcraftSession::Update() {
                                                           m_pendingPhysicalHistoryOwner);
             Ack(0U, status);
         } else if (m_frameStream->RequestedFrameFailed() ||
-                   static_cast<uint32_t>(fxe::Millis() -
+                   static_cast<uint32_t>(fxc::Millis() -
                        m_pendingPhysicalHistoryAtMs) >= 5000U) {
             m_pendingPhysicalHistoryFrame = UINT16_MAX;
             const uint16_t displayed = m_frameStream->DisplayedIndex();
@@ -426,7 +426,7 @@ void LitchcraftSession::Update() {
     }
     UpdateV2Transport();
     if (m_mutationsPaused) return;
-    const uint32_t now = fxe::Millis();
+    const uint32_t now = fxc::Millis();
     if (frameReady && m_active) UpdatePhysicalButtons();
     if (frameReady && m_pickPending &&
         now - m_pickStartedMs >= PICK_ARM_MS + PICK_PROGRESS_MS) {

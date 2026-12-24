@@ -8,7 +8,7 @@
 #include <new>
 
 #include "logger.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/ble_service_internal.hpp"
 #include "modules/hardware_test_record.hpp"
 
@@ -164,7 +164,7 @@ void BleService::OnFactoryRadioCharacteristicWrite(
         }
         return;
     }
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     const uint32_t generation = m_factoryVerifierGeneration.load(std::memory_order_acquire);
     if (generation != m_factoryVerifierCallbackGeneration ||
         static_cast<uint32_t>(nowMs - m_factoryVerifierLastFrameMs) >= 2000U) {

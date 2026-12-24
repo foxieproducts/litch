@@ -6,9 +6,9 @@
 #include <stdexcept>
 #include <utility>
 
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/checksum.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/byte_order.hpp"
+#include "modules/connection_state_publication.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/home_state_wire_codec.hpp"
 #include "modules/settings_state_wire_codec.hpp"
@@ -116,7 +116,7 @@ void VirtualLitchBleAdapter::Configure(
         &self,
         [](void* context, const JsonDocument&, uint32_t& receipt) {
             receipt = ++static_cast<VirtualLitchBleAdapter*>(context)->m_storageReceipt;
-            return fxe::SettingsStore::AsyncSaveAdmission::Accepted;
+            return fxc::SettingsStore::AsyncSaveAdmission::Accepted;
         },
         [](void*, uint32_t) { return LitchcraftPersistence::SaveOutcome::Saved; },
         [](void*, uint32_t) {},
@@ -125,7 +125,7 @@ void VirtualLitchBleAdapter::Configure(
         },
         [](void* context, const uint8_t*, size_t, uint32_t& receipt) {
             receipt = ++static_cast<VirtualLitchBleAdapter*>(context)->m_storageReceipt;
-            return fxe::SettingsStore::AsyncSaveAdmission::Accepted;
+            return fxc::SettingsStore::AsyncSaveAdmission::Accepted;
         }};
     if (self.m_corruptStore) {
         game.ArtPersistence().ConfigureStoreOnly(persistenceOps);
@@ -424,7 +424,7 @@ void VirtualLitchBleAdapter::ServiceFrameIngress(
                     (void)self.m_frameStore.UndoResidentSelection(previous);
                 }
                 self.m_frameReceiver.RejectResidentPresentation(
-                    oldProjection, fxe::ReadU16LE(bytes + 7U),
+                    oldProjection, fxc::ReadU16LE(bytes + 7U),
                     editPending ? litchcraft_frame_store::WireStatus::Busy
                                 : litchcraft_frame_store::WireStatus::ResourceLimit,
                     result);
@@ -564,8 +564,8 @@ void VirtualLitchBleAdapter::Drain(
 void VirtualLitchBleAdapter::Pump() {
     // Session and transport share one explicit clock; wall time never drives
     // publication, response completion or console notification pacing.
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(m_session.State().now_ms);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(m_session.State().now_ms);
     // Execute the production loop-owned disconnect effect at this SDK seam.
     m_ble.PollConnectionRenewal();
     m_session.RunControlIngress(&Drain, this);
@@ -584,7 +584,7 @@ void VirtualLitchBleAdapter::Pump() {
     // root is meaningful after its normal save-quiet interval.
     if (m_storeWorkerEnabled && m_frameStream.Generation() != 0U &&
         (!m_frameStream.HasUnpersistedEdit() ||
-         m_frameStream.EditSaveReady(fxe::Millis()))) {
+         m_frameStream.EditSaveReady(fxc::Millis()))) {
         const auto result = m_frameStream.Service(m_frameStore, false,
             litchcraft_frame_stream::FrameStream::ServiceMode::PagingAndEdits,
             m_session.Litchcraft().IsAnimationPlaying()
@@ -616,56 +616,21 @@ void VirtualLitchBleAdapter::Pump() {
     }
     const auto healthState = m_session.BoardHealthConnectionState();
     const auto healthRevision = static_cast<uint32_t>(
-        fxe::ReadU16LE(healthState.runtime.data() + 1U)) + 1U;
+        fxc::ReadU16LE(healthState.runtime.data() + 1U)) + 1U;
     (void)m_ble.PublishConnectionState(
         ConnectionSession::RUNTIME_HEALTH_STATE_CODE, healthRevision,
         healthState.runtime.data(), healthState.runtime.size());
-    uint32_t contextIdentity = fxe::Crc32(
-        healthState.context.data(), healthState.context.size());
-    if (contextIdentity == 0U) contextIdentity = 1U;
-    (void)m_ble.PublishConnectionState(
-        ConnectionSession::BOARD_HEALTH_CONTEXT_STATE_CODE, contextIdentity,
-        healthState.context.data(), healthState.context.size());
+    namespace publication = connection_state_publication;
+    publication::Single(m_ble, ConnectionSession::BOARD_HEALTH_CONTEXT_STATE_CODE,
+                        healthState.context);
+    const auto& settings = m_session.SettingsForPersistenceTest();
     if (m_historyGame != nullptr) {
-        // Same coherent palette publisher as production firmware_home_state.cpp.
-        const auto palette = settings_state_wire::EncodeLivePalette(m_session.SettingsForPersistenceTest());
-        uint32_t paletteIdentity = fxe::Crc32(palette.data(), palette.size());
-        if (paletteIdentity == 0U) paletteIdentity = 1U;
-        (void)m_ble.PublishConnectionState(settings_state_wire::LIVE_PALETTE_STATE_CODE,
-            paletteIdentity, palette.data(), palette.size());
+        publication::Single(m_ble, settings_state_wire::LIVE_PALETTE_STATE_CODE,
+                            settings_state_wire::EncodeLivePalette(settings));
     }
-    settings_state_wire::Payload settingsPayload;
-    if (settings_state_wire::Encode(
-            m_session.SettingsForPersistenceTest(), settingsPayload, m_ble.SupportsNoSettlingReadback())) {
-        uint32_t identity =
-            fxe::Crc32(settingsPayload.data(), settingsPayload.size());
-        if (identity == 0U) identity = 1U;
-        for (uint8_t fragment = 0U;
-             fragment < settings_state_wire::FRAGMENT_COUNT; ++fragment) {
-            (void)m_ble.PublishConnectionState(
-                settings_state_wire::FragmentCode(fragment),
-                identity,
-                settingsPayload.data() + static_cast<size_t>(fragment) *
-                    settings_state_wire::FRAGMENT_BYTES,
-                settings_state_wire::FragmentLength(fragment));
-        }
-    }
+    (void)publication::Settings(m_ble, settings);
     if (m_session.CanPublishHomeState()) {
-        home_state_wire::Payload payload;
-        if (home_state_wire::Encode(m_session.HomeStateSnapshot(), payload)) {
-            uint32_t identity = fxe::Crc32(payload.data(), payload.size());
-            if (identity == 0U) identity = 1U;
-            for (uint8_t fragment = 0U;
-                 fragment < home_state_wire::FRAGMENT_COUNT; ++fragment) {
-                (void)m_ble.PublishConnectionState(
-                    static_cast<uint8_t>(
-                        home_state_wire::FIRST_STATE_CODE + fragment),
-                    identity,
-                    payload.data() + static_cast<size_t>(fragment) *
-                        home_state_wire::FRAGMENT_BYTES,
-                    home_state_wire::FRAGMENT_BYTES);
-            }
-        }
+        publication::Home(m_ble, m_session.HomeStateSnapshot());
     }
     bool force = false;
     uint32_t receipt = 0U;

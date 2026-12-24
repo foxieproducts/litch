@@ -73,34 +73,34 @@ class PayloadWriter final {
     size_t m_length = 0U;
 };
 
-const char* SettingTypeToShortToken(const fxe::SettingType type) {
+const char* SettingTypeToShortToken(const fxc::SettingType type) {
     switch (type) {
-        case fxe::SettingType::UInt32:
+        case fxc::SettingType::UInt32:
             return "u32";
-        case fxe::SettingType::Bool:
+        case fxc::SettingType::Bool:
             return "bool";
-        case fxe::SettingType::String:
+        case fxc::SettingType::String:
             return "str";
-        case fxe::SettingType::Enum:
+        case fxc::SettingType::Enum:
             return "enum";
     }
 
     return "u32";
 }
 
-const char* SettingCategoryToShortToken(const fxe::SettingCategory category) {
+const char* SettingCategoryToShortToken(const uint8_t category) {
     switch (category) {
-        case fxe::SettingCategory::Display:
+        case modules::setting_category::Display:
             return "display";
-        case fxe::SettingCategory::Animation:
+        case modules::setting_category::Animation:
             return "animation";
-        case fxe::SettingCategory::Behavior:
+        case modules::setting_category::Behavior:
             return "behavior";
-        case fxe::SettingCategory::Clock:
+        case modules::setting_category::Clock:
             return "clock";
-        case fxe::SettingCategory::Hardware:
+        case modules::setting_category::Hardware:
             return "hardware";
-        case fxe::SettingCategory::Internal:
+        case modules::setting_category::Internal:
             return "internal";
     }
 
@@ -109,7 +109,7 @@ const char* SettingCategoryToShortToken(const fxe::SettingCategory category) {
 
 size_t AppendDescriptor(PayloadWriter& writer,
                       const SettingsStore& settings,
-                      const fxe::SettingDescriptor& descriptor,
+                      const fxc::SettingDescriptor& descriptor,
                       const size_t visibleIndex) {
     size_t fieldCount = 4U;
     size_t optionCount = 0U;
@@ -119,7 +119,7 @@ size_t AppendDescriptor(PayloadWriter& writer,
     writer.AppendField(",\"c\":", SettingCategoryToShortToken(descriptor.category));
 
     switch (descriptor.type) {
-        case fxe::SettingType::UInt32:
+        case fxc::SettingType::UInt32:
             fieldCount += 4U;
             writer.AppendField(",\"v\":", modules::settings_registry::ReadCurrentUInt32(
                 settings, descriptor));
@@ -127,15 +127,15 @@ size_t AppendDescriptor(PayloadWriter& writer,
             writer.AppendField(",\"mn\":", descriptor.min);
             writer.AppendField(",\"mx\":", descriptor.max);
             break;
-        case fxe::SettingType::Bool: {
+        case fxc::SettingType::Bool: {
             fieldCount += 2U;
             const bool defaultBool = descriptor.defaultUint != 0U;
             writer.AppendField(",\"v\":", settings.ReadValue(descriptor.key, defaultBool));
             writer.AppendField(",\"df\":", defaultBool);
             break;
         }
-        case fxe::SettingType::String:
-        case fxe::SettingType::Enum: {
+        case fxc::SettingType::String:
+        case fxc::SettingType::Enum: {
             fieldCount += 2U;
             const char* defaultStr = descriptor.defaultStr != nullptr ? descriptor.defaultStr : "";
             const char* current = settings.ReadValue(descriptor.key, defaultStr);
@@ -143,7 +143,7 @@ size_t AppendDescriptor(PayloadWriter& writer,
             writer.AppendField(",\"v\":", moveConfirm && std::strcmp(current, move_confirm_setting::VALUE_NO_SETTLING) == 0
                 ? defaultStr : current);
             writer.AppendField(",\"df\":", defaultStr);
-            if (descriptor.type == fxe::SettingType::Enum &&
+            if (descriptor.type == fxc::SettingType::Enum &&
                 descriptor.allowedValues != nullptr && descriptor.allowedCount > 0U) {
                 ++fieldCount;
                 writer.AppendRaw(",\"opts\":[");
@@ -161,6 +161,10 @@ size_t AppendDescriptor(PayloadWriter& writer,
                 if (moveConfirm) {
                     // A deployed app enumerates only the choices its binary codec can write.
                     writer.AppendField(",\"extra\":", move_confirm_setting::VALUE_NO_SETTLING);
+                    ++fieldCount;
+                } else if (std::strcmp(descriptor.key, "SLEEP_TIMEOUT") == 0) {
+                    // Advertise the protocol without changing the legacy settings list.
+                    writer.AppendField(",\"extra\":", "piece_wake");
                     ++fieldCount;
                 }
             }
@@ -199,9 +203,9 @@ void BuildResponse(const SettingsStore& settings,
     size_t jsonPoolUsage = JSON_OBJECT_SIZE(3U);
 
     size_t descriptorCount = 0U;
-    const fxe::SettingDescriptor* descriptors = modules::settings_registry::EnumerateAll(descriptorCount);
+    const fxc::SettingDescriptor* descriptors = modules::settings_registry::EnumerateAll(descriptorCount);
     for (size_t index = 0U; descriptors != nullptr && index < descriptorCount; ++index) {
-        const fxe::SettingDescriptor& descriptor = descriptors[index];
+        const fxc::SettingDescriptor& descriptor = descriptors[index];
         if (!descriptor.IsVisibleToApp() || descriptor.IsInternal()) continue;
         if (descriptor.IsRetired() || visibleIndex < startIndex) {
             ++visibleIndex;

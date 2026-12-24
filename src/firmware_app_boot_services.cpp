@@ -14,8 +14,8 @@
 #include "firmware/boot_platform_timing.hpp"
 #include "firmware/usb_boot_probe.hpp"
 
-#include "foxie_embedded/elapsed_time.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/elapsed_time.hpp"
+#include "fxc/millis.hpp"
 
 #include "hardware/board_revision_runtime.hpp"
 #include "hardware/hardware_test_boot_entry.hpp"
@@ -120,7 +120,7 @@ modules::ControlCoordinatorResult RequestControlSleep(void* context) {
         runtime::IsRuntimeHealthPlayPaused(sys.runtimeHealth.Snapshot())) {
         return modules::ControlCoordinatorResult::Busy;
     }
-    return sys.sleep.RequestSleep(firmware::SleepRequestOrigin::App, fxe::Millis(), false)
+    return sys.sleep.RequestSleep(firmware::SleepRequestOrigin::App, fxc::Millis(), false)
         ? modules::ControlCoordinatorResult::Applied
         : modules::ControlCoordinatorResult::Busy;
 }
@@ -147,7 +147,7 @@ void OnControlCoachingChanged(void* context,
     auto& sys = *static_cast<firmware_internal::FirmwareSystem*>(context);
     sys.beginnerModeStingerOwner = owner;
     sys.beginnerModeStingerEnabling = enabled;
-    sys.beginnerModeStingerStartMs = fxe::Millis();
+    sys.beginnerModeStingerStartMs = fxc::Millis();
     sys.waterSlosh.NoteControl(sys.beginnerModeStingerStartMs);
 }
 
@@ -198,7 +198,7 @@ bool RecheckRuntimeHealthPowerProtection(void* context) {
         static_cast<firmware_internal::FirmwareSystem*>(context);
     return sys != nullptr &&
            firmware_internal::ClearLedPowerProtectionLatch(
-               *sys, fxe::Millis());
+               *sys, fxc::Millis());
 }
 
 
@@ -269,8 +269,8 @@ void FinishStartup() {
         }, &sys);
 #endif
     const auto& hardwareProfile = sys.runtimeHardware.resolved;
-    const auto servicesElapsed = fxe::ElapsedTime::StartNow();
-    auto phaseElapsed = fxe::ElapsedTime::StartNow();
+    const auto servicesElapsed = fxc::ElapsedTime::StartNow();
+    auto phaseElapsed = fxc::ElapsedTime::StartNow();
     EnsureConsoleInitialized();
     const uint32_t consoleMs = phaseElapsed.ElapsedMs();
     const auto& platform = firmware::PlatformBootTiming();
@@ -309,12 +309,14 @@ void FinishStartup() {
         &ConfigureMotionInterruptInput,
         &ReadMotionInterruptHigh,
     };
-    const bool motionReady = sys.motionWake.Begin(
-        hardwareProfile.revision,
-        sys.motionWire.Transport(),
-        motionPlatform,
-        sys.settings);
-    if (hardwareProfile.accelerometerInterrupt != hardware::NO_GPIO) {
+    // Factory inspection probes hardware synchronously. Normal startup only
+    // binds the interrupt and transport here. The input task owns all bus I/O.
+    const bool motionReady = sys.factoryBootOnly
+        ? sys.motionWake.Begin(hardwareProfile.revision, sys.motionWire.Transport(),
+                               motionPlatform, sys.settings)
+        : sys.motionWake.BeginDeferred(hardwareProfile.revision, sys.motionWire.Transport(),
+                                       motionPlatform, sys.settings);
+    if (!sys.motionWake.IsStarting() && hardwareProfile.accelerometerInterrupt != hardware::NO_GPIO) {
         logger::Trace(
             "motion: begin=%u pin=%u available=%u id=0x%02x",
             static_cast<unsigned>(motionReady ? 1U : 0U),
@@ -356,16 +358,16 @@ void FinishStartup() {
             modules::HardwareTestRecord saved;
             if (modules::DecodeHardwareTestRecord(sys.settings.ReadValue(
                     modules::HARDWARE_TEST_RECORD_SETTING_KEY, ""), saved)) {
-                sys.hardwareTest.RestoreSavedVerifier(saved, fxe::Millis());
+                sys.hardwareTest.RestoreSavedVerifier(saved, fxc::Millis());
             }
         }
         sys.sleep.SetPreSleepCallback(&StopBleBeforeSleep, &sys.ble);
         if (sys.startupHardwareTestRequested) {
-            sys.hardwareTest.Enter(sys.runtimeHardware.detectedRevision, fxe::Millis());
+            sys.hardwareTest.Enter(sys.runtimeHardware.detectedRevision, fxc::Millis());
         }
-        RefreshLedPowerSourceStatus(sys, fxe::Millis(), false);
+        RefreshLedPowerSourceStatus(sys, fxc::Millis(), false);
         const auto firstSemanticRender = RenderLeds(true);
-        sys.ledRuntimeAdmission.NoteRenderOutcome(firstSemanticRender, fxe::Millis());
+        sys.ledRuntimeAdmission.NoteRenderOutcome(firstSemanticRender, fxc::Millis());
 #if defined(LITCH_HW_VARIANT_S3)
         firmware::RecordUsbBootServicesReady();
 #endif
@@ -421,13 +423,11 @@ void FinishStartup() {
     sys.boardInput.SetInterruptDriven(hardwareProfile.hasExpanderInterrupts);
     ConfigureExpanderInterrupts(sys);
 
-    uint32_t ambientMs = 0U;
     if (hardwareProfile.hasLightSensors) {
-        phaseElapsed.Reset();
-        sys.ambientLights.Begin(Wire);
+        // Seed the existing brightness smoother at the dark-room endpoint
+        // before binding the renderer. The first sample can arrive mid-fade.
         sys.ambientLux.Reset();
-        (void)sys.ambientLux.ComputeSmoothedAmbientFactor01(fxe::Millis());
-        ambientMs = phaseElapsed.ElapsedMs();
+        (void)sys.ambientLux.ComputeSmoothedAmbientFactor01(fxc::Millis());
     }
 
     runtime::NoteProgress(0U, runtime::ProgressStage::Render);
@@ -447,6 +447,7 @@ void FinishStartup() {
             logicalOcc64 |= (1ULL << logicalSquare);
         }
         sys.stateMachine.ApplyPhysicalOccupancySnapshot(logicalOcc64);
+        sys.gamePersistence.SeedNewGameOccupancy(logicalOcc64);
 
         if (!sys.stateMachine.IsPhysicalOccupancyConsistentWithInteraction() &&
             !sys.gamePersistence.ShouldDeferInitialPlacementForVariantDetection(
@@ -593,10 +594,10 @@ void FinishStartup() {
     const uint32_t settingsWorkerMs = phaseElapsed.ElapsedMs();
     runtime::FeedProgressWatchdog();
     phaseElapsed.Reset();
-    RefreshLedPowerSourceStatus(sys, fxe::Millis(), false);
+    RefreshLedPowerSourceStatus(sys, fxc::Millis(), false);
     const uint32_t sourceMs = phaseElapsed.ElapsedMs();
     if (sys.startupHardwareTestRequested) {
-        sys.hardwareTest.Enter(sys.runtimeHardware.detectedRevision, fxe::Millis());
+        sys.hardwareTest.Enter(sys.runtimeHardware.detectedRevision, fxc::Millis());
     }
     sys.bootDisplay.Begin(modules::ReadBootDisplayChoice(sys.settings),
         hardwareProfile.revision == hardware::BoardRevision::V3_3S3 && !sys.factoryBootOnly,
@@ -609,7 +610,7 @@ void FinishStartup() {
         const auto firstSemanticRender = RenderLeds(true);
         if (firstSemanticRender == firmware::LedRenderAttemptResult::Denied) {
             sys.ledRuntimeAdmission.NoteRenderOutcome(
-                firstSemanticRender, fxe::Millis());
+                firstSemanticRender, fxc::Millis());
         }
 #if defined(LITCH_ESP32S3)
         // Restore/Hall and storage bindings are ready. Let the existing worker
@@ -657,21 +658,20 @@ void FinishStartup() {
     const auto servicesRender = RenderLeds(true);
     if (servicesRender == firmware::LedRenderAttemptResult::Denied) {
         sys.ledRuntimeAdmission.NoteRenderOutcome(
-            servicesRender, fxe::Millis());
+            servicesRender, fxc::Millis());
     }
 #if defined(LITCH_HW_VARIANT_S3)
     firmware::RecordUsbBootServicesReady();
 #endif
     logger::Trace(
-        "boot: services_ms console=%lu ota_worker=%lu ota_check=%lu ambient=%lu settings_worker=%lu source=%lu total=%lu ready_return=%lu",
+        "boot: services_ms console=%lu ota_worker=%lu ota_check=%lu settings_worker=%lu source=%lu total=%lu ready_return=%lu",
         static_cast<unsigned long>(consoleMs),
         static_cast<unsigned long>(otaWorkerMs),
         static_cast<unsigned long>(otaCheckMs),
-        static_cast<unsigned long>(ambientMs),
         static_cast<unsigned long>(settingsWorkerMs),
         static_cast<unsigned long>(sourceMs),
         static_cast<unsigned long>(servicesElapsed.ElapsedMs()),
-        static_cast<unsigned long>(fxe::Millis()));
+        static_cast<unsigned long>(fxc::Millis()));
 
 }
 

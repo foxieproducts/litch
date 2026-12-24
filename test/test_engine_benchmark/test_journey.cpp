@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <fstream>
 #include <thread>
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/orientation.hpp"
@@ -44,7 +44,7 @@ struct Start {
     }
 };
 } // namespace
-void CheckBenchmarkJourney(fxe::test_support::TestResults& results) {
+void CheckBenchmarkJourney(fxc::test_support::TestResults& results) {
     constexpr const char* PATH = "build/test_engine_benchmark_journey.json";
     (void)std::remove(PATH);
     (void)std::remove("build/test_engine_benchmark_journey.json.bak");

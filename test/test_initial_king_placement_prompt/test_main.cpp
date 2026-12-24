@@ -4,7 +4,7 @@
 #include <cstdlib>
 
 #include "firmware/local_control_requests.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "hardware/led_layout.hpp"
 #include "modules/engine_derived_state.hpp"
@@ -115,7 +115,7 @@ runtime::InteractionModelSnapshot BuildFreshSnapshot(
 }
 
 void Compose(
-    const fxe::SettingsStore& settings,
+    const fxc::SettingsStore& settings,
     const runtime::InteractionModelSnapshot& snapshot,
     const bool firstPlayerIsP2,
     const bool flipSides,
@@ -131,7 +131,7 @@ void Compose(
 }
 
 bool InitialKingAssistVisibleInContext(
-    const fxe::SettingsStore& settings,
+    const fxc::SettingsStore& settings,
     const runtime::InteractionModelSnapshot& snapshot) {
     modules::led_frame_composer::ComposeInputs inputs;
     inputs.settings = &settings;
@@ -143,7 +143,7 @@ bool InitialKingAssistVisibleInContext(
 }
 
 void CheckCadenceForPresentAndMissingKings(
-    const fxe::SettingsStore& settings,
+    const fxc::SettingsStore& settings,
     runtime::GameStateMachine& machine,
     const modules::EngineDerivedState& derived,
     const modules::IEngine& engine) {
@@ -183,11 +183,11 @@ void CheckCadenceForPresentAndMissingKings(
     const uint64_t presentMask =
         INITIAL_OCCUPANCY & ~(1ULL << WHITE_PAWN_E2);
     const uint64_t missingMask = INITIAL_OCCUPANCY & ~KING_MASK;
-    const uint32_t cadenceStartMs = fxe::Millis();
+    const uint32_t cadenceStartMs = fxc::Millis();
 
     machine.TriggerInitialKingPlacementPrompt();
     for (const CadenceBoundary boundary : BOUNDARIES) {
-        fxe::ManualMillis::SetNowMs(cadenceStartMs + boundary.elapsedMs);
+        fxc::ManualMillis::SetNowMs(cadenceStartMs + boundary.elapsedMs);
         for (const bool kingsPresent : std::array<bool, 2>{true, false}) {
             machine.DebugSetPhysicalOccupancyMask(
                 kingsPresent ? presentMask : missingMask);
@@ -358,9 +358,9 @@ void CheckSidePriorityOwnership(
 int main() {
     std::puts("[INITIAL_KING_PLACEMENT_PROMPT] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(
-        &fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(
+        &fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
 
     static constexpr const char* SETTINGS_PATH =
         "build/test_initial_king_placement_prompt.json";
@@ -436,7 +436,7 @@ int main() {
     Check(AnyStatusLit(presentStatus),
           "king identity assist coexists with the active-side Ready cue");
 
-    fxe::ManualMillis::AdvanceMs(1000U);
+    fxc::ManualMillis::AdvanceMs(1000U);
     runtime::InteractionModelSnapshot minimum = BuildFreshSnapshot(
         machine, derived, engine);
     Check(minimum.render.initialKingPlacementPromptElapsedMs == 1000U,
@@ -710,7 +710,7 @@ int main() {
     // K/Q correction takes visual precedence but does not destroy the assist;
     // cancellation reveals it again.
     machine.DebugSetPhysicalOccupancyMask(INITIAL_OCCUPANCY);
-    fxe::ManualMillis::AdvanceMs(machineConfig.placementStableRequiredMs);
+    fxc::ManualMillis::AdvanceMs(machineConfig.placementStableRequiredMs);
     machine.Tick();
     Check(!machine.IsPlacementModeActive(),
           "corrected opening exits placement before K/Q prompt");

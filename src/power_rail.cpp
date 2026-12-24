@@ -22,7 +22,7 @@
 #include "hardware/hardware.hpp"
 #include "firmware/usb_boot_probe.hpp"
 #include "logger.hpp"
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 
 namespace firmware {
 
@@ -275,7 +275,7 @@ void PowerRail::Begin() {
     }
 
     m_fiveVoltOn.store(false, std::memory_order_release);
-    const auto elapsed = fxe::ElapsedTime::StartNow();
+    const auto elapsed = fxc::ElapsedTime::StartNow();
     if (!Enable5vRail(m_boardLedPin, m_statusLedPin, m_fiveVoltEnablePin,
                      m_usesPwmFiveVoltPrecharge)) {
         m_enableRequested.store(false, std::memory_order_release);
@@ -296,7 +296,7 @@ void PowerRail::Enable5v() {
     }
 
     m_fiveVoltOn.store(false, std::memory_order_release);
-    const auto elapsed = fxe::ElapsedTime::StartNow();
+    const auto elapsed = fxc::ElapsedTime::StartNow();
     if (!Enable5vRail(m_boardLedPin, m_statusLedPin, m_fiveVoltEnablePin,
                      m_usesPwmFiveVoltPrecharge)) {
         m_enableRequested.store(false, std::memory_order_release);

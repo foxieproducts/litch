@@ -1,5 +1,5 @@
 #include <cstdio>
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/led_frame_composer_internal.hpp"
 #include "modules/led_render_policy.hpp"
@@ -139,8 +139,8 @@ void CheckShutdownAcceptedFrameInvariant() {
           "denied pre-sleep render cannot replace the accepted fade source");
 }
 void CheckRotatedProductionHealthOverlay() {
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = "build/test_board_pair_health.json";
     modules::SettingsStore settings(settingsConfig);

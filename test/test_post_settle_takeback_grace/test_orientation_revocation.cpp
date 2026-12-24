@@ -1,7 +1,7 @@
 #include "bounded_hint_engine.hpp"
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/settings_store.hpp"
@@ -33,7 +33,7 @@ void DispatchObservation(runtime::InteractionDispatcher& dispatcher,
                          const uint64_t before,
                          const uint64_t after) {
     dispatcher.DispatchBoardObservation(runtime::BoardObservationEvent{
-        fxe::Millis(), sequence++, before ^ after, after});
+        fxc::Millis(), sequence++, before ^ after, after});
 }
 
 void CommitOpeningMove(runtime::GameStateMachine& stateMachine,
@@ -46,8 +46,8 @@ void CommitOpeningMove(runtime::GameStateMachine& stateMachine,
     DispatchObservation(dispatcher, sequence, start, lifted);
     const uint64_t placed = lifted | (1ULL << 44U);
     DispatchObservation(dispatcher, sequence, lifted, placed);
-    fxe::ManualMillis::AdvanceMs(11U);
-    dispatcher.DispatchTick(fxe::Millis());
+    fxc::ManualMillis::AdvanceMs(11U);
+    dispatcher.DispatchTick(fxc::Millis());
     coordinator.Update();
 }
 
@@ -57,7 +57,7 @@ void RunSettingMutationCase(const char* const path,
                             const bool expectUndo,
                             const char* const message) {
     (void)std::remove(path);
-    fxe::ManualMillis::SetNowMs(70000U);
+    fxc::ManualMillis::SetNowMs(70000U);
 
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = path;

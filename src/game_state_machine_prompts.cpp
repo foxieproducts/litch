@@ -3,15 +3,15 @@
 namespace runtime {
 
 void GameStateMachine::TriggerAllPiecesFlash(const uint32_t durationMs) {
-    runtime::TriggerAllPiecesFlash(m_renderState, fxe::Millis(), durationMs);
+    runtime::TriggerAllPiecesFlash(m_renderState, fxc::Millis(), durationMs);
 }
 
 bool GameStateMachine::IsAllPiecesFlashActive() const {
-    return runtime::IsAllPiecesFlashActive(m_renderState, fxe::Millis());
+    return runtime::IsAllPiecesFlashActive(m_renderState, fxc::Millis());
 }
 
 bool GameStateMachine::IsAllPiecesFlashOn() const {
-    return runtime::IsAllPiecesFlashOn(m_renderState, fxe::Millis());
+    return runtime::IsAllPiecesFlashOn(m_renderState, fxc::Millis());
 }
 
 void GameStateMachine::TriggerInitialKingPlacementPrompt() {

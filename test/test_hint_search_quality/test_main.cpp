@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/beginner_mode_controller.hpp"
 #include "modules/beginner_mode_policy.hpp"
 #include <litch_max/chess_notation.hpp>
@@ -250,10 +250,10 @@ class InterruptedHintEngine final : public modules::IEngine {
         if (calculationStepMs != 0U) {
             config.progressObserver = {[](void* context, uint32_t nodes) {
                 auto& self = *static_cast<InterruptedHintEngine*>(context);
-                if (fxe::Millis() - self.calculationStartedMs < 500U) {
-                    fxe::ManualMillis::AdvanceMs(self.calculationStepMs);
+                if (fxc::Millis() - self.calculationStartedMs < 500U) {
+                    fxc::ManualMillis::AdvanceMs(self.calculationStepMs);
                 }
-                if (fxe::Millis() - self.calculationStartedMs == 499U) {
+                if (fxc::Millis() - self.calculationStartedMs == 499U) {
                     uint8_t from = 64U, to = 64U;
                     self.hiddenAt499 = self.publications == 0U && self.stateMachine != nullptr &&
                         !self.stateMachine->TryGetHintMoveSquares(from, to);
@@ -264,7 +264,7 @@ class InterruptedHintEngine final : public modules::IEngine {
         }
         config.candidateObserver = {[](void* context, const modules::ThinkCandidate& candidate) {
             auto& self = *static_cast<InterruptedHintEngine*>(context);
-            if (self.publications++ == 0U) self.firstPublicationMs = fxe::Millis() - self.calculationStartedMs;
+            if (self.publications++ == 0U) self.firstPublicationMs = fxc::Millis() - self.calculationStartedMs;
             self.sawSeed |= candidate.source == modules::ThinkCandidateSource::Seed;
             self.observer.Publish(candidate);
             if (self.starts == 1U) {
@@ -286,10 +286,10 @@ class InterruptedHintEngine final : public modules::IEngine {
     }
     void CancelThink() override { engine.CancelThink(); }
     modules::ThinkState PollThinkProgress(uint8_t& progress, modules::UciMove& move) override {
-        calculationStartedMs = fxe::Millis();
+        calculationStartedMs = fxc::Millis();
         if (releaseClock) {
             releaseClockOwner = this;
-            fxe::ScopedMillisProviderOverride clock(&ReleaseMillis);
+            fxc::ScopedMillisProviderOverride clock(&ReleaseMillis);
             const auto state = engine.PollThinkProgress(progress, move);
             releaseClockOwner = nullptr;
             return state;
@@ -320,15 +320,15 @@ class InterruptedHintEngine final : public modules::IEngine {
   private:
     static uint32_t ReleaseMillis() {
         auto& self = *releaseClockOwner;
-        if (self.calculationFinished && fxe::ManualMillis::NowMs() - self.calculationStartedMs < 500U) {
-            fxe::ManualMillis::AdvanceMs(1U);
+        if (self.calculationFinished && fxc::ManualMillis::NowMs() - self.calculationStartedMs < 500U) {
+            fxc::ManualMillis::AdvanceMs(1U);
         }
-        if (fxe::ManualMillis::NowMs() - self.calculationStartedMs == 499U) {
+        if (fxc::ManualMillis::NowMs() - self.calculationStartedMs == 499U) {
             uint8_t from = 64U, to = 64U;
             self.hiddenAt499 = self.publications == 0U && self.stateMachine != nullptr &&
                 !self.stateMachine->TryGetHintMoveSquares(from, to);
         }
-        return fxe::ManualMillis::NowMs();
+        return fxc::ManualMillis::NowMs();
     }
     inline static InterruptedHintEngine* releaseClockOwner = nullptr;
     modules::LitchMaxEngine engine;
@@ -363,7 +363,7 @@ void CheckFirstMoveDelivery() {
     runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
     const uint64_t occupied = stateMachine.GetExpectedOccupancyMask();
     (void)dispatcher.DispatchBoardObservation({
-        fxe::Millis(), stateMachine.GetLastBoardObservationSequence() + 1U,
+        fxc::Millis(), stateMachine.GetLastBoardObservationSequence() + 1U,
         stateMachine.GetPhysicalOccupancyMask() ^ occupied, occupied});
     if (coaching) {
         // Use the saved preference and the production owner policy, without O
@@ -396,7 +396,7 @@ void CheckFirstMoveDelivery() {
     Check(engine.GetLastThinkStats(work) && work.calculationMsValid &&
               (coaching ? work.calculationMs == 500U : work.calculationMs < 500U),
           "finished early work records actual calculation separately from its500ms release");
-    fxe::ManualMillis::AdvanceMs(500U);
+    fxc::ManualMillis::AdvanceMs(500U);
     coordinator.Update();
     uint64_t legal = 0ULL;
     const bool delivered = stateMachine.TryGetHintMoveSquares(from, to);
@@ -432,12 +432,12 @@ void CheckCoordinatorRetryDelivery() {
     runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
     const uint64_t occupied = stateMachine.GetExpectedOccupancyMask();
     (void)dispatcher.DispatchBoardObservation({
-        fxe::Millis(), stateMachine.GetLastBoardObservationSequence() + 1U,
+        fxc::Millis(), stateMachine.GetLastBoardObservationSequence() + 1U,
         stateMachine.GetPhysicalOccupancyMask() ^ occupied, occupied});
     stateMachine.SetHintDisplayRequested(true);
     coordinator.Update();
     Check(engine.starts == 1U, "first background Hint reaches controlled cancellation");
-    fxe::ManualMillis::AdvanceMs(500U);
+    fxc::ManualMillis::AdvanceMs(500U);
     coordinator.Update();
     uint8_t from = 64U;
     uint8_t to = 64U;
@@ -449,7 +449,7 @@ void CheckCoordinatorRetryDelivery() {
 
     coordinator.RequestCancelHintWorkAndRestart();
     coordinator.Update();
-    fxe::ManualMillis::AdvanceMs(500U);
+    fxc::ManualMillis::AdvanceMs(500U);
     coordinator.Update();
     Check(engine.starts >= 3U && stateMachine.TryGetHintMoveSquares(from, to) &&
               from == engine.firstCandidate.fromSquare &&
@@ -483,13 +483,13 @@ void CheckInitialDuckRemovalClearsRetainedAnalysis() {
     runtime::InteractionDispatcher dispatcher(stateMachine, coordinator);
     const auto observe = [&](const uint64_t occupied) {
         (void)dispatcher.DispatchBoardObservation({
-            fxe::Millis(), stateMachine.GetLastBoardObservationSequence() + 1U,
+            fxc::Millis(), stateMachine.GetLastBoardObservationSequence() + 1U,
             stateMachine.GetPhysicalOccupancyMask() ^ occupied, occupied});
         coordinator.Update();
     };
     const auto settle = [&] {
-        fxe::ManualMillis::AdvanceMs(200U);
-        dispatcher.DispatchTick(fxe::Millis());
+        fxc::ManualMillis::AdvanceMs(200U);
+        dispatcher.DispatchTick(fxc::Millis());
         coordinator.Update();
     };
     observe(DUCK_OCCUPANCY);
@@ -518,13 +518,13 @@ void CheckInitialDuckRemovalClearsRetainedAnalysis() {
     config.minimumCalculationMs = 500U;
     config.progressObserver = {[](void* context, uint32_t nodes) {
         auto& result = *static_cast<Probe*>(context);
-        if (nodes != 0U && fxe::Millis() - result.startedMs < 500U) fxe::ManualMillis::AdvanceMs(1U);
-        if (fxe::Millis() - result.startedMs == 499U) result.hiddenAt499 = result.publications == 0U;
+        if (nodes != 0U && fxc::Millis() - result.startedMs < 500U) fxc::ManualMillis::AdvanceMs(1U);
+        if (fxc::Millis() - result.startedMs == 499U) result.hiddenAt499 = result.publications == 0U;
     }, &probe};
     config.candidateObserver = {[](void* context, const modules::ThinkCandidate& candidate) {
         auto& result = *static_cast<Probe*>(context);
         result.sawSeed |= candidate.source == modules::ThinkCandidateSource::Seed;
-        if (result.publications == 0U) result.firstPublicationMs = fxe::Millis() - result.startedMs;
+        if (result.publications == 0U) result.firstPublicationMs = fxc::Millis() - result.startedMs;
         result.latest = candidate;
         ++result.publications;
         if (result.cancelOnPublication) result.engine.CancelThink();
@@ -534,8 +534,8 @@ void CheckInitialDuckRemovalClearsRetainedAnalysis() {
     Check(engine.StartDuckThink(modules::INITIAL_FEN, DUCK, config),
           "real initial Duck adapter analysis starts");
     // Queue waiting is not calculation. The guard must still spend500 inside Poll.
-    fxe::ManualMillis::AdvanceMs(20000U);
-    probe.startedMs = fxe::Millis();
+    fxc::ManualMillis::AdvanceMs(20000U);
+    probe.startedMs = fxc::Millis();
     Check(engine.PollThinkProgress(progress, best) == modules::ThinkState::Canceled &&
               probe.publications == 1U && probe.latest.isDuck &&
               probe.latest.completedDepth >= 1U && probe.latest.scoreValid &&
@@ -578,8 +578,8 @@ void CheckInitialDuckRemovalClearsRetainedAnalysis() {
 } // namespace
 
 int main() {
-    fxe::ManualMillis::SetNowMs(1000U);
-    const fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
+    const fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     CheckFirstPublicationQuality();
     CheckStartupAndRestart();
     CheckFirstMoveDelivery();

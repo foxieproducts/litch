@@ -81,8 +81,8 @@ void GamePersistenceCoordinator::ClearCachedHintResults() {
     m_hintCompletedDifficulty = 0U;
     m_hintAnalysisFen.Clear();
     m_hintAnalysisDuckSquare = INVALID_DUCK_SQUARE;
-    m_hintInitialWindow = fxe::ElapsedTime{};
-    m_hintSearchElapsed = fxe::ElapsedTime{};
+    m_hintInitialWindow = fxc::ElapsedTime{};
+    m_hintSearchElapsed = fxc::ElapsedTime{};
     m_hintCalculatedMs = 0U;
     m_hintScannedNodes = 0U;
     m_lastHintThinkStatsValid = false;

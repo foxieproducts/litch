@@ -1,7 +1,7 @@
 // Optional native protocol for tools/qa/classic_hall_terminals.py.
 #include "modules/game_persistence_coordinator.hpp"
 #include "bounded_hint_engine.hpp"
-#include "foxie_embedded/logger.hpp"
+#include "fxc/logger.hpp"
 #include "modules/classic_search_config.hpp"
 #include "modules/game_persistence.hpp"
 #include "modules/promotion_ux.hpp"
@@ -110,8 +110,8 @@ struct Board {
 }
 
 int main() {
-    fxe::SetMinLevel(fxe::Level::ERROR);
-    fxe::SetOutputLineCallback([](const char* line) { std::cerr << line << '\n'; });
+    fxc::SetMinLevel(fxc::Level::ERROR);
+    fxc::SetOutputLineCallback([](const char* line) { std::cerr << line << '\n'; });
     Board board;
     std::string line;
     try {

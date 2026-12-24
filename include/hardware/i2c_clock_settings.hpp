@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string_view>
 
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/settings_store.hpp"
 
 namespace hardware::i2c_clock_settings {
 
@@ -14,11 +14,11 @@ inline constexpr uint32_t DEFAULT_CLOCK_HZ = 100000U;
 [[nodiscard]] bool TryParse(std::string_view token, uint32_t& outHz);
 
 // Invalid or absent persisted values retain the conservative boot default.
-[[nodiscard]] uint32_t Read(const fxe::SettingsStore& settings);
+[[nodiscard]] uint32_t Read(const fxc::SettingsStore& settings);
 
 // Validate before changing RAM or deferred-save intent. Remains usable when
 // persistence is disabled for the session; the caller applies the runtime clock.
-[[nodiscard]] bool TrySelect(fxe::SettingsStore& settings,
+[[nodiscard]] bool TrySelect(fxc::SettingsStore& settings,
                              std::string_view token,
                              uint32_t& outHz);
 

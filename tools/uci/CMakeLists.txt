@@ -11,22 +11,16 @@ find_package(Threads REQUIRED)
 
 set(BUILD_TESTING OFF CACHE BOOL "Engine tests run in their standalone owner" FORCE)
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../../lib/litch-max" "litch-max")
-set(LITCH_FOXIE_INCLUDE "${CMAKE_CURRENT_LIST_DIR}/../../lib/foxie_embedded/include")
-foreach(header IN ITEMS fixed_string.hpp format.hpp)
-  file(SHA256 "${LITCH_FOXIE_INCLUDE}/foxie_embedded/${header}" owner_hash)
-  file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/../../lib/litch-max/third_party/foxie_embedded/include/foxie_embedded/${header}" bundled_hash)
-  if(NOT owner_hash STREQUAL bundled_hash)
-    message(FATAL_ERROR "Litch-Max portable header differs from its owner: ${header}")
-  endif()
-endforeach()
-target_include_directories(litch_max BEFORE PUBLIC "${LITCH_FOXIE_INCLUDE}")
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../idf6/verify_litch_max.py"
+                "${CMAKE_CURRENT_LIST_DIR}/../.." COMMAND_ERROR_IS_FATAL ANY)
 
 add_executable(litch_uci
   uci_main.cpp
   hint_benchmark.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../../src/async_think_worker.cpp
-  ${CMAKE_CURRENT_LIST_DIR}/../../lib/foxie_embedded/src/logger.cpp
-  ${CMAKE_CURRENT_LIST_DIR}/../../lib/foxie_embedded/src/millis.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/../../lib/cortex/src/logger.cpp
+  ${CMAKE_CURRENT_LIST_DIR}/../../lib/cortex/src/millis.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../../src/chess_strings.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../../src/game_persistence_coordinator_vs_cpu_helpers.cpp
   ${CMAKE_CURRENT_LIST_DIR}/../../src/vs_cpu_rng.cpp
@@ -43,8 +37,8 @@ add_executable(litch_uci
 
 target_include_directories(litch_uci PRIVATE
   ${CMAKE_CURRENT_LIST_DIR}/../../include
-  ${CMAKE_CURRENT_LIST_DIR}/../../lib/foxie_embedded/include
-  ${CMAKE_CURRENT_LIST_DIR}/../../lib/foxie_embedded/src
+  ${CMAKE_CURRENT_LIST_DIR}/../../lib/cortex/include
+  ${CMAKE_CURRENT_LIST_DIR}/../../lib/cortex/src
 )
 
 target_link_libraries(litch_uci PRIVATE litch_max::litch_max Threads::Threads)

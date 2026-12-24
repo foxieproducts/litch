@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/quick_settings_overlay_controller.hpp"
@@ -28,7 +28,7 @@ void Sensor(runtime::ManualClock& clock,
             runtime::GameStateMachine& stateMachine,
             const uint8_t square,
             const bool occupied) {
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     runtime::DispatchAppEventToStateMachine(
         stateMachine,
         runtime::AppEvent::MakeSensorDelta(
@@ -45,7 +45,7 @@ void DoMove(runtime::ManualClock& clock,
     Sensor(clock, stateMachine, from, false);
     Sensor(clock, stateMachine, to, true);
     clock.AdvanceMs(settleMs + 1U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     runtime::DispatchAppEventToStateMachine(
         stateMachine,
         runtime::AppEvent::MakeTick(clock.NowMs()));
@@ -74,7 +74,7 @@ runtime::GameStateMachineConfig MakeStateMachineConfig() {
 }
 
 void TestCancelUndoHandoffRendersBeforeBlockingCommand() {
-    fxe::ManualMillis::SetNowMs(3000U);
+    fxc::ManualMillis::SetNowMs(3000U);
     const runtime::PendingUndoCommandHandoffState state{
         true,
         runtime::MoveRenderTransitionKind::CancelUndo,
@@ -88,12 +88,12 @@ void TestCancelUndoHandoffRendersBeforeBlockingCommand() {
         state,
         [&]() {
             renderSequence = ++sequence;
-            renderAtMs = fxe::Millis();
+            renderAtMs = fxc::Millis();
             return true;
         },
         [&]() {
             consumeSequence = ++sequence;
-            fxe::ManualMillis::AdvanceMs(200U);
+            fxc::ManualMillis::AdvanceMs(200U);
         });
 
     Check(renderSequence == 1U && consumeSequence == 2U,
@@ -192,7 +192,7 @@ void TestImmediateCancelDoesNotQueueWork() {
     modules::QuickSettingsAction cancelAction;
     const modules::ButtonEvent cancelPress{
         modules::UserButton::P1X,
-        fxe::Button::Event::Press,
+        fxc::Button::Event::Press,
         modules::UiOwner::P1};
     Check(quickSettings.HandleButtonEvent(
               cancelPress,
@@ -273,8 +273,8 @@ void TestUndoCancelsOnlyUncommittedSettle() {
 
 int main() {
     std::puts("[UNDO_COORDINATOR_AUTHORITY] start");
-    fxe::ScopedMillisProviderOverride millisGuard(
-        &fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(
+        &fxc::ManualMillisProvider);
 
     TestCancelUndoHandoffRendersBeforeBlockingCommand();
     TestImmediateCancelDoesNotQueueWork();

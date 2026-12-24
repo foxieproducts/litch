@@ -21,7 +21,7 @@ void Check(const bool cond, const char* msg) {
 int main() {
     std::puts("[MOVE_ACCEPTANCE] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
     runtime::ManualClock clock(0);
     runtime::GameStateMachineConfig cfg;
     cfg.settleDurationMs = 100;

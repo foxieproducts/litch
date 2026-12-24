@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/button.hpp"
+#include "fxc/button.hpp"
 #include "modules/ui_types.hpp"
 
 namespace modules {
@@ -38,7 +38,7 @@ constexpr bool IsOButton(const UserButton button) {
 
 struct ButtonEvent {
     UserButton button = UserButton::None;
-    fxe::Button::Event event = fxe::Button::Event::Press;
+    fxc::Button::Event event = fxc::Button::Event::Press;
     // Logical current-game owner after input normalization. Hardware test mode
     // deliberately disables that transform, so only there does this tag name
     // the printed physical control bank.

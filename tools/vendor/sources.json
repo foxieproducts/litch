@@ -38,7 +38,7 @@
           "status": "exact"
         },
         "library.json": {
-          "status": "exact"
+          "status": "upstream-only"
         },
         "library.properties": {
           "status": "exact"
@@ -201,12 +201,12 @@
         },
         "src/SparkFun_VEML6030_Ambient_Light_Sensor.cpp": {
           "status": "modified",
-          "local_blob": "4ab7e2d87b4ac77ac279211902d7e00209f49aae",
+          "local_blob": "b4ca429d18c95760c073efb648ab64beb6f4277a",
           "local_mode": "100644"
         },
         "src/SparkFun_VEML6030_Ambient_Light_Sensor.h": {
           "status": "modified",
-          "local_blob": "cdfe643afca2ac83c04f963c60cf005363489959",
+          "local_blob": "f1fb19d457cf6782302ec8cae408e0799aa86acb",
           "local_mode": "100644"
         }
       }

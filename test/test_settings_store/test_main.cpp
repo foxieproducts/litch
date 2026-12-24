@@ -4,10 +4,47 @@
 #endif
 
 #define main test_settings_store_upstream_main
-#include "../../lib/foxie_embedded/tests/test_settings_store/test_main.cpp"
+#include "../../lib/cortex/tests/test_settings_store/test_main.cpp"
 #undef main
 
 #include <filesystem>
+
+// Independent sanitation must preserve intentional omissions in the selected game record.
+static void CheckUnrelatedScrubPreservesGameOmissions() {
+    char directory[] = "/tmp/cortex-scrub-omission-XXXXXX";
+    const bool created = ::mkdtemp(directory) != nullptr;
+    Check(created, "create unrelated-scrub omission fixture");
+    if (!created) return;
+    const std::string path = std::string(directory) + "/settings.json";
+    settings_store_scoped_recovery_test::WriteFile(path.c_str(), R"probe({"VS_CPU_LEVEL":0,"TIMER":0,"GAME_FIRST_PLAYER":1,"BOARD_ROTATE":false,"GAME_ACCEPTED_PLAY":true,"GAME_FEN":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","GAME_MOVED_SQUARES":"0000000000000000","GAME_UNDO_BASE_FEN":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","GAME_UNDO_BASE_MOVED_SQUARES":"0000000000000000","GAME_VARIANT_V1":"0100ff00000000ffff00","GAME_CLOCK_V1":[1,3,7,0,0,0,0,0,0,0,2],"GAME_HISTORY_V1":[1,"00000000000000000000000000000002","0000000000000001",0,0,0,2,0,0],"SETTINGS_SAVE_TOTAL":5,"UNRELATED_TEXT":"bad\u0000text"})probe");
+    settings_store_scoped_recovery_test::WriteFile((path + ".bak").c_str(), R"probe({"VS_CPU_LEVEL":0,"TIMER":0,"GAME_FIRST_PLAYER":1,"BOARD_ROTATE":false,"GAME_ACCEPTED_PLAY":true,"GAME_FEN":"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1","GAME_MOVED_SQUARES":"0010001010001000","GAME_UNDO_BASE_FEN":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","GAME_UNDO_BASE_MOVED_SQUARES":"0000000000000000","GAME_UNDO_HISTORY":"005000ff003424","GAME_VARIANT_V1":"0101ff00000000ffff00","GAME_CLOCK_V1":[1,3,6,0,0,0,0,1,0,0,2],"GAME_HISTORY_V1":[1,"00000000000000000000000000000001","0000000000000004",1,0,0,2,0,0],"SETTINGS_SAVE_TOTAL":4,"CURRENT_GAME_LOG_V2":[2,1,2,164,3395820480,"00000000000000000000000000000001","0000000000000004",1,1],"UNRELATED_TEXT":"repaired"})probe");
+    const std::string rawPrimary = ReadFileToString(path.c_str());
+    const std::string rawBackup = ReadFileToString((path + ".bak").c_str());
+    {
+        fxc::SettingsStoreConfig config;
+        config.path = path.c_str();
+        fxc::SettingsStore store(config); // No migration: only the real generic scrub can trigger recovery.
+        const bool loaded = store.Load();
+        Check(loaded, "unrelated genuine text scrub retains a usable selected document");
+        Check(std::strcmp(store.ReadValue("UNRELATED_TEXT", ""), "repaired") == 0,
+              "unrelated corrupt text recovers from its validated backup value");
+        Check(store.Doc()["GAME_ACCEPTED_PLAY"].as<bool>() &&
+                  std::strcmp(store.Doc()["GAME_HISTORY_V1"][1U] | "", "00000000000000000000000000000002") == 0 &&
+                  store.Doc()["GAME_HISTORY_V1"][3U] == 0U,
+              "unrelated text repair retains selected zero-ply game identity and accepted provenance");
+        const bool undoPresent = store.Doc().containsKey("GAME_UNDO_HISTORY");
+        std::printf("SCRUB_OMISSION_PROBE load=%u undo_present=%u undo=%s text=%s game_id=%s ply=%u\n",
+            loaded, undoPresent, store.Doc()["GAME_UNDO_HISTORY"] | "",
+            store.ReadValue("UNRELATED_TEXT", ""), store.Doc()["GAME_HISTORY_V1"][1U] | "",
+            store.Doc()["GAME_HISTORY_V1"][3U].as<unsigned>());
+        Check(!undoPresent,
+              "unrelated genuine scrub must not resurrect intentionally absent GAME_UNDO_HISTORY");
+        Check(ReadFileToString(path.c_str()) == rawPrimary &&
+                  ReadFileToString((path + ".bak").c_str()) == rawBackup,
+              "unrelated scrub probe preserves both raw sources before a verified repair save");
+    }
+    std::filesystem::remove_all(directory);
+}
 
 namespace settings_store_delete_regression_test {
 
@@ -37,7 +74,7 @@ bool WriteFile(const std::string& path, const char* const contents) {
 }
 
 int Run() {
-    fxe::test_support::TestResults results("SETTINGS_STORE_DELETE");
+    fxc::test_support::TestResults results("SETTINGS_STORE_DELETE");
     results.Start();
 
     Cleanup(DELETE_PATH);
@@ -50,9 +87,9 @@ int Run() {
     results.Check(WriteFile(backupPath, R"({"BACKUP":1})"),
                   "delete fixture creates backup artifact");
 
-    fxe::SettingsStoreConfig config;
+    fxc::SettingsStoreConfig config;
     config.path = DELETE_PATH;
-    fxe::SettingsStore store(config);
+    fxc::SettingsStore store(config);
     store.Doc()["RAM_SENTINEL"] = 73U;
 
     results.Check(store.DeleteFile(),
@@ -82,15 +119,15 @@ int Run() {
     results.Check(WriteFile(backupBlockerPath, "block deletion"),
                   "failed-delete fixture makes backup removal fail");
 
-    fxe::SettingsStoreConfig failureConfig;
+    fxc::SettingsStoreConfig failureConfig;
     failureConfig.path = DELETE_FAILURE_PATH;
-    fxe::SettingsStore failureStore(failureConfig);
+    fxc::SettingsStore failureStore(failureConfig);
     failureStore.Doc()["RAM_SENTINEL"] = 91U;
 
     results.Check(!failureStore.DeleteFile(),
                   "DeleteFile reports a surviving backup artifact");
     results.Check(failureStore.GetLastError() ==
-                      fxe::SettingsStoreError::DeleteFailed,
+                      fxc::SettingsStoreError::DeleteFailed,
                   "backup removal failure reports DeleteFailed");
     results.Check(failureStore.ReadValue("RAM_SENTINEL", 0U) == 91U,
                   "failed DeleteFile retains the in-memory document");
@@ -105,17 +142,17 @@ int Run() {
 
 namespace settings_store_admission_regression_test {
 int Run() {
-    fxe::test_support::TestResults results("SETTINGS_STORE_ADMISSION");
+    fxc::test_support::TestResults results("SETTINGS_STORE_ADMISSION");
     results.Start();
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
-    fxe::SettingsStoreConfig config;
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
+    fxc::SettingsStoreConfig config;
     config.path = "build/t_admission.json";
     config.allowSynchronousDeferredSaves = false;
     config.mustSaveDelayMs = 100U;
     config.deferredSaveDelayMs = 50U;
-    fxe::SettingsStore store(config);
-    using Admission = fxe::SettingsStore::AsyncSaveAdmission;
+    fxc::SettingsStore store(config);
+    using Admission = fxc::SettingsStore::AsyncSaveAdmission;
     auto admission = Admission::Deferred;
     uint32_t requests = 0U, queued = 0U;
     store.SetAsyncSaveAdmissionCallback([&](const JsonDocument& doc) {
@@ -127,12 +164,12 @@ int Run() {
     store.ArmPersistenceGuard();
     results.Check(store.HasAsyncSaveRequestCallback() && !store.SaveNow(),
                   "deferred callback is asynchronous but does not fabricate acceptance");
-    results.Check(store.GetErrorCount() == 0U && store.GetLastError() == fxe::SettingsStoreError::None &&
+    results.Check(store.GetErrorCount() == 0U && store.GetLastError() == fxc::SettingsStoreError::None &&
                   store.GetSaveCount() == 0U && store.IsPersistenceGuardArmed(),
                   "initial deferral retains the guard without manufacturing error or durability");
-    fxe::ManualMillis::SetNowMs(99U); store.Update();
+    fxc::ManualMillis::SetNowMs(99U); store.Update();
     results.Check(requests == 1U, "deferred explicit SaveNow retains a normal must-save request");
-    fxe::ManualMillis::SetNowMs(100U); store.Update();
+    fxc::ManualMillis::SetNowMs(100U); store.Update();
     results.Check(requests == 2U && store.GetErrorCount() == 0U,
                   "a due source Update retries deferred admission without a failure");
     admission = Admission::Accepted; store.Update();
@@ -141,26 +178,26 @@ int Run() {
     const auto acceptedRequests = requests; store.Update();
     results.Check(requests == acceptedRequests, "accepted request clears both deferred tiers");
 
-    store.ReportAsyncSaveFailure(fxe::SettingsStoreError::VerifyFailed);
+    store.ReportAsyncSaveFailure(fxc::SettingsStoreError::VerifyFailed);
     const auto priorErrors = store.GetErrorCount();
     admission = Admission::Deferred;
     store.Doc()["VALUE"] = 8U; store.MarkDirty();
-    fxe::ManualMillis::SetNowMs(150U); store.Update();
+    fxc::ManualMillis::SetNowMs(150U); store.Update();
     results.Check(!store.SaveNow() && store.GetErrorCount() == priorErrors &&
-                  store.GetLastError() == fxe::SettingsStoreError::VerifyFailed,
+                  store.GetLastError() == fxc::SettingsStoreError::VerifyFailed,
                   "temporary deferral preserves a real prior verification failure");
     admission = Admission::Rejected;
     results.Check(!store.SaveNow() && store.GetErrorCount() == priorErrors + 1U &&
-                  store.GetLastError() == fxe::SettingsStoreError::AdmissionRejected,
+                  store.GetLastError() == fxc::SettingsStoreError::AdmissionRejected,
                   "definitive rejection still reports a new failure");
     store.SetAsyncSaveRequestCallback([](const JsonDocument&) { return false; });
     results.Check(!store.SaveNow() && store.GetErrorCount() == priorErrors + 2U,
                   "legacy bool false replaces typed callback and retains rejection semantics");
     store.SetAsyncSaveRequestCallback([](const JsonDocument&) { return true; });
-    results.Check(store.SaveNow() && store.GetLastError() == fxe::SettingsStoreError::AdmissionRejected,
+    results.Check(store.SaveNow() && store.GetLastError() == fxc::SettingsStoreError::AdmissionRejected,
                   "legacy acceptance still cannot erase a durability error");
     store.ReportAsyncSaveSuccess(100U, 1U);
-    results.Check(store.GetLastError() == fxe::SettingsStoreError::None,
+    results.Check(store.GetLastError() == fxc::SettingsStoreError::None,
                   "only confirmed completion clears the outstanding asynchronous error");
     store.SetAsyncSaveAdmissionCallback(nullptr);
     results.Check(!store.HasAsyncSaveRequestCallback(), "clearing typed callback also replaces the legacy owner");
@@ -181,8 +218,8 @@ int Run() {
         for (const unsigned char byte : value) { result ^= byte; result *= 16777619U; }
         return result;
     };
-    fxe::SettingsStoreConfig config; config.path = path;
-    fxe::SettingsStore reader(config);
+    fxc::SettingsStoreConfig config; config.path = path;
+    fxc::SettingsStore reader(config);
     size_t actual = 0U; uint32_t fnv = 0U;
     const auto check = [&](bool ok, const char* message) {
         if (!ok) { ++failures; std::printf("[FAIL] %s\n", message); }
@@ -226,8 +263,13 @@ int test_settings_store_main() {
 int main() {
 #endif
     const int upstream = test_settings_store_upstream_main();
+    fxc::test_support::TestResults gameResults("LITCH_GAME_SETTINGS_RECOVERY");
+    g_results = &gameResults;
+    gameResults.Start();
+    CheckUnrelatedScrubPreservesGameOmissions();
+    g_results = nullptr;
     const int regression = settings_store_delete_regression_test::Run();
     const int admission = settings_store_admission_regression_test::Run();
     const int readonly = settings_readonly_diagnostic_test::Run();
-    return upstream != 0 || regression != 0 || admission != 0 || readonly != 0 ? 1 : 0;
+    return gameResults.Finish() != 0 || upstream != 0 || regression != 0 || admission != 0 || readonly != 0 ? 1 : 0;
 }

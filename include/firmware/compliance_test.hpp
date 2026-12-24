@@ -32,21 +32,21 @@ uint16_t SourceCeilingMa(hardware::UsbCcLevel detected);
 } // namespace firmware::compliance
 
 #ifdef ARDUINO
-namespace fxe { class Console; }
+namespace fxc { class Console; }
 namespace firmware::compliance {
 class Session final {
   public:
-    bool Command(fxe::Console& console, std::string_view action,
+    bool Command(fxc::Console& console, std::string_view action,
                  std::string_view value);
     void Update();
     void Render();
     bool Stop();
-    void PrintStatus(fxe::Console& console) const;
+    void PrintStatus(fxc::Console& console) const;
     bool IsActive() const { return m_active; }
     const Load& CurrentLoad() const { return m_load; }
     uint32_t StartedAtMs() const { return m_startedAtMs; }
   private:
-    bool Begin(fxe::Console& console, const Load& load);
+    bool Begin(fxc::Console& console, const Load& load);
     bool Apply(const Load& load);
     Load m_load{};
     bool m_active = false;

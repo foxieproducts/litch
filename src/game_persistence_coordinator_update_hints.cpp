@@ -2,8 +2,8 @@
 
 #include "modules/game_persistence_coordinator.hpp"
 
-#include "foxie_embedded/elapsed_time.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/elapsed_time.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include <litch_max/chess_notation.hpp>
 #include "modules/coach_insight.hpp"
@@ -281,8 +281,8 @@ bool GamePersistenceCoordinator::UpdateHints(const uint32_t vsCpuLevel,
                     progress, best, elapsedMs, nodeCount);
             }
         } else {
-            const fxe::ElapsedTime pollElapsed =
-                fxe::ElapsedTime::StartNow();
+            const fxc::ElapsedTime pollElapsed =
+                fxc::ElapsedTime::StartNow();
             ThinkWorker().RecordSynchronousPollStarted();
             st = m_engine.PollThinkProgress(progress, best);
             // Native synchronous searches publish into the same immutable

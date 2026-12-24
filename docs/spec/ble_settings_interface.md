@@ -12,6 +12,14 @@ shared connection owner; firmware validates and applies it through the existing
 the resulting settings revision through State. The correlated outcome reports whether firmware accepted the edit. A torn snapshot remains
 invisible and receives at most two bounded all-State repair requests.
 
+The packet sequence for the base is an opaque content identity. It groups
+eight ten-byte fragments on keys 14–21 and a four-byte tail on key 39.
+The publisher uses CRC32 of the whole payload, mapping zero to one and the
+reserved all-ones value to `0xfffffffe`. The latter previously could not
+be encoded by v4. Order completed snapshots by the little-endian settings
+revision in bytes 0–3, never by this content identity. Discard incomplete
+work, retained extensions and duplicate history when the session ends.
+
 The settings-enumerate characteristic supplies labels, types, ranges, enum options, categories
 and descriptions. A complete binary State snapshot supplies live values to Setup. The exact binary
 layout, stable key order and mutation indices are defined by
@@ -201,7 +209,7 @@ The 1.0.6 registry has 57 flash-resident descriptors. Of these, 53 are marked fo
 | 8,191 B of serialized file data | Streamed file I/O requires a size below 8,192 B. This limit also covers existing recovery files. The product stores `/settings.json` on LittleFS. Native Bluetooth bonds use a separate NVS partition. |
 | 64 legacy notification slots and 64 descriptor-page reads per app attempt | These are independent limits. A page can contain multiple descriptors. Current live Settings uses an 84-byte base across nine fragments, with additional typed fields for specific settings. |
 
-The existing maximum-schema fixture covers 128 undo entries, embedded legacy artwork, manufacturing evidence and per-player preferences. S3 keeps current artwork in its flash frame store. A separate host fixture exercised the S3 settings layout with full-width preferences and manufacturing fields, 128 history entries, the owner journal, a matching game-log pointer and support counters. Both records passed the current save and reload path. [Store-only artwork](../../src/firmware_litchcraft_persistence_runtime.cpp) · [Store limits](../../lib/foxie_embedded/include/foxie_embedded/settings_store.hpp) · [Worker buffers](../../include/firmware/settings_persistence_worker.hpp)
+The existing maximum-schema fixture covers 128 undo entries, embedded legacy artwork, manufacturing evidence and per-player preferences. S3 keeps current artwork in its flash frame store. A separate host fixture exercised the S3 settings layout with full-width preferences and manufacturing fields, 128 history entries, the owner journal, a matching game-log pointer and support counters. Both records passed the current save and reload path. [Store-only artwork](../../src/firmware_litchcraft_persistence_runtime.cpp) · [Store limits](../../lib/cortex/include/fxc/settings_store.hpp) · [Worker buffers](../../include/firmware/settings_persistence_worker.hpp)
 
 | S3-format fixture on host | Serialized JSON | Space left in worker snapshot | Space left under file limit | Estimated space left in S3 JSON arena |
 | --- | ---: | ---: | ---: | ---: |

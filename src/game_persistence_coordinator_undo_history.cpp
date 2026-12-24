@@ -4,7 +4,7 @@
 #include <cstring>
 
 #include "logger.hpp"
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 
 namespace modules {
 
@@ -204,7 +204,7 @@ uint32_t GamePersistenceCoordinator::ComputeAuthoritativeHalfmoveClock(const uin
     uint32_t halfmove = 0;
     if (game_history::EncodePosition(m_undoBaseFen.CStr(), game_history::Variant::Classic,
                                      game_history::INVALID_SQUARE, base)) {
-        halfmove = fxe::ReadU32LE(base.bytes.data() + 34);
+        halfmove = fxc::ReadU32LE(base.bytes.data() + 34);
     }
 
     for (uint16_t i = 0;

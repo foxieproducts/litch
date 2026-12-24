@@ -127,43 +127,81 @@ mkdir -p "$qa_undo/build"
 
 First follow the [recursive checkout instructions](../../README.md#building-or-repairing-litch) to obtain the pinned Litch-Max submodule. The full app suite uses a virtual board, a native artwork runner, a saved-game history fixture, and two host builds of the phone engine. The older engine exercises the app against a library that only exports its original v1 interface.
 
-Run this from the repository root on macOS or Linux with a C++17 host compiler, CMake 3.20 or later and the project's Flutter SDK installed. Use a checkout with Git history for both repositories. Build outputs are disposable. The host build fetches ArduinoJson 6.21.5 and Unity 2.6.1. For an offline build, set `LITCH_ARDUINOJSON_DIR` and `LITCH_UNITY_DIR` to their respective source directories containing `src/`.
+Run this in a dedicated shell from the repository root on macOS or Linux with a C++17 host compiler, CMake 3.20 or later and the project's Flutter SDK installed. Use a checkout with Git history for both repositories. Build outputs are disposable. The host build fetches ArduinoJson 6.21.5 and Unity 2.6.1. For an offline build, set `LITCH_ARDUINOJSON_DIR` and `LITCH_UNITY_DIR` to their respective source directories containing `src/`. The shell retains `qa_root`, `qa_work` and the backend exports for focused runs.
 
 ```sh
-(
-  set -eu
-  qa_root="$PWD"
-  qa_work=$(mktemp -d)
-  qa_native_build="$qa_work/native"
-  mkdir -p "$qa_root/build"
-  python3 tools/native/run.py --all --build-only --build-dir "$qa_native_build"
-  export LITCHCRAFT_NATIVE_RUNNER="$qa_native_build/bin/test_all_native"
-  LITCH_NATIVE_TEST_FILTER=test_game_history_rolling_tail "$LITCHCRAFT_NATIVE_RUNNER"
-  export LITCH_HISTORY_REBASE_WIRE="$qa_root/build/test_history_rebase_segments.jsonl"
-  python3 tools/virtual_litch/coaching_journey.py --build-only --output "$qa_work/board"
-  export LITCH_VIRTUAL_BRIDGE="$qa_work/board/build/bin/test_virtual_litch_app_bridge_manual"
+set -eu
+qa_root="$PWD"
+qa_work=$(mktemp -d)
+qa_native_build="$qa_work/native"
+python3 tools/native/run.py -f test_all_native \
+  -f test_virtual_litch_app_bridge_manual --build-only --build-dir "$qa_native_build"
+export LITCHCRAFT_NATIVE_RUNNER="$qa_native_build/bin/test_all_native"
+export LITCH_VIRTUAL_BRIDGE="$qa_native_build/bin/test_virtual_litch_app_bridge_manual"
+# The native fixture writes to build/ relative to its working directory.
+# A fresh directory prevents an old fixture from masking a failed export.
+qa_fixture=$(mktemp -d "$qa_work/history.XXXXXX")
+mkdir "$qa_fixture/build"
+(cd "$qa_fixture" && LITCH_NATIVE_TEST_FILTER=test_game_history_rolling_tail "$LITCHCRAFT_NATIVE_RUNNER")
+export LITCH_HISTORY_REBASE_WIRE="$qa_fixture/build/test_history_rebase_segments.jsonl"
+test -s "$LITCH_HISTORY_REBASE_WIRE"
 
-  v1_product=90f042b3df8fc7c64ac211921f78da537dcdde43
-  v1_engine=$(git rev-parse "${v1_product}:lib/litch-max")
-  mkdir -p "$qa_work/v1-src/lib/litch-max"
-  git archive "$v1_product" app/native/litch_hint include | tar -xf - -C "$qa_work/v1-src"
-  git -C lib/litch-max archive "$v1_engine" | tar -xf - -C "$qa_work/v1-src/lib/litch-max"
-  cmake -S app/native/litch_hint -B "$qa_work/current" -DCMAKE_BUILD_TYPE=Release -DLITCH_HINT_SHARED=ON
-  cmake -S "$qa_work/v1-src/app/native/litch_hint" -B "$qa_work/v1" -DCMAKE_BUILD_TYPE=Release -DLITCH_HINT_SHARED=ON
-  cmake --build "$qa_work/current" --target litch_hint --parallel 2
-  cmake --build "$qa_work/v1" --target litch_hint --parallel 2
-  case "$(uname -s)" in
-    Darwin) library=liblitch_hint.dylib ;;
-    Linux)  library=liblitch_hint.so ;;
-  esac
-  export LITCH_VIRTUAL_NATIVE_ENGINE="$qa_work/current/lib/$library"
-  export LITCH_VIRTUAL_LEGACY_ENGINE="$qa_work/v1/lib/$library"
+v1_product=90f042b3df8fc7c64ac211921f78da537dcdde43
+v1_engine=$(git rev-parse "${v1_product}:lib/litch-max")
+mkdir -p "$qa_work/v1-src/lib/litch-max"
+git archive "$v1_product" app/native/litch_hint include | tar -xf - -C "$qa_work/v1-src"
+git -C lib/litch-max archive "$v1_engine" | tar -xf - -C "$qa_work/v1-src/lib/litch-max"
+cmake -S app/native/litch_hint -B "$qa_work/current" -DCMAKE_BUILD_TYPE=Release -DLITCH_HINT_SHARED=ON
+cmake -S "$qa_work/v1-src/app/native/litch_hint" -B "$qa_work/v1" -DCMAKE_BUILD_TYPE=Release -DLITCH_HINT_SHARED=ON
+cmake --build "$qa_work/current" --target litch_hint --parallel 2
+cmake --build "$qa_work/v1" --target litch_hint --parallel 2
+case "$(uname -s)" in
+  Darwin) library=liblitch_hint.dylib ;;
+  Linux)  library=liblitch_hint.so ;;
+esac
+export LITCH_VIRTUAL_NATIVE_ENGINE="$qa_work/current/lib/$library"
+export LITCH_VIRTUAL_LEGACY_ENGINE="$qa_work/v1/lib/$library"
 
-  (cd app && flutter pub get --enforce-lockfile && flutter gen-l10n)
-  ./litch app test --all
-)
+(cd app && flutter pub get --enforce-lockfile && flutter gen-l10n)
+./litch app test --all
 ```
 
-The full gate checks for the backends before launching unfiltered Flutter and reports completed bodies, skipped cases and failures. Use `./litch app test --all -- --reporter expanded --concurrency=4` for per-test console output with the same checks.
+The local default runs all app suites with six Flutter workers. Both the local
+and unfiltered runs check the five backends and report completed bodies,
+skipped cases and failures. For unfiltered qualification, use
+`LITCH_DEV_FAST=0 ./litch app test --all` or
+`python3 tools/qa/interactive_sync.py --profile full`. Explicit reporter
+or concurrency options also use the unfiltered path, for example
+`./litch app test --all -- --reporter expanded --concurrency=4`.
+
+The native aggregate and virtual board share one CMake build. For focused
+development, keep the shell open so the five backend paths stay available.
+After native edits, rerun the two-target build above and generate the history
+fixture in a fresh directory. Rebuild the phone library if its inputs change.
+
+The focused runner resolves the repository from its own path. This command
+runs the virtual board Craft journey from any working directory.
+
+```sh
+python3 "$qa_root/tools/qa/interactive_sync.py" --profile focused \
+  --test test/virtual_litch_mode_latency_test.dart \
+  --plain-name 'Craft and Play preserve artwork and the held game across partial placement'
+```
+
+The focused command checks that the requested body ran with its required
+backend. Use the full gate for qualification.
+
+The local default, also available directly as
+`python3 tools/qa/interactive_sync.py --profile local-parallel`, schedules
+every discovered test file in one Flutter invocation. It divides the long interactive sync journey into 16 groups
+that Flutter can run in separate isolates. Temporary entry points live
+under `app/.dart_tool` and are removed when the command finishes. Every
+group and every other suite must run a body. Missing backends, failed or
+skipped cases, and missing required names fail the run. The report combines
+the groups under the original file name and labels the run `local-parallel`.
+
+Directly selecting the journey file still runs all its groups in their
+original order. CI uses the existing qualification paths. Local parallel
+runs do not produce CI shard receipts.
 
 For a shorter board integration run, use `python3 tools/qa/interactive_sync.py --profile bridge` with the virtual board, artwork runner and history fixture prepared. Ordinary widget tests can be selected directly with `./litch app test -- test/<file>_test.dart`.

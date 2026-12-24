@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../cortex/storage.dart';
 import '../models/local_player_profile.dart';
 
 const String localPlayerProfileExportFormat =
@@ -41,55 +42,29 @@ class LocalPlayerProfileStore {
       LocalPlayerProfileStore(await SharedPreferences.getInstance());
 
   Future<LocalPlayerProfileLoadResult> load() async {
-    final String? current = preferences.getString(_currentKey);
-    if (current != null) {
-      try {
-        return LocalPlayerProfileLoadResult(
-          directory: _decodeDirectory(current),
-        );
-      } on FormatException {
-        // Preserve the rejected value and try the last validated snapshot.
-      }
-    }
-
-    final String? backup = preferences.getString(_backupKey);
-    if (backup != null) {
-      try {
-        return LocalPlayerProfileLoadResult(
-          directory: _decodeDirectory(backup),
-          recoveredFromBackup: true,
-          rejectedStoredData: current != null,
-        );
-      } on FormatException {
-        // Fall through to a safe empty directory without overwriting evidence.
-      }
-    }
-
+    final record = recoverValue(
+      current: preferences.getString(_currentKey),
+      previous: () => preferences.getString(_backupKey),
+      decode: _decodeDirectory,
+    );
     return LocalPlayerProfileLoadResult(
-      directory: LocalPlayerDirectory.empty(),
-      rejectedStoredData: current != null || backup != null,
+      directory: record.value ?? LocalPlayerDirectory.empty(),
+      recoveredFromBackup: record.recovered,
+      rejectedStoredData: record.rejected,
     );
   }
 
   Future<void> save(LocalPlayerDirectory directory) async {
     directory.validate();
-    final String encoded = jsonEncode(directory.toJson());
-    _decodeDirectory(encoded);
-
-    final String? current = preferences.getString(_currentKey);
-    if (current != null) {
-      try {
-        _decodeDirectory(current);
-        if (!await preferences.setString(_backupKey, current)) {
-          throw StateError('Could not preserve the previous player profiles.');
-        }
-      } on FormatException {
-        // Never replace a previously validated backup with corrupt current data.
-      }
-    }
-    if (!await preferences.setString(_currentKey, encoded)) {
-      throw StateError('Could not save local player profiles.');
-    }
+    await saveValue(
+      encoded: jsonEncode(directory.toJson()),
+      current: preferences.getString(_currentKey),
+      validate: _decodeDirectory,
+      writePrevious: (value) => preferences.setString(_backupKey, value),
+      writeCurrent: (value) => preferences.setString(_currentKey, value),
+      backupError: 'Could not preserve the previous player profiles.',
+      writeError: 'Could not save local player profiles.',
+    );
   }
 
   Future<void> clear() async {

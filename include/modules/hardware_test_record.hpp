@@ -5,7 +5,7 @@
 
 #include <ArduinoJson.h>
 
-#include "foxie_embedded/fixed_string.hpp"
+#include "fxc/fixed_string.hpp"
 #include "modules/manufacturing_test_session.hpp"
 
 namespace modules {
@@ -32,7 +32,7 @@ struct HardwareTestRecord {
     uint32_t radioDurationMs = 0U;
 };
 
-using EncodedHardwareTestRecord = fxe::FixedString<96>;
+using EncodedHardwareTestRecord = fxc::FixedString<96>;
 
 // Writes the current version, retaining valid historical results and durations.
 // A historical verified dual-radio record already contains genuine BLE proof.

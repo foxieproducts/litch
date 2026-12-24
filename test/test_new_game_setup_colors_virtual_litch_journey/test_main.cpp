@@ -1,10 +1,17 @@
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <initializer_list>
+#include <iterator>
 #include <string>
+#include <utility>
 
 #include "bounded_hint_engine.hpp"
+#include "fxc/millis.hpp"
+#include "modules/control_led_feedback.hpp"
+#include "modules/edge_led_constants.hpp"
 #include "hardware/board_led_output_mapping.hpp"
+#include "modules/game_persistence_coordinator.hpp"
 #include "modules/orientation.hpp"
 #include "runtime/chess_interaction_model.hpp"
 
@@ -86,6 +93,239 @@ bool PlayEightPlyRerackLine(runtime::VirtualLitchSession& session,
         Move(session, occupancy, 8U, 16U) && // a7-a6
         Move(session, occupancy, 25U, 32U) && // Bb5-a4
         Move(session, occupancy, 18U, 35U); // Nc6-d4
+}
+
+using PawnReturn = std::pair<uint8_t, uint8_t>; // advanced square, home square
+
+void RunRerackReplay(const char* label, const bool fourPawns,
+                     const PawnReturn* order, const size_t count,
+                     const bool liftAllBeforePlacement = false,
+                     const bool d5Line = true,
+                     const bool checkHandoffFade = false) {
+    virtual_litch_config config{};
+    virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    test_support::BoundedHintSession fixture(config);
+    auto& session = fixture.session;
+    struct IdentityProbe {
+        modules::GamePersistenceCoordinator* coordinator = nullptr;
+        uint8_t calls = 0U;
+    } identityProbe;
+    uint64_t occupancy = OPENING;
+    bool started = session.Reset() == VIRTUAL_LITCH_OK;
+    session.RunControlIngress([](void* context, modules::SettingsStore&,
+        modules::ControlMutationService&, modules::GamePersistenceCoordinator& game) {
+        auto& probe = *static_cast<IdentityProbe*>(context);
+        probe.coordinator = &game;
+        game.SetGameHistoryIdentityGenerator([](void* identityContext,
+            modules::game_history::GameId& id) {
+            auto& inner = *static_cast<IdentityProbe*>(identityContext);
+            id = {};
+            id.bytes[0U] = static_cast<uint8_t>(0xA0U + ++inner.calls);
+            return true;
+        }, context);
+    }, &identityProbe);
+    virtual_litch_action_request start{};
+    virtual_litch_default_action_request(&start);
+    start.action = VIRTUAL_LITCH_CONTROL_NEW_GAME;
+    start.owner = VIRTUAL_LITCH_OWNER_P1;
+    modules::ControlMutationOutcome startOutcome;
+    started = started && session.DispatchControlAction(start, startOutcome) == VIRTUAL_LITCH_OK &&
+        startOutcome.status == modules::ControlMutationStatus::Accepted &&
+        session.Advance(1U) == VIRTUAL_LITCH_OK && identityProbe.calls == 1U &&
+        identityProbe.coordinator != nullptr;
+    const auto oldIdentity = identityProbe.coordinator == nullptr
+        ? modules::game_history::GameId{}
+        : identityProbe.coordinator->GetGameHistoryPersistenceState().gameId;
+    started = started && Observe(session, occupancy) &&
+        session.Advance(2200U) == VIRTUAL_LITCH_OK;
+    started = started && Move(session, occupancy, 52U, 36U); // 1. e4
+    if (started) {
+        started = fourPawns
+            ? Move(session, occupancy, 12U, 28U) && Move(session, occupancy, 53U, 37U) &&
+                  Move(session, occupancy, 13U, 29U)
+            : d5Line ? Move(session, occupancy, 11U, 27U)
+                     : Move(session, occupancy, 12U, 28U);
+    }
+    Check(started, "create the requested accepted game before rerack replay");
+    Check(session.Advance(1100U) == VIRTUAL_LITCH_OK,
+          "expire takeback grace before rerack replay");
+    if (liftAllBeforePlacement) {
+        for (size_t i = 0U; i < count; ++i) {
+            occupancy &= ~(UINT64_C(1) << order[i].first);
+            Check(Observe(session, occupancy), "lift a pawn before either return is placed");
+        }
+        for (size_t i = 0U; i < count; ++i) {
+            occupancy |= UINT64_C(1) << order[i].second;
+            Check(Observe(session, occupancy), "place a previously lifted pawn at home");
+        }
+    } else {
+        for (size_t i = 0U; i < count; ++i) {
+            occupancy &= ~(UINT64_C(1) << order[i].first);
+            Check(Observe(session, occupancy), "lift a pawn before returning it home");
+            occupancy |= UINT64_C(1) << order[i].second;
+            Check(Observe(session, occupancy), "return a pawn home");
+        }
+    }
+    Check(session.State().physical_occupied_mask == OPENING,
+          "rerack replay physically reaches opening occupancy");
+    const uint8_t acceptedPlies = fourPawns ? 4U : 2U;
+    Check(session.UndoHistoryMoveCount() == acceptedPlies &&
+              identityProbe.coordinator != nullptr &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().gameId.bytes ==
+                  oldIdentity.bytes &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().currentPly ==
+                  acceptedPlies,
+          "the accepted history and identity remain unchanged before the reset handoff");
+    Check(session.Advance(2000U) == VIRTUAL_LITCH_OK,
+          "advance complete home occupancy through the 2-second qualification boundary");
+    const auto newIdentity = identityProbe.coordinator == nullptr
+        ? modules::game_history::GameId{}
+        : identityProbe.coordinator->GetGameHistoryPersistenceState().gameId;
+    Check(session.State().interaction_phase ==
+              static_cast<uint8_t>(runtime::ChessInteractionPhase::Idle) &&
+              session.State().expected_occupied_mask == OPENING &&
+              session.State().physical_occupied_mask == OPENING &&
+              session.UndoHistoryMoveCount() == 0U && identityProbe.calls == 2U &&
+              identityProbe.coordinator != nullptr && newIdentity.bytes != oldIdentity.bytes &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().currentPly == 0U &&
+              session.HomeStateSnapshot().freshSetup,
+          "the qualified rerack resets once and creates a distinct game identity at ply zero");
+    if (checkHandoffFade) {
+        struct CueSample { bool present = false; uint32_t startedAt = 0U; uint32_t now = 0U; };
+        const auto sampleCue = [&]() {
+            CueSample sample;
+            session.RunControlIngress([](void* context, modules::SettingsStore&,
+                modules::ControlMutationService&, modules::GamePersistenceCoordinator& game) {
+                auto& target = *static_cast<CueSample*>(context);
+                const auto cueStart = game.NewGameCueStart();
+                target.present = cueStart.has_value();
+                target.startedAt = cueStart.value_or(0U);
+                target.now = fxc::Millis();
+            }, &sample);
+            return sample;
+        };
+        std::array<virtual_litch_color, 32U> zeroBackground{};
+        const auto status = [&](const std::array<virtual_litch_color, 32U>& base) {
+            uint32_t addedGreen = 0U;
+            bool allGreen = true;
+            for (size_t i = 0U; i < VIRTUAL_LITCH_STATUS_LED_COUNT; ++i) {
+                const auto color = session.SemanticFrame().status[i];
+                addedGreen += color.g > base[i].g ? color.g - base[i].g : 0U;
+                allGreen = allGreen && color.g > 0U && color.g > color.r &&
+                    color.g > color.b;
+            }
+            return std::pair<uint32_t, bool>{addedGreen, allGreen};
+        };
+        const auto [fullAccent, fullGreen] = status(zeroBackground);
+        Check(fullGreen && fullAccent > 0U,
+              "all 32 perimeter LEDs are green at the automatic handoff");
+        Check(session.Advance(250U) == VIRTUAL_LITCH_OK &&
+                  status(zeroBackground).second && status(zeroBackground).first == fullAccent,
+              "the full green perimeter remains steady through 250ms after handoff");
+        Check(session.Advance(249U) == VIRTUAL_LITCH_OK &&
+                  status(zeroBackground).second && status(zeroBackground).first == fullAccent,
+              "the full green perimeter remains steady through 499ms after handoff");
+        Check(session.Advance(1U) == VIRTUAL_LITCH_OK &&
+                  status(zeroBackground).second && status(zeroBackground).first == fullAccent,
+              "the full green perimeter remains steady through 500ms after handoff");
+        for (uint8_t step = 0U; step < 4U; ++step)
+            Check(session.Advance(50U) == VIRTUAL_LITCH_OK,
+                  "advance through the bounded post-handoff fade");
+        Check(session.Advance(49U) == VIRTUAL_LITCH_OK,
+              "advance through the 749ms cue boundary");
+        const auto cueAt749 = sampleCue();
+        Check(cueAt749.present && static_cast<uint32_t>(cueAt749.now - cueAt749.startedAt) == 1749U,
+              "cue start is sampled from session time and remains active at 749ms fade elapsed");
+        Check(session.Advance(1U) == VIRTUAL_LITCH_OK,
+              "advance to the 750ms cue boundary");
+        const auto cueAt750 = sampleCue();
+        Check(!cueAt750.present, "the cue start expires exactly at the 750ms fade boundary");
+    } else {
+        Check(Move(session, occupancy, 52U, 36U) && identityProbe.calls == 2U &&
+                  identityProbe.coordinator->GetGameHistoryPersistenceState().gameId.bytes ==
+                      newIdentity.bytes &&
+                  identityProbe.coordinator->GetGameHistoryPersistenceState().currentPly == 1U,
+              "the first accepted move retains the successor game identity");
+    }
+}
+
+void TestNewGameCueCompositionEndpoint() {
+    std::array<modules::Rgb, modules::EDGE_LED_COUNT> background{};
+    background.fill({40U, 12U, 20U});
+    const auto greenTotal = [](const auto& frame) {
+        uint32_t total = 0U;
+        for (const auto& pixel : frame) total += pixel.g;
+        return total;
+    };
+    auto fullCue = background;
+    auto midFade = background;
+    auto at749 = background;
+    auto at750 = background;
+    modules::status_led_frame_adapter::FixedPhysicalStatusOverlay fullControls{};
+    modules::status_led_frame_adapter::FixedPhysicalStatusOverlay midControls{};
+    modules::status_led_frame_adapter::FixedPhysicalStatusOverlay at749Controls{};
+    modules::status_led_frame_adapter::FixedPhysicalStatusOverlay at750Controls{};
+    modules::ControlLedFeedback::ComposeNewGameCue(1500U, false, fullCue, fullControls);
+    modules::ControlLedFeedback::ComposeNewGameCue(1625U, false, midFade, midControls);
+    modules::ControlLedFeedback::ComposeNewGameCue(1749U, false, at749, at749Controls);
+    modules::ControlLedFeedback::ComposeNewGameCue(1750U, false, at750, at750Controls);
+    const auto matches = [](const auto& lhs, const auto& rhs) {
+        for (size_t i = 0U; i < lhs.size(); ++i)
+            if (lhs[i].r != rhs[i].r || lhs[i].g != rhs[i].g || lhs[i].b != rhs[i].b)
+                return false;
+        return true;
+    };
+    const auto hasGreenButtonPair = [](const auto& controls) {
+        for (uint8_t bank = 0U; bank < 2U; ++bank) {
+            for (const auto role : {modules::ControlRole::X, modules::ControlRole::O}) {
+                const auto index = static_cast<uint8_t>(bank * 6U + static_cast<uint8_t>(role));
+                const auto color = controls.controlPixels[index];
+                if ((controls.controlMask & (1U << index)) == 0U || color.g == 0U ||
+                    color.g <= color.r || color.g <= color.b) return false;
+            }
+        }
+        return true;
+    };
+    const auto controlsUnchanged = [](const auto& controls) {
+        if (controls.controlMask != 0U || controls.ordinaryStatus) return false;
+        for (const auto& color : controls.controlPixels)
+            if (color.r != 0U || color.g != 0U || color.b != 0U) return false;
+        return true;
+    };
+    Check(greenTotal(fullCue) > greenTotal(midFade) &&
+              greenTotal(midFade) > greenTotal(background) &&
+              hasGreenButtonPair(fullControls) && hasGreenButtonPair(midControls),
+          "the full and midpoint cue illuminate both X/O pairs while fading a fixed frame");
+    Check(matches(at749, background) && matches(at750, background) &&
+              controlsUnchanged(at749Controls) && controlsUnchanged(at750Controls),
+          "the direct cue compositor restores frame and control overlays at 1749ms and 1750ms");
+}
+
+void RunRerackRedMatrix() {
+    TestNewGameCueCompositionEndpoint();
+    std::array<PawnReturn, 4U> order{{{28U, 12U}, {29U, 13U}, {36U, 52U}, {37U, 53U}}};
+    uint8_t permutation = 0U;
+    do {
+        char label[32]{};
+        const bool checkFade = permutation == 0U;
+        std::snprintf(label, sizeof(label), "four-permutation-%02u", permutation++);
+        RunRerackReplay(label, true, order.data(), order.size(), false, true, checkFade);
+    } while (std::next_permutation(order.begin(), order.end()));
+    const PawnReturn bothLifted[] = {{28U, 12U}, {29U, 13U}, {36U, 52U}, {37U, 53U}};
+    RunRerackReplay("four-both-lifted", true, bothLifted, 4U, true);
+    const PawnReturn reportedBothLifted[] = {{29U, 13U}, {36U, 52U}, {37U, 53U}, {28U, 12U}};
+    RunRerackReplay("four-reported-lifted-order", true, reportedBothLifted, 4U, true);
+    const PawnReturn d5BlackFirst[] = {{27U, 11U}, {36U, 52U}};
+    const PawnReturn d5WhiteFirst[] = {{36U, 52U}, {27U, 11U}};
+    const PawnReturn d5BothLifted[] = {{27U, 11U}, {36U, 52U}};
+    RunRerackReplay("d5-black-first", false, d5BlackFirst, 2U);
+    RunRerackReplay("d5-white-first", false, d5WhiteFirst, 2U);
+    RunRerackReplay("d5-both-lifted", false, d5BothLifted, 2U, true);
+    const PawnReturn e5BlackFirst[] = {{28U, 12U}, {36U, 52U}};
+    const PawnReturn e5WhiteFirst[] = {{36U, 52U}, {28U, 12U}};
+    RunRerackReplay("e5-black-first", false, e5BlackFirst, 2U, false, false);
+    RunRerackReplay("e5-white-first", false, e5WhiteFirst, 2U, false, false);
 }
 
 bool RedFault(const runtime::VirtualLitchSession& session) {
@@ -286,6 +526,196 @@ void RunInProgressReturnedHomeGuidance() {
           "release after guided New Game does not retrigger it");
 }
 
+void RunAutomaticReturnedHomeNewGame() {
+    virtual_litch_config config{};
+    virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    test_support::BoundedHintSession fixture(config);
+    auto& session = fixture.session;
+    struct IdentityProbe {
+        modules::GamePersistenceCoordinator* coordinator = nullptr;
+        uint8_t calls = 0U;
+    } identityProbe;
+    uint64_t occupancy = OPENING;
+    Check(session.Reset() == VIRTUAL_LITCH_OK,
+          "initialize a deterministic New Game identity journey");
+    session.RunControlIngress([](void* context, modules::SettingsStore&,
+        modules::ControlMutationService&, modules::GamePersistenceCoordinator& game) {
+        auto& probe = *static_cast<IdentityProbe*>(context);
+        probe.coordinator = &game;
+        game.SetGameHistoryIdentityGenerator([](void* identityContext,
+            modules::game_history::GameId& id) {
+            auto& inner = *static_cast<IdentityProbe*>(identityContext);
+            id = {};
+            id.bytes[0U] = static_cast<uint8_t>(0xA0U + ++inner.calls);
+            return true;
+        }, context);
+    }, &identityProbe);
+    virtual_litch_action_request start{};
+    virtual_litch_default_action_request(&start);
+    start.action = VIRTUAL_LITCH_CONTROL_NEW_GAME;
+    start.owner = VIRTUAL_LITCH_OWNER_P1;
+    modules::ControlMutationOutcome startOutcome;
+    Check(session.DispatchControlAction(start, startOutcome) == VIRTUAL_LITCH_OK &&
+              startOutcome.status == modules::ControlMutationStatus::Accepted &&
+              session.Advance(1U) == VIRTUAL_LITCH_OK &&
+              identityProbe.coordinator != nullptr && identityProbe.calls == 1U,
+          "seed one accepted game-history identity through the normal control owner");
+    const auto oldIdentity = identityProbe.coordinator->GetGameHistoryPersistenceState().gameId;
+    Check(Observe(session, occupancy) && session.Advance(2200U) == VIRTUAL_LITCH_OK &&
+              Set(session, "MINIMAL_ANIMATIONS", "false") &&
+              Move(session, occupancy, 52U, 36U) &&
+              session.Advance(1100U) == VIRTUAL_LITCH_OK &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().currentPly == 1U,
+          "prepare a live accepted move and expire ordinary takeback grace");
+
+    occupancy &= ~(UINT64_C(1) << 36U);
+    const bool lifted = Observe(session, occupancy);
+    occupancy |= UINT64_C(1) << 52U;
+    const bool returned = Observe(session, occupancy);
+    Check(lifted && returned && occupancy == OPENING &&
+              session.State().expected_occupied_mask != OPENING &&
+              session.UndoHistoryMoveCount() == 1U,
+          "a live non-full to all-home return preserves the accepted game initially");
+
+    Check(session.Advance(999U) == VIRTUAL_LITCH_OK &&
+              session.UndoHistoryMoveCount() == 1U &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().gameId.bytes ==
+                  oldIdentity.bytes &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().currentPly == 1U &&
+              session.EdgeCueIntent().kind != modules::EdgeLedCueKind::SetupComplete,
+          "the old identity and ply remain intact through 999ms of restoration");
+    Check(session.Advance(1U) == VIRTUAL_LITCH_OK &&
+              session.UndoHistoryMoveCount() == 1U &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().gameId.bytes ==
+                  oldIdentity.bytes &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().currentPly == 1U &&
+              session.EdgeCueIntent().kind != modules::EdgeLedCueKind::SetupComplete,
+          "the first second begins presentation without replacing the old identity");
+
+    std::array<std::array<uint32_t, 101U>, 4U> controlSamples{};
+    std::array<bool, 32U> mappedPerimeterVisited{};
+    bool allControlsRemainGreen = true;
+    const auto samplePresentation = [&](const uint8_t sampleIndex) {
+        const std::array<virtual_litch_color, 4U> controls{
+            ControlColor(session, hardware::ControlLedRole::X, false),
+            ControlColor(session, hardware::ControlLedRole::O, false),
+            ControlColor(session, hardware::ControlLedRole::X, true),
+            ControlColor(session, hardware::ControlLedRole::O, true),
+        };
+        for (uint8_t control = 0U; control < controls.size(); ++control) {
+            controlSamples[control][sampleIndex] =
+                uint32_t(controls[control].r) + controls[control].g + controls[control].b;
+            allControlsRemainGreen = allControlsRemainGreen &&
+                controls[control].g > 0U && controls[control].g > controls[control].r &&
+                controls[control].g > controls[control].b;
+        }
+        for (uint8_t semantic = 0U; semantic < mappedPerimeterVisited.size(); ++semantic) {
+            const uint16_t physical = static_cast<uint16_t>(256U +
+                hardware::V3_3PhysicalIndexForSemanticStatus(semantic));
+            const auto color = session.PhysicalFrame().pixels[physical];
+            mappedPerimeterVisited[semantic] = mappedPerimeterVisited[semantic] ||
+                (color.g > 0U && color.g > color.r && color.g > color.b);
+        }
+    };
+    samplePresentation(0U);
+    for (uint8_t sample = 1U; sample < 100U; ++sample) {
+        Check(session.Advance(10U) == VIRTUAL_LITCH_OK,
+              "advance a real mapped frame during the one-second presentation");
+        samplePresentation(sample);
+    }
+    Check(session.Advance(9U) == VIRTUAL_LITCH_OK &&
+              session.UndoHistoryMoveCount() == 1U &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().gameId.bytes ==
+                  oldIdentity.bytes &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().currentPly == 1U &&
+              session.EdgeCueIntent().kind != modules::EdgeLedCueKind::SetupComplete,
+          "the previous identity remains authoritative through 1,999ms");
+    samplePresentation(100U);
+    const auto pulseCount = [&](const uint8_t control) {
+        uint8_t count = 0U;
+        for (uint8_t sample = 1U; sample + 1U < controlSamples[control].size(); ++sample) {
+            if (controlSamples[control][sample] >= controlSamples[control][sample - 1U] &&
+                controlSamples[control][sample] > controlSamples[control][sample + 1U]) {
+                ++count;
+            }
+        }
+        return count;
+    };
+    Check(allControlsRemainGreen,
+          "both X/Circle pairs stay bright green at both physical ends");
+    Check(std::all_of(mappedPerimeterVisited.begin(), mappedPerimeterVisited.end(),
+                      [](const bool visited) { return visited; }),
+          "the mapped physical perimeter shows one complete green lap");
+    Check(pulseCount(0U) == 2U && pulseCount(1U) == 2U &&
+              pulseCount(2U) == 2U && pulseCount(3U) == 2U,
+          "each mapped X/Circle control pair shows exactly two green pulses");
+    Check(session.Advance(1U) == VIRTUAL_LITCH_OK &&
+              session.UndoHistoryMoveCount() == 0U &&
+              session.State().expected_occupied_mask == OPENING &&
+              session.State().physical_occupied_mask == OPENING &&
+              identityProbe.calls == 2U &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().gameId.bytes !=
+                  oldIdentity.bytes &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().currentPly == 0U &&
+              session.EdgeCueIntent().kind != modules::EdgeLedCueKind::SetupComplete,
+          "the automatic New Game creates one distinct identity at ply zero");
+    const auto newIdentity = identityProbe.coordinator->GetGameHistoryPersistenceState().gameId;
+    Check(Move(session, occupancy, 52U, 36U) &&
+              session.UndoHistoryMoveCount() == 1U && identityProbe.calls == 2U &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().gameId.bytes ==
+                  newIdentity.bytes &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().currentPly == 1U,
+          "the first legal move retains the new identity and starts at ply one");
+}
+
+void RunRerackMismatchRestartsBothPhases(const bool interruptPresentation) {
+    virtual_litch_config config{};
+    virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    test_support::BoundedHintSession fixture(config);
+    auto& session = fixture.session;
+    uint64_t occupancy = OPENING;
+    Check(session.Reset() == VIRTUAL_LITCH_OK && Observe(session, occupancy) &&
+              session.Advance(2200U) == VIRTUAL_LITCH_OK &&
+              Move(session, occupancy, 52U, 36U) &&
+              session.Advance(1100U) == VIRTUAL_LITCH_OK,
+          "prepare a real accepted move for a rerack restart case");
+    occupancy &= ~(UINT64_C(1) << 36U);
+    const bool lifted = Observe(session, occupancy);
+    occupancy |= UINT64_C(1) << 52U;
+    const bool returned = Observe(session, occupancy);
+    Check(lifted && returned && occupancy == OPENING,
+          "observe the live return-home transition for a restart case");
+
+    const uint32_t initialWait = interruptPresentation ? 1200U : 500U;
+    Check(session.Advance(initialWait) == VIRTUAL_LITCH_OK &&
+              session.UndoHistoryMoveCount() == 1U,
+          "the automatic sequence remains pending before mismatch injection");
+    // Both fresh Hall scans happen at one virtual timestamp. No render frame
+    // can hide the brief mismatch between removal and reseating.
+    occupancy &= ~(UINT64_C(1) << 52U);
+    const bool mismatch = Observe(session, occupancy);
+    occupancy |= UINT64_C(1) << 52U;
+    const bool reseated = Observe(session, occupancy);
+    Check(mismatch && reseated && occupancy == OPENING &&
+              session.UndoHistoryMoveCount() == 1U,
+          "a remove/reseat between frames cancels and rearms the sequence");
+
+    Check(session.Advance(999U) == VIRTUAL_LITCH_OK &&
+              session.UndoHistoryMoveCount() == 1U,
+          "a same-frame mismatch restarts the full home hold");
+    Check(session.Advance(1U) == VIRTUAL_LITCH_OK &&
+              session.UndoHistoryMoveCount() == 1U,
+          "restarted home hold only begins its presentation");
+    Check(session.Advance(999U) == VIRTUAL_LITCH_OK &&
+              session.UndoHistoryMoveCount() == 1U,
+          "restarted presentation remains pending at 999ms");
+    Check(session.Advance(1U) == VIRTUAL_LITCH_OK &&
+              session.UndoHistoryMoveCount() == 0U,
+          "restarted presentation completes the automatic New Game once");
+}
+
 void RunColdReloadedE4E5ReRackGuidance() {
     virtual_litch_config config{};
     virtual_litch_default_config(&config);
@@ -451,6 +881,228 @@ void RunColdReloadedE4E5ReRackGuidance() {
               board.Advance(1200U) == VIRTUAL_LITCH_OK &&
               board.UndoHistoryMoveCount() == 0U,
           "releasing the cold-reloaded guided hold does not retrigger reset");
+    for (const char* suffix : {"", ".bak", ".tmp"}) {
+        (void)std::remove((path + suffix).c_str());
+    }
+}
+
+void RunBootAtHomeSavedGameRerackRecovery() {
+    virtual_litch_config config{};
+    virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    const std::string path = "build/test_new_game_setup_boot_home_reseat.json";
+    for (const char* suffix : {"", ".bak", ".tmp"}) {
+        (void)std::remove((path + suffix).c_str());
+    }
+
+    uint64_t savedOccupancy = OPENING;
+    {
+        test_support::BoundedHintSession beforeBoot(config, path.c_str());
+        auto& board = beforeBoot.session;
+        Check(board.Reset() == VIRTUAL_LITCH_OK && Observe(board, savedOccupancy) &&
+                  board.Advance(2200U) == VIRTUAL_LITCH_OK &&
+                  Move(board, savedOccupancy, 52U, 36U) && // e2-e4
+                  Move(board, savedOccupancy, 12U, 28U) && // e7-e5
+                  Move(board, savedOccupancy, 53U, 37U) && // f2-f4
+                  Move(board, savedOccupancy, 13U, 29U) && // f7-f5
+                  board.UndoHistoryMoveCount() == 4U &&
+                  board.SettingsForPersistenceTest().SaveNowBlocking(),
+              "persist 1.e4 e5 2.f4 f5 before booting with every pawn at home");
+    }
+
+    struct IdentityProbe {
+        modules::GamePersistenceCoordinator* coordinator = nullptr;
+        uint8_t calls = 0U;
+    } identityProbe;
+    test_support::BoundedHintSession afterBoot(config, path.c_str());
+    auto& board = afterBoot.session;
+    Check(board.Reset() == VIRTUAL_LITCH_OK &&
+              board.State().expected_occupied_mask == savedOccupancy &&
+              board.UndoHistoryMoveCount() == 4U,
+          "reload the four-ply game before presenting a full-home boot scan");
+    board.RunControlIngress([](void* context, modules::SettingsStore&,
+        modules::ControlMutationService&, modules::GamePersistenceCoordinator& game) {
+        auto& probe = *static_cast<IdentityProbe*>(context);
+        probe.coordinator = &game;
+        game.SetGameHistoryIdentityGenerator([](void* identityContext,
+            modules::game_history::GameId& id) {
+            auto& inner = *static_cast<IdentityProbe*>(identityContext);
+            id = {};
+            id.bytes[0U] = static_cast<uint8_t>(0xD0U + ++inner.calls);
+            return true;
+        }, context);
+    }, &identityProbe);
+    const auto oldIdentity = identityProbe.coordinator == nullptr
+        ? modules::game_history::GameId{}
+        : identityProbe.coordinator->GetGameHistoryPersistenceState().gameId;
+
+    board.ObserveBootHallMask(OPENING);
+    Check(board.Advance(3200U) == VIRTUAL_LITCH_OK &&
+              board.State().expected_occupied_mask == savedOccupancy &&
+              board.State().physical_occupied_mask == OPENING &&
+              board.UndoHistoryMoveCount() == 4U && identityProbe.calls == 0U &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().gameId.bytes ==
+                  oldIdentity.bytes,
+          "a full-home boot with a different saved game remains protected before new scan evidence");
+
+    uint64_t occupancy = OPENING & ~(UINT64_C(1) << 52U); // lift home e2 pawn
+    Check(Observe(board, occupancy) && occupancy != savedOccupancy &&
+              board.UndoHistoryMoveCount() == 4U,
+          "lifting a home pawn leaves the saved four-ply position protected");
+    occupancy |= UINT64_C(1) << 52U; // reseat e2 while other home squares still disagree
+    Check(Observe(board, occupancy) && occupancy == OPENING &&
+              board.State().expected_occupied_mask == savedOccupancy &&
+              board.UndoHistoryMoveCount() == 4U && identityProbe.calls == 0U,
+          "reseating the home pawn observes a fresh all-home transition without immediate reset");
+
+    Check(board.Advance(1999U) == VIRTUAL_LITCH_OK &&
+              board.State().expected_occupied_mask == savedOccupancy &&
+              board.State().physical_occupied_mask == OPENING &&
+              board.UndoHistoryMoveCount() == 4U && identityProbe.calls == 0U &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().gameId.bytes ==
+                  oldIdentity.bytes,
+          "the old game remains intact until the complete automatic reset interval");
+    Check(board.Advance(1U) == VIRTUAL_LITCH_OK,
+          "complete the automatic full-home reset interval after wake");
+    const auto state = identityProbe.coordinator->GetGameHistoryPersistenceState();
+    Check(board.State().expected_occupied_mask == OPENING &&
+              board.State().physical_occupied_mask == OPENING &&
+              board.UndoHistoryMoveCount() == 0U && identityProbe.calls == 1U &&
+              state.gameId.bytes != oldIdentity.bytes && state.currentPly == 0U &&
+              board.HomeStateSnapshot().freshSetup,
+          "a different saved game resets once after the full-home wake recovery interval");
+
+    for (const char* suffix : {"", ".bak", ".tmp"}) {
+        (void)std::remove((path + suffix).c_str());
+    }
+}
+
+void RunBootFoxDefersThenArmsHomeMismatch() {
+    virtual_litch_config config{};
+    virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3_3;
+    const std::string path = "build/test_new_game_setup_boot_fox_home_mismatch.json";
+    for (const char* suffix : {"", ".bak", ".tmp"}) {
+        (void)std::remove((path + suffix).c_str());
+    }
+
+    uint64_t savedOccupancy = OPENING;
+    {
+        test_support::BoundedHintSession beforeBoot(config, path.c_str());
+        auto& board = beforeBoot.session;
+        Check(board.Reset() == VIRTUAL_LITCH_OK && Observe(board, savedOccupancy) &&
+                  board.Advance(2200U) == VIRTUAL_LITCH_OK &&
+                  Move(board, savedOccupancy, 52U, 36U) &&
+                  Move(board, savedOccupancy, 12U, 28U) &&
+                  Move(board, savedOccupancy, 53U, 37U) &&
+                  Move(board, savedOccupancy, 13U, 29U) &&
+                  board.UndoHistoryMoveCount() == 4U &&
+                  board.SettingsForPersistenceTest().SaveNowBlocking(),
+              "save a different four-ply game before full-home Fox boot presentation");
+    }
+
+    struct IdentityProbe {
+        modules::GamePersistenceCoordinator* coordinator = nullptr;
+        uint8_t calls = 0U;
+    } identityProbe;
+    test_support::BoundedHintSession afterBoot(config, path.c_str());
+    auto& board = afterBoot.session;
+    Check(board.Reset() == VIRTUAL_LITCH_OK &&
+              board.State().expected_occupied_mask == savedOccupancy &&
+              board.UndoHistoryMoveCount() == 4U,
+          "restore the different four-ply game before the selected boot display");
+    board.RunControlIngress([](void* context, modules::SettingsStore&,
+        modules::ControlMutationService&, modules::GamePersistenceCoordinator& game) {
+        auto& probe = *static_cast<IdentityProbe*>(context);
+        probe.coordinator = &game;
+        game.SetGameHistoryIdentityGenerator([](void* identityContext,
+            modules::game_history::GameId& id) {
+            auto& inner = *static_cast<IdentityProbe*>(identityContext);
+            id = {};
+            id.bytes[0U] = static_cast<uint8_t>(0xE0U + ++inner.calls);
+            return true;
+        }, context);
+    }, &identityProbe);
+    const auto oldIdentity = identityProbe.coordinator == nullptr
+        ? modules::game_history::GameId{}
+        : identityProbe.coordinator->GetGameHistoryPersistenceState().gameId;
+
+    const auto ordinaryStatusIsHidden = [&]() {
+        for (uint8_t edge = 0U; edge < modules::EDGE_LED_COUNT; ++edge) {
+            const uint16_t led = static_cast<uint16_t>(256U +
+                hardware::V3_3PhysicalIndexForSemanticStatus(edge));
+            if (!Black(board.PhysicalFrame().pixels[led])) return false;
+        }
+        return true;
+    };
+    struct CueClock {
+        bool present = false;
+        uint32_t start = 0U;
+    };
+    const auto readCue = [&]() {
+        CueClock cue;
+        board.RunControlIngress([](void* context, modules::SettingsStore&,
+            modules::ControlMutationService&, modules::GamePersistenceCoordinator& game) {
+            auto& sample = *static_cast<CueClock*>(context);
+            const auto start = game.NewGameCueStart();
+            sample.present = start.has_value();
+            sample.start = start.value_or(0U);
+        }, &cue);
+        return cue;
+    };
+    board.BeginBootDisplay();
+    board.ObserveBootHallMask(OPENING);
+    Check(board.Advance(500U) == VIRTUAL_LITCH_OK &&
+              board.State().expected_occupied_mask == savedOccupancy &&
+              board.State().physical_occupied_mask == OPENING &&
+              board.UndoHistoryMoveCount() == 4U && identityProbe.calls == 0U &&
+              ordinaryStatusIsHidden(),
+          "the Fox fade masks no saved-game state and suppresses reset cue pixels");
+    Check(board.Advance(1099U) == VIRTUAL_LITCH_OK &&
+              board.State().expected_occupied_mask == savedOccupancy &&
+              board.State().physical_occupied_mask == OPENING &&
+              board.UndoHistoryMoveCount() == 4U && identityProbe.calls == 0U &&
+              identityProbe.coordinator->GetGameHistoryPersistenceState().gameId.bytes ==
+                  oldIdentity.bytes && !readCue().present,
+          "no reset cue arms before the 1,599ms final Fox frame");
+    Check(board.Advance(1U) == VIRTUAL_LITCH_OK &&
+              board.State().expected_occupied_mask == savedOccupancy &&
+              board.UndoHistoryMoveCount() == 4U && identityProbe.calls == 0U,
+          "the first eligible 1,600ms full-home scan preserves the saved game");
+    const CueClock armedCue = readCue();
+    Check(armedCue.present &&
+              armedCue.start == board.State().now_ms + modules::NewGameRerackSequence::HOLD_MS,
+          "the first eligible scan starts the cue after one full hold interval");
+    Check(board.Advance(999U) == VIRTUAL_LITCH_OK && board.UndoHistoryMoveCount() == 4U &&
+              identityProbe.calls == 0U,
+          "the saved identity remains intact at cueStart minus one millisecond");
+    Check(board.Advance(1U) == VIRTUAL_LITCH_OK && board.UndoHistoryMoveCount() == 4U &&
+              identityProbe.calls == 0U && readCue().present,
+          "the full-green sweep begins exactly at cueStart");
+    Check(board.Advance(500U) == VIRTUAL_LITCH_OK && board.UndoHistoryMoveCount() == 4U &&
+              identityProbe.calls == 0U,
+          "the saved game remains intact while the automatic green sweep is visible");
+    uint8_t visibleGreenStatus = 0U;
+    for (uint8_t edge = 0U; edge < modules::EDGE_LED_COUNT; ++edge) {
+        const uint16_t led = static_cast<uint16_t>(256U +
+            hardware::V3_3PhysicalIndexForSemanticStatus(edge));
+        const auto color = board.PhysicalFrame().pixels[led];
+        if (color.g > 0U && color.g > color.r && color.g > color.b)
+            ++visibleGreenStatus;
+    }
+    Check(visibleGreenStatus > 0U,
+          "the boot-recovery cue produces mapped green perimeter pixels after the hold");
+    Check(board.Advance(499U) == VIRTUAL_LITCH_OK && board.UndoHistoryMoveCount() == 4U &&
+              identityProbe.calls == 0U,
+          "the original game remains protected at cueStart plus 999ms");
+    Check(board.Advance(1U) == VIRTUAL_LITCH_OK && board.UndoHistoryMoveCount() == 0U &&
+              identityProbe.calls == 1U &&
+              board.State().expected_occupied_mask == OPENING &&
+              board.State().physical_occupied_mask == OPENING,
+          "the first post-display all-home scan completes its cue at plus 1,000ms exactly once");
+    Check(board.Advance(1200U) == VIRTUAL_LITCH_OK && identityProbe.calls == 1U,
+          "the completed automatic cue does not issue a second New Game");
+
     for (const char* suffix : {"", ".bak", ".tmp"}) {
         (void)std::remove((path + suffix).c_str());
     }
@@ -972,9 +1624,15 @@ void RunNewGameSetupColors(const bool swapped) {
 } // namespace
 
 int main() {
+    RunRerackRedMatrix();
+    RunAutomaticReturnedHomeNewGame();
+    RunRerackMismatchRestartsBothPhases(false);
+    RunRerackMismatchRestartsBothPhases(true);
     RunReturnedHomeGuidedReset();
     RunInProgressReturnedHomeGuidance();
     RunColdReloadedE4E5ReRackGuidance();
+    RunBootAtHomeSavedGameRerackRecovery();
+    RunBootFoxDefersThenArmsHomeMismatch();
     RunColdBootPartialAndFullRerackGuidance();
     RunColdReloadOlderPawnReturnGuidance();
     RunLegalReturnToHomeDoesNotGuideReset();

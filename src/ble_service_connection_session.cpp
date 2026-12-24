@@ -3,9 +3,10 @@
 #include <algorithm>
 #include <cstring>
 
-#include "foxie_embedded/byte_order.hpp"
-#include "foxie_embedded/checksum.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/byte_order.hpp"
+#include "fxc/checksum.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/object_framing.hpp"
 #include "modules/ble_control_protocol.hpp"
 #include "modules/connected_hint_protocol.hpp"
 #include "modules/ble_service_internal.hpp"
@@ -22,43 +23,17 @@
 namespace modules {
 
 namespace {
-constexpr uint8_t GAME_HISTORY_FRAGMENT_VERSION = 1U;
-constexpr uint8_t GAME_HISTORY_FRAGMENT_BEGIN = 1U << 0U;
-constexpr uint8_t GAME_HISTORY_FRAGMENT_END = 1U << 1U;
-constexpr uint8_t GAME_HISTORY_FRAGMENT_KNOWN =
-    GAME_HISTORY_FRAGMENT_BEGIN | GAME_HISTORY_FRAGMENT_END;
-constexpr size_t GAME_HISTORY_FRAGMENT_HEADER = 2U;
-constexpr size_t GAME_HISTORY_FRAGMENT_BEGIN_HEADER = 4U;
+namespace framing = fxc::object_framing;
+static_assert(ConnectionSession::LITCHCRAFT_FRAGMENT_BEGIN_BYTES == framing::BeginBytes);
+static_assert(ConnectionSession::LITCHCRAFT_FRAGMENT_CONTINUATION_BYTES == framing::ContinuationBytes);
 
 uint8_t GameHistoryReplyFrameBytes(const uint16_t reverseBody) {
-    if (reverseBody <= GAME_HISTORY_FRAGMENT_BEGIN_HEADER + game_history::MIN_ATT_PAYLOAD_BYTES)
+    if (reverseBody <= framing::BeginBytes + game_history::MIN_ATT_PAYLOAD_BYTES)
         return game_history::MIN_ATT_PAYLOAD_BYTES;
     return static_cast<uint8_t>(std::min<size_t>(
-        reverseBody - GAME_HISTORY_FRAGMENT_BEGIN_HEADER, current_game_sync::EMBEDDED_FRAME_BYTES));
+        reverseBody - framing::BeginBytes, current_game_sync::EMBEDDED_FRAME_BYTES));
 }
 #if defined(LITCH_BLE)
-constexpr uint8_t OTA_CONTROL_FRAGMENT_VERSION = 1U;
-constexpr uint8_t OTA_CONTROL_FRAGMENT_BEGIN = 1U << 0U;
-constexpr uint8_t OTA_CONTROL_FRAGMENT_END = 1U << 1U;
-constexpr uint8_t OTA_CONTROL_FRAGMENT_KNOWN =
-    OTA_CONTROL_FRAGMENT_BEGIN | OTA_CONTROL_FRAGMENT_END;
-constexpr size_t OTA_CONTROL_FRAGMENT_HEADER = 2U;
-constexpr size_t OTA_CONTROL_FRAGMENT_BEGIN_HEADER = 4U;
-constexpr uint8_t OTA_STATUS_FRAGMENT_VERSION = 1U;
-constexpr uint8_t OTA_STATUS_FRAGMENT_BEGIN = 1U << 0U;
-constexpr uint8_t OTA_STATUS_FRAGMENT_END = 1U << 1U;
-constexpr size_t OTA_STATUS_FRAGMENT_HEADER = 2U;
-constexpr size_t OTA_STATUS_FRAGMENT_BEGIN_HEADER = 4U;
-constexpr uint8_t LITCHCRAFT_FRAGMENT_VERSION = 1U;
-constexpr uint8_t LITCHCRAFT_FRAGMENT_BEGIN = 1U << 0U;
-constexpr uint8_t LITCHCRAFT_FRAGMENT_END = 1U << 1U;
-constexpr uint8_t LITCHCRAFT_FRAGMENT_KNOWN =
-    LITCHCRAFT_FRAGMENT_BEGIN | LITCHCRAFT_FRAGMENT_END;
-constexpr size_t LITCHCRAFT_FRAGMENT_HEADER =
-    ConnectionSession::LITCHCRAFT_FRAGMENT_CONTINUATION_BYTES;
-constexpr size_t LITCHCRAFT_FRAGMENT_BEGIN_HEADER =
-    ConnectionSession::LITCHCRAFT_FRAGMENT_BEGIN_BYTES;
-
 #if defined(LITCH_BLE_OTA)
 class ConnectionOtaIngressLockGuard final {
   public:
@@ -115,7 +90,7 @@ void BleService::OnConnectionSessionWrite(const uint8_t* const bytes,
         // NimBLE's existing characteristic callback is the sole tuple writer.
         m_liveObjectRxRevision.fetch_add(1U);
         m_liveObjectRxEpoch.store(epoch);
-        m_liveObjectRxSequence.store(fxe::ReadU32LE(bytes + 6U));
+        m_liveObjectRxSequence.store(fxc::ReadU32LE(bytes + 6U));
         m_liveObjectRxEnqueued.store(enqueued ? 1U : 0U);
         m_liveObjectRxRevision.fetch_add(1U);
     }
@@ -171,14 +146,14 @@ void BleService::PublishConnectionButtonState(const ButtonEvent& event,
                                               const uint32_t observedAtMs) {
     if (m_recoveryOnly) return;
     (void)observedAtMs;
-    if (event.event != fxe::Button::Event::Press &&
-        event.event != fxe::Button::Event::Release) {
+    if (event.event != fxc::Button::Event::Press &&
+        event.event != fxc::Button::Event::Release) {
         return;
     }
     const int8_t index = physical_input_state_wire::PackedSwitchIndex(event);
     if (index < 0) return;
     const uint16_t bit = static_cast<uint16_t>(1U << index);
-    const uint16_t next = event.event == fxe::Button::Event::Press
+    const uint16_t next = event.event == fxc::Button::Event::Press
         ? static_cast<uint16_t>(m_connectionButtonBits | bit)
         : static_cast<uint16_t>(m_connectionButtonBits & ~bit);
     if (next == m_connectionButtonBits) return;
@@ -289,44 +264,29 @@ void BleService::UpdateConnectionOtaStatusOutput() {
 #endif
     if (m_connectionOtaStatusPendingSize == 0U) return;
     constexpr size_t MAX_BODY = sizeof(m_connectionOtaStatusPending) +
-        OTA_STATUS_FRAGMENT_BEGIN_HEADER;
+        framing::BeginBytes;
     if (m_connectionSession.PacketMaximum() <=
         connection_session_codec::HEADER_BYTES) {
         return;
     }
-    const bool begins = m_connectionOtaStatusPendingOffset == 0U;
-    const size_t headerSize = begins ? OTA_STATUS_FRAGMENT_BEGIN_HEADER
-                                     : OTA_STATUS_FRAGMENT_HEADER;
     const size_t maximumBody = std::min<size_t>(
         m_connectionSession.ReverseObjectMaximumBody(),
         std::min<size_t>(MAX_BODY, m_connectionSession.PacketMaximum() -
             connection_session_codec::HEADER_BYTES));
-    if (maximumBody <= headerSize) return;
-    const size_t remaining = m_connectionOtaStatusPendingSize -
-        m_connectionOtaStatusPendingOffset;
-    const size_t count = std::min(maximumBody - headerSize, remaining);
-    const bool ends = count == remaining;
     std::array<uint8_t, MAX_BODY> fragment{};
-    fragment[0U] = OTA_STATUS_FRAGMENT_VERSION;
-    fragment[1U] = (begins ? OTA_STATUS_FRAGMENT_BEGIN : 0U) |
-        (ends ? OTA_STATUS_FRAGMENT_END : 0U);
-    if (begins) {
-        fxe::WriteU16LE(m_connectionOtaStatusPendingSize,
-                        fragment.data() + 2U);
-    }
-    std::copy_n(
-        m_connectionOtaStatusPending.data() +
-            m_connectionOtaStatusPendingOffset,
-        count, fragment.begin() + headerSize);
+    const auto part = framing::Encode(
+        {m_connectionOtaStatusPending.data(), m_connectionOtaStatusPendingSize},
+        m_connectionOtaStatusPendingOffset, {fragment.data(), maximumBody});
+    if (part.size == 0U) return;
     uint32_t revision = m_connectionOtaStatusRevision + 1U;
     if (revision == 0U) revision = 1U;
     if (m_connectionSession.PublishReverseObject(
             ConnectionSession::OTA_STATUS_RECEIPT_CODE, revision,
-            fragment.data(), headerSize + count)) {
+            fragment.data(), part.size)) {
         m_connectionOtaStatusRevision = revision;
         m_connectionOtaStatusPendingOffset = static_cast<uint8_t>(
-            m_connectionOtaStatusPendingOffset + count);
-        if (ends) {
+            m_connectionOtaStatusPendingOffset + part.payload);
+        if (part.ends) {
 #if defined(LITCH_BLE_OTA)
             if (m_connectionOtaStatusCompletesReboot &&
                 m_connectionOtaRebootSequence == 0U) {
@@ -365,7 +325,7 @@ bool BleService::UpdateConnectionFrameStoreOutput() {
         m_connectionFrameStoreOutputCrc = 0U;
         return false;
     }
-    const uint32_t crc = fxe::Crc32(response.data(), responseSize);
+    const uint32_t crc = fxc::Crc32(response.data(), responseSize);
     if (crc != m_connectionFrameStoreOutputCrc ||
         m_connectionFrameStoreOutputOffset >= responseSize) {
         m_connectionFrameStoreOutputOffset = 0U;
@@ -377,35 +337,23 @@ bool BleService::UpdateConnectionFrameStoreOutput() {
         m_connectionSession.ReverseObjectMaximumBody(),
         std::min<size_t>(MAX_BODY, m_connectionSession.PacketMaximum() -
             connection_session_codec::HEADER_BYTES));
-    const bool begins = m_connectionFrameStoreOutputOffset == 0U;
-    const size_t headerSize = begins ? LITCHCRAFT_FRAGMENT_BEGIN_HEADER
-                                     : LITCHCRAFT_FRAGMENT_HEADER;
-    if (maximumBody <= headerSize) return true;
-    const size_t remaining = responseSize - m_connectionFrameStoreOutputOffset;
-    const size_t count = std::min(maximumBody - headerSize, remaining);
-    const bool ends = count == remaining;
     std::array<uint8_t, MAX_BODY> fragment{};
-    fragment[0U] = LITCHCRAFT_FRAGMENT_VERSION;
-    fragment[1U] = (begins ? LITCHCRAFT_FRAGMENT_BEGIN : 0U) |
-        (ends ? LITCHCRAFT_FRAGMENT_END : 0U);
-    if (begins) {
-        fxe::WriteU16LE(static_cast<uint16_t>(responseSize),
-                        fragment.data() + 2U);
-    }
-    std::copy_n(response.data() + m_connectionFrameStoreOutputOffset, count,
-                fragment.begin() + headerSize);
+    const auto part = framing::Encode(
+        {response.data(), responseSize}, m_connectionFrameStoreOutputOffset,
+        {fragment.data(), maximumBody});
+    if (part.size == 0U) return true;
     uint32_t revision = m_connectionLitchcraftOutputRevision + 1U;
     if (revision == 0U) revision = 1U;
     if (!m_connectionSession.PublishReverseObject(
             ConnectionSession::LITCHCRAFT_RECEIPT_CODE, revision,
-            fragment.data(), headerSize + count,
+            fragment.data(), part.size,
             response[2U] == litchcraft_frame_store::STORE_SNAPSHOT_CHUNK)) {
         return true;
     }
     m_connectionLitchcraftOutputRevision = revision;
     m_connectionFrameStoreOutputOffset = static_cast<uint16_t>(
-        m_connectionFrameStoreOutputOffset + count);
-    if (ends) {
+        m_connectionFrameStoreOutputOffset + part.payload);
+    if (part.ends) {
         m_litchcraftFrameResponseAcceptCallback(m_litchcraftFrameIngressContext);
         m_connectionFrameStoreOutputOffset = 0U;
         m_connectionFrameStoreOutputCrc = 0U;
@@ -431,8 +379,8 @@ void BleService::UpdateConnectionLitchcraftOutput() {
     // large snapshot chunk into two notifications merely to add the envelope.
     constexpr size_t MINIMUM_DOMAIN_PACKET = 20U;
     const size_t domainMaximum = maximumBody >=
-            MINIMUM_DOMAIN_PACKET + LITCHCRAFT_FRAGMENT_BEGIN_HEADER
-        ? maximumBody - LITCHCRAFT_FRAGMENT_BEGIN_HEADER
+            MINIMUM_DOMAIN_PACKET + framing::BeginBytes
+        ? maximumBody - framing::BeginBytes
         : MINIMUM_DOMAIN_PACKET;
     LitchcraftSession::BulkPacket packet;
     if (!m_litchcraftGame->Litchcraft().PeekPacket(packet, domainMaximum)) {
@@ -444,36 +392,23 @@ void BleService::UpdateConnectionLitchcraftOutput() {
         m_connectionLitchcraftOutputOffset = 0U;
         return;
     }
-    const bool begins = m_connectionLitchcraftOutputOffset == 0U;
-    const size_t headerSize = begins ? LITCHCRAFT_FRAGMENT_BEGIN_HEADER
-                                     : LITCHCRAFT_FRAGMENT_HEADER;
-    if (maximumBody <= headerSize) return;
-    const size_t remaining = packet.size - m_connectionLitchcraftOutputOffset;
-    const size_t count = std::min(maximumBody - headerSize, remaining);
-    const bool ends = count == remaining;
     std::array<uint8_t, MAX_BODY> fragment{};
-    fragment[0U] = LITCHCRAFT_FRAGMENT_VERSION;
-    fragment[1U] = (begins ? LITCHCRAFT_FRAGMENT_BEGIN : 0U) |
-        (ends ? LITCHCRAFT_FRAGMENT_END : 0U);
-    if (begins) {
-        fxe::WriteU16LE(static_cast<uint16_t>(packet.size),
-                        fragment.data() + 2U);
-    }
-    std::copy_n(
-        packet.bytes.data() + m_connectionLitchcraftOutputOffset, count,
-        fragment.begin() + headerSize);
+    const auto part = framing::Encode(
+        {packet.bytes.data(), packet.size}, m_connectionLitchcraftOutputOffset,
+        {fragment.data(), maximumBody});
+    if (part.size == 0U) return;
     uint32_t revision = m_connectionLitchcraftOutputRevision + 1U;
     if (revision == 0U) revision = 1U;
     if (!m_connectionSession.PublishReverseObject(
             ConnectionSession::LITCHCRAFT_RECEIPT_CODE, revision,
-            fragment.data(), headerSize + count,
+            fragment.data(), part.size,
             m_litchcraftGame->Litchcraft().BulkTransferActive())) {
         return;
     }
     m_connectionLitchcraftOutputRevision = revision;
     m_connectionLitchcraftOutputOffset = static_cast<uint16_t>(
-        m_connectionLitchcraftOutputOffset + count);
-    if (ends) {
+        m_connectionLitchcraftOutputOffset + part.payload);
+    if (part.ends) {
         m_litchcraftGame->Litchcraft().AcceptPacket();
         m_connectionLitchcraftOutputOffset = 0U;
     }
@@ -571,7 +506,7 @@ void BleService::UpdateConnectionSessionNotifications() {
         std::array<uint8_t, 10U> state{};
         state[0U] = litchcraft.SelectedFrame();
         state[1U] = static_cast<uint8_t>(litchcraft.FrameCount());
-        fxe::WriteU16LE(litchcraft.AnimationFrameElapsedMs(),
+        fxc::WriteU16LE(litchcraft.AnimationFrameElapsedMs(),
                         state.data() + 2U);
         state[4U] =
             (litchcraft.IsActive() ? 1U : 0U) |
@@ -588,7 +523,7 @@ void BleService::UpdateConnectionSessionNotifications() {
         state[8U] = color.b;
         state[9U] = (litchcraft.UndoCount() != 0U ? 1U : 0U) |
                     (litchcraft.RedoCount() != 0U ? 2U : 0U);
-        const uint32_t now = fxe::Millis();
+        const uint32_t now = fxc::Millis();
         // Artwork/timing intent can change without changing the compact body.
         // A persistence-only save preserves this live source revision.
         const uint32_t sourceRevision = litchcraft.ConnectionRevision();
@@ -616,8 +551,8 @@ void BleService::UpdateConnectionSessionNotifications() {
         std::array<uint8_t, 10U> authorityBody{};
         authorityBody[0U] = 1U;
         authorityBody[1U] = authority.dirty ? 1U : 0U;
-        fxe::WriteU32LE(authority.generation, authorityBody.data() + 2U);
-        fxe::WriteU32LE(authority.revision, authorityBody.data() + 6U);
+        fxc::WriteU32LE(authority.generation, authorityBody.data() + 2U);
+        fxc::WriteU32LE(authority.revision, authorityBody.data() + 6U);
         if (!m_connectionSessionStoreAuthorityValid ||
             m_connectionSessionStoreAuthority != authorityBody) {
             uint32_t nextRevision =
@@ -635,7 +570,7 @@ void BleService::UpdateConnectionSessionNotifications() {
         LitchcraftSession::PhysicalStoreEdit edit{};
         if (litchcraft.CopyPhysicalStoreEdit(edit)) {
             std::array<uint8_t, 10U> body{};
-            fxe::WriteU32LE(edit.generation, body.data());
+            fxc::WriteU32LE(edit.generation, body.data());
             body[4U] = edit.frame;
             body[5U] = edit.square;
             body[6U] = static_cast<uint8_t>(
@@ -658,7 +593,7 @@ void BleService::UpdateConnectionSessionNotifications() {
                 physicalBatchSize) &&
             m_connectionSession.PublishReverseObject(
                 physicalBatch[2U],
-                fxe::ReadU16LE(physicalBatch.data() + 11U),
+                fxc::ReadU16LE(physicalBatch.data() + 11U),
                 physicalBatch.data(), physicalBatchSize)) {
             litchcraft.AcceptPhysicalStoreBatch();
         }
@@ -731,7 +666,7 @@ void BleService::UpdateConnectionSessionNotifications() {
         if (!m_connectionSessionEgressCharacteristic->notify(
                 packet.data(), size, m_connectionHandle)) {
             ++m_sessionDiagnostics.notifyFailures;
-            m_sessionDiagnostics.lastFailureMs = fxe::Millis();
+            m_sessionDiagnostics.lastFailureMs = fxc::Millis();
             m_sessionDiagnostics.lastFailureCode = packet[1U];
             m_sessionDiagnostics.lastFailureKind = packet[0U] & 0x0fU;
             break;
@@ -748,7 +683,7 @@ void BleService::UpdateConnectionSessionNotifications() {
             diagnosticPacket.header.sequence == m_connectionOtaRebootSequence) {
             // Submission to NimBLE is the existing reboot boundary; retaining
             // a fragment in the session window is not notification submission.
-            m_otaRebootArmedAtMs = fxe::Millis();
+            m_otaRebootArmedAtMs = fxc::Millis();
             m_otaRebootGraceArmed = true;
         }
 #endif
@@ -779,9 +714,9 @@ bool BleService::UpdateConnectionGameHistoryOutput() {
         return false;
     }
     constexpr size_t MAX_FRAME_BYTES = current_game_sync::EMBEDDED_FRAME_BYTES;
-    constexpr size_t MAX_BODY = MAX_FRAME_BYTES + GAME_HISTORY_FRAGMENT_BEGIN_HEADER;
+    constexpr size_t MAX_BODY = MAX_FRAME_BYTES + framing::BeginBytes;
     std::array<uint8_t, MAX_BODY> fragment;
-    uint8_t* const frame = fragment.data() + GAME_HISTORY_FRAGMENT_BEGIN_HEADER;
+    uint8_t* const frame = fragment.data() + framing::BeginBytes;
     size_t frameSize = 0U;
     uint32_t token = 0U;
     if (!m_connectionGameHistoryPeekCallback(
@@ -804,38 +739,23 @@ bool BleService::UpdateConnectionGameHistoryOutput() {
         m_connectionGameHistoryOutputOffset = 0U;
         return false;
     }
-    const bool begins = m_connectionGameHistoryOutputOffset == 0U;
-    const size_t headerSize = begins ? GAME_HISTORY_FRAGMENT_BEGIN_HEADER
-                                     : GAME_HISTORY_FRAGMENT_HEADER;
     const size_t maximumBody = std::min<size_t>(
         m_connectionSession.ReverseObjectMaximumBody(),
         std::min<size_t>(MAX_BODY, m_connectionSession.PacketMaximum() -
             connection_session_codec::HEADER_BYTES));
-    if (maximumBody <= headerSize) return false;
-    const size_t remaining = frameSize - m_connectionGameHistoryOutputOffset;
-    const size_t count = std::min(maximumBody - headerSize, remaining);
-    const bool ends = count == remaining;
-    if (!begins) {
-        // The first fragment already starts at the four-byte header boundary.
-        std::memmove(fragment.data() + headerSize,
-                     frame + m_connectionGameHistoryOutputOffset, count);
-    }
-    fragment[0U] = GAME_HISTORY_FRAGMENT_VERSION;
-    fragment[1U] = (begins ? GAME_HISTORY_FRAGMENT_BEGIN : 0U) |
-        (ends ? GAME_HISTORY_FRAGMENT_END : 0U);
-    if (begins) {
-        fxe::WriteU16LE(static_cast<uint16_t>(frameSize),
-                        fragment.data() + 2U);
-    }
+    const auto part = framing::Encode(
+        {frame, frameSize}, m_connectionGameHistoryOutputOffset,
+        {fragment.data(), maximumBody});
+    if (part.size == 0U) return false;
     if (!m_connectionSession.PublishReverseObject(
             ConnectionSession::GAME_HISTORY_RECEIPT_CODE, token,
-            fragment.data(), headerSize + count)) {
+            fragment.data(), part.size)) {
         return false;
     }
     m_preferGameHistoryOutput = false;
     m_connectionGameHistoryOutputOffset = static_cast<uint16_t>(
-        m_connectionGameHistoryOutputOffset + count);
-    if (ends) {
+        m_connectionGameHistoryOutputOffset + part.payload);
+    if (part.ends) {
         m_connectionGameHistoryAcceptCallback(
             m_connectionGameHistoryOutputContext, token,
             m_bleSettings.CurrentConnectionEpoch());
@@ -851,7 +771,7 @@ void BleService::DrainConnectionSessionCommands(
     if (!m_bleSettings.OwnsConnectionEpoch(connectionEpoch)) {
         return;
     }
-    using Window = fxe::OrderedReceiveWindow<
+    using Window = fxc::OrderedReceiveWindow<
         ConnectionSession::ORDERED_CAPACITY,
         ConnectionSession::INTERACTIVE_PACKET_BYTES>;
     if (m_pendingConnectionControlAction.IsActive() &&
@@ -968,7 +888,7 @@ void BleService::DrainConnectionSessionCommands(
             } else if (request.action == ble_identify::Action::Start) {
                 ble_identify::PeerIdentity peer{};
                 (void)ReadIdentifyNativePeer(peer);
-                const auto result = m_identifyRateLimit.Start(peer, fxe::Millis());
+                const auto result = m_identifyRateLimit.Start(peer, fxc::Millis());
                 using Result = ble_identify::RateLimit::Result;
                 if (result != Result::Allowed) {
                     status = LitchcraftSession::Status::Busy;
@@ -1030,7 +950,7 @@ void BleService::DrainConnectionSessionCommands(
                 status = LitchcraftSession::Status::Malformed;
             else {
                 const auto result = m_litchcraftGame->CommandGuidedResume(
-                    fxe::ReadU32LE(command.body.Data()),
+                    fxc::ReadU32LE(command.body.Data()),
                     static_cast<guided_resume::Operation>(command.body[4]), command.body[5]);
                 revision = m_litchcraftGame->GuidedResumeRevision();
                 if (result != guided_resume::Reason::None) {
@@ -1042,6 +962,13 @@ void BleService::DrainConnectionSessionCommands(
                    command.body.Size() == 2U && command.body[0] == settings_state_wire::MOVE_CONFIRM_OPTIONS_VERSION &&
                    command.body[1] == settings_state_wire::MOVE_CONFIRM_INDEX) {
             m_noSettlingStreamToken = command.streamToken;
+            revision = m_settings == nullptr ? 0U : m_settings->GetRevision();
+        } else if (command.opcode == settings_state_wire::MUTATION_OPCODE &&
+                   command.body.Size() == 2U &&
+                   command.body[0] == settings_state_wire::PIECE_WAKE_OPTIONS_VERSION &&
+                   command.body[1] == settings_state_wire::PIECE_WAKE_MUTATION_INDEX &&
+                   HasPieceWakeHardware()) {
+            m_pieceWakeStreamToken = command.streamToken;
             revision = m_settings == nullptr ? 0U : m_settings->GetRevision();
         } else if (m_litchcraftGame && m_litchcraftGame->GuidedResumeActive() &&
                    (command.opcode == settings_state_wire::MUTATION_OPCODE ||
@@ -1064,10 +991,13 @@ void BleService::DrainConnectionSessionCommands(
                 const char* key = nullptr;
                 JsonVariantConst value;
                 if ((command.body[1U] == settings_state_wire::MOVE_CONFIRM_INDEX &&
-                     fxe::ReadU16LE(command.body.Data() + 2U) == settings_state_wire::NO_SETTLING_VALUE &&
-                     !SupportsNoSettlingReadback()) || !settings_state_wire::DecodeMutation(
+                     fxc::ReadU16LE(command.body.Data() + 2U) == settings_state_wire::NO_SETTLING_VALUE &&
+                     !SupportsNoSettlingReadback()) ||
+                    (command.body[1U] == settings_state_wire::PIECE_WAKE_MUTATION_INDEX &&
+                     !SupportsPieceWakeReadback()) ||
+                    !settings_state_wire::DecodeMutation(
                         command.body[1U],
-                        fxe::ReadU16LE(command.body.Data() + 2U), key,
+                        fxc::ReadU16LE(command.body.Data() + 2U), key,
                         valueDocument, value)) {
                     status = LitchcraftSession::Status::Malformed;
                 } else {
@@ -1252,7 +1182,7 @@ void BleService::DispatchConnectionObject(const ConnectionSession::ObjectCommand
         const auto accepted = m_connectionSession.AcceptObject(object.streamToken, object.sequence,
                                               admission == ObjectAdmission::RetainedCredit);
 #if defined(LITCH_BLE_OTA) && (defined(LITCH_PANIC_DIAGNOSTIC) || defined(LITCH_NATIVE))
-        if (accepted == ConnectionSession::Result::Ok) m_liveStallProgressMs = fxe::Millis();
+        if (accepted == ConnectionSession::Result::Ok) m_liveStallProgressMs = fxc::Millis();
 #else
         (void)accepted;
 #endif
@@ -1261,60 +1191,40 @@ void BleService::DispatchConnectionObject(const ConnectionSession::ObjectCommand
     }
 }
 
+bool BleService::SupportAllowed(uint32_t epoch, bool publicOnly) const {
+    return m_bleSettings.OwnsConnectionEpoch(epoch) &&
+           (publicOnly || (!m_recoveryOnly && OwnerProductAccess()));
+}
+
 BleService::ObjectAdmission BleService::HandleConnectionSupportObject(
     const ConnectionSession::ObjectCommand& object, const uint32_t epoch) {
-    const bool publicOnly = object.opcode == ConnectionSession::PUBLIC_SUPPORT_OBJECT_OPCODE;
-    if ((!publicOnly && !OwnerProductAccess()) || m_supportCapture == nullptr ||
-        !m_bleSettings.OwnsConnectionEpoch(epoch) || object.body.Size() != 6U ||
-        object.body[0U] != 1U || object.body[1U] > (publicOnly ? 0U : 1U)) return ObjectAdmission::Invalid;
-    if (m_connectionSupportSize != 0U) return ObjectAdmission::DeferredCapacity;
-    const uint32_t request = fxe::ReadU32LE(object.body.Data() + 2U);
-    if (request == 0U) return ObjectAdmission::Invalid;
-    const size_t size = m_supportCapture(m_supportCaptureContext, publicOnly,
-        object.body[1U], request, m_connectionSupportOutput.data(), m_connectionSupportOutput.size());
-    if (size == 0U || size > m_connectionSupportOutput.size()) return ObjectAdmission::Invalid;
-    m_connectionSupportSize = static_cast<uint16_t>(size);
-    m_connectionSupportOffset = 0U;
-    m_connectionSupportEpoch = epoch;
-    m_connectionSupportCode = object.opcode;
-    return ObjectAdmission::Accepted;
+    if (!m_supportCapture) return ObjectAdmission::Invalid;
+    const auto result = m_connectionSupport.Capture(
+        object.opcode, epoch, {object.body.Data(), object.body.Size()},
+        [this](uint32_t source, bool publicOnly) { return SupportAllowed(source, publicOnly); },
+        [this](bool publicOnly, uint8_t kind, uint32_t request, fxc::ByteSpan out) {
+            return m_supportCapture(m_supportCaptureContext, publicOnly, kind, request,
+                                    out.Data(), out.Size());
+        });
+    if (result == SupportTransfer::Admission::Busy) return ObjectAdmission::DeferredCapacity;
+    return result == SupportTransfer::Admission::Accepted
+        ? ObjectAdmission::Accepted : ObjectAdmission::Invalid;
 }
 
 void BleService::UpdateConnectionSupportOutput() {
-    if (m_connectionSupportSize == 0U) return;
-    const bool publicOnly = m_connectionSupportCode == ConnectionSession::PUBLIC_SUPPORT_OBJECT_OPCODE;
-    if ((!publicOnly && !OwnerProductAccess()) ||
-        !m_bleSettings.OwnsConnectionEpoch(m_connectionSupportEpoch)) {
-        m_connectionSupportSize = 0U;
-        m_connectionSupportOffset = 0U;
-        return;
-    }
-    if (!m_connectionSession.HasReverseObjectCredit()) return;
-    const size_t maximum = std::min<size_t>(
-        m_connectionSession.ReverseObjectMaximumBody(),
-        m_connectionSession.PacketMaximum() - connection_session_codec::HEADER_BYTES);
-    const bool begins = m_connectionSupportOffset == 0U;
-    // Same v1 Begin/End + uint16 length framing as the existing GameHistory
-    // and Litchcraft adapters; repair and credits remain in ConnectionSession.
-    const size_t header = begins ? GAME_HISTORY_FRAGMENT_BEGIN_HEADER : GAME_HISTORY_FRAGMENT_HEADER;
-    if (maximum <= header) return;
-    const size_t count = std::min(maximum - header,
-        size_t(m_connectionSupportSize - m_connectionSupportOffset));
-    std::array<uint8_t, ConnectionSession::REVERSE_OBJECT_PACKET_BYTES - connection_session_codec::HEADER_BYTES> fragment{};
-    fragment[0U] = GAME_HISTORY_FRAGMENT_VERSION;
-    fragment[1U] = (begins ? GAME_HISTORY_FRAGMENT_BEGIN : 0U) |
-        (count == m_connectionSupportSize - m_connectionSupportOffset ? GAME_HISTORY_FRAGMENT_END : 0U);
-    if (begins) fxe::WriteU16LE(m_connectionSupportSize, fragment.data() + 2U);
-    std::copy_n(m_connectionSupportOutput.data() + m_connectionSupportOffset, count, fragment.data() + header);
-    uint32_t revision = m_connectionSupportRevision + 1U;
-    if (revision == 0U) revision = 1U;
-    if (!m_connectionSession.PublishReverseObject(m_connectionSupportCode, revision, fragment.data(), header + count)) return;
-    m_connectionSupportRevision = revision;
-    m_connectionSupportOffset = static_cast<uint16_t>(m_connectionSupportOffset + count);
-    if (m_connectionSupportOffset == m_connectionSupportSize) {
-        m_connectionSupportSize = 0U;
-        m_connectionSupportOffset = 0U;
-    }
+    if (!m_connectionSupport.Pending()) return;
+    constexpr size_t header = connection_session_codec::HEADER_BYTES;
+    std::array<uint8_t, ConnectionSession::REVERSE_OBJECT_PACKET_BYTES - header> fragment{};
+    const size_t packet = m_connectionSession.PacketMaximum();
+    const size_t maximum = std::min<size_t>(m_connectionSession.ReverseObjectMaximumBody(),
+                                             packet > header ? packet - header : 0U);
+    m_connectionSupport.Pump(
+        {fragment.data(), std::min(maximum, fragment.size())},
+        m_connectionSession.HasReverseObjectCredit(),
+        [this](uint32_t source, bool publicOnly) { return SupportAllowed(source, publicOnly); },
+        [this](uint8_t code, uint32_t revision, fxc::ConstByteSpan part) {
+            return m_connectionSession.PublishReverseObject(code, revision, part.Data(), part.Size());
+        });
 }
 
 BleService::ObjectAdmission BleService::HandleConnectionGuidedResumeObject(
@@ -1328,7 +1238,7 @@ BleService::ObjectAdmission BleService::HandleConnectionGuidedResumeObject(
     const bool begin = (b[1] & 1) != 0, end = (b[1] & 2) != 0;
     const size_t header = begin ? 4 : 2;
     if ((b[1] & ~3) || begin != (m_connectionResumeWritten == 0) || b.Size() <= header ||
-        (begin && fxe::ReadU16LE(b.Data() + 2) != m_connectionResumeInput.size())) {
+        (begin && fxc::ReadU16LE(b.Data() + 2) != m_connectionResumeInput.size())) {
         m_connectionResumeWritten = 0;
         return ObjectAdmission::Invalid;
     }
@@ -1354,40 +1264,20 @@ BleService::ObjectAdmission BleService::HandleConnectionGameHistoryObject(
     const uint32_t connectionEpoch) {
     const auto& body = object.body;
     if (connectionEpoch == 0U || object.opcode != ConnectionSession::GAME_HISTORY_OBJECT_OPCODE ||
-        body.Size() < GAME_HISTORY_FRAGMENT_HEADER + 1U ||
-        body[0U] != GAME_HISTORY_FRAGMENT_VERSION) {
+        body.Size() <= framing::ContinuationBytes || body[0U] != framing::Version) {
         return ObjectAdmission::Invalid;
     }
-    const uint8_t flags = body[1U];
-    const bool begins = (flags & GAME_HISTORY_FRAGMENT_BEGIN) != 0U;
-    const bool ends = (flags & GAME_HISTORY_FRAGMENT_END) != 0U;
-    const size_t headerSize = begins ? GAME_HISTORY_FRAGMENT_BEGIN_HEADER
-                                     : GAME_HISTORY_FRAGMENT_HEADER;
-    bool valid = (flags & ~GAME_HISTORY_FRAGMENT_KNOWN) == 0U &&
-        body.Size() > headerSize &&
-        begins == (m_connectionGameHistoryExpected == 0U);
-    if (valid && begins) {
-        const uint16_t expected = fxe::ReadU16LE(body.Data() + 2U);
-        valid = expected >= 8U &&
-            expected <= m_connectionGameHistoryInput.size();
-        if (valid) {
-            m_connectionGameHistoryExpected = static_cast<uint8_t>(expected);
-            m_connectionGameHistoryWritten = 0U;
-        }
-    }
-    const size_t payloadSize = valid ? body.Size() - headerSize : 0U;
-    const size_t completedSize =
-        static_cast<size_t>(m_connectionGameHistoryWritten) + payloadSize;
-    valid = valid && completedSize <= m_connectionGameHistoryExpected &&
-        ends == (completedSize == m_connectionGameHistoryExpected);
-    if (!valid) {
+    framing::Part part;
+    if (!framing::Inspect(body, m_connectionGameHistoryExpected,
+                          m_connectionGameHistoryWritten,
+                          8U, m_connectionGameHistoryInput.size(), part)) {
         m_connectionGameHistoryExpected = 0U;
         m_connectionGameHistoryWritten = 0U;
         return ObjectAdmission::Invalid;
     }
-    if (ends) {
+    if (part.ends) {
         std::array<uint8_t, 20U> completed = m_connectionGameHistoryInput;
-        std::copy(body.Data() + headerSize, body.Data() + body.Size(),
+        std::copy(part.payload.begin(), part.payload.end(),
                   completed.begin() + m_connectionGameHistoryWritten);
         if (m_connectionGameHistoryIngressCallback == nullptr) {
             m_connectionGameHistoryExpected = 0U;
@@ -1396,25 +1286,22 @@ BleService::ObjectAdmission BleService::HandleConnectionGameHistoryObject(
         }
         if (!m_connectionGameHistoryIngressCallback(
                 m_connectionGameHistoryIngressContext, completed.data(),
-                completedSize, connectionEpoch, IsOtaInProgress(),
+                part.completed, connectionEpoch, IsOtaInProgress(),
                 GameHistoryReplyFrameBytes(m_connectionSession.ReverseObjectMaximumBody()))) {
             // An unadmitted Begin+End has no prefix to retain. Its exact
             // high-MTU retry must reach the owner again, just like a final
             // continuation fragment does with its retained prefix.
-            if (begins) {
-                m_connectionGameHistoryExpected = 0U;
-                m_connectionGameHistoryWritten = 0U;
-            }
             return ObjectAdmission::DeferredCapacity;
         }
         m_connectionGameHistoryExpected = 0U;
         m_connectionGameHistoryWritten = 0U;
         return ObjectAdmission::Accepted;
     }
-    std::copy(body.Data() + headerSize, body.Data() + body.Size(),
+    std::copy(part.payload.begin(), part.payload.end(),
               m_connectionGameHistoryInput.begin() +
                   m_connectionGameHistoryWritten);
-    m_connectionGameHistoryWritten = static_cast<uint8_t>(completedSize);
+    m_connectionGameHistoryExpected = static_cast<uint8_t>(part.expected);
+    m_connectionGameHistoryWritten = static_cast<uint8_t>(part.completed);
     return ObjectAdmission::Accepted;
 }
 
@@ -1436,49 +1323,30 @@ BleService::ObjectAdmission BleService::HandleConnectionOtaControlObject(
     const uint32_t connectionEpoch) {
     const auto& body = object.body;
     if (object.opcode != ConnectionSession::OTA_CONTROL_OBJECT_OPCODE ||
-        body.Size() < OTA_CONTROL_FRAGMENT_HEADER + 1U ||
-        body[0U] != OTA_CONTROL_FRAGMENT_VERSION) {
+        body.Size() <= framing::ContinuationBytes || body[0U] != framing::Version) {
         return ObjectAdmission::Invalid;
     }
-    const uint8_t flags = body[1U];
-    const bool begins = (flags & OTA_CONTROL_FRAGMENT_BEGIN) != 0U;
-    const bool ends = (flags & OTA_CONTROL_FRAGMENT_END) != 0U;
-    const size_t headerSize = begins ? OTA_CONTROL_FRAGMENT_BEGIN_HEADER
-                                     : OTA_CONTROL_FRAGMENT_HEADER;
-    bool valid = (flags & ~OTA_CONTROL_FRAGMENT_KNOWN) == 0U &&
-        body.Size() > headerSize &&
-        begins == (m_connectionOtaControlExpected == 0U);
-    if (valid && begins) {
-        const uint16_t expected = fxe::ReadU16LE(body.Data() + 2U);
-        valid = expected != 0U &&
-            expected <= ble_internal::MAX_OTA_CONTROL_EVENT_BYTES;
-        if (valid) {
-            m_connectionOtaControlExpected = static_cast<uint8_t>(expected);
-            m_connectionOtaControlWritten = 0U;
-        }
-    }
-    const size_t payloadSize = valid ? body.Size() - headerSize : 0U;
-    const size_t completedSize =
-        static_cast<size_t>(m_connectionOtaControlWritten) + payloadSize;
-    valid = valid && completedSize <= m_connectionOtaControlExpected &&
-        ends == (completedSize == m_connectionOtaControlExpected);
-    if (!valid) {
+    framing::Part part;
+    if (!framing::Inspect(body, m_connectionOtaControlExpected,
+                          m_connectionOtaControlWritten,
+                          1U, ble_internal::MAX_OTA_CONTROL_EVENT_BYTES, part)) {
         m_connectionOtaControlExpected = 0U;
         m_connectionOtaControlWritten = 0U;
         return ObjectAdmission::Invalid;
     }
-    if (!ends) {
-        std::copy(body.Data() + headerSize, body.Data() + body.Size(),
+    if (!part.ends) {
+        std::copy(part.payload.begin(), part.payload.end(),
                   m_connectionOtaControlInput.begin() +
                       m_connectionOtaControlWritten);
-        m_connectionOtaControlWritten = static_cast<uint8_t>(completedSize);
+        m_connectionOtaControlExpected = static_cast<uint8_t>(part.expected);
+        m_connectionOtaControlWritten = static_cast<uint8_t>(part.completed);
         return ObjectAdmission::Accepted;
     }
 
     std::array<char, 192U> completed = m_connectionOtaControlInput;
-    std::copy(body.Data() + headerSize, body.Data() + body.Size(),
+    std::copy(part.payload.begin(), part.payload.end(),
               completed.begin() + m_connectionOtaControlWritten);
-    completed[completedSize] = '\0';
+    completed[part.completed] = '\0';
     bool enqueued = false;
     bool retainCredit = false;
     {
@@ -1486,13 +1354,9 @@ BleService::ObjectAdmission BleService::HandleConnectionOtaControlObject(
         ConnectionOtaIngressLockGuard guard(m_otaIngressLock);
         const BleOtaControlIngressClassification classification =
             ClassifyBleOtaControlIngress(
-                completed.data(), completedSize,
+                completed.data(), part.completed,
                 ble_internal::MAX_OTA_CONTROL_EVENT_BYTES);
         if (!classification.acceptForQueue) {
-            if (begins) {
-                m_connectionOtaControlExpected = 0U;
-                m_connectionOtaControlWritten = 0U;
-            }
             return ObjectAdmission::Invalid;
         }
         uint32_t sessionEpoch = m_otaChunkQueue.CurrentEpoch();
@@ -1502,10 +1366,10 @@ BleService::ObjectAdmission BleService::HandleConnectionOtaControlObject(
 #endif
         BleEvent event;
         event.type = BleEventType::OtaControl;
-        std::copy_n(completed.data(), completedSize,
+        std::copy_n(completed.data(), part.completed,
                     event.payload.otaControl.input);
-        event.payload.otaControl.input[completedSize] = '\0';
-        event.payload.otaControl.len = static_cast<uint8_t>(completedSize);
+        event.payload.otaControl.input[part.completed] = '\0';
+        event.payload.otaControl.len = static_cast<uint8_t>(part.completed);
         event.payload.otaControl.sessionEpoch = sessionEpoch;
         event.payload.otaControl.connectionEpoch = connectionEpoch;
         event.ingressOrdinal = ingressOrdinal;
@@ -1517,10 +1381,6 @@ BleService::ObjectAdmission BleService::HandleConnectionOtaControlObject(
 #endif
     }
     if (!enqueued) {
-        if (begins) {
-            m_connectionOtaControlExpected = 0U;
-            m_connectionOtaControlWritten = 0U;
-        }
         return ObjectAdmission::DeferredCapacity;
     }
     m_connectionOtaControlExpected = 0U;
@@ -1534,59 +1394,40 @@ BleService::ObjectAdmission BleService::HandleConnectionLitchcraftObject(
     const uint32_t connectionEpoch) {
     const auto& body = object.body;
     if (object.opcode != ConnectionSession::LITCHCRAFT_OBJECT_OPCODE ||
-        body.Size() < LITCHCRAFT_FRAGMENT_HEADER + 1U ||
-        body[0U] != LITCHCRAFT_FRAGMENT_VERSION) {
+        body.Size() <= framing::ContinuationBytes || body[0U] != framing::Version) {
         return ObjectAdmission::Invalid;
     }
-    const uint8_t flags = body[1U];
-    const bool begins = (flags & LITCHCRAFT_FRAGMENT_BEGIN) != 0U;
-    const bool ends = (flags & LITCHCRAFT_FRAGMENT_END) != 0U;
-    const size_t headerSize = begins ? LITCHCRAFT_FRAGMENT_BEGIN_HEADER
-                                     : LITCHCRAFT_FRAGMENT_HEADER;
-    bool valid = (flags & ~LITCHCRAFT_FRAGMENT_KNOWN) == 0U &&
-        body.Size() > headerSize &&
-        begins == (m_connectionLitchcraftExpected == 0U);
-    if (valid && begins) {
-        const uint16_t expected = fxe::ReadU16LE(body.Data() + 2U);
-        valid = expected != 0U &&
-            expected <= m_connectionLitchcraftInput.size();
-        if (valid) {
-            m_connectionLitchcraftExpected = expected;
-            m_connectionLitchcraftWritten = 0U;
-        }
-    }
-    const size_t payloadSize = valid ? body.Size() - headerSize : 0U;
-    const size_t completedSize =
-        static_cast<size_t>(m_connectionLitchcraftWritten) + payloadSize;
-    valid = valid && completedSize <= m_connectionLitchcraftExpected &&
-        ends == (completedSize == m_connectionLitchcraftExpected);
-    if (!valid) {
+    framing::Part part;
+    if (!framing::Inspect(body, m_connectionLitchcraftExpected,
+                          m_connectionLitchcraftWritten,
+                          1U, m_connectionLitchcraftInput.size(), part)) {
         m_connectionLitchcraftExpected = 0U;
         m_connectionLitchcraftWritten = 0U;
         return ObjectAdmission::Invalid;
     }
-    if (!ends) {
-        std::copy(body.Data() + headerSize, body.Data() + body.Size(),
+    if (!part.ends) {
+        std::copy(part.payload.begin(), part.payload.end(),
                   m_connectionLitchcraftInput.begin() +
                       m_connectionLitchcraftWritten);
+        m_connectionLitchcraftExpected = static_cast<uint16_t>(part.expected);
         m_connectionLitchcraftWritten =
-            static_cast<uint16_t>(completedSize);
+            static_cast<uint16_t>(part.completed);
         return ObjectAdmission::Accepted;
     }
-    std::copy(body.Data() + headerSize, body.Data() + body.Size(),
+    std::copy(part.payload.begin(), part.payload.end(),
               m_connectionLitchcraftInput.begin() + m_connectionLitchcraftWritten);
     const auto& completed = m_connectionLitchcraftInput;
-    if (completedSize >= 2U && completed[0U] == LitchcraftSession::MAGIC &&
+    if (part.completed >= 2U && completed[0U] == LitchcraftSession::MAGIC &&
         (completed[1U] == uint8_t(LitchcraftSession::Op::Enter) ||
          completed[1U] == uint8_t(LitchcraftSession::Op::Exit))) {
         m_connectionLitchcraftExpected = m_connectionLitchcraftWritten = 0U;
         return ObjectAdmission::Invalid;
     }
-    const bool schema4 = completedSize >= 9U &&
+    const bool schema4 = part.completed >= 9U &&
         completed[0U] == 0x4dU && completed[1U] == 2U;
     const uint8_t operation = schema4 ? completed[2U] : 0U;
     const bool frameStore = schema4 &&
-        ((operation == 1U && completedSize == 10U &&
+        ((operation == 1U && part.completed == 10U &&
           completed[9U] >= 4U && completed[9U] <= 7U) ||
          (operation >= 18U && operation <= 21U) ||
          (operation >= 24U && operation <= 26U));
@@ -1596,10 +1437,10 @@ BleService::ObjectAdmission BleService::HandleConnectionLitchcraftObject(
         m_connectionLitchcraftWritten = 0U;
         return ObjectAdmission::Invalid;
     }
-    const bool bulk = (completedSize >= 2U &&
+    const bool bulk = (part.completed >= 2U &&
         ((completed[0U] == LitchcraftSession::MAGIC &&
           completed[1U] == LitchcraftSession::BULK_REPLACE) ||
-         (completedSize >= 3U && completed[0U] == 0x4dU &&
+         (part.completed >= 3U && completed[0U] == 0x4dU &&
           completed[1U] == 2U && completed[2U] >= 15U &&
           completed[2U] <= 17U))) || frameStore;
 #if defined(LITCH_BLE_OTA)
@@ -1616,12 +1457,12 @@ BleService::ObjectAdmission BleService::HandleConnectionLitchcraftObject(
         // Reassembly can complete a 512-byte logical packet even at minimum
         // MTU. Each negotiated lease reserves that maximum byte cost.
         static_assert(ConnectionSession::OBJECT_PACKET_BYTES == BleOtaChunkQueue::MAX_CHUNK_BYTES);
-        if (completedSize > ConnectionSession::OBJECT_PACKET_BYTES) {
+        if (part.completed > ConnectionSession::OBJECT_PACKET_BYTES) {
             m_connectionLitchcraftExpected = m_connectionLitchcraftWritten = 0U;
             return ObjectAdmission::Invalid;
         }
         enqueued = m_otaChunkQueue.EnqueueReserved(
-            completed.data(), completedSize, ingressOrdinal, object.streamToken) == BleOtaChunkQueue::Admission::Accepted;
+            completed.data(), part.completed, ingressOrdinal, object.streamToken) == BleOtaChunkQueue::Admission::Accepted;
     } else {
 #else
     // Static Craft has no schema-4 animation/program or bulk queue owner.
@@ -1635,7 +1476,7 @@ BleService::ObjectAdmission BleService::HandleConnectionLitchcraftObject(
 #endif
         BleEvent event;
         enqueued = MakeLitchcraftIngressEvent(
-            completed.data(), completedSize, connectionEpoch, event);
+            completed.data(), part.completed, connectionEpoch, event);
         if (!enqueued) {
             m_connectionLitchcraftExpected = 0U;
             m_connectionLitchcraftWritten = 0U;
@@ -1654,10 +1495,6 @@ BleService::ObjectAdmission BleService::HandleConnectionLitchcraftObject(
     if (!enqueued) {
         // A refused Begin+End owns no admitted prefix. Keep an exact retry
         // eligible immediately, while a refused continuation retains its prefix.
-        if (begins) {
-            m_connectionLitchcraftExpected = 0U;
-            m_connectionLitchcraftWritten = 0U;
-        }
         return ObjectAdmission::DeferredCapacity;
     }
     m_connectionLitchcraftExpected = 0U;
@@ -1685,23 +1522,23 @@ bool BleService::CompleteConnectionSessionCommand(
     const uint32_t streamToken, const uint32_t sequence,
     const uint8_t opcode, const uint8_t* const body,
     const size_t bodySize,
-    const fxe::OrderedReceiveWindow<
+    const fxc::OrderedReceiveWindow<
         ConnectionSession::ORDERED_CAPACITY,
         ConnectionSession::INTERACTIVE_PACKET_BYTES>::Outcome outcome,
     const uint32_t revision) {
     uint32_t digest = m_connectionSessionDomainDigest;
-    using Window = fxe::OrderedReceiveWindow<
+    using Window = fxc::OrderedReceiveWindow<
         ConnectionSession::ORDERED_CAPACITY,
         ConnectionSession::INTERACTIVE_PACKET_BYTES>;
     if (outcome.disposition == Window::Disposition::Applied) {
         std::array<uint8_t, 19U> identity{};
-        fxe::WriteU32LE(m_connectionSessionDomainDigest, identity.data());
-        fxe::WriteU32LE(revision, identity.data() + 4U);
+        fxc::WriteU32LE(m_connectionSessionDomainDigest, identity.data());
+        fxc::WriteU32LE(revision, identity.data() + 4U);
         identity[8U] = opcode;
         if (bodySize != 0U) {
             std::copy(body, body + bodySize, identity.begin() + 9U);
         }
-        digest = fxe::Crc32(identity.data(), 9U + bodySize);
+        digest = fxc::Crc32(identity.data(), 9U + bodySize);
     }
     const bool completed = m_connectionSession.Complete(
         streamToken, sequence, outcome, revision, digest) ==
@@ -1715,6 +1552,7 @@ bool BleService::CompleteConnectionSessionCommand(
 void BleService::ClearPendingConnectionControlAction() {
     ResetConnectedHintProvider();
     m_noSettlingStreamToken = 0U;
+    m_pieceWakeStreamToken = 0U;
     m_connectionSession.End(m_connectionSession.Generation());
     m_connectionSessionActivated.store(false, std::memory_order_release);
     if (m_pendingConnectionControlAction.requestId != 0U &&
@@ -1726,9 +1564,7 @@ void BleService::ClearPendingConnectionControlAction() {
         m_litchcraftGame->Litchcraft().CancelPendingStoreHistory();
     }
     m_pendingConnectionControlAction = PendingConnectionControlAction{};
-    m_connectionSupportSize = 0U;
-    m_connectionSupportOffset = 0U;
-    m_connectionSupportEpoch = 0U;
+    m_connectionSupport.Reset();
     m_connectionResumeWritten=0;
     m_connectionGameHistoryExpected = 0U;
     m_connectionGameHistoryWritten = 0U;

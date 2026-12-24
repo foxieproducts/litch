@@ -15,10 +15,10 @@ bool LitchMaxEngine::DuckSearchStopped(void* userdata) {
     if (self != nullptr) {
         self->PublishContinuousCandidate();
         constexpr uint32_t YIELD_INTERVAL_MS = 8U;
-        const uint32_t now = fxe::Millis();
+        const uint32_t now = fxc::Millis();
         if (static_cast<uint32_t>(now - self->m_duckLastYieldMs) >= YIELD_INTERVAL_MS) {
             runtime::DelayDiagnosticSlice(1U);
-            self->m_duckLastYieldMs = fxe::Millis();
+            self->m_duckLastYieldMs = fxc::Millis();
         }
     }
     return self == nullptr ||
@@ -70,9 +70,9 @@ bool LitchMaxEngine::StartDuckThink(const char* fen,
     m_lastStackLimitedNodes = 0U;
     m_lastStopReason = ThinkStopReason::Unavailable;
     m_thinkElapsed.Reset();
-    m_duckLastYieldMs = fxe::Millis();
+    m_duckLastYieldMs = fxc::Millis();
     m_lastThinkCfg = cfg;
-    m_hintCalculationElapsed = fxe::ElapsedTime{};
+    m_hintCalculationElapsed = fxc::ElapsedTime{};
     m_lastCalculationMs = 0U;
     m_duckThinkSquare = duckSquare;
     m_lastClassicThinkResult = ClassicThinkResult{};

@@ -38,6 +38,7 @@ from crap_report import (
     render_human_summary as render_crap_summary,
 )
 from firmware_size import (
+    read_size_report,
     SUPPORTED_TARGETS,
     compare_firmware_size_snapshots,
     create_firmware_size_snapshot,
@@ -412,8 +413,8 @@ def _size_snapshot_identity(
     if args.build:
         if args.role != "current":
             raise CodeHealthError("--build can only create a current snapshot")
-        if any(value for value in (args.s3_artifact, args.c3_artifact, args.s3_log, args.c3_log)):
-            raise CodeHealthError("--build cannot be combined with imported artifact or log paths")
+        if any(value for value in (args.s3_artifact, args.c3_artifact, args.s3_size_report)):
+            raise CodeHealthError("--build cannot be combined with imported artifact or size report paths")
         if getattr(args, "legacy_c3", False):
             raise CodeHealthError("--build only supports the native S3 firmware target")
         if args.revision and args.revision != repository["revision"]:
@@ -511,7 +512,7 @@ def command_size_snapshot(args: argparse.Namespace) -> int:
         / f"{args.role}-{_safe_output_component(label)}"
     )
     include_legacy_c3 = getattr(args, "legacy_c3", False)
-    if not include_legacy_c3 and (args.c3_artifact or args.c3_log):
+    if not include_legacy_c3 and args.c3_artifact:
         raise CodeHealthError(
             "legacy C3 artifact inputs require the explicit --legacy-c3 option"
         )
@@ -522,10 +523,8 @@ def command_size_snapshot(args: argparse.Namespace) -> int:
         short_name: _input_path(repo_root, getattr(args, f"{short_name}_artifact"))
         for short_name in selected_targets
     }
-    logs: dict[str, Path | None] = {
-        short_name: _input_path(repo_root, getattr(args, f"{short_name}_log"))
-        for short_name in selected_targets
-    }
+    report_path = _input_path(repo_root, args.s3_size_report)
+    size_report = read_size_report(report_path) if report_path else None
     builds: list[dict[str, Any]] = []
     native_build_configuration = None
     built_snapshots: dict[str, dict[str, Any]] = {}
@@ -545,7 +544,8 @@ def command_size_snapshot(args: argparse.Namespace) -> int:
                 role=args.role,
                 artifact_path=artifacts[short_name],
                 repository_root=repo_root,
-                platformio_log_path=logs[short_name],
+                native_size_report=size_report if short_name == "s3" else None,
+                native_size_source_path=report_path if short_name == "s3" else None,
                 revision=revision,
             )
     if args.build:
@@ -866,8 +866,7 @@ def _parser() -> argparse.ArgumentParser:
     snapshot.add_argument("--label", help="feature/baseline label stored with the snapshot")
     snapshot.add_argument("--s3-artifact")
     snapshot.add_argument("--c3-artifact", help=argparse.SUPPRESS)
-    snapshot.add_argument("--s3-log")
-    snapshot.add_argument("--c3-log", help=argparse.SUPPRESS)
+    snapshot.add_argument("--s3-size-report", help="ESP-IDF json2 report for the imported S3 image")
     snapshot.add_argument(
         "--legacy-c3", action="store_true", help=argparse.SUPPRESS
     )

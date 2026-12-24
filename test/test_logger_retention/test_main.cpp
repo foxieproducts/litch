@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/fixed_string.hpp"
+#include "fxc/fixed_string.hpp"
 #include "logger.hpp"
 
 int TestArduinoLoggerAllocation();
@@ -32,8 +32,8 @@ int main() {
     }
 
     uint8_t count = 0U;
-    fxe::FixedString<256> first;
-    fxe::FixedString<256> last;
+    fxc::FixedString<256> first;
+    fxc::FixedString<256> last;
     logger::DumpBufferedLines([&](const char* line) {
         if (count == 0U) {
             (void)first.Assign(line);

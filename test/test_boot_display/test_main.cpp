@@ -1,7 +1,7 @@
 #include "modules/boot_display.hpp"
 #include "modules/boot_fox_asset.hpp"
 #include "modules/litchcraft_session.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include <cstdio>
 #include <limits>
 
@@ -12,7 +12,7 @@ void Check(bool ok, const char* message) {
 }
 bool Same(modules::Rgb a, modules::Rgb b) { return a.r==b.r && a.g==b.g && a.b==b.b; }
 void Begin(modules::BootDisplay& display, uint32_t now = 1000U) {
-    fxe::ManualMillis::SetNowMs(now);
+    fxc::ManualMillis::SetNowMs(now);
     display.Begin(modules::BootDisplayChoice::Fox, true, {});
     display.ObserveBoard(true, 0ULL);
     hardware::PhysicalLedFrame frame{};
@@ -21,7 +21,7 @@ void Begin(modules::BootDisplay& display, uint32_t now = 1000U) {
 }
 
 void FoxSparkleCadence() {
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
     modules::BootDisplay display;
     Begin(display);
     hardware::PhysicalLedFrame previous{};
@@ -30,7 +30,7 @@ void FoxSparkleCadence() {
     unsigned largestRedStep = 0U;
     // Sample the fully lit fox at the normal 33 ms board cadence.
     for (uint32_t elapsed = 270U; elapsed < modules::BootDisplay::FOX_MS; elapsed += 33U) {
-        fxe::ManualMillis::SetNowMs(1000U + modules::BootDisplay::BLACK_LEAD_IN_MS + elapsed);
+        fxc::ManualMillis::SetNowMs(1000U + modules::BootDisplay::BLACK_LEAD_IN_MS + elapsed);
         hardware::PhysicalLedFrame current{};
         display.Apply(current, false, false);
         if (elapsed > 270U) {
@@ -53,7 +53,7 @@ void FoxSparkleCadence() {
 }
 
 void Policy() {
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
     modules::BootDisplay display;
     Check(!display.IsComplete(), "startup is undecided before its owner chooses a display");
     hardware::PhysicalLedFrame frame{};
@@ -122,51 +122,51 @@ void Policy() {
         const auto index = 256U + hardware::V3_3PhysicalIndexForSemanticStatus(edge);
         Check(Same(frame[index], live[index]), "required semantic status retains priority during Fox");
     }
-    fxe::ManualMillis::SetNowMs(1100U);frame=live;
+    fxc::ManualMillis::SetNowMs(1100U);frame=live;
     Check(display.Apply(frame,false,true)==0U,"100ms black lead-in precedes the unchanged fade");
-    fxe::ManualMillis::SetNowMs(1225U);frame=live;
+    fxc::ManualMillis::SetNowMs(1225U);frame=live;
     Check(display.Apply(frame,false,true)==128U && Same(frame[102U],modules::boot_fox_asset::PIXELS[102U]), "250ms midpoint dims the already-budgeted full-demand image");
-    fxe::ManualMillis::SetNowMs(1350U);frame=live;display.Apply(frame,false,true);
+    fxc::ManualMillis::SetNowMs(1350U);frame=live;display.Apply(frame,false,true);
     for (uint16_t i=0; i<256U; ++i) Check(Same(frame[i],modules::boot_fox_asset::PIXELS[i]), "Minimal shows exact selected peak asset");
-    fxe::ManualMillis::SetNowMs(1350U);frame=live;display.Apply(frame,true,true);
+    fxc::ManualMillis::SetNowMs(1350U);frame=live;display.Apply(frame,true,true);
     for (uint16_t i=0; i<256U; ++i) {
         const uint16_t mapped=(63U-i/4U)*4U+(i%4U+2U)%4U;
         Check(Same(frame[mapped],modules::boot_fox_asset::PIXELS[i]), "all 256 positions rotate once including Top/Bottom");
     }
     unsigned yellow=0, changedYellow=0;
     hardware::PhysicalLedFrame phaseA=live,phaseB=live;
-    fxe::ManualMillis::SetNowMs(1375U);display.Apply(phaseA,false,false);
-    fxe::ManualMillis::SetNowMs(1625U);display.Apply(phaseB,false,false);
+    fxc::ManualMillis::SetNowMs(1375U);display.Apply(phaseA,false,false);
+    fxc::ManualMillis::SetNowMs(1625U);display.Apply(phaseB,false,false);
     for (uint16_t i=0;i<256U;++i) {
         if(modules::boot_fox_asset::IsYellow(i)) { ++yellow;if(!Same(phaseA[i],phaseB[i]))++changedYellow; }
         else Check(Same(phaseA[i],phaseB[i]), "sparkles never change orange, purple or negative space");
     }
     Check(yellow==32U && changedYellow>0U, "selected source-yellow mask sparkles deterministically");
-    fxe::ManualMillis::SetNowMs(1850U);frame=live;display.Apply(frame,false,true);
+    fxc::ManualMillis::SetNowMs(1850U);frame=live;display.Apply(frame,false,true);
     Check(display.IsActive() && Same(frame[102U], modules::boot_fox_asset::PIXELS[102U]),
           "Fox remains fully visible at the old 750ms cutoff");
-    fxe::ManualMillis::SetNowMs(2350U);frame=live;display.Apply(frame,false,true);
+    fxc::ManualMillis::SetNowMs(2350U);frame=live;display.Apply(frame,false,true);
     for(uint16_t i=0;i<256U;++i) {
         auto logo=modules::boot_fox_asset::PIXELS[i];
         Check(Same(frame[i],{static_cast<uint8_t>((logo.r+12U+1U)/2U),static_cast<uint8_t>((logo.g+34U+1U)/2U),static_cast<uint8_t>((logo.b+56U+1U)/2U)}), "crossfade uses current destination midpoint");
     }
     auto changed=live;changed.fill({90U,80U,70U});display.Apply(changed,false,true);
     Check(changed[102U].r!=frame[102U].r, "destination is recomposed while blending, never frozen");
-    fxe::ManualMillis::SetNowMs(2600U);frame=live;display.Apply(frame,false,true);
+    fxc::ManualMillis::SetNowMs(2600U);frame=live;display.Apply(frame,false,true);
     Check(!display.IsActive() && Same(frame[0],live[0]) && Same(frame[255],live[255]), "exact 1600ms expiry reveals live output");
     display.ObserveBoard(true,0ULL);Check(!display.IsActive(),"expiry never rearms");
     Begin(display);display.ObserveBoard(true,1ULL);Check(!display.IsActive(),"piece placement cancels immediately");
     Begin(display);display.UpdatePriority(true,{});Check(!display.IsActive(),"priority cancels permanently");
     Begin(display);display.UpdatePriority(false,{1U,0U});Check(!display.IsActive(),"mode generation cancels");
     Begin(display);
-    Check(!display.ConsumeButton({modules::UserButton::P1O,fxe::Button::Event::Press}) && display.IsComplete(),
+    Check(!display.ConsumeButton({modules::UserButton::P1O,fxc::Button::Event::Press}) && display.IsComplete(),
           "manual Hint cancels startup and retains its normal control owner");
     for(auto x:{modules::UserButton::P1X,modules::UserButton::P2X}) {
         Begin(display);
-        Check(display.ConsumeButton({x,fxe::Button::Event::Press}),"either X skips");
-        Check(display.ConsumeButton({x,fxe::Button::Event::LongHold}),"held skip cannot open reset/menu");
-        Check(display.ConsumeButton({x,fxe::Button::Event::Release}),"cancel release cannot Undo or erase");
-        Check(!display.ConsumeButton({x,fxe::Button::Event::Press}),"next separate X belongs to normal mode");
+        Check(display.ConsumeButton({x,fxc::Button::Event::Press}),"either X skips");
+        Check(display.ConsumeButton({x,fxc::Button::Event::LongHold}),"held skip cannot open reset/menu");
+        Check(display.ConsumeButton({x,fxc::Button::Event::Release}),"cancel release cannot Undo or erase");
+        Check(!display.ConsumeButton({x,fxc::Button::Event::Press}),"next separate X belongs to normal mode");
     }
     modules::LitchcraftSession noArtwork;
     display.Begin(modules::BootDisplayChoice::StoredArtwork,true,{});
@@ -211,12 +211,12 @@ void Policy() {
         Check(Same(frame[index], live[index]), "resumed-game skip keeps the complete live surface");
     display.Begin(modules::BootDisplayChoice::Fox,false,{});display.ObserveBoard(true,0ULL);Check(!display.IsActive(),"other topology/factory admission skips");
     Begin(display,std::numeric_limits<uint32_t>::max()-50U);
-    fxe::ManualMillis::SetNowMs(299U);frame=live;display.Apply(frame,false,true);
+    fxc::ManualMillis::SetNowMs(299U);frame=live;display.Apply(frame,false,true);
     Check(Same(frame[102U],modules::boot_fox_asset::PIXELS[102U]),"fade time remains correct across millis wrap");
     display.Begin(modules::BootDisplayChoice::Fox,true,{});display.ObserveBoard(true,0ULL);
-    fxe::ManualMillis::SetNowMs(50000U);frame=live;const auto delayedOpacity=display.Apply(frame,false,true);
+    fxc::ManualMillis::SetNowMs(50000U);frame=live;const auto delayedOpacity=display.Apply(frame,false,true);
     Check(display.IsActive() && delayedOpacity==0U,"slow service handoff/denied output cannot consume invisible intro");
-    display.Presented();fxe::ManualMillis::SetNowMs(50350U);frame=live;display.Apply(frame,false,true);
+    display.Presented();fxc::ManualMillis::SetNowMs(50350U);frame=live;display.Apply(frame,false,true);
     Check(Same(frame[102U],modules::boot_fox_asset::PIXELS[102U]),"first accepted black anchors complete visible fade");
     std::printf("[BOOT_DISPLAY] state_bytes=%zu asset_bytes=%zu yellow=%u would_catch_empty_boot_trigger=yes bypass=SDK/optics\n",sizeof(display),sizeof(modules::boot_fox_asset::PIXELS)+sizeof(modules::boot_fox_asset::YELLOW_MASK),yellow);
 }

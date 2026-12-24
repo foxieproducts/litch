@@ -1,7 +1,7 @@
 #include "bounded_hint_engine.hpp"
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/settings_store.hpp"
@@ -49,7 +49,7 @@ void Observe(runtime::GameStateMachine& stateMachine,
              const uint64_t occupied) {
     stateMachine.HandleBoardObservation(changed,
                                         occupied,
-                                        fxe::Millis(),
+                                        fxc::Millis(),
                                         sequence);
 }
 
@@ -57,7 +57,7 @@ void AdvanceSettle(runtime::ManualClock& clock,
                    runtime::GameStateMachine& stateMachine,
                    modules::GamePersistenceCoordinator& coordinator) {
     clock.AdvanceMs(20U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     stateMachine.Tick();
     coordinator.Update();
 }
@@ -79,7 +79,7 @@ void TestNormalCapture(const bool targetFirst) {
     Check(settings.Load(), "capture settings load");
 
     runtime::ManualClock clock(1000U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     runtime::GameStateMachineConfig config;
     config.settleDurationMs = 10U;
     config.cpuIdleDelayMs = 999999U;
@@ -144,7 +144,7 @@ void TestMoverFirstEnPassant() {
     Check(settings.Load(), "en-passant settings load");
 
     runtime::ManualClock clock(2000U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     runtime::GameStateMachineConfig config;
     config.settleDurationMs = 10U;
     config.cpuIdleDelayMs = 999999U;
@@ -213,7 +213,7 @@ void TestIncompleteEnPassantUnrelatedPickupRequiresCorrection() {
     Check(settings.Load(), "interrupted en-passant settings load");
 
     runtime::ManualClock clock(2500U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     runtime::GameStateMachineConfig config;
     config.settleDurationMs = 10U;
     config.cpuIdleDelayMs = 999999U;
@@ -336,7 +336,7 @@ void TestPromotionCutover() {
     settings.Doc()["PROMOTION_MODE"] = "choose";
 
     runtime::ManualClock clock(3000U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     runtime::GameStateMachineConfig config;
     config.settleDurationMs = 10U;
     config.cpuIdleDelayMs = 999999U;
@@ -361,7 +361,7 @@ void TestPromotionCutover() {
           "promotion engine position remains pre-move until choice");
 
     stateMachine.HandleButtonEvent(modules::UserButton::P1O,
-                                   fxe::Button::Event::Press);
+                                   fxc::Button::Event::Press);
     coordinator.Update();
     char promotedFen[128] = {};
     Check(engine.GetFen(promotedFen, sizeof(promotedFen)),
@@ -379,7 +379,7 @@ void TestPromotionCutover() {
 
 int main() {
     std::puts("[CHESS_INTERACTION_CAPTURE_CUTOVER] start");
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
     TestNormalCapture(false);
     TestNormalCapture(true);
     TestMoverFirstEnPassant();

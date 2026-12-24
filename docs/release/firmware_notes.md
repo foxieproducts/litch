@@ -1,3 +1,7 @@
+## 1.0.8
+
+- Lift or place a piece to wake supported boards. Piece wake is on by default. Return all 32 pieces to their starting squares and leave them in place for two seconds to start a new game. This also works after startup or wake. You can still hold X and Circle to start manually.
+
 ## 1.0.7
 
 - Resolved minor visual display issues with placement effects, settling animations, and movement cues.

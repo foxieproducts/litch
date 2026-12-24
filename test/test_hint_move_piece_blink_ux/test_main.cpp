@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "modules/engine_derived_state.hpp"
 #include "modules/led_frame_composer.hpp"
@@ -48,7 +48,7 @@ int main() {
     // Validate: while a best-move hint is displayed (Idle + hintDisplayRequested),
     // blink the mover piece LED with the CPU's existing 600 ms on / 200 ms off cue.
 
-    fxe::SetMillisProviderForTests(&fxe::ManualMillisProvider);
+    fxc::SetMillisProviderForTests(&fxc::ManualMillisProvider);
 
     modules::SettingsStoreConfig settingsCfg;
     settingsCfg.path = "build/test_hint_move_piece_blink_ux.json";
@@ -106,7 +106,7 @@ int main() {
 
     // Supporting renderer seam; the raw-control VirtualLitch journey owns input proof.
     // t=0ms => source piece retains its ordinary color in the ON phase.
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledFrame, edgeFrame, gridFrame);
     const modules::Rgb startRgb = PieceLedAtSquare(ledFrame, FROM_E2);
@@ -121,7 +121,7 @@ int main() {
           "Hint has a lit actual landing marker without the retired neighboring cross");
 
     // t=700ms => the same OFF phase used by a queued CPU move.
-    fxe::ManualMillis::SetNowMs(700);
+    fxc::ManualMillis::SetNowMs(700);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledFrame, edgeFrame, gridFrame);
     Check(RgbEq(PieceLedAtSquare(ledFrame, FROM_E2), modules::RGB_BLACK),

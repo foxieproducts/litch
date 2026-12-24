@@ -3,7 +3,7 @@
 #include "firmware/firmware_internal.hpp"
 #include "firmware/firmware_tasks_internal.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/led_render_policy.hpp"
 #include "modules/led_power_envelope.hpp"
@@ -160,7 +160,7 @@ firmware::LedOutputPresentation CaptureLedOutputPresentation(FirmwareSystem& sys
     output.autoBrightness = sys.settings.ReadValue("AUTO_BRIGHTNESS", true);
     output.brightnessLevel = GetBrightnessLevel0To8(sys.settings);
     output.ambientUsable = sys.ambientLights.HasUsableSampleForBrightness();
-    output.rawAmbientFactor01 = sys.ambientLux.ComputeAmbientFactor01(fxe::Millis());
+    output.rawAmbientFactor01 = sys.ambientLux.ComputeAmbientFactor01(fxc::Millis());
     output.canvasVisible = sys.gamePersistence.Litchcraft().IsCanvasVisible();
     output.exactOpticalTest = sys.hardwareTest.IsActive();
     output.sourceResetEpoch = sys.ledSourceResetEpoch;
@@ -242,7 +242,7 @@ void RenderPhysicalFrameWithPowerBudget(
     }
     if (hardware::HW_IS_S3 && !sys.ledAnimation.IsStarted()) {
         policyCfg.maxTotalCurrentMa = sys.sourceOutputLimit.Update(
-            policyCfg.maxTotalCurrentMa, fxe::Millis());
+            policyCfg.maxTotalCurrentMa, fxc::Millis());
     }
     RenderPhysicalFrameWithPolicy(
         sys, physicalFrame, brightnessScale256, policyCfg, accent);

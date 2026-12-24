@@ -6,7 +6,7 @@
 #include "hardware/pca9555_input_scan.hpp"
 #include "modules/board_input.hpp"
 
-#include "foxie_embedded/fixed_function.hpp"
+#include "fxc/fixed_function.hpp"
 
 #ifdef ARDUINO
 #include <Wire.h>
@@ -28,7 +28,7 @@ class Pca9555BoardInput final : public modules::IBoardInput {
 #else
     Pca9555BoardInput();
 
-    using SnapshotCallback = fxe::FixedFunction<bool(uint64_t& outOcc64), 64>;
+    using SnapshotCallback = fxc::FixedFunction<bool(uint64_t& outOcc64), 64>;
     explicit Pca9555BoardInput(SnapshotCallback cb);
 #endif
     explicit Pca9555BoardInput(Pca9555InputScan& scan);

@@ -7,7 +7,7 @@
 #include <cstring>
 
 #include "firmware/firmware_version.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include "modules/ble_service_internal.hpp"
 #include "modules/game_persistence_coordinator.hpp"
@@ -335,7 +335,7 @@ void BleService::HandleOtaControlPacket(const char* const data,
                 size,
                 m_otaNegotiatedChunkBytes,
                 sessionEpoch,
-                fxe::Millis(),
+                fxc::Millis(),
                 m_otaStrictProfileArmed,
                 resume,
             },
@@ -365,7 +365,7 @@ void BleService::HandleOtaControlPacket(const char* const data,
             m_otaExpectedSize == 0U ? 0U :
             (m_otaBytesReceived * 100U) / m_otaExpectedSize);
         m_otaLedReconnect.ConfirmBegin(
-            m_otaTransaction.ResumeAccepted(), m_otaProgressPercent, fxe::Millis());
+            m_otaTransaction.ResumeAccepted(), m_otaProgressPercent, fxc::Millis());
         m_otaLastDisplayedPercent = 255U;
         m_otaLastLoggedStep = 255U;
         m_otaInProgress = true;
@@ -444,7 +444,7 @@ void BleService::HandleOtaControlPacket(const char* const data,
         m_otaLedReconnect.Reset();
         m_otaLedFeedback.Reset();
         if (!simulatedTransfer) ++m_otaLedGeneration;
-        m_otaFinalizedAtMs = fxe::Millis();
+        m_otaFinalizedAtMs = fxc::Millis();
         m_otaPendingReboot = !simulatedTransfer;
         m_otaProgressPercent = 100U;
         if (!m_otaPendingReboot) {
@@ -463,7 +463,7 @@ void BleService::HandleOtaControlPacket(const char* const data,
         if (benchmarkDone) NotifyObjectBenchmarkDone();
         else NotifyOtaStatus("done");
         if (m_otaPendingReboot && !m_connectionSession.IsActivated()) {
-            m_otaRebootArmedAtMs = fxe::Millis();
+            m_otaRebootArmedAtMs = fxc::Millis();
             m_otaRebootGraceArmed = true;
         }
         return;

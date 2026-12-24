@@ -6,7 +6,7 @@
 
 #include <ArduinoJson.h>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "modules/duck_game_persistence.hpp"
 #include "modules/draw_rules.hpp"
@@ -122,8 +122,8 @@ bool ReadPersisted(runtime::VirtualLitchSession& session,
 bool SameDuckPosition(const char* before, const char* after) {
     // McuMax normalizes FEN counters on restore; the coordinator owns the
     // history/counters. Compare the same four position fields as production.
-    fxe::FixedString<96> beforeKey;
-    fxe::FixedString<96> afterKey;
+    fxc::FixedString<96> beforeKey;
+    fxc::FixedString<96> afterKey;
     std::printf("[CPU_DUCK_REBOOT_FEN] before=%s after=%s\n", before, after);
     return modules::TryBuildFenPositionKey4(before, beforeKey) &&
            modules::TryBuildFenPositionKey4(after, afterKey) &&
@@ -504,8 +504,8 @@ void TestPreparationFailurePreservesPriorGame() {
     constexpr char RUN[] = "controlled-invalid-durable-source";
     constexpr char PATH[] = "build/cpu_duck_preparation_failure.json";
     RemoveStore(PATH);
-    fxe::ScopedMillisProviderOverride time(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride time(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     modules::SettingsStoreConfig storeConfig;
     storeConfig.path = PATH;
     modules::SettingsStore settings(storeConfig);
@@ -521,7 +521,7 @@ void TestPreparationFailurePreservesPriorGame() {
         return;
     }
     stateMachine.ApplyPhysicalOccupancySnapshot(OPENING | (UINT64_C(1) << DUCK_A5));
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     coordinator.Update();
     for (uint8_t poll = 0U; poll < 40U; ++poll) {
         coordinator.RequestCancelAllThinking();
@@ -529,7 +529,7 @@ void TestPreparationFailurePreservesPriorGame() {
         if (!stateMachine.IsHintThinkingActive() && !stateMachine.IsCpuThinkingActive()) {
             break;
         }
-        fxe::ManualMillis::AdvanceMs(10U);
+        fxc::ManualMillis::AdvanceMs(10U);
     }
     if (!Check(coordinator.GetGameVariant() == modules::GameVariant::Duck &&
                    !stateMachine.IsHintThinkingActive() && !stateMachine.IsCpuThinkingActive() &&
@@ -565,7 +565,7 @@ void TestPreparationFailurePreservesPriorGame() {
         "BRIGHTNESS", value.as<JsonVariantConst>(), 490U);
     Check(outcome.status == modules::ControlMutationStatus::Applied, RUN,
           "a later ordinary brightness change uses the production settings mutation owner");
-    fxe::ManualMillis::AdvanceMs(storeConfig.deferredSaveDelayMs);
+    fxc::ManualMillis::AdvanceMs(storeConfig.deferredSaveDelayMs);
     settings.Update();
     modules::SettingsStore reloaded(storeConfig);
     const bool savedPriorGame = reloaded.Load() &&

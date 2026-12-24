@@ -3,7 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/chessboard_hardware.hpp"
 #include "hardware/led_layout.hpp"
 #include "hardware/board_led_output_mapping.hpp"
@@ -113,9 +113,9 @@ class AtomicBoardInput final : public modules::IBoardInput {
 } // namespace
 
 int main() {
-    fxe::ScopedMillisProviderOverride millisGuard(
-        &fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride millisGuard(
+        &fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
 
     static constexpr char SETTINGS_PATH[] =
         "build/test_kingside_castling_regression.json";
@@ -413,8 +413,8 @@ int main() {
               "opposite-end P1 castle completes Idle with Black on P2");
         Check(rotatedStateMachine.IsMoveSettlingActive(),
               "rotated P2 acknowledgement preserves the visual settle");
-        fxe::ManualMillis::AdvanceMs(stateMachineConfig.settleDurationMs);
-        dispatcher.DispatchTick(fxe::Millis());
+        fxc::ManualMillis::AdvanceMs(stateMachineConfig.settleDurationMs);
+        dispatcher.DispatchTick(fxc::Millis());
         Check(!rotatedStateMachine.IsMoveSettlingActive() &&
                   rotatedStateMachine.GetChessInteractionModel().phase.tag ==
                       runtime::ChessInteractionPhase::Idle,

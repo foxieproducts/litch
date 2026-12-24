@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "runtime/game_state_machine.hpp"
 
 namespace {
@@ -19,7 +19,7 @@ void Observe(runtime::GameStateMachine& stateMachine,
              const uint64_t changed,
              const uint64_t occupied) {
     stateMachine.HandleBoardObservation(
-        changed, occupied, fxe::Millis(), sequence++);
+        changed, occupied, fxc::Millis(), sequence++);
 }
 
 void AcknowledgeUndo(runtime::GameStateMachine& stateMachine) {
@@ -167,8 +167,8 @@ void TestCaptureAndCastlingRequirements() {
 
 int main() {
     std::puts("[GAME_STATE_MACHINE_UNDO] start");
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
 
     TestUndoPromptAndCancellation();
     TestUndoPromptRejectsUnrelatedChanges();

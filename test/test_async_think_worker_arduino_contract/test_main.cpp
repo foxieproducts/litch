@@ -6,7 +6,7 @@
 #include <mutex>
 #include <thread>
 
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/test_support/test_assert.hpp"
 #include "freertos/task.h"
 #include "logger.hpp"
 #include <litch_max/chess_notation.hpp>
@@ -260,7 +260,7 @@ bool WaitUntilUnwatchEntered() {
 }
 
 void CheckCancelBeforeReady(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     g_blockUnwatch.store(true, std::memory_order_release);
     g_unwatchEntered.store(false, std::memory_order_release);
     g_allowUnwatch.store(false, std::memory_order_release);
@@ -326,7 +326,7 @@ void CheckCancelBeforeReady(
 }
 
 void CheckReadyBeforeCancel(
-    fxe::test_support::TestResults& results) {
+    fxc::test_support::TestResults& results) {
     g_blockUnwatch.store(false, std::memory_order_release);
     g_allowUnwatch.store(true, std::memory_order_release);
     ControlledEngine engine;
@@ -343,7 +343,7 @@ void CheckReadyBeforeCancel(
     StopTask();
 }
 
-void CheckLiveCandidate(fxe::test_support::TestResults& results) {
+void CheckLiveCandidate(fxc::test_support::TestResults& results) {
     modules::ArduinoAsyncThinkWorker worker;
     ControlledEngine engine;
     modules::ThinkConfig config;
@@ -390,7 +390,7 @@ void CheckLiveCandidate(fxe::test_support::TestResults& results) {
     StopTask();
 }
 
-void CheckDiagnosticTail(fxe::test_support::TestResults& results) {
+void CheckDiagnosticTail(fxc::test_support::TestResults& results) {
     const auto priorLevel = logger::GetMinLevel();
     logger::SetMinLevel(logger::Level::TRACE);
     g_stackSamples.store(0U);
@@ -443,7 +443,7 @@ void CheckDiagnosticTail(fxe::test_support::TestResults& results) {
 }
 
 
-void CheckCapturedHintToCpuAllocation(fxe::test_support::TestResults& results) {
+void CheckCapturedHintToCpuAllocation(fxc::test_support::TestResults& results) {
     constexpr const char* BEFORE_CAPTURE =
         "rn1qkb1r/pp1bpp2/3p1n1p/3p2p1/4P3/2NB1N1P/PPP2PP1/R1BQ1RK1 w kq - 0 1";
     constexpr const char* AFTER_CAPTURE =
@@ -536,7 +536,7 @@ void CheckCapturedHintToCpuAllocation(fxe::test_support::TestResults& results) {
 }
 
 
-void CheckCapturedCpuToHintAllocation(fxe::test_support::TestResults& results) {
+void CheckCapturedCpuToHintAllocation(fxc::test_support::TestResults& results) {
     constexpr const char* CPU_FEN =
         "rn1qkb1r/pp1bpp2/3p1n1p/3N2p1/4P3/3B1N1P/PPP2PP1/R1BQ1RK1 b kq - 0 1";
     constexpr const char* HUMAN_FEN =
@@ -606,7 +606,7 @@ void CheckCapturedCpuToHintAllocation(fxe::test_support::TestResults& results) {
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results(
+    fxc::test_support::TestResults results(
         "ASYNC_THINK_WORKER_ARDUINO_CONTRACT");
     results.Start();
     CheckCancelBeforeReady(results);

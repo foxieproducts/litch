@@ -1,6 +1,6 @@
 #pragma once
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "modules/hint_thinking_style_setting.hpp"
 #include "modules/status_led_frame_adapter.hpp"
 #include "modules/ui_types.hpp"
@@ -25,7 +25,7 @@ class ControlLedThinkingPresentation {
         m_requested = requested;
         m_transition.Reset();
     }
-    uint16_t Scale256() const { return Scale256(fxe::Millis()); }
+    uint16_t Scale256() const { return Scale256(fxc::Millis()); }
     uint16_t Scale256(const uint32_t nowMs) const {
         if (!m_transition.Started()) return 0U;
         const uint32_t elapsed = nowMs - m_transition.StartMs();
@@ -38,7 +38,7 @@ class ControlLedThinkingPresentation {
             : m_fromScale * (256U - eased) / 256U);
     }
     UiOwner Owner() const { return m_owner; }
-    uint32_t ElapsedMs() const { return ElapsedMs(fxe::Millis()); }
+    uint32_t ElapsedMs() const { return ElapsedMs(fxc::Millis()); }
     uint32_t ElapsedMs(const uint32_t nowMs) const {
         return m_episode.Started() ? nowMs - m_episode.StartMs() : 0U;
     }
@@ -46,8 +46,8 @@ class ControlLedThinkingPresentation {
     UiOwner m_owner = UiOwner::None;
     bool m_requested = false;
     uint16_t m_fromScale = 0U;
-    fxe::ElapsedTime m_episode;
-    fxe::ElapsedTime m_transition;
+    fxc::ElapsedTime m_episode;
+    fxc::ElapsedTime m_transition;
 };
 
 struct ControlLedThinkingFeedback {

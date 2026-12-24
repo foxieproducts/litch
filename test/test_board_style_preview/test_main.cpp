@@ -12,7 +12,7 @@
 #include "runtime/interaction_model_snapshot_builder.hpp"
 #include "runtime/game_state_machine.hpp"
 #include "modules/led_frame_composer.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 namespace {
 int failures=0;
@@ -308,11 +308,11 @@ void HintAnchorJourney(){
 // Use the real state-machine owner, snapshot builder, preview owner and composer;
 // the existing Hall/Hint journeys above retain the end-to-end interaction evidence.
 void TransientTextCancellationJourney() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
     for (const char* style : {"landing_flash", "mini_orbit", "rainbow_orbit", "ripple", "winner-sweep"}) {
         const bool mate = std::strcmp(style, "winner-sweep") == 0;
         for (const bool alreadyVisible : {false, true}) {
-            fxe::ManualMillis::SetNowMs(1000U);
+            fxc::ManualMillis::SetNowMs(1000U);
             runtime::GameStateMachine state;
             state.Reset();
             state.ApplyPhysicalOccupancySnapshot(OCC);
@@ -355,17 +355,17 @@ void TransientTextCancellationJourney() {
                 inputs.interactionSnapshot = &current;
                 return preview.Capture(inputs);
             };
-            fxe::ManualMillis::SetNowMs(2000U);
+            fxc::ManualMillis::SetNowMs(2000U);
             if (!alreadyVisible) state.SetTextOverlayActive(true);
             preview.SettingAccepted(settings, key);
-            fxe::ManualMillis::SetNowMs(2020U);
+            fxc::ManualMillis::SetNowMs(2020U);
             auto current = snapshot();
             auto frame = capture(current);
             if (alreadyVisible) {
                 Check(frame.kind != modules::BoardStylePreviewKind::None && !matchesOrdinary(current, frame),
                       "selected recipe is visibly active before actual modal text interrupts it");
                 state.SetTextOverlayActive(true);
-                fxe::ManualMillis::SetNowMs(2040U);
+                fxc::ManualMillis::SetNowMs(2040U);
                 current = snapshot();
                 frame = capture(current);
             }
@@ -373,7 +373,7 @@ void TransientTextCancellationJourney() {
                       matchesOrdinary(current, frame),
                   "actual transient-text owner rejects fresh or active placement/checkmate preview");
             state.SetTextOverlayActive(false);
-            fxe::ManualMillis::SetNowMs(2060U); // Before every original 160/320/560/2000ms expiry.
+            fxc::ManualMillis::SetNowMs(2060U); // Before every original 160/320/560/2000ms expiry.
             current = snapshot();
             frame = capture(current);
             Check(!current.render.textOverlayActive && frame.kind == modules::BoardStylePreviewKind::None &&

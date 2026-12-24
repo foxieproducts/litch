@@ -44,10 +44,6 @@ def make_engine_fixture(root: Path) -> None:
                    check=True)
     (root / ".gitmodules").write_text('[submodule "lib/litch-max"]\n'
         '    path = lib/litch-max\n    url = https://github.com/foxieproducts/litch-max.git\n')
-    for name in ("fixed_string.hpp", "format.hpp"):
-        relative = Path("lib/foxie_embedded/include/foxie_embedded") / name
-        (root / relative).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source / relative, root / relative)
 
 
 def make_bundle_fixture(directory: Path, firmware_sha256: str, source_sha: str,
@@ -60,8 +56,20 @@ def make_bundle_fixture(directory: Path, firmware_sha256: str, source_sha: str,
     files["source/libraries/NeoPixelBus/src/NeoPixelBus.h"] = b"// synthetic header\n"
     policy = json.loads(compliance.SOURCE_POLICY_PATH.read_text())
     source_root = source_root or Path(__file__).resolve().parents[3]
+    revision = subprocess.check_output(["git", "-C", str(source_root), "rev-parse", "HEAD"], text=True).strip()
+    snapshot = json.loads(compliance.source_snapshot(source_root, revision))
+    # Only the synthetic Arduino 2.x fixture needs these retired paths. The
+    # frozen opening-book baseline retains the exact original header bytes.
+    legacy_headers = {}
+    for header in ("fixed_string.hpp", "format.hpp"):
+        old = f"third_party/foxie_embedded/include/foxie_embedded/{header}"
+        frozen = f"tools/engine_knowledge/historical/baseline/lib/foxie_embedded/include/foxie_embedded/{header}"
+        legacy_headers["lib/litch-max/" + old] = "lib/litch-max/" + frozen
+        snapshot["files"][old] = snapshot["files"][frozen]
+    files["notices/litch-max.snapshot.json"] = compliance.canonical_json(snapshot)
     for name in policy["first_party_files"] + policy["vendor_files"]:
-        files["source/project/" + name] = ((source_root / name).read_bytes()
+        path = source_root / legacy_headers.get(name, name)
+        files["source/project/" + name] = (path.read_bytes()
             if name.startswith("lib/litch-max/") else b"// synthetic source\n")
     for name in policy["opening_book_baseline"]["files"]:
         baseline_root = source_root / policy["opening_book_baseline"]["local_root"]
@@ -72,8 +80,6 @@ def make_bundle_fixture(directory: Path, firmware_sha256: str, source_sha: str,
                   for name in policy["opening_book_baseline"]["files"]}})
     files["installation/otadata.bin"] = compliance.installation_selector()
     files["objects/application.o"] = b"synthetic object fixture\n"
-    revision = subprocess.check_output(["git", "-C", str(source_root), "rev-parse", "HEAD"], text=True).strip()
-    files["notices/litch-max.snapshot.json"] = compliance.source_snapshot(source_root, revision)
     for relative, row in compliance.litch_max_legal_records().items():
         if relative == "lib/litch-max/LICENSE":
             continue
@@ -151,6 +157,14 @@ def native_bundle_files(source_sha: str, firmware_sha: str) -> dict[str, bytes]:
         "notices/LITCH-LICENSE.txt": b"first-party\n",
         "notices/LITCH-MAX-LICENSE.txt": b"engine\n",
     }
+    cortex = Path(__file__).resolve().parents[3] / "lib/cortex"
+    for name in sorted(compliance.CORTEX_FILES | {"SOURCE.json"}):
+        data = (cortex / name).read_bytes()
+        files["source/project/lib/cortex/" + name] = data
+        source_records["lib/cortex/" + name] = {"mode": "100644", "sha256": compliance.digest(data)}
+    source = json.loads(files["native_source.json"])
+    source["files"] = source_records
+    files["native_source.json"] = compliance.canonical_json(source)
     files["notices/upstream/arduino-component-4.0.0.zip/LICENSE.txt"] = upstream_license
     supplemental = {}
     evidence = Path(__file__).resolve().parents[1] / "license_evidence/idf6"
@@ -165,6 +179,30 @@ def native_bundle_files(source_sha: str, firmware_sha: str) -> dict[str, bytes]:
 
 
 class FirmwareComplianceTests(unittest.TestCase):
+    def test_cortex_bytes_and_license_are_required_even_after_rehashing_the_bundle(self):
+        policy = compliance.digest(compliance.NATIVE_POLICY_PATH.read_bytes())
+        source_sha, firmware_sha = "a" * 40, "b" * 64
+        for name in ("LICENSE", "SOURCE.json", "PROVENANCE.md", "include/fxc/span.hpp"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                files = native_bundle_files(source_sha, firmware_sha)
+                source = json.loads(files["native_source.json"])
+                relative = "lib/cortex/" + name
+                if name.endswith(".hpp"):
+                    files["source/project/" + relative] = b"changed"
+                    source["files"][relative]["sha256"] = compliance.digest(b"changed")
+                else:
+                    del files["source/project/" + relative]
+                    del source["files"][relative]
+                files["native_source.json"] = compliance.canonical_json(source)
+                with self.assertRaisesRegex(ValueError, "Cortex"):
+                    compliance.write_bundle(files, source_sha, firmware_sha, "d" * 64, Path(tmp),
+                        build_system="idf6", native_source_policy_sha256=policy)
+
+    def test_pre_cortex_native_receipts_keep_their_original_source_selection(self):
+        policy = compliance.native_inspection_policy(compliance.PRE_CORTEX_NATIVE_POLICY)
+        self.assertNotIn("lib/cortex/", policy["project_prefixes"])
+        self.assertIn("lib/cortex/", native_firmware.source_policy()["project_prefixes"])
+
     def test_native_source_policy_includes_partition_csv_used_by_cmake(self):
         policy = json.loads((Path(__file__).resolve().parents[1] /
                              "firmware_native_sources.json").read_text())
@@ -272,6 +310,10 @@ class FirmwareComplianceTests(unittest.TestCase):
             result = compliance.inspect_bundle(path, firmware_sha, source_sha,
                 expected_native_source_policy_sha256=policy_sha)
             self.assertEqual(result["build_system"], "idf6")
+            with self.assertRaisesRegex(ValueError, "Cortex pin differs"):
+                compliance.inspect_bundle(path, firmware_sha, source_sha,
+                    expected_native_source_policy_sha256=policy_sha,
+                    expected_cortex_pin_sha256="0" * 64)
             # The production workflow invokes official_candidate.py by filename,
             # so Python starts with tools/release on sys.path, not the checkout
             # root. Exercise the native dependency-pin import in that environment
@@ -318,11 +360,12 @@ class FirmwareComplianceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "relink policy"):
             compliance.inspection_policy("a" * 64, compliance.PRE_NNUE_SNAPSHOT_SHA256)
 
-    def test_bundle_supplies_original_sources_outside_lgpl_rebuild(self):
+    def test_legacy_bundle_supplies_original_sources_outside_lgpl_rebuild(self):
         # These actual linked sources were previously delivered only as objects.
         required = ("source/project/src/ble_ota_transaction.cpp",
                     "source/project/lib/foxie_embedded/src/settings_store_load.cpp",
                     "source/project/lib/litch-max/src/classic_game.cpp",
+                    "source/project/lib/litch-max/third_party/foxie_embedded/include/foxie_embedded/format.hpp",
                     "source/project/lib/litch-max/vendor/mcu-max/src/mcu-max-position.c",
                     "source/project/lib/litch-max/tools/engine_knowledge/generate_kpk.cpp",
                     "source/project/lib/litch-max/tools/engine_knowledge/historical/generate_opening_book.py",
@@ -390,7 +433,7 @@ class FirmwareComplianceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Litch-Max LICENSE"):
                 compliance.source_license(root, source, "lib/litch-max/LICENSE")
             make_engine_fixture(root)
-            git("add", "lib/litch-max", ".gitmodules", "lib/foxie_embedded")
+            git("add", "lib/litch-max", ".gitmodules")
             git("commit", "--quiet", "-m", "bind library fixture license")
             source = git("rev-parse", "HEAD").decode().strip()
             library_license = root / "lib/litch-max/LICENSE"

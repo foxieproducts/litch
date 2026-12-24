@@ -9,8 +9,8 @@
 #include <sys/stat.h>
 #endif
 
-#include "foxie_embedded/elapsed_time.hpp"
-#include "foxie_embedded/fixed_string.hpp"
+#include "fxc/elapsed_time.hpp"
+#include "fxc/fixed_string.hpp"
 #include "modules/litchcraft_frame_store_layout.hpp"
 
 #if defined(ARDUINO) && !defined(LITCH_NATIVE)
@@ -53,7 +53,7 @@ bool LitchcraftFrameFile::PrepareReplacementBank(void* const context,
 }
 
 void LitchcraftFrameFile::BeginAccess() {
-    const auto elapsed = fxe::ElapsedTime::StartNow();
+    const auto elapsed = fxc::ElapsedTime::StartNow();
     if (m_accessOps.begin != nullptr) m_accessOps.begin(m_accessOps.context);
     m_accessTiming.maximumLeaseWaitMs = std::max(
         m_accessTiming.maximumLeaseWaitMs, elapsed.ElapsedMs());
@@ -134,7 +134,7 @@ bool LitchcraftFrameFile::ReadAt(size_t offset, uint8_t* out, size_t size) {
         if (count == 0U) return false;
 #if defined(ARDUINO) || defined(LITCH_NATIVE)
         PhysicalSpan span{};
-        fxe::FixedString<105U> path;
+        fxc::FixedString<105U> path;
         if (!ResolvePhysicalSpan(offset, count, span)) return false;
 #if defined(ARDUINO) && !defined(LITCH_NATIVE)
         if (!esp_littlefs_mounted("spiffs")) { errno = ENODEV; return false; }
@@ -143,7 +143,7 @@ bool LitchcraftFrameFile::ReadAt(size_t offset, uint8_t* out, size_t size) {
         constexpr bool mounted = false;
 #endif
         if (!BuildPath(span.region, path, mounted)) return false;
-        const auto elapsed = fxe::ElapsedTime::StartNow();
+        const auto elapsed = fxc::ElapsedTime::StartNow();
         BeginAccess();
         std::fill_n(out, count, 0xffU);
         const bool body = IsBody(span.region);
@@ -236,7 +236,7 @@ bool LitchcraftFrameFile::WriteAt(size_t offset, const uint8_t* bytes, size_t si
         if (count == 0U) return false;
 #if defined(ARDUINO) || defined(LITCH_NATIVE)
         PhysicalSpan span{};
-        fxe::FixedString<105U> resolvedPath;
+        fxc::FixedString<105U> resolvedPath;
         if ((bytes == nullptr && count != 0U) || !ResolvePhysicalSpan(offset, count, span)) {
             errno = EINVAL; return false;
         }
@@ -256,7 +256,7 @@ bool LitchcraftFrameFile::WriteAt(size_t offset, const uint8_t* bytes, size_t si
             for (size_t index = 0U; index < value.size(); ++index) value[index] = 0xffU;
             return value;
         }();
-        const auto elapsed = fxe::ElapsedTime::StartNow();
+        const auto elapsed = fxc::ElapsedTime::StartNow();
         BeginAccess();
         if (FileRegion(m_readRegion) == FileRegion(span.region)) CloseRead();
         bool complete = true;
@@ -320,7 +320,7 @@ bool LitchcraftFrameFile::SyncWrites() {
     const Region region = m_writeRegion;
     const size_t fileBytes = m_writeSize;
     const size_t cursor = m_writeCursor;
-    const auto elapsed = fxe::ElapsedTime::StartNow();
+    const auto elapsed = fxc::ElapsedTime::StartNow();
     BeginAccess();
     const bool complete = CloseWrite();
     const int operationError = errno;
@@ -373,7 +373,7 @@ bool LitchcraftFrameFile::Benchmark(const uint32_t bytes,
     }
     ResetAccessTiming();
 #if defined(ARDUINO) && !defined(LITCH_NATIVE)
-    auto elapsed = fxe::ElapsedTime::StartNow();
+    auto elapsed = fxc::ElapsedTime::StartNow();
 #endif
     const size_t logicalBase =
         modules::litchcraft_frame_store::FrameStore::BodyOffset(1U);

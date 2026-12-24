@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/rgb.hpp"
+#include "fxc/rgb.hpp"
 
 namespace runtime {
 

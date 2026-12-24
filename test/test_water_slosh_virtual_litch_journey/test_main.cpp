@@ -2,6 +2,7 @@
 #include <cstdio>
 
 #include "bounded_hint_engine.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/lis2dw12.hpp"
 #include "runtime/chess_interaction_model.hpp"
 #include "virtual_litch_session.hpp"
@@ -450,6 +451,35 @@ virtual_litch_physical_frame PreemptedFrame(const bool withWater,
     return session.PhysicalFrame();
 }
 
+// A sample can redraw immediately, between explicit Advance calls. A
+// time-dependent status overlay must use the device clock on those frames.
+thread_local unsigned hostClockReads = 0;
+uint32_t CountHostClockReads() {
+    ++hostClockReads;
+    return 40000U;
+}
+
+void SensorFramesUseDeviceTime() {
+    virtual_litch_config config{};
+    virtual_litch_default_config(&config);
+    config.hardware = VIRTUAL_LITCH_HARDWARE_V3;
+    runtime::virtual_litch_internal::Session session(config,
+        runtime::virtual_litch_internal::SessionMode::EngineBackedJourney);
+    session.DispatchBoardObservation(0ULL, 0ULL);
+    session.SettingsForPersistenceTest().ReportAsyncSaveFailure(
+        modules::SettingsStoreError::WriteFailed);
+    fxc::ScopedMillisProviderOverride host(&CountHostClockReads);
+    hostClockReads = 0;
+    session.ObserveMotionSample(Tilt());
+    Check(hostClockReads == 0U, "motion frame never samples the host clock");
+    hostClockReads = 0;
+    session.ObserveWaterAmbientSample(400.0F, true);
+    Check(hostClockReads == 0U, "ambient frame never samples the host clock");
+    hostClockReads = 0;
+    Check(fxc::Millis() == 40000U && hostClockReads == 1U,
+          "sensor sample restores the caller's clock");
+}
+
 void RequiredStatusOwners() {
     for (const auto owner : {RequiredOwner::Health, RequiredOwner::Sleep,
                             RequiredOwner::Storage}) {
@@ -563,6 +593,7 @@ int main() {
     RequiredDuckPlanPreemptsWater();
     VerticalAndFoamOutputJourney();
     HealthAndSleepPreemption();
+    SensorFramesUseDeviceTime();
     RequiredStatusOwners();
     AppCoachingAcknowledgement();
     std::printf("[WATER_JOURNEY] failures=%d\n", g_failures);

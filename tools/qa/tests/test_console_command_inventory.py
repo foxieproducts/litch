@@ -32,7 +32,7 @@ class ConsoleCommandInventoryTest(unittest.TestCase):
         production = set()
         for path in (ROOT / "src").glob("*console*.cpp"):
             production.update(re.findall(r'\bRegisterCommand\(\s*"([^"]+)"', path.read_text()))
-        for path in (ROOT / "lib/foxie_embedded/src").glob("console_builtins_*.cpp"):
+        for path in (ROOT / "lib/cortex/src").glob("console_builtins_*.cpp"):
             production.update(re.findall(r'\bRegisterCommand\(\s*"([^"]+)"', path.read_text()))
         hints = (ROOT / "app/lib/src/models/console_completion.dart").read_text()
         names = re.findall(r"'([^']+)'", hints.split("const _commands = <String>[", 1)[1].split("];", 1)[0])

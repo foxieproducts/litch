@@ -63,7 +63,7 @@ struct Harness {
         }
         physical |= 1ULL << to;
         duck_coordinator_test::Observe(sm, 1ULL << to, physical);
-        fxe::ManualMillis::AdvanceMs(11U);
+        fxc::ManualMillis::AdvanceMs(11U);
         sm.Tick(); coordinator.Update();
         if (coordinator.GetDuckTurnPhase() != DuckTurnPhase::DuckRelocation) return false;
         physical &= ~(1ULL << duckFrom);
@@ -191,13 +191,13 @@ void CapturePhysicalUndo(Harness& h, GameHistoryJournal& journal) {
     // Undoing the last capture also restores its white pawn.
     h.physical |= 1ULL<<to;
     duck_coordinator_test::Observe(h.sm,1ULL<<to,h.physical);
-    fxe::ManualMillis::AdvanceMs(11U);
+    fxc::ManualMillis::AdvanceMs(11U);
     h.sm.Tick(); h.coordinator.Update();
     Check(!h.sm.IsUndoPromptActive() && h.coordinator.GetUndoHistoryMoveCount()==127U,
           "physical captured-pawn Undo completes before saving");
     // Ordinary Undo defers its snapshot until the physical prompt completes;
     // let that existing first 500 ms retry boundary run before forcing disk durability.
-    fxe::ManualMillis::AdvanceMs(500U);
+    fxc::ManualMillis::AdvanceMs(500U);
     h.coordinator.Update();
     Check(h.settings.SaveNow(),"physical Undo saves");
     SettingsStore loaded(h.settingsConfig);
@@ -225,7 +225,7 @@ void CapturePhysicalUndo(Harness& h, GameHistoryJournal& journal) {
 }
 
 void TestRealEngineRollingTail() {
-    fxe::ManualMillis::SetNowMs(20000U);
+    fxc::ManualMillis::SetNowMs(20000U);
     Harness h;
     if (!h.Seed()) { Check(false,"real-engine Duck setup restores"); return; }
     game_history_test::FakeStorage storage;
@@ -252,7 +252,7 @@ void TestRealEngineRollingTail() {
 } // namespace
 
 int main() {
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
     TestRealEngineRollingTail();
     if (!failures) std::puts("[PASS] real-engine history rolling-tail continuity");
     return failures ? 1 : 0;

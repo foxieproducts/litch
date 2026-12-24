@@ -36,6 +36,35 @@ Start with the [firmware setup](README.md#building-or-repairing-litch). With tha
 
 The pawn journey checks destination lights, move history and the side to move. Select another `test/test_*` suite when working on a different area. [Follow a pawn from e2 to Play](docs/e2e4.md)
 
+### Faster local builds
+
+Use the usual commands for local iteration. The defaults apply when `CI`
+is unset or empty. Set `LITCH_DEV_FAST=0` for the reference paths in the
+last column.
+
+| Command | Local default | Reference run |
+| --- | --- | --- |
+| `./litch test native --all` | Three suites at a time in separate temporary directories | Serial Debug build and run without automatic precompiled headers or optimization |
+| `./litch app test --all` | Six Flutter workers with the longest journey split into 16 groups | Original unfiltered Flutter discovery |
+| `./litch build s3` | Reuse verified local build files for this checkout | Fresh temporary build directory |
+
+For a focused change, repeat the same `--filter` command after each edit.
+The native runner verifies the pinned engine, configures the requested
+targets and keeps Debug assertions. It enables a standard-library
+precompiled header and adds `-O1` unless you supply an optimization level.
+Sanitizer and coverage builds keep their own flags and skip automatic
+precompiled headers. Use `LITCH_NATIVE_PCH=0` to check for missing includes.
+If you switch compilers, use a fresh `LITCH_NATIVE_BUILD_DIR`.
+
+Native results appear in registry order. To run one suite at a time with
+the same compiler settings, use `./litch test native --all --suite-jobs 1`.
+The maximum is eight workers. Filters and fixture exports default to serial.
+Set `CMAKE_BUILD_PARALLEL_LEVEL` separately to limit compiler jobs.
+
+[Prepare the five Flutter backends](tools/qa/README.md#interactive-sync-backend-preparation)
+before either app run. See the [S3 build guide](tools/idf6/README.md#incremental-development-builds)
+for cache checks and clean rebuilds.
+
 ### Litch-Max 1.1.0 validation
 
 The 1.1.0 validation exercises the actual network against the original Rust evaluator, incremental make/undo against full refresh, and the S3 vector implementation against scalar. Independent Classic rules testing covered 20,000 complete games, 6,843,392 positions and 153,097,760 legal moves. Separate campaigns exercised 10,000 Duck games and 20,000 Classic games with physical corrections and undo. The board tests also exercise CPU, Hint and Coach with saved history, buttons, LEDs and concurrent Bluetooth. [Board validation and results](docs/release/litch_firmware_1.0.6.md#validation) · [Reproducible checks](tools/qa/README.md)

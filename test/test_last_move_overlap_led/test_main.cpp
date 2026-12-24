@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "modules/engine_derived_state.hpp"
 #include "modules/led_frame_composer.hpp"
@@ -66,7 +66,7 @@ int main() {
     in.settings = &settings;
     in.firstPlayerIsP2 = false;
 
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ManualMillis::SetNowMs(0);
 
     const uint8_t p1From = 52;
     const uint8_t p2From = 28;

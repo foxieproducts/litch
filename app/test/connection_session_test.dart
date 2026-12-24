@@ -7,6 +7,28 @@ import 'package:litch_mobile/src/services/connection_session_codec.dart';
 
 void main() {
   _firmwareRecoveryTests();
+  test('larger Object MTU never expands the Litch State grant', () async {
+    final peer = _FirmwareRecoveryPeer(stateBodyBytes: 11);
+    addTearDown(peer.close);
+    await expectLater(peer.session.activate(), throwsFormatException);
+    expect(peer.session.isActivated, isFalse);
+    expect(peer.session.stateStreamToken, 0);
+    expect(peer.retirements.single['cause'], 'protocol');
+  });
+
+  test(
+    'Litch maps its optional identity features on the shared session',
+    () async {
+      for (final mask in [0, 0x20, 0x40, 0x60]) {
+        final peer = _FirmwareRecoveryPeer(extraFeatures: mask);
+        addTearDown(peer.close);
+        await peer.session.activate();
+        expect(peer.session.storeGuardEpochSupported, (mask & 0x20) != 0);
+        expect(peer.session.orderedModeSupported, (mask & 0x40) != 0);
+      }
+    },
+  );
+
   test(
     'activates, opens one bounded stream, and pipelines within its grant',
     () async {
@@ -1270,7 +1292,9 @@ void _firmwareRecoveryTests() {
 // Minimal peer for Object admission and recovery. It can drop the first data
 // Object or withhold progress without changing the negotiated wire contract.
 class _FirmwareRecoveryPeer {
-  _FirmwareRecoveryPeer() {
+  final int stateBodyBytes;
+  final int extraFeatures;
+  _FirmwareRecoveryPeer({this.stateBodyBytes = 10, this.extraFeatures = 0}) {
     session = ConnectionSession(
       packets: packets.stream,
       send: send,
@@ -1344,7 +1368,7 @@ class _FirmwareRecoveryPeer {
         final i = Uint8List(10);
         ByteData.sublistView(i)
           ..setUint64(0, 9, Endian.little)
-          ..setUint16(8, 1 | 2 | 8 | 16, Endian.little);
+          ..setUint16(8, 1 | 2 | 8 | 16 | extraFeatures, Endian.little);
         identity = control(ConnectionSessionControl.identity, body: i);
         packets
           ..add(welcome!)
@@ -1367,7 +1391,7 @@ class _FirmwareRecoveryPeer {
                 0,
                 1,
                 lane == 0 ? 36 : 8,
-                lane == 0 ? 10 : 234,
+                lane == 0 ? stateBodyBytes : 234,
                 0,
                 40,
                 0,

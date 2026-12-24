@@ -2,9 +2,9 @@
 
 #include <cstdint>
 
-#include "foxie_embedded/deadline_timer.hpp"
-#include "foxie_embedded/elapsed_time.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/deadline_timer.hpp"
+#include "fxc/elapsed_time.hpp"
+#include "fxc/millis.hpp"
 #include "modules/persisted_side.hpp"
 #include "modules/promotion_ux.hpp"
 #include "modules/user_input.hpp"
@@ -121,7 +121,7 @@ class GameStateMachine {
     bool IsCpuThinkingActive() const { return m_cpuThinkingActive; }
 
     // Button input (DPad + player buttons). Events are delivered via AppEvent.
-    void HandleButtonEvent(modules::UserButton button, fxe::Button::Event event);
+    void HandleButtonEvent(modules::UserButton button, fxc::Button::Event event);
 
     // Undo prompt: after requesting undo, highlight where the last moved piece
     // must be returned (destination = last move's from square). This is a
@@ -557,7 +557,7 @@ class GameStateMachine {
     HintPresentationTuple GetVisibleHintPresentation(bool retire = false) const;
     const GameStateMachineRenderState& GetRenderState() const { return m_renderState; }
     void ShowPromotionConfirmation(PromotionConfirmation confirmation) {
-        confirmation.startedAtMs = fxe::Millis();
+        confirmation.startedAtMs = fxc::Millis();
         m_renderState.promotionConfirmation = confirmation;
     }
 
@@ -707,7 +707,7 @@ class GameStateMachine {
         bool instantConfirmation = false;
         char promotionSuffixLower = '\0';
         bool undoCanceledQueuedMove = false;
-        fxe::ElapsedTime promptElapsed;
+        fxc::ElapsedTime promptElapsed;
         uint64_t illegalMask = 0;
         uint64_t tentativeCorrectionMask = 0;
         bool moveSettleActive = false;
@@ -719,7 +719,7 @@ class GameStateMachine {
 
     uint8_t m_lastSensorSquare = 0;
 
-    fxe::ElapsedTime m_lastInteractionElapsed;
+    fxc::ElapsedTime m_lastInteractionElapsed;
 
     ChessInteractionModel m_chessInteractionModel{};
     InteractionInvariantStatus m_interactionInvariantStatus{};
@@ -792,7 +792,7 @@ class GameStateMachine {
     bool m_activeHumanSettleRequiresO = false;
     bool m_humanSettleActive = false;
 
-    fxe::DeadlineTimer m_settleTimer;
+    fxc::DeadlineTimer m_settleTimer;
 
     static constexpr uint8_t SETTLE_ANIM_VARIANT_COUNT = 5;
     static constexpr uint32_t CIRCLE_CONFIRM_FINALIZE_SETTLE_MS = 1000U;

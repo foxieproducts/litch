@@ -5,7 +5,7 @@
 #include <cstring>
 #include "modules/ble_json_text.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "logger.hpp"
 #include "modules/ble_service_internal.hpp"
 #if defined(LITCH_BLE_OTA)
@@ -121,12 +121,12 @@ void BleService::DrainEventQueue() {
         (1U << uint8_t(wire::Control::Heartbeat));
 #if defined(LITCH_BLE_OTA)
     uint32_t drainedChunks = 0U;
-    const uint32_t startedAt = fxe::Millis();
+    const uint32_t startedAt = fxc::Millis();
     // Finish each dispatched operation before yielding. A single SDK write can
     // exceed the soft time budget; never keep draining a refilled queue after it.
     for (uint32_t items = 0U;
          items < ble_internal::OTA_INGRESS_DRAIN_MAX_ITEMS &&
-         (items == 0U || fxe::Millis() - startedAt < ble_internal::OTA_INGRESS_DRAIN_SLICE_MS);
+         (items == 0U || fxc::Millis() - startedAt < ble_internal::OTA_INGRESS_DRAIN_SLICE_MS);
          ++items) {
         ReconcileConnectionProjection();
 #if defined(LITCH_NATIVE)
@@ -391,7 +391,7 @@ void BleService::DrainEventQueue() {
 
 #if defined(LITCH_BLE) && defined(LITCH_BLE_OTA) && (defined(LITCH_PANIC_DIAGNOSTIC) || defined(LITCH_NATIVE))
 void BleService::PollLiveIngressStallDiagnostics() {
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     const uint32_t loopGapMs = m_liveStallLastDrainMs == 0U ? 0U : nowMs - m_liveStallLastDrainMs;
     m_liveStallLastDrainMs = nowMs;
     const uint32_t quietMs = nowMs - m_liveStallProgressMs;
@@ -664,7 +664,7 @@ void BleService::HandleEvent(const BleEvent& event) {
                 m_connectionHandle = event.payload.connection.connHandle;
                 m_mtu.store(event.payload.connection.mtu, std::memory_order_release);
                 m_connectionCount.store(event.payload.connection.connectionCount, std::memory_order_release);
-                m_connectedAtMs = fxe::Millis();
+                m_connectedAtMs = fxc::Millis();
                 m_lastClientActivityMs = m_connectedAtMs;
                 m_staleDisconnectIssued = false;
                 if (projectedConsoleSubscription) {
@@ -680,11 +680,11 @@ void BleService::HandleEvent(const BleEvent& event) {
                 logger::Info("ble: connected");
             } else {
                 const uint32_t callbackToLoopMs = static_cast<uint32_t>(
-                    fxe::Millis() - event.payload.connection.callbackAtMs);
+                    fxc::Millis() - event.payload.connection.callbackAtMs);
                 const uint32_t connectedElapsedMs =
                     (m_connectedAtMs == 0U)
                         ? 0U
-                        : static_cast<uint32_t>(fxe::Millis() -
+                        : static_cast<uint32_t>(fxc::Millis() -
                                                 m_connectedAtMs);
                 FlushConsoleOutputBuffer();
                 m_connectionCount.store(0, std::memory_order_release);
@@ -726,7 +726,7 @@ void BleService::HandleEvent(const BleEvent& event) {
         case BleEventType::Litchcraft:
             if (m_litchcraftGame && m_bleSettings.OwnsConnectionEpoch(
                     event.payload.litchcraft.connectionEpoch)) {
-                m_lastClientActivityMs=fxe::Millis();
+                m_lastClientActivityMs=fxc::Millis();
                 const auto* input = event.payload.litchcraft.input;
                 const size_t size = event.payload.litchcraft.len;
                 m_litchcraftGame->HandleLitchcraftPacket(
@@ -741,7 +741,7 @@ void BleService::HandleEvent(const BleEvent& event) {
             if (m_litchcraftGame && m_connectionSession.IsActivated() &&
                 event.payload.connectionLitchcraft.objectCreditToken == m_connectionSession.ObjectStreamToken() &&
                 m_bleSettings.OwnsConnectionEpoch(m_connectionSession.Generation())) {
-                m_lastClientActivityMs = fxe::Millis();
+                m_lastClientActivityMs = fxc::Millis();
                 m_litchcraftGame->HandleLitchcraftPacket(event.payload.connectionLitchcraft.input,
                     event.payload.connectionLitchcraft.len, m_litchcraftEligible && !IsOtaInProgress());
 #if defined(LITCH_BLE_OTA)
@@ -776,7 +776,7 @@ void BleService::HandleEvent(const BleEvent& event) {
                         static_cast<uint16_t>(1U << diagnosticPacket.header.code);
                 }
                 if (result == ConnectionSession::Result::Ok) {
-                    m_lastClientActivityMs = fxe::Millis();
+                    m_lastClientActivityMs = fxc::Millis();
                 }
                 m_connectionSessionActivated.store(
                     m_connectionSession.IsActivated(),
@@ -818,7 +818,7 @@ void BleService::HandleEvent(const BleEvent& event) {
                     event.payload.setting.connectionEpoch)) {
                 break;
             }
-            m_lastClientActivityMs = fxe::Millis();
+            m_lastClientActivityMs = fxc::Millis();
             if (m_settings != nullptr) {
                 m_bleSettings.HandleSettingWriteEvent(
                     *m_settings,
@@ -832,7 +832,7 @@ void BleService::HandleEvent(const BleEvent& event) {
                     event.payload.otaControl.connectionEpoch)) {
                 break;
             }
-            m_lastClientActivityMs = fxe::Millis();
+            m_lastClientActivityMs = fxc::Millis();
             HandleOtaControlPacket(event.payload.otaControl.input,
                                    event.payload.otaControl.len,
                                    event.payload.otaControl.sessionEpoch,

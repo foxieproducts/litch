@@ -2,29 +2,29 @@
 #include <string>
 #include <string_view>
 
-#include "foxie_embedded/console.hpp"
-#include "foxie_embedded/console_transport_memory.hpp"
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/console.hpp"
+#include "fxc/console_transport_memory.hpp"
+#include "fxc/settings_store.hpp"
 #include "modules/hardware_test_record.hpp"
 #include "modules/settings_registry.hpp"
 
 namespace {
-using Source = fxe::ConsoleInputSource;
-using Result = fxe::Console::SettingsSetResult;
+using Source = fxc::ConsoleInputSource;
+using Result = fxc::Console::SettingsSetResult;
 int failures = 0;
 void Check(bool accepted, const char* message) {
     if (!accepted) { ++failures; std::printf("[FAIL] %s\n", message); }
 }
 
 // Native transport batches retain their real source at the parser boundary.
-class SourcedMemoryTransport final : public fxe::IConsoleTransport {
+class SourcedMemoryTransport final : public fxc::IConsoleTransport {
   public:
     bool TryReadChar(char& value) override { return input.TryReadChar(value); }
     Source LastInputSource() const override { return source; }
     uint64_t RemoteInputGeneration() const override { return generation; }
     void Write(const char* data, size_t size) override { output.append(data, size); }
     void Flush() override {}
-    fxe::MemoryConsoleTransport input;
+    fxc::MemoryConsoleTransport input;
     Source source = Source::Unknown;
     uint64_t generation = 0U;
     std::string output;
@@ -32,8 +32,8 @@ class SourcedMemoryTransport final : public fxe::IConsoleTransport {
 
 struct Harness {
     SourcedMemoryTransport transport;
-    fxe::Console console{transport};
-    fxe::SettingsStore settings;
+    fxc::Console console{transport};
+    fxc::SettingsStore settings;
     unsigned validations = 0U;
     unsigned resets = 0U;
     Source observedSource = Source::Unknown;
@@ -46,7 +46,7 @@ struct Harness {
             return modules::settings_registry::LookupByKey(text.c_str());
         });
         console.SetSettingsValidateAndSetCallback(
-            [this](fxe::SettingsStore& store, std::string_view key, JsonVariantConst value) {
+            [this](fxc::SettingsStore& store, std::string_view key, JsonVariantConst value) {
                 observedSource = console.CommandInputSource();
                 observedGeneration = console.CommandRemoteInputGeneration();
                 ++validations;
@@ -60,7 +60,7 @@ struct Harness {
                     ? Result::UnknownKey : Result::TypeMismatch;
             });
         console.SetSettingsResetCallback(
-            [this](fxe::SettingsStore& store, std::string_view key) {
+            [this](fxc::SettingsStore& store, std::string_view key) {
                 ++resets;
                 const std::string text(key);
                 store.Doc().remove(text.c_str());
@@ -223,7 +223,7 @@ void MutationOutput() {
           "valid Console mutations no longer report source-policy refusal");
     h.settings.Doc()[modules::HARDWARE_TEST_RECORD_SETTING_KEY] = "original";
     h.console.SetSettingsValidateAndSetCallback(
-        [](fxe::SettingsStore&, std::string_view, JsonVariantConst) {
+        [](fxc::SettingsStore&, std::string_view, JsonVariantConst) {
             return Result::StorageUnavailable;
         });
     h.transport.output.clear();

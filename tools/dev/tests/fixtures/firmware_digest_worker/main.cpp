@@ -47,7 +47,7 @@ void vTaskDelay(TickType_t ticks) {
         fixture::arbiter.EndFlash();
     }
 }
-namespace fxe { uint32_t Millis() { return fixture::ticks; } }
+namespace fxc { uint32_t Millis() { return fixture::ticks; } }
 const esp_partition_t* esp_ota_get_running_partition() {
     static const esp_partition_t partition{};
     return &partition;

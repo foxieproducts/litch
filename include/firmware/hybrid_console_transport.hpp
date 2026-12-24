@@ -5,24 +5,24 @@
 #include <cstring>
 #include <limits>
 
-#include "foxie_embedded/console_transport.hpp"
+#include "fxc/console_transport.hpp"
 
 namespace firmware_internal {
 
 template <typename SerialEndpoint, typename BleEndpoint>
-class HybridConsoleTransport final : public fxe::IConsoleTransport {
+class HybridConsoleTransport final : public fxc::IConsoleTransport {
   public:
     HybridConsoleTransport(SerialEndpoint& serial, BleEndpoint& ble) : m_serial(serial), m_ble(ble) {}
 
     bool TryReadChar(char& outChar) override {
         if (m_serial.available() > 0) {
             outChar = static_cast<char>(m_serial.read());
-            m_lastInputSource = fxe::ConsoleInputSource::Local;
+            m_lastInputSource = fxc::ConsoleInputSource::Local;
             return true;
         }
 
         if (m_ble.TryReadConsoleInputChar(outChar)) {
-            m_lastInputSource = fxe::ConsoleInputSource::Remote;
+            m_lastInputSource = fxc::ConsoleInputSource::Remote;
             return true;
         }
 
@@ -30,7 +30,7 @@ class HybridConsoleTransport final : public fxe::IConsoleTransport {
         return false;
     }
 
-    fxe::ConsoleInputSource LastInputSource() const override {
+    fxc::ConsoleInputSource LastInputSource() const override {
         return m_lastInputSource;
     }
 
@@ -225,7 +225,7 @@ class HybridConsoleTransport final : public fxe::IConsoleTransport {
 
     SerialEndpoint& m_serial;
     BleEndpoint& m_ble;
-    fxe::ConsoleInputSource m_lastInputSource = fxe::ConsoleInputSource::Unknown;
+    fxc::ConsoleInputSource m_lastInputSource = fxc::ConsoleInputSource::Unknown;
     char m_bleLineBuffer[BLE_LINE_BUFFER_CAPACITY] = {};
     size_t m_bleLineLen = 0;
     bool m_pendingCarriageReturn = false;

@@ -2396,6 +2396,23 @@ void main() {
     },
   );
 
+  test('session access stays with the connected board during pairing', () async {
+    final board = OwnerPairingBoard();
+    final service = LitchBleService(
+      ble: board,
+      pendingOtaStore: MemoryOtaTargetStore(),
+    );
+    addTearDown(() => disposeBoard(service, board));
+    await connectBoard(service, board);
+    await turns();
+    final original = await service.openConnectionSession('board-1');
+    expect(original, isNotNull);
+    expect(await service.openConnectionSession('board-2'), isNull);
+    expect(await service.openConnectionSession('board-1'), same(original));
+    expect(board.pairingCommands, hasLength(1));
+    expect(board.productQueries, isEmpty);
+  });
+
   for (final failed in [false, true]) {
     test(
       'background keeps shared heartbeat without owner access failed=$failed',

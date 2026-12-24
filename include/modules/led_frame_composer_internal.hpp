@@ -72,7 +72,7 @@ RenderIntent BuildRenderIntent(const RenderIntentInputs& inputs);
 // additionally resolves correction and system-status precedence before the
 // compositor exports visible king-assist ownership.
 bool CanInitialKingPlacementAssistOwnBoard(
-    const fxe::SettingsStore& settings,
+    const fxc::SettingsStore& settings,
     const runtime::InteractionModelSnapshot& snapshot,
     const RenderIntent& renderIntent);
 

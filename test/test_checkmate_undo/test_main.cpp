@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/settings_store.hpp"
@@ -46,13 +46,13 @@ void DoMove(runtime::ManualClock& clock,
             const uint8_t from,
             const uint8_t to,
             const uint32_t settleMs) {
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     stateMachine.ApplyPhysicalOccupancySnapshot(
         stateMachine.GetExpectedOccupancyMask());
     Sensor(clock, stateMachine, from, false);
     Sensor(clock, stateMachine, to, true);
     clock.AdvanceMs(settleMs + 1U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     runtime::DispatchAppEventToStateMachine(
         stateMachine, runtime::AppEvent::MakeTick(clock.NowMs()));
 }
@@ -151,7 +151,7 @@ void VerifyHumanVsCpuMateStopsAfterOnePly(runtime::ManualClock& clock) {
 
 int main() {
     std::puts("[CHECKMATE_UNDO] start");
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
     runtime::ManualClock clock(1000U);
 
     VerifySinglePlyUndoFromCheckmate(clock);

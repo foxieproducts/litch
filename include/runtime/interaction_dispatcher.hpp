@@ -108,7 +108,7 @@ class InteractionDispatcher {
             return;
         }
         (void)m_eventIngress.Dispatch(
-            AppEvent::MakeHintToggleRequested(fxe::Millis()));
+            AppEvent::MakeHintToggleRequested(fxc::Millis()));
     }
 
     void HandleUndoTap(const uint8_t undoCount) {
@@ -117,7 +117,7 @@ class InteractionDispatcher {
             return;
         }
         (void)m_eventIngress.Dispatch(
-            AppEvent::MakeUndoRequested(fxe::Millis(), undoCount));
+            AppEvent::MakeUndoRequested(fxc::Millis(), undoCount));
     }
 
     bool ResetEngine() {

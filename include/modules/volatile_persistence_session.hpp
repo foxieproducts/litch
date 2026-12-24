@@ -2,7 +2,7 @@
 
 #include "modules/home_state_notification.hpp"
 
-namespace fxe {
+namespace fxc {
 class SettingsStore;
 }
 
@@ -15,13 +15,13 @@ class ControlMutationService;
 // admission and readable boot repair are not failures. Both production runtime
 // and VirtualLitch use this transition before accepting further controls.
 bool UpdateRuntimePersistenceSession(
-    fxe::SettingsStore& settings, ControlMutationService& controls,
+    fxc::SettingsStore& settings, ControlMutationService& controls,
     PersistenceDegradation& degradation, bool workerAvailable = true);
 
 PersistenceDegradation QuarantineUnavailableSettings(
-    fxe::SettingsStore& settings, bool loadSucceeded);
+    fxc::SettingsStore& settings, bool loadSucceeded);
 bool LoadGameForPersistenceSession(
-    fxe::SettingsStore& settings, GamePersistenceCoordinator& game,
+    fxc::SettingsStore& settings, GamePersistenceCoordinator& game,
     PersistenceDegradation& degradation);
 
 // Preserve durable failure evidence and establish a clean game. A rejected game
@@ -30,7 +30,7 @@ bool LoadGameForPersistenceSession(
 // Firmware and VirtualLitch share this transition so the recovery journey cannot
 // drift into a second implementation.
 bool BeginVolatilePersistenceSession(
-    fxe::SettingsStore& settings,
+    fxc::SettingsStore& settings,
     GamePersistenceCoordinator& gamePersistence,
     PersistenceDegradation degradation);
 

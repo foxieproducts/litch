@@ -21,14 +21,14 @@ class StartupLedSequence final {
     void Begin(const bool gridEnabled = true) {
         m_fade = modules::BootFadeIn({gridEnabled ? FADE_MS : 0U, FRAME_MS});
         m_fade.Start();
-        m_fadeStartedMs = fxe::Millis();
+        m_fadeStartedMs = fxc::Millis();
         m_beginMs = m_fadeStartedMs;
     }
     const modules::BootFadeIn& Fade() const { return m_fade; }
     bool IsReady() const { return m_ready; }
     bool NeedsOutputRecovery() const {
         return !m_ready && m_outputRejected &&
-               fxe::Millis() - m_beginMs >= FADE_MS;
+               fxc::Millis() - m_beginMs >= FADE_MS;
     }
     uint32_t AcceptedFrames() const { return m_acceptedFrames; }
     uint32_t RejectedFrames() const { return m_rejectedFrames; }
@@ -41,7 +41,7 @@ class StartupLedSequence final {
         if (m_ready || !m_fade.IsStarted()) {
             return;
         }
-        const uint32_t nowMs = fxe::Millis();
+        const uint32_t nowMs = fxc::Millis();
         if (m_attempted && nowMs - m_lastAttemptMs < FRAME_MS) {
             return;
         }
@@ -69,7 +69,7 @@ class StartupLedSequence final {
         ++m_acceptedFrames;
         m_lastAcceptedMs = nowMs;
         if (fadeScale256 == 256U) {
-            m_fadeCompletedMs = fxe::Millis();
+            m_fadeCompletedMs = fxc::Millis();
             initialize();
             m_ready = true;
         }

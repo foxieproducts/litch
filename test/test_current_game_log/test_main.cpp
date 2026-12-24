@@ -5,7 +5,7 @@
 
 #include <ArduinoJson.h>
 
-#include "foxie_embedded/checksum.hpp"
+#include "fxc/checksum.hpp"
 #include "modules/current_game_log.hpp"
 #include "modules/current_game_log_persistence.hpp"
 
@@ -278,7 +278,7 @@ CommitPointer InstallLine(FakeStorage& storage,
     pointer.generation = 1U;
     pointer.byteLength = static_cast<uint32_t>(artifact.bytes.size());
     pointer.prefixCrc32 =
-        fxe::Crc32(artifact.bytes.data(), artifact.bytes.size());
+        fxc::Crc32(artifact.bytes.data(), artifact.bytes.size());
     pointer.gameId = records.front().gameId;
     pointer.lineRevision = records.back().lineRevision;
     pointer.currentPly = records.back().type == RecordType::Seal

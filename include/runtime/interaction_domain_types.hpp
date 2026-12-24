@@ -3,7 +3,7 @@
 #include <array>
 #include <cstdint>
 
-#include "foxie_embedded/button.hpp"
+#include "fxc/button.hpp"
 #include "modules/draw_rules.hpp"
 #include "modules/engine.hpp"
 #include "modules/game_variant.hpp"
@@ -62,7 +62,7 @@ struct BoardObservationEvent {
 struct ButtonInputEvent {
     uint32_t tMs = 0;
     modules::UserButton button = modules::UserButton::None;
-    fxe::Button::Event event = fxe::Button::Event::Press;
+    fxc::Button::Event event = fxc::Button::Event::Press;
     modules::UiOwner owner = modules::UiOwner::None;
     bool litchcraftEntryArbitrated = false;
     bool timestampValid = false;
@@ -247,7 +247,7 @@ struct RenderStateView {
     bool initialKingPlacementPromptActive = false;
     uint64_t initialKingPlacementPromptMask = 0ULL;
     uint32_t initialKingPlacementPromptElapsedMs = 0U;
-    fxe::ElapsedTime legalDestinationReveal;
+    fxc::ElapsedTime legalDestinationReveal;
     bool settleAfterglowActive = false;
     bool settleAfterglowAcceptedPlacement = false;
     bool acceptedPlacementHandoffActive = false;

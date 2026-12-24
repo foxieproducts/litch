@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <string_view>
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "modules/edge_led_intent.hpp"
 #include "modules/menu_level_overlay.hpp"
 #include "modules/menu_option_indices.hpp"
@@ -100,7 +100,7 @@ class MenuController final {
 
     // \brief Feed a raw (post-press-gate) button event. Returns true if consumed.
     bool HandleButtonEvent(UserButton button,
-                           fxe::Button::Event event,
+                           fxc::Button::Event event,
                            SettingsStore& settings,
                            MenuLevelOverlay& overlay,
                            const MenuOverlayContext& overlayCtx,
@@ -139,7 +139,7 @@ class MenuController final {
     void Open(UiOwner owner);
     void Close();
 
-    bool HandleOChord(UserButton button, fxe::Button::Event event);
+    bool HandleOChord(UserButton button, fxc::Button::Event event);
 
     bool IsOwnerButton(UserButton button) const;
     bool IsNavigationButton(UserButton button) const;
@@ -173,7 +173,7 @@ class MenuController final {
 
     // Hold-to-confirm tracking (currently used for VS_CPU new/reset).
     bool m_holdActive = false;
-    fxe::ElapsedTime m_holdElapsed;
+    fxc::ElapsedTime m_holdElapsed;
     HoldAction m_holdAction = HoldAction::None;
 
     bool m_newGameRequested = false;
@@ -184,12 +184,12 @@ class MenuController final {
 
     bool m_notAtStartingPositionFlashRequested = false;
 
-    fxe::ElapsedTime m_idleElapsed;
+    fxc::ElapsedTime m_idleElapsed;
     bool m_holdFillAll = false;
 
     // Close fade-out state.
     bool m_closeFadeActive = false;
-    fxe::ElapsedTime m_closeFadeElapsed;
+    fxc::ElapsedTime m_closeFadeElapsed;
 
     // Snapshot menu ownership/selection at close so edge/menu rendering can
     // fade out cleanly even after the active state clears.

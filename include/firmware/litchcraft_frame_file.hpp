@@ -10,7 +10,7 @@
 
 #include "modules/litchcraft_frame_store.hpp"
 #include "modules/litchcraft_frame_slot_codec.hpp"
-#include "foxie_embedded/fixed_string.hpp"
+#include "fxc/fixed_string.hpp"
 
 namespace firmware {
 
@@ -136,7 +136,7 @@ class LitchcraftFrameFile final {
     static bool IsBody(Region region);
     static uint8_t BodyResident(Region region);
     static uint8_t BodyPart(Region region);
-    bool BuildPath(Region region, fxe::FixedString<105U>& out, bool mounted = false) const;
+    bool BuildPath(Region region, fxc::FixedString<105U>& out, bool mounted = false) const;
     bool SyncWrites();
     bool PrepareBank(uint8_t resident);
     bool PrepareBodyPart(uint8_t resident, uint8_t part);

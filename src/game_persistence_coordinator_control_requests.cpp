@@ -89,7 +89,7 @@ void GamePersistenceCoordinator::RequestHintToggle() {
     if (m_litchcraft.IsActive()) return;
     ControlDispatchContext context{*this};
     (void)m_eventIngress.Dispatch(
-        runtime::AppEvent::MakeHintToggleRequested(fxe::Millis()),
+        runtime::AppEvent::MakeHintToggleRequested(fxc::Millis()),
         &context,
         &GamePersistenceCoordinator::DispatchControlEvent);
 }
@@ -118,7 +118,7 @@ ControlCoordinatorResult GamePersistenceCoordinator::RequestControlHint(
 
     ControlDispatchContext context{*this};
     const uint32_t sequence = m_eventIngress.Dispatch(
-        runtime::AppEvent::MakeHintToggleRequested(fxe::Millis()),
+        runtime::AppEvent::MakeHintToggleRequested(fxc::Millis()),
         &context,
         &GamePersistenceCoordinator::DispatchControlEvent);
     if (sequence == 0U) {
@@ -161,7 +161,7 @@ ControlCoordinatorResult GamePersistenceCoordinator::RequestControlUndo(
 
     ControlDispatchContext context{*this};
     const uint32_t sequence = m_eventIngress.Dispatch(
-        runtime::AppEvent::MakeUndoRequested(fxe::Millis(), moveCount),
+        runtime::AppEvent::MakeUndoRequested(fxc::Millis(), moveCount),
         &context,
         &GamePersistenceCoordinator::DispatchControlEvent);
     if (sequence == 0U) {
@@ -192,7 +192,7 @@ ControlCoordinatorResult GamePersistenceCoordinator::RequestControlNewGame(
     }
     ControlDispatchContext context{*this};
     const uint32_t sequence = m_eventIngress.Dispatch(
-        runtime::AppEvent::MakeResetRequested(fxe::Millis()),
+        runtime::AppEvent::MakeResetRequested(fxc::Millis()),
         &context,
         &GamePersistenceCoordinator::DispatchControlEvent);
     if (sequence == 0U) {

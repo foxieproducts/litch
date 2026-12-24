@@ -3,9 +3,9 @@
 #include <mutex>
 #include <thread>
 
-#include "foxie_embedded/fixed_function.hpp"
-#include "foxie_embedded/format.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/fixed_function.hpp"
+#include "fxc/format.hpp"
+#include "fxc/millis.hpp"
 #include "freertos/semphr.h"
 
 namespace logger_arduino_fixture {
@@ -25,15 +25,15 @@ struct SerialSink {
 } // namespace logger_arduino_fixture
 
 namespace arduino_logger_contract {
-using fxe::FixedFunction;
-using fxe::Millis;
-namespace format = fxe::format;
+using fxc::FixedFunction;
+using fxc::Millis;
+namespace format = fxc::format;
 }
 
 // Execute the actual Arduino owner with controlled semaphore/Serial boundaries.
 // This is not proof of SDK internals or of the unrelated BLE bootstrap failure.
 #define ARDUINO 1
-#define fxe arduino_logger_contract
+#define fxc arduino_logger_contract
 #define StaticSemaphore_t logger_arduino_fixture::Semaphore
 #define SemaphoreHandle_t logger_arduino_fixture::Handle
 #define xSemaphoreCreateRecursiveMutex logger_arduino_fixture::CreateDynamic
@@ -41,7 +41,7 @@ namespace format = fxe::format;
 #define xSemaphoreTakeRecursive logger_arduino_fixture::Take
 #define xSemaphoreGiveRecursive logger_arduino_fixture::Give
 #define Serial logger_arduino_fixture::serial
-#include "../../lib/foxie_embedded/src/logger.cpp"
+#include "../../lib/cortex/src/logger.cpp"
 #undef Serial
 #undef xSemaphoreGiveRecursive
 #undef xSemaphoreTakeRecursive
@@ -49,7 +49,7 @@ namespace format = fxe::format;
 #undef xSemaphoreCreateRecursiveMutex
 #undef SemaphoreHandle_t
 #undef StaticSemaphore_t
-#undef fxe
+#undef fxc
 #undef ARDUINO
 
 int TestArduinoLoggerAllocation() {

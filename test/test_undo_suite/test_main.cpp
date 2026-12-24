@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/initial_fen.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -40,7 +40,7 @@ void Sensor(runtime::ManualClock& clock, runtime::GameStateMachine& sm, const ui
 
 void Tick(runtime::ManualClock& clock, runtime::GameStateMachine& sm, const uint32_t deltaMs) {
     clock.AdvanceMs(deltaMs);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     runtime::DispatchAppEventToStateMachine(sm, runtime::AppEvent::MakeTick(clock.NowMs()));
 }
 
@@ -57,7 +57,7 @@ void DoMove(runtime::ManualClock& clock,
             const uint8_t from,
             const uint8_t to,
             const uint32_t settleMs) {
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.ApplyPhysicalOccupancySnapshot(sm.GetExpectedOccupancyMask());
     Sensor(clock, sm, from, false);
     Sensor(clock, sm, to, true);
@@ -69,7 +69,7 @@ void DoMove(runtime::ManualClock& clock,
 int main() {
     std::puts("[UNDO_SUITE] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
 
     modules::SettingsStoreConfig cfg;
     cfg.path = "build/test_undo_suite.json";
@@ -210,7 +210,7 @@ int main() {
         .occupiedMask = initial | (1ULL << 18U),
     });
     clock.AdvanceMs(200U);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     coord.Update();
     Check(coord.GetGameVariant() == modules::GameVariant::Duck,
           "a valid Duck can be added after undoing to the beginning");

@@ -74,11 +74,11 @@ int main() {
     }
 
     {
-        fxe::Button::Event event = fxe::Button::Event::Press;
+        fxc::Button::Event event = fxc::Button::Event::Press;
         Check(trace::TryParseTraceButtonEvent("Released", event), "parse Released event");
-        Check(event == fxe::Button::Event::Release, "Released maps to Release");
+        Check(event == fxc::Button::Event::Release, "Released maps to Release");
         Check(trace::TryParseTraceButtonEvent("LongHold", event), "parse LongHold event");
-        Check(event == fxe::Button::Event::LongHold, "LongHold maps to LongHold");
+        Check(event == fxc::Button::Event::LongHold, "LongHold maps to LongHold");
         Check(!trace::TryParseTraceButtonEvent("noop", event), "unknown event rejected");
     }
 
@@ -99,7 +99,7 @@ int main() {
         Check(rec.hasButton, "event reader has button");
         Check(rec.button == modules::UserButton::P1O, "event reader button id");
         Check(rec.hasButtonEvent, "event reader has button event");
-        Check(rec.buttonEvent == fxe::Button::Event::LongHold, "event reader button event");
+        Check(rec.buttonEvent == fxc::Button::Event::LongHold, "event reader button event");
     }
 
     {

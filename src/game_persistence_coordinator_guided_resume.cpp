@@ -1,6 +1,6 @@
 #include <algorithm>
 
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 #include "modules/edge_led_cue.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "runtime/chess_interaction_duck_projection.hpp"
@@ -107,10 +107,10 @@ bool GamePersistenceCoordinator::HandleGuidedPlacementButton(const ButtonEvent& 
     const bool blocked = (m_guidedResetBlockedFaces & faces) != 0U;
     if (placement && !blocked && (bit & faces) != 0U &&
         (m_guidedPhase == Phase::Setup || m_guidedPhase == Phase::Reconcile)) {
-        const uint32_t throughMs = event.timestampValid ? event.tMs : fxe::Millis();
+        const uint32_t throughMs = event.timestampValid ? event.tMs : fxc::Millis();
         AdvanceGuidedPlacementButtons(throughMs);
         const auto chord = (m_litchcraft.IsEntryHoldActive() ||
-                            (event.event == fxe::Button::Event::Press && (m_guidedOwnedButtons & faces) == 0U))
+                            (event.event == fxc::Button::Event::Press && (m_guidedOwnedButtons & faces) == 0U))
             ? ObserveLitchcraftEntryButton(event, throughMs) : LitchcraftSession::ModeChordResult::Ignored;
         if (chord == LitchcraftSession::ModeChordResult::Replay) {
             ButtonEvent first;
@@ -131,9 +131,9 @@ bool GamePersistenceCoordinator::HandleGuidedPlacementButton(const ButtonEvent& 
             EndPhysicalResetHold();
         }
     }
-    if (held && event.event == fxe::Button::Event::Press)
+    if (held && event.event == fxc::Button::Event::Press)
         m_guidedOwnedButtons |= bit;
-    if (event.event == fxe::Button::Event::Release)
+    if (event.event == fxc::Button::Event::Release)
         m_guidedOwnedButtons &= ~bit;
     if (blocked && (m_guidedOwnedButtons & faces) == 0U)
         m_guidedResetBlockedFaces &= ~faces;
@@ -215,7 +215,7 @@ bool GamePersistenceCoordinator::PrepareGuidedResume(const uint8_t* bytes, size_
     guided_resume::Request request;
     if (!guided_resume::Decode(bytes, length, request)) {
         if (m_guidedPhase == Phase::Idle && bytes && length >= 7) {
-            const uint32_t attempted = fxe::ReadU32LE(bytes + 3);
+            const uint32_t attempted = fxc::ReadU32LE(bytes + 3);
             if (attempted != m_guidedRequest.id) {
                 m_guidedRequestRetired = false;
             }
@@ -432,7 +432,7 @@ bool GamePersistenceCoordinator::OnGuidedLitchcraftExited(uint64_t occupancy) {
         return true;
     // The handoff and following Hall scan share the same sequence owner.
     // Incrementing the model directly can make that first real scan look stale.
-    auto observation = runtime::AppEvent::MakeBoardObservation(fxe::Millis(),
+    auto observation = runtime::AppEvent::MakeBoardObservation(fxc::Millis(),
         occupancy ^ m_stateMachine.GetPhysicalOccupancyMask(), occupancy);
     observation.seq = m_stateMachine.GetLastBoardObservationSequence() + 1U;
     m_eventIngress.DispatchInPlace(observation);
@@ -664,7 +664,7 @@ void GamePersistenceCoordinator::UpdateHeldDiscard() {
 
 std::array<uint8_t, 10> GamePersistenceCoordinator::GuidedResumeState() const {
     std::array<uint8_t, 10> b{};
-    fxe::WriteU32LE(m_guidedRequest.id, b.data());
+    fxc::WriteU32LE(m_guidedRequest.id, b.data());
     b[4] = static_cast<uint8_t>(m_guidedPhase);
     b[5] = static_cast<uint8_t>(m_guidedReason);
     const bool target = m_guidedPhase == Phase::Prepared || m_guidedPhase == Phase::Setup ||
@@ -673,7 +673,7 @@ std::array<uint8_t, 10> GamePersistenceCoordinator::GuidedResumeState() const {
            ((m_guidedPhase == Phase::Setup && !m_guidedAutomaticSetup) ? 2 : 0) | (target ? 4 : 0) | (m_guidedRequest.balances ? 8 : 0) |
            (GuidedResumeInCraft() ? 16 : 0);
     b[7] = target ? static_cast<uint8_t>(m_guidedRequest.variant) : (IsDuckGame() ? 2 : 1);
-    fxe::WriteU16LE(target ? m_guidedRequest.sourcePly : m_gameHistoryPersistence.currentPly,
+    fxc::WriteU16LE(target ? m_guidedRequest.sourcePly : m_gameHistoryPersistence.currentPly,
                     b.data() + 8);
     return b;
 }

@@ -4,7 +4,7 @@
 #include <string>
 #include "../test_duck_coordinator_integration/duck_coordinator_test_support.hpp"
 #include "bounded_hint_engine.hpp"
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 #include "modules/game_persistence.hpp"
 #include "modules/game_history_snapshot_reader.hpp"
 #include "runtime/runtime_health.hpp"
@@ -35,7 +35,7 @@ std::array<uint8_t, 85> Request(Harness& h, const char* fen, uint32_t id = 111, 
     std::array<uint8_t, 85> b{};
     b[0] = 1;
     b[1] = duck ? 2 : 1;
-    fxe::WriteU32LE(id, b.data() + 3);
+    fxc::WriteU32LE(id, b.data() + 3);
     auto live = h.coordinator.GetGameHistoryPersistenceState();
     std::copy(live.gameId.bytes.begin(), live.gameId.bytes.end(), b.begin() + 7);
     for (unsigned i = 0; i < 8; ++i)
@@ -60,20 +60,20 @@ constexpr const char* TARGET = "r3k2r/ppp2ppp/2n5/3pP3/8/8/PPP2PPP/R3K2R w KQkq 
 constexpr const char* TIMED_REPLACEMENT =
     "8/8/8/8/8/8/3P4/4K2k w - - 0 1";
 void PhysicalToggle(Harness& h, uint64_t freshSample = 0U) {
-    const auto edge = [&](modules::UserButton button, fxe::Button::Event event) {
-        modules::ButtonEvent input{button, event, modules::UiOwner::P1, fxe::Millis(), true};
+    const auto edge = [&](modules::UserButton button, fxc::Button::Event event) {
+        modules::ButtonEvent input{button, event, modules::UiOwner::P1, fxc::Millis(), true};
         if (h.coordinator.HandleGuidedPlacementButton(input)) return;
         if (h.coordinator.Litchcraft().IsActive()) h.coordinator.ObserveLitchcraftButton(input);
-        else (void)h.coordinator.ObserveLitchcraftEntryButton(input, fxe::Millis());
+        else (void)h.coordinator.ObserveLitchcraftEntryButton(input, fxc::Millis());
     };
-    edge(modules::UserButton::P1X, fxe::Button::Event::Press);
-    fxe::ManualMillis::AdvanceMs(25U);
-    edge(modules::UserButton::P1O, fxe::Button::Event::Press);
-    fxe::ManualMillis::AdvanceMs(1700U);
-    edge(modules::UserButton::P1X, fxe::Button::Event::Release);
+    edge(modules::UserButton::P1X, fxc::Button::Event::Press);
+    fxc::ManualMillis::AdvanceMs(25U);
+    edge(modules::UserButton::P1O, fxc::Button::Event::Press);
+    fxc::ManualMillis::AdvanceMs(1700U);
+    edge(modules::UserButton::P1X, fxc::Button::Event::Release);
     h.coordinator.ObserveFreshAcceptedBoardScan(freshSample);
     Update(h);
-    edge(modules::UserButton::P1O, fxe::Button::Event::Release);
+    edge(modules::UserButton::P1O, fxc::Button::Event::Release);
     h.coordinator.ObserveFreshAcceptedBoardScan(freshSample);
     Update(h);
 }
@@ -87,7 +87,7 @@ void ClearedStagedPlacementToggles() {
               h.coordinator.CommandGuidedResume(id, Operation::Begin, 0) == Reason::None,
           "legacy placement begins its original staged request");
     Update(h);
-    h.stateMachine.HandleBoardObservation(~0ULL, 0U, fxe::Millis(), 30U);
+    h.stateMachine.HandleBoardObservation(~0ULL, 0U, fxc::Millis(), 30U);
     PhysicalToggle(h, 4U);
     Check(PhaseOf(h) == uint8_t(Phase::Setup) && !h.coordinator.Litchcraft().IsActive(),
           "a fresh occupied Hall scan overrides a cached empty staged board");
@@ -96,7 +96,7 @@ void ClearedStagedPlacementToggles() {
           "a verified empty staged setup can visit artwork");
     PhysicalToggle(h);
     const auto state = h.coordinator.GuidedResumeState();
-    Check(PhaseOf(h) == uint8_t(Phase::Setup) && fxe::ReadU32LE(state.data()) == id &&
+    Check(PhaseOf(h) == uint8_t(Phase::Setup) && fxc::ReadU32LE(state.data()) == id &&
               (state[6] & 2U) != 0U && h.coordinator.GetStagedGuidedPlacement() != nullptr &&
               h.coordinator.GetGameHistoryPersistenceState().gameId == before.gameId,
           "physical exit returns to the exact legacy staged target and its confirmation policy");
@@ -190,7 +190,7 @@ void StageCancelCommit() {
     Update(h);
     Check(PhaseOf(h) == uint8_t(Phase::Setup), "setup waits for durable receipt");
     h.stateMachine.HandleBoardObservation(
-        1ULL << 52, duck_coordinator_test::INITIAL_OCCUPANCY ^ (1ULL << 52), fxe::Millis(), 10);
+        1ULL << 52, duck_coordinator_test::INITIAL_OCCUPANCY ^ (1ULL << 52), fxc::Millis(), 10);
     Update(h);
     Check(h.engine.applyMoveCalls == 0, "setup lift cannot become a move");
     Check(h.coordinator.CommandGuidedResume(111, Operation::Commit, true) == Reason::Mismatch,
@@ -199,7 +199,7 @@ void StageCancelCommit() {
           "cancel preserves old game");
     Check(!strcmp(h.engine.Fen(), modules::INITIAL_FEN), "cancel old fen");
     h.stateMachine.HandleBoardObservation(~0ULL, duck_coordinator_test::INITIAL_OCCUPANCY,
-                                          fxe::Millis(), 11);
+                                          fxc::Millis(), 11);
     Update(h);
     Check(h.coordinator.CommandGuidedResume(111, Operation::ConfirmReturn, false) ==
               Reason::IdentityRequired,
@@ -215,15 +215,15 @@ void StageCancelCommit() {
     Check(h.coordinator.CommandGuidedResume(112, Operation::Begin, true) == Reason::Stale,
           "a replay cannot change legacy Setup into an automatic replacement");
     const auto occ = duck_coordinator_test::FenOccupancy(TARGET);
-    h.stateMachine.HandleBoardObservation(~0ULL, occ, fxe::Millis(), 12);
+    h.stateMachine.HandleBoardObservation(~0ULL, occ, fxc::Millis(), 12);
     Update(h);
     Check(h.coordinator.CommandGuidedResume(112, Operation::Commit, false) ==
               Reason::IdentityRequired,
           "matching target cannot prove colors/types");
     Check((h.coordinator.GuidedResumeState()[6] & 2U) != 0 && !h.coordinator.GuidedPlacementNeedsScan(),
           "a legacy Begin retains the final confirmation in its app");
-    h.coordinator.HandleGuidedPlacementButton({modules::UserButton::P1O, fxe::Button::Event::Press});
-    h.coordinator.HandleGuidedPlacementButton({modules::UserButton::P1O, fxe::Button::Event::Release});
+    h.coordinator.HandleGuidedPlacementButton({modules::UserButton::P1O, fxc::Button::Event::Press});
+    h.coordinator.HandleGuidedPlacementButton({modules::UserButton::P1O, fxc::Button::Event::Release});
     h.coordinator.ObserveFreshAcceptedBoardScan(occ);
     Check(PhaseOf(h) == uint8_t(Phase::Setup) && !h.coordinator.GuidedPlacementNeedsScan() &&
               h.coordinator.GetGameHistoryPersistenceState().gameId == before.gameId,
@@ -273,13 +273,13 @@ void TimedOutDrawCanBeReplacedByGuidedPosition() {
     stateMachine.ApplyPhysicalOccupancySnapshot(timedRootOccupancy);
     stateMachine.Tick();
     coordinator.Update();
-    fxe::ManualMillis::AdvanceMs(750U);
+    fxc::ManualMillis::AdvanceMs(750U);
     coordinator.Update();
     stateMachine.HandleSensorChange(52U, false);
     coordinator.Update();
     Check(coordinator.GetGameClock().IsRunning(),
           "guided replacement timeout uses a running physical clock");
-    fxe::ManualMillis::AdvanceMs(60000U);
+    fxc::ManualMillis::AdvanceMs(60000U);
     stateMachine.Tick();
     coordinator.Update();
     const auto timedHistory = coordinator.GetGameHistoryPersistenceState();
@@ -292,7 +292,7 @@ void TimedOutDrawCanBeReplacedByGuidedPosition() {
     wire[0U] = 1U;
     wire[1U] = 1U;
     constexpr uint32_t requestId = 450U;
-    fxe::WriteU32LE(requestId, wire.data() + 3U);
+    fxc::WriteU32LE(requestId, wire.data() + 3U);
     const auto beforeImport = coordinator.GetGameHistoryPersistenceState();
     std::copy(beforeImport.gameId.bytes.begin(), beforeImport.gameId.bytes.end(),
               wire.begin() + 7U);
@@ -311,7 +311,7 @@ void TimedOutDrawCanBeReplacedByGuidedPosition() {
           "guided replacement stages after timeout draw");
     coordinator.Update();
     stateMachine.HandleBoardObservation(~0ULL, replacementOccupancy,
-                                        fxe::Millis(), requestId);
+                                        fxc::Millis(), requestId);
     coordinator.Update();
     stateMachine.ApplyPhysicalOccupancySnapshot(replacementOccupancy);
     stateMachine.ExitPlacementMode();
@@ -341,7 +341,7 @@ void TimedOutDrawCanBeReplacedByGuidedPosition() {
     stateMachine.ExitPlacementMode();
     coordinator.ObserveFreshAcceptedBoardScan(replacementOccupancy);
     coordinator.Update();
-    fxe::ManualMillis::AdvanceMs(750U);
+    fxc::ManualMillis::AdvanceMs(750U);
     coordinator.Update();
     coordinator.UpdateLegalDestinationsMask();
     uint64_t guidedDestinations = 0U;
@@ -355,10 +355,10 @@ void TimedOutDrawCanBeReplacedByGuidedPosition() {
           "guided position starts its fresh clock at first legal pickup");
     stateMachine.HandleSensorChange(43U, true);
     coordinator.Update();
-    fxe::ManualMillis::AdvanceMs(11U);
+    fxc::ManualMillis::AdvanceMs(11U);
     stateMachine.Tick();
     coordinator.Update();
-    fxe::ManualMillis::AdvanceMs(11U);
+    fxc::ManualMillis::AdvanceMs(11U);
     coordinator.Update();
 
     const auto afterFirstMove = coordinator.GetGameHistoryPersistenceState();
@@ -403,7 +403,7 @@ void DurabilityAndAdmission() {
           "archive refusal never freezes active game");
     h.coordinator.SetReplacementAdmissionCallback(nullptr, nullptr);
     Check(h.coordinator.PrepareGuidedResume(b.data(), b.size()), "archive then retry");
-    StaticJsonDocument<fxe::SETTINGS_STORE_JSON_CAPACITY> queued;
+    StaticJsonDocument<fxc::SETTINGS_STORE_JSON_CAPACITY> queued;
     h.settings.SetAsyncSaveRequestCallback([&queued](const JsonDocument& doc) {
         queued.set(doc);
         return true;
@@ -448,7 +448,7 @@ void TerminalDuckRoot() {
     Check(h.coordinator.CommandGuidedResume(500, Operation::Begin, false) == Reason::None,
           "terminal begin");
     Update(h);
-    h.stateMachine.HandleBoardObservation(~0ULL, (1ULL << 60) | (1ULL << 24), fxe::Millis(), 21);
+    h.stateMachine.HandleBoardObservation(~0ULL, (1ULL << 60) | (1ULL << 24), fxc::Millis(), 21);
     Update(h);
     Check(h.coordinator.CommandGuidedResume(500, Operation::Commit, true) == Reason::None,
           "terminal commit");
@@ -463,13 +463,13 @@ void TerminalDuckRoot() {
     Check(reader.Build(capture) && capture.basePly == 0 && capture.transitionCount == 0,
           "terminal branch does not invent capture history");
     const auto original = h.coordinator.GetGameHistoryPersistenceState();
-    h.stateMachine.HandleBoardObservation(~0ULL, 0U, fxe::Millis(), 22U);
+    h.stateMachine.HandleBoardObservation(~0ULL, 0U, fxc::Millis(), 22U);
     PhysicalToggle(h);
     Check(PhaseOf(h) == uint8_t(Phase::Craft) && h.coordinator.Litchcraft().IsActive(),
           "a completed game with an empty physical board visits artwork");
     PhysicalToggle(h);
-    h.stateMachine.HandleBoardObservation(~0ULL, (1ULL << 60) | (1ULL << 24), fxe::Millis(), 99U);
-    fxe::ManualMillis::AdvanceMs(350U);
+    h.stateMachine.HandleBoardObservation(~0ULL, (1ULL << 60) | (1ULL << 24), fxc::Millis(), 99U);
+    fxc::ManualMillis::AdvanceMs(350U);
     h.coordinator.ObserveFreshAcceptedBoardScan((1ULL << 60) | (1ULL << 24));
     Update(h);
     const auto restored = h.coordinator.GetGameHistoryPersistenceState();
@@ -496,7 +496,7 @@ bool KnightDuckTurn(Harness& h, uint64_t& occupancy, uint16_t turn) {
     observe(to[cycle], true);
     uint32_t elapsed = 0, duration = 0;
     if (h.stateMachine.TryGetSettleElapsedAndDurationMs(elapsed, duration)) {
-        fxe::ManualMillis::AdvanceMs(duration - elapsed);
+        fxc::ManualMillis::AdvanceMs(duration - elapsed);
     }
     h.stateMachine.Tick();
     h.coordinator.Update();
@@ -525,12 +525,12 @@ void ImportedCounterBoundaries() {
               "counter begin");
         Update(h);
         uint64_t occupancy = duck_coordinator_test::FenOccupancy(roots[n]) | (UINT64_C(1) << 24);
-        h.stateMachine.HandleBoardObservation(~0ULL, occupancy, fxe::Millis(), 50);
+        h.stateMachine.HandleBoardObservation(~0ULL, occupancy, fxc::Millis(), 50);
         Update(h);
         Check(h.coordinator.CommandGuidedResume(600 + n, Operation::Commit, true) == Reason::None,
               "counter commit");
         Update(h);
-        fxe::ManualMillis::AdvanceMs(20);
+        fxc::ManualMillis::AdvanceMs(20);
         Update(h);
         for (uint16_t turn = 0; turn < (n ? 2 : 129); ++turn) {
             if (!KnightDuckTurn(h, occupancy, turn)) {
@@ -589,7 +589,7 @@ void SaveGenerationExhaustion() {
           "last generation can save held old game");
     Update(restored);
     restored.stateMachine.HandleBoardObservation(~0ULL, duck_coordinator_test::FenOccupancy(TARGET),
-                                                 fxe::Millis(), 70);
+                                                 fxc::Millis(), 70);
     Update(restored);
     Check(restored.coordinator.CommandGuidedResume(801, Operation::Commit, true) == Reason::Storage,
           "generation exhaustion refuses before replacing old game");
@@ -606,7 +606,7 @@ void DelayedStorageFailure() {
     Check(h.coordinator.PrepareGuidedResume(wire.data(), wire.size()), "retry prepare");
     using Admission = modules::SettingsStore::AsyncSaveAdmission;
     Admission admission = Admission::Deferred;
-    StaticJsonDocument<fxe::SETTINGS_STORE_JSON_CAPACITY> queued;
+    StaticJsonDocument<fxc::SETTINGS_STORE_JSON_CAPACITY> queued;
     h.settings.SetAsyncSaveAdmissionCallback([&](const JsonDocument& doc) {
         if (admission == Admission::Accepted)
             queued.set(doc);
@@ -615,7 +615,7 @@ void DelayedStorageFailure() {
     Check(h.coordinator.CommandGuidedResume(700, Operation::Begin, false) == Reason::None,
           "deferred save retains admitted begin");
     for (unsigned i = 0; i < 3; ++i) {
-        fxe::ManualMillis::AdvanceMs(150);
+        fxc::ManualMillis::AdvanceMs(150);
         h.settings.Update();
         Update(h);
     }
@@ -625,7 +625,7 @@ void DelayedStorageFailure() {
     Check(!h.settings.SaveNow(), "queue rejection recorded");
     admission = Admission::Accepted;
     Check(h.settings.SaveNow(), "retry eventually accepted");
-    h.settings.ReportAsyncSaveFailure(fxe::SettingsStoreError::WriteFailed,
+    h.settings.ReportAsyncSaveFailure(fxc::SettingsStoreError::WriteFailed,
                                       modules::SettingsStore::StorageFailureEvidence::Confirmed);
     Update(h);
     Check(PhaseOf(h) == uint8_t(Phase::Saving) &&
@@ -635,10 +635,10 @@ void DelayedStorageFailure() {
     h.coordinator.OnDurableGuidedSnapshot(queued);
     Update(h);
     Check(PhaseOf(h) == uint8_t(Phase::Setup), "actual retry receipt releases setup");
-    StaticJsonDocument<fxe::SETTINGS_STORE_JSON_CAPACITY> old;
+    StaticJsonDocument<fxc::SETTINGS_STORE_JSON_CAPACITY> old;
     old.set(queued);
     h.stateMachine.HandleBoardObservation(~0ULL, duck_coordinator_test::FenOccupancy(TARGET),
-                                          fxe::Millis(), 60);
+                                          fxc::Millis(), 60);
     Update(h);
     Check(h.coordinator.CommandGuidedResume(700, Operation::Commit, true) == Reason::None,
           "commit queues newer generation");
@@ -666,7 +666,7 @@ void StaleAndDuck() {
     Check(PhaseOf(reboot) == uint8_t(Phase::Reconcile), "reboot retains old game held");
     Check(!strcmp(reboot.engine.Fen(), modules::INITIAL_FEN), "uncommitted target not replayed");
     h.stateMachine.HandleBoardObservation(
-        ~0ULL, duck_coordinator_test::INITIAL_OCCUPANCY | (1ULL << 24), fxe::Millis(), 20);
+        ~0ULL, duck_coordinator_test::INITIAL_OCCUPANCY | (1ULL << 24), fxc::Millis(), 20);
     Update(h);
     Check(h.coordinator.CommandGuidedResume(200, Operation::Commit, true) == Reason::None,
           "duck commit");
@@ -714,7 +714,7 @@ void AutomaticPlacementAfterExplicitBegin() {
           "an unhealthy board cannot automatically accept the position");
     health.advice.clocksAllowed = true;
     h.coordinator.SetRuntimeHealthSnapshot(health);
-    StaticJsonDocument<fxe::SETTINGS_STORE_JSON_CAPACITY> queued;
+    StaticJsonDocument<fxc::SETTINGS_STORE_JSON_CAPACITY> queued;
     h.settings.SetAsyncSaveRequestCallback([&queued](const JsonDocument& doc) {
         queued.set(doc);
         return true;
@@ -723,11 +723,11 @@ void AutomaticPlacementAfterExplicitBegin() {
     Update(h);
     const auto branch = h.coordinator.GetGameHistoryPersistenceState();
     Check(PhaseOf(h) == uint8_t(Phase::Saving), "automatic Setup keeps input held until its exact receipt");
-    h.stateMachine.HandleBoardObservation(1U, occupancy ^ 1U, fxe::Millis(), 31);
+    h.stateMachine.HandleBoardObservation(1U, occupancy ^ 1U, fxc::Millis(), 31);
     h.coordinator.OnDurableGuidedSnapshot(queued);
     Update(h);
     Check(PhaseOf(h) == uint8_t(Phase::Saving), "a lift during storage waits for the corrected position");
-    h.stateMachine.HandleBoardObservation(1U, occupancy, fxe::Millis(), 32);
+    h.stateMachine.HandleBoardObservation(1U, occupancy, fxc::Millis(), 32);
     h.coordinator.ObserveFreshAcceptedBoardScan(occupancy);
     Update(h);
     Check(PhaseOf(h) == uint8_t(Phase::Committed) && branch.gameId != before.gameId &&
@@ -749,12 +749,12 @@ void ColdBootDuringHeldDuckTurn() {
     Harness live(path);
     Init(live);
     live.stateMachine.ApplyPhysicalOccupancySnapshot(opening);
-    fxe::ManualMillis::AdvanceMs(200);
+    fxc::ManualMillis::AdvanceMs(200);
     Update(live);
     duck_coordinator_test::Observe(live.stateMachine, e2, opening & ~e2);
     live.coordinator.UpdateLegalDestinationsMask();
     duck_coordinator_test::Observe(live.stateMachine, e4, staged);
-    fxe::ManualMillis::AdvanceMs(10);
+    fxc::ManualMillis::AdvanceMs(10);
     live.stateMachine.Tick();
     live.coordinator.Update();
     Check(live.coordinator.GetDuckTurnPhase() == modules::DuckTurnPhase::DuckRelocation,
@@ -820,7 +820,7 @@ void DiscardRebootedHold() {
           "prepare a noninitial game to suspend");
     Update(original);
     original.stateMachine.HandleBoardObservation(~0ULL, duck_coordinator_test::FenOccupancy(TARGET),
-                                                fxe::Millis(), 91);
+                                                fxc::Millis(), 91);
     Check(original.coordinator.CommandGuidedResume(719, Operation::Commit, true) == Reason::None,
           "install noninitial game");
     Update(original);
@@ -842,7 +842,7 @@ void DiscardRebootedHold() {
     h.coordinator.CommandGuidedResume(hold, discard, false);
     Check(h.coordinator.GetGameHistoryPersistenceState().gameId == old &&
           PhaseOf(h) == uint8_t(Phase::Reconcile), "empty-board probe keeps same game and phase");
-    StaticJsonDocument<fxe::SETTINGS_STORE_JSON_CAPACITY> queued;
+    StaticJsonDocument<fxc::SETTINGS_STORE_JSON_CAPACITY> queued;
     unsigned writes = 0;
     h.settings.SetAsyncSaveRequestCallback([&](const JsonDocument& doc) {
         ++writes;
@@ -864,7 +864,7 @@ void DiscardRebootedHold() {
           h.coordinator.GetGameHistoryPersistenceState().gameId == old &&
           !strcmp(h.engine.Fen(), TARGET) && !h.coordinator.CanEnterLitchcraft(),
           "one candidate write holds original gameplay until its storage receipt");
-    StaticJsonDocument<fxe::SETTINGS_STORE_JSON_CAPACITY> other;
+    StaticJsonDocument<fxc::SETTINGS_STORE_JSON_CAPACITY> other;
     other.set(queued);
     other[modules::guided_resume::HOLD_KEY][0] = hold + 1;
     h.coordinator.OnDurableGuidedSnapshot(other);
@@ -872,7 +872,7 @@ void DiscardRebootedHold() {
     Check(PhaseOf(h) == uint8_t(Phase::Saving) &&
           h.coordinator.GetGameHistoryPersistenceState().gameId == old,
           "a receipt for another hold cannot publish the staged game even at the same generation");
-    h.settings.ReportAsyncSaveFailure(fxe::SettingsStoreError::WriteFailed,
+    h.settings.ReportAsyncSaveFailure(fxc::SettingsStoreError::WriteFailed,
                                       modules::SettingsStore::StorageFailureEvidence::Confirmed);
     Update(h);
     Check(PhaseOf(h) == uint8_t(Phase::Saving) &&
@@ -983,8 +983,8 @@ void CraftWithPlayerTwoAtWhiteEnd() {
 }  // namespace
 int RunGuidedRealEngineTests();
 int main() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000);
     ProvisionalHoldAdmission();
     StageCancelCommit();
     TimedOutDrawCanBeReplacedByGuidedPosition();

@@ -3,7 +3,7 @@
 #include <cstdio>
 
 #include "../support/led_frame_composer_snapshot_adapter.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/led_layout.hpp"
 #include "modules/engine_derived_state.hpp"
 #include "modules/led_frame_composer.hpp"
@@ -119,7 +119,7 @@ int main() {
     std::array<modules::Rgb, modules::EDGE_LED_COUNT> edgeFrame{};
     std::array<modules::Rgb, 64> gridFrame{};
 
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
     runtime::ManualClock clock;
     clock.SetNowMs(0);
 
@@ -159,7 +159,7 @@ int main() {
     // destination, but the physical piece there is already the mover.
     sm.Reset();
     occupiedPhysical.fill(false);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
 
     static constexpr uint8_t CAPTURE_FROM = 36U; // e4
     static constexpr uint8_t CAPTURE_TO = 27U;   // d5
@@ -184,7 +184,7 @@ int main() {
     Check(sm.IsMoveSettlingActive(),
           "capture handoff: physical capture enters settling");
 
-    fxe::ManualMillis::AdvanceMs(2000U);
+    fxc::ManualMillis::AdvanceMs(2000U);
     sm.Tick();
     Check(sm.GetChessInteractionModel().phase.tag ==
               runtime::ChessInteractionPhase::AwaitingAction,
@@ -204,7 +204,7 @@ int main() {
     // restored to d5, the reverse relocation source must not lend the pawn's
     // side to the queen.
     sm.Reset();
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     Check(engine.SetFen("6k1/8/8/3p4/4Q3/8/8/4K3 w - - 0 1"),
           "capture undo: seed rebuilt pre-move engine FEN");
     const uint64_t captureAfter =
@@ -243,7 +243,7 @@ int main() {
     // remains detected. Its own P1 color now fades independently of the CPU
     // mover's directed cue until the physical removal is observed.
     sm.Reset();
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     static constexpr uint8_t CPU_FROM = 12U; // e7 rook
     static constexpr uint8_t CPU_TO = 28U;   // e5
     Check(engine.SetFen("6k1/4r3/8/4Q3/8/8/8/4K3 b - - 0 1"),
@@ -283,7 +283,7 @@ int main() {
     // Restore the quiet-move fixture for the remaining settle checks.
     sm.Reset();
     engine.Reset();
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     sm.SetExpectedOccupancyMask(1ULL << FROM);
     sm.DebugSetPhysicalOccupancyMask(1ULL << FROM);
     occupiedPhysical.fill(false);
@@ -473,7 +473,7 @@ int main() {
                    modules::ui_color_wheel::WheelToRgb(128U)),
                "cpu castle: placed white king keeps the selected physical-end palette");
 
-    fxe::ManualMillis::AdvanceMs(100U);
+    fxc::ManualMillis::AdvanceMs(100U);
     test_support::ComposeWithSnapshot(
         in, sm, derived, &engine, ledFrame, edgeFrame, gridFrame);
     Check(!RgbEq(cpuCastleKingFeedbackEarly,
@@ -504,14 +504,14 @@ int main() {
               !RgbEq(SquareLedAtSquare(ledFrame, WHITE_ROOK_TO),
                      modules::RGB_BLACK),
           "cpu castle: king afterglow and rook settle may overlap");
-    fxe::ManualMillis::AdvanceMs(200U);
+    fxc::ManualMillis::AdvanceMs(200U);
     sm.Tick();
     Check(sm.GetChessInteractionModel().phase.pendingActionToken ==
               cpuCastleActionToken,
           "cpu castle: feedback expiry cannot emit a second action");
 
     // ----- Case 5: MOVE_CONFIRM=5s stretches one progressive visual presentation -----
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     runtime::GameStateMachine settle5Sm(smCfg);
     settle5Sm.Reset();
     settle5Sm.SetMoveConfirmPolicy(5000U, false);
@@ -532,11 +532,11 @@ int main() {
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> settleFrameA{};
     std::array<modules::Rgb, hardware::TOTAL_LED_COUNT> settleFrameB{};
 
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ManualMillis::SetNowMs(100U);
     test_support::ComposeWithSnapshot(
         in, settle5Sm, derived, nullptr,
         settleFrameA, edgeFrame, gridFrame);
-    fxe::ManualMillis::SetNowMs(2100U);
+    fxc::ManualMillis::SetNowMs(2100U);
     test_support::ComposeWithSnapshot(
         in, settle5Sm, derived, nullptr,
         settleFrameB, edgeFrame, gridFrame);
@@ -544,11 +544,11 @@ int main() {
                  SquareLedAtSquare(settleFrameA, TO)),
           "settle_5s visual: early progression does not restart at +2s");
 
-    fxe::ManualMillis::SetNowMs(1900U);
+    fxc::ManualMillis::SetNowMs(1900U);
     test_support::ComposeWithSnapshot(
         in, settle5Sm, derived, nullptr,
         settleFrameA, edgeFrame, gridFrame);
-    fxe::ManualMillis::SetNowMs(3900U);
+    fxc::ManualMillis::SetNowMs(3900U);
     test_support::ComposeWithSnapshot(
         in, settle5Sm, derived, nullptr,
         settleFrameB, edgeFrame, gridFrame);

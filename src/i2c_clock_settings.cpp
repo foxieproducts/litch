@@ -29,12 +29,12 @@ bool TryParse(const std::string_view token, uint32_t& outHz) {
     return true;
 }
 
-uint32_t Read(const fxe::SettingsStore& settings) {
+uint32_t Read(const fxc::SettingsStore& settings) {
     const uint32_t hz = settings.ReadValue(SETTING_KEY, DEFAULT_CLOCK_HZ);
     return IsSupported(hz) ? hz : DEFAULT_CLOCK_HZ;
 }
 
-bool TrySelect(fxe::SettingsStore& settings,
+bool TrySelect(fxc::SettingsStore& settings,
                const std::string_view token,
                uint32_t& outHz) {
     uint32_t hz = 0U;

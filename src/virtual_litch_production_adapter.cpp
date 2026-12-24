@@ -8,7 +8,7 @@
 #include <utility>
 
 #include "virtual_litch_session_internal.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/button_manager.hpp"
 #include "hardware/user_input_timing.hpp"
 #include "modules/button_event_transform.hpp"
@@ -66,8 +66,8 @@ modules::UserButton LogicalButtonFor(
     return modules::UserButton::None;
 }
 
-fxe::Button::Config ButtonConfig(const modules::UserButton button) {
-    fxe::Button::Config config;
+fxc::Button::Config ButtonConfig(const modules::UserButton button) {
+    fxc::Button::Config config;
     config.debounceMs = 20U;
     config.canRepeat = modules::IsDpadButton(button);
     if (config.canRepeat) {
@@ -104,7 +104,7 @@ class VirtualLitchSession::Impl final {
                   asyncThinkWorkerOverride) {
         session.SetBenchmarkRawControlsIdleProbe(this, [](void* context) {
             const auto& self = *static_cast<Impl*>(context);
-            for (const bool down : self.rawDown) if (down) return false;
+            for (const bool down : self.rawDown.Values()) if (down) return false;
             return true;
         });
         ResetRawButtons();
@@ -142,9 +142,9 @@ class VirtualLitchSession::Impl final {
                 ? CONTROLS_PER_OWNER
                 : 0U;
         const uint8_t controlIndex = wireButton > 4U ? wireButton - 1U : wireButton;
-        if (session.GuidedPlacementOwnsButtons() && rawDown[ownerOffset + controlIndex] != down)
+        if (session.GuidedPlacementOwnsButtons() && rawDown.Values()[ownerOffset + controlIndex] != down)
             buttons.FeedEdge(ownerOffset + controlIndex, down, session.NowMs());
-        rawDown[ownerOffset + controlIndex] = down;
+        rawDown.Write(ownerOffset + controlIndex, down);
         return PollButtons();
     }
 
@@ -209,7 +209,7 @@ class VirtualLitchSession::Impl final {
     }
 
     void ResetRawButtons() {
-        rawDown.fill(false);
+        rawDown.Clear();
         controlsRotate = session.ControlBanksSwapped();
         hallRotate = session.HallRotate();
         ConfigureButtons(false);
@@ -233,9 +233,7 @@ class VirtualLitchSession::Impl final {
     }
 
     void ConfigureButtons(const bool seedRawDown) {
-        fxe::ScopedMillisProviderOverride timeOverride(
-            &fxe::ManualMillisProvider);
-        fxe::ManualMillis::SetNowMs(session.NowMs());
+        fxc::simulation::ScopedTime timeOverride(session.NowMs());
         for (size_t index = 0U; index < CONTROL_COUNT; ++index) {
             const uint8_t physicalOwner =
                 index < CONTROLS_PER_OWNER
@@ -247,7 +245,7 @@ class VirtualLitchSession::Impl final {
                         ? index % CONTROLS_PER_OWNER : index % CONTROLS_PER_OWNER + 1U);
             modules::ButtonEvent mapped{
                 LogicalButtonFor(physicalOwner, physicalButton),
-                fxe::Button::Event::Press,
+                fxc::Button::Event::Press,
                 physicalOwner == VIRTUAL_LITCH_OWNER_P2
                     ? modules::UiOwner::P2
                     : modules::UiOwner::P1,
@@ -259,17 +257,15 @@ class VirtualLitchSession::Impl final {
                 mapped.button,
                 mapped.owner,
                 config,
-                fxe::Button::DetectionFn(
-                    [this, index]() { return rawDown[index]; }),
+                fxc::Button::DetectionFn(
+                    [this, index]() { return rawDown.Values()[index]; }),
                 seedRawDown);
         }
         buttons.Begin();
     }
 
     virtual_litch_result PollButtons() {
-        fxe::ScopedMillisProviderOverride timeOverride(
-            &fxe::ManualMillisProvider);
-        fxe::ManualMillis::SetNowMs(session.NowMs());
+        fxc::simulation::ScopedTime timeOverride(session.NowMs());
         const bool timedPlacement = session.GuidedPlacementOwnsButtons();
         if (timedPlacement) buttons.AdvanceTo(session.NowMs());
         else buttons.Update();
@@ -292,7 +288,7 @@ class VirtualLitchSession::Impl final {
 
     virtual_litch_internal::Session session;
     hardware::ButtonManager<CONTROL_COUNT> buttons;
-    std::array<bool, CONTROL_COUNT> rawDown{};
+    fxc::simulation::SignalBank<bool, CONTROL_COUNT> rawDown;
     uint64_t physicalHallMask = 0ULL;
     bool controlsRotate = false;
     bool hallRotate = false;
@@ -404,9 +400,6 @@ virtual_litch_result VirtualLitchSession::Advance(const uint32_t deltaMs) {
 }
 
 void VirtualLitchSession::ObserveMotionSample(const hardware::Lis2dw12Sample& sample) {
-    fxe::ScopedMillisProviderOverride timeOverride(
-        &fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(m_impl->session.NowMs());
     m_impl->session.ObserveMotionSample(sample);
 }
 

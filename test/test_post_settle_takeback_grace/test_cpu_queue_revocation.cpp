@@ -1,7 +1,7 @@
 #include "bounded_hint_engine.hpp"
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
 #include "modules/settings_store.hpp"
@@ -24,7 +24,7 @@ void TestCanceledCpuQueueDoesNotReviveOldGrace() {
     constexpr const char* path =
         "build/test_takeback_cpu_queue_revocation.json";
     (void)std::remove(path);
-    fxe::ManualMillis::SetNowMs(80000U);
+    fxc::ManualMillis::SetNowMs(80000U);
 
     modules::SettingsStoreConfig settingsConfig;
     settingsConfig.path = path;
@@ -49,7 +49,7 @@ void TestCanceledCpuQueueDoesNotReviveOldGrace() {
     stateMachine.HandleSensorChange(52U, false);
     coordinator.UpdateLegalDestinationsMask();
     stateMachine.HandleSensorChange(44U, true);
-    fxe::ManualMillis::AdvanceMs(11U);
+    fxc::ManualMillis::AdvanceMs(11U);
     stateMachine.Tick();
     coordinator.Update();
     Check(coordinator.GetUndoHistoryMoveCount() == 1U,
@@ -57,7 +57,7 @@ void TestCanceledCpuQueueDoesNotReviveOldGrace() {
 
     settings.Doc()["VS_CPU_LEVEL"] = 1U;
     settings.NotifyDocChanged();
-    fxe::ManualMillis::AdvanceMs(21U);
+    fxc::ManualMillis::AdvanceMs(21U);
     stateMachine.Tick();
     coordinator.Update();
     Check(stateMachine.HasQueuedCpuMove(),
@@ -73,7 +73,7 @@ void TestCanceledCpuQueueDoesNotReviveOldGrace() {
         stateMachine, coordinator);
     const uint64_t forward = stateMachine.GetExpectedOccupancyMask();
     dispatcher.DispatchBoardObservation(runtime::BoardObservationEvent{
-        fxe::Millis(),
+        fxc::Millis(),
         stateMachine.GetLastBoardObservationSequence() + 1U,
         1ULL << 44U,
         forward & ~(1ULL << 44U)});

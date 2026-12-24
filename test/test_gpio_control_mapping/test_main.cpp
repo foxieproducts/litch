@@ -1,7 +1,7 @@
 #include <array>
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/quick_settings_overlay_controller.hpp"
 #include "firmware/hardware_test_mode.hpp"
 #include "firmware/manufacturing_test_led_frame.hpp"
@@ -41,7 +41,7 @@ void Check(const bool ok, const char* message) {
 void CheckUnusedContacts(const hardware::BoardRevision revision) {
     using namespace gpio_control_mapping_fixture;
     rawDown.fill(false); reads.fill(0U); modes.fill(0U);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     hardware::MappingFixtureGpioUserInput input;
     input.ConfigureHardwareProfile(hardware::BoardHardwareProfileFor(revision));
     input.Begin();
@@ -49,16 +49,16 @@ void CheckUnusedContacts(const hardware::BoardRevision revision) {
     rawDown[8U] = rawDown[unusedP2] = true;
     modules::ButtonEvent event;
     for (uint8_t step=0U;step<10U;++step) {
-        fxe::ManualMillis::AdvanceMs(20U);
+        fxc::ManualMillis::AdvanceMs(20U);
         Check(!input.TryReadButtonEvent(event), "unused physical contacts emit no events");
     }
     Check(reads[8U]==0U && reads[unusedP2]==0U && modes[8U]==0U && modes[unusedP2]==0U &&
               input.AreCachedControlsReleased(),
           "shipping GPIO owner neither configures nor samples unused contacts or counts them as held");
     rawDown[7U] = true;
-    fxe::ManualMillis::AdvanceMs(1U);
+    fxc::ManualMillis::AdvanceMs(1U);
     (void)input.TryReadButtonEvent(event);
-    fxe::ManualMillis::AdvanceMs(20U);
+    fxc::ManualMillis::AdvanceMs(20U);
     const bool admitted = input.TryReadButtonEvent(event) && event.button==modules::UserButton::Up;
     Check(admitted, "held unused contacts cannot suppress a real directional action");
     std::printf("[UNUSED_CONTACT_GPIO] revision=%u unused_reads=%u,%u unused_modes=%u,%u real_up=%u\n",
@@ -72,7 +72,7 @@ void CheckContacts(const hardware::BoardRevision revision,
     using modules::QuickSettingsActionType;
     using namespace gpio_control_mapping_fixture;
     rawDown.fill(false);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ManualMillis::SetNowMs(0U);
     hardware::MappingFixtureGpioUserInput input;
     input.ConfigureHardwareProfile(hardware::BoardHardwareProfileFor(revision));
     input.SetRotate180(rotateOwners);
@@ -101,14 +101,14 @@ void CheckContacts(const hardware::BoardRevision revision,
         for (size_t direction = 0U; direction < pins.size(); ++direction) {
             modules::ButtonEvent event;
             const bool sideways = direction >= 2U;
-            if (sideways) fxe::ManualMillis::AdvanceMs(250U);
+            if (sideways) fxc::ManualMillis::AdvanceMs(250U);
             rawDown[pins[direction]] = true;
-            fxe::ManualMillis::AdvanceMs(1U);
+            fxc::ManualMillis::AdvanceMs(1U);
             Check(!input.TryReadButtonEvent(event), "raw contact waits for debounce");
-            fxe::ManualMillis::AdvanceMs(20U);
+            fxc::ManualMillis::AdvanceMs(20U);
             const bool pressed = input.TryReadButtonEvent(event);
             Check(pressed && event.button == buttons[direction] &&
-                      event.owner == owner && event.event == fxe::Button::Event::Press,
+                      event.owner == owner && event.event == fxc::Button::Event::Press,
                   "PCB contact produces the user-local direction and current owner");
             modules::QuickSettingsAction action;
             Check(pressed && menu.HandleButtonEvent(event, true, action) &&
@@ -116,27 +116,27 @@ void CheckContacts(const hardware::BoardRevision revision,
                   "actual GPIO Press immediately adjusts or selects the mapped direction");
             Check(!input.TryReadButtonEvent(event), "one contact admits exactly one press");
             const auto repeatAction = sideways ? QuickSettingsActionType::None : actions[direction];
-            fxe::ManualMillis::AdvanceMs(249U);
+            fxc::ManualMillis::AdvanceMs(249U);
             Check(!input.TryReadButtonEvent(event), "249ms hold has no input repeat");
-            fxe::ManualMillis::AdvanceMs(1U);
-            Check(input.TryReadButtonEvent(event) && event.event == fxe::Button::Event::Repeat &&
+            fxc::ManualMillis::AdvanceMs(1U);
+            Check(input.TryReadButtonEvent(event) && event.event == fxc::Button::Event::Repeat &&
                       event.button == buttons[direction] && event.owner == owner &&
                       menu.HandleButtonEvent(event, true, action) && action.type == repeatAction,
                   "actual GPIO first Repeat adjusts vertically and never selects sideways");
             const uint32_t repeatRateMs = sideways ? 50U : 19U;
-            fxe::ManualMillis::AdvanceMs(repeatRateMs - 1U);
+            fxc::ManualMillis::AdvanceMs(repeatRateMs - 1U);
             Check(!input.TryReadButtonEvent(event), "held contact does not repeat before its normal cadence");
-            fxe::ManualMillis::AdvanceMs(1U);
-            Check(input.TryReadButtonEvent(event) && event.event == fxe::Button::Event::Repeat &&
+            fxc::ManualMillis::AdvanceMs(1U);
+            Check(input.TryReadButtonEvent(event) && event.event == fxc::Button::Event::Repeat &&
                       event.button == buttons[direction] && event.owner == owner &&
                       menu.HandleButtonEvent(event, true, action) && action.type == repeatAction,
                   "later GPIO Repeat preserves vertical mapping without repeated side selection");
             rawDown[pins[direction]] = false;
-            fxe::ManualMillis::AdvanceMs(1U);
+            fxc::ManualMillis::AdvanceMs(1U);
             Check(!input.TryReadButtonEvent(event), "release waits for debounce");
-            fxe::ManualMillis::AdvanceMs(20U);
+            fxc::ManualMillis::AdvanceMs(20U);
             Check(input.TryReadButtonEvent(event) &&
-                      event.event == fxe::Button::Event::Release &&
+                      event.event == fxc::Button::Event::Release &&
                       event.button == buttons[direction] && event.owner == owner,
                   "release retains contact identity without a delayed action");
             Check(menu.HandleButtonEvent(event, true, action) && action.type == QuickSettingsActionType::None,
@@ -152,29 +152,29 @@ void CheckContacts(const hardware::BoardRevision revision,
 
             for (const uint32_t guardAgeMs : {239U, 250U}) {
                 rawDown[pins[direction]] = true;
-                fxe::ManualMillis::AdvanceMs(1U);
+                fxc::ManualMillis::AdvanceMs(1U);
                 Check(!input.TryReadButtonEvent(event), "guard trigger waits for GPIO debounce");
-                fxe::ManualMillis::AdvanceMs(20U);
+                fxc::ManualMillis::AdvanceMs(20U);
                 Check(input.TryReadButtonEvent(event) && event.button == buttons[direction] &&
-                          event.owner == owner && event.event == fxe::Button::Event::Press &&
+                          event.owner == owner && event.event == fxc::Button::Event::Press &&
                           menu.HandleButtonEvent(event, true, action) && action.type == actions[direction],
                       "mapped vertical Press starts the side guard");
                 rawDown[pins[direction]] = false;
-                fxe::ManualMillis::AdvanceMs(1U);
+                fxc::ManualMillis::AdvanceMs(1U);
                 Check(!input.TryReadButtonEvent(event), "guard trigger release waits for debounce");
-                fxe::ManualMillis::AdvanceMs(20U);
-                Check(input.TryReadButtonEvent(event) && event.event == fxe::Button::Event::Release &&
+                fxc::ManualMillis::AdvanceMs(20U);
+                Check(input.TryReadButtonEvent(event) && event.event == fxc::Button::Event::Release &&
                           menu.HandleButtonEvent(event, true, action) && action.type == QuickSettingsActionType::None,
                       "vertical release retains the guard without another adjustment");
                 // The release consumed 21ms; the fresh side debounce consumes 20ms.
-                fxe::ManualMillis::AdvanceMs(guardAgeMs - 41U);
+                fxc::ManualMillis::AdvanceMs(guardAgeMs - 41U);
                 rawDown[pins[3U]] = true;
                 Check(!input.TryReadButtonEvent(event), "guarded side Press waits for GPIO debounce");
-                fxe::ManualMillis::AdvanceMs(20U);
+                fxc::ManualMillis::AdvanceMs(20U);
                 const auto expected = guardAgeMs < 250U ? QuickSettingsActionType::None
                                                         : QuickSettingsActionType::SelectNext;
                 Check(input.TryReadButtonEvent(event) && event.button == UserButton::Right &&
-                          event.owner == owner && event.event == fxe::Button::Event::Press &&
+                          event.owner == owner && event.event == fxc::Button::Event::Press &&
                           menu.HandleButtonEvent(event, true, action) && action.type == expected,
                       "mapped GPIO side Press is rejected at 239ms and accepted at 250ms after vertical input");
                 std::printf("[GPIO_GUARD_CHECKPOINT] revision=%u physical_bank=%s owner_swap=%u "
@@ -182,15 +182,15 @@ void CheckContacts(const hardware::BoardRevision revision,
                             static_cast<unsigned>(revision), physicalP2 ? "P2" : "P1", rotateOwners,
                             pins[direction], pins[3U], guardAgeMs,
                             static_cast<unsigned>(action.type), static_cast<unsigned>(expected));
-                fxe::ManualMillis::AdvanceMs(250U);
-                Check(input.TryReadButtonEvent(event) && event.event == fxe::Button::Event::Repeat &&
+                fxc::ManualMillis::AdvanceMs(250U);
+                Check(input.TryReadButtonEvent(event) && event.event == fxc::Button::Event::Repeat &&
                           menu.HandleButtonEvent(event, true, action) && action.type == QuickSettingsActionType::None,
                       "mapped held side cannot select or replay an ignored Press after guard expiry");
                 rawDown[pins[3U]] = false;
-                fxe::ManualMillis::AdvanceMs(1U);
+                fxc::ManualMillis::AdvanceMs(1U);
                 Check(!input.TryReadButtonEvent(event), "guarded side release waits for debounce");
-                fxe::ManualMillis::AdvanceMs(20U);
-                Check(input.TryReadButtonEvent(event) && event.event == fxe::Button::Event::Release &&
+                fxc::ManualMillis::AdvanceMs(20U);
+                Check(input.TryReadButtonEvent(event) && event.event == fxc::Button::Event::Release &&
                           menu.HandleButtonEvent(event, true, action) && action.type == QuickSettingsActionType::None,
                       "guarded side release adds no selection");
             }
@@ -200,18 +200,18 @@ void CheckContacts(const hardware::BoardRevision revision,
 void CheckFactoryContacts(const hardware::BoardRevision revision) {
     using namespace gpio_control_mapping_fixture;
     using B=modules::UserButton;using O=modules::UiOwner;
-    rawDown.fill(false);fxe::ManualMillis::SetNowMs(0U);
+    rawDown.fill(false);fxc::ManualMillis::SetNowMs(0U);
     hardware::MappingFixtureGpioUserInput input;input.ConfigureHardwareProfile(hardware::BoardHardwareProfileFor(revision));input.SetRotate180(false);input.Begin();
     firmware::HardwareTestMode mode;mode.Enter(revision,0U);
     mode.ReportLightSensorLinks(true,true,0U);
     if(hardware::HasFourLedSquares(revision))mode.ReportMotionPresence(true,0U);
     const auto edge=[&](unsigned pin,bool down){
-        modules::ButtonEvent e;rawDown[pin]=down;fxe::ManualMillis::AdvanceMs(1U);(void)input.TryReadButtonEvent(e);fxe::ManualMillis::AdvanceMs(20U);
-        const bool got=input.TryReadButtonEvent(e);Check(got,"factory entry uses real shipping GPIO debounce");if(got)mode.OnButtonEvent(e,fxe::Millis());
+        modules::ButtonEvent e;rawDown[pin]=down;fxc::ManualMillis::AdvanceMs(1U);(void)input.TryReadButtonEvent(e);fxc::ManualMillis::AdvanceMs(20U);
+        const bool got=input.TryReadButtonEvent(e);Check(got,"factory entry uses real shipping GPIO debounce");if(got)mode.OnButtonEvent(e,fxc::Millis());
     };
     for(unsigned field=0U;field<4U;++field){edge(10U,true);edge(10U,false);}
     struct Hall final:modules::IBoardInput{uint64_t occupied=UINT64_MAX;bool TryReadSnapshot(uint64_t& out)override{out=occupied;return true;}bool TryReadDelta(modules::SquareDelta&)override{return false;}void Resync()override{}} hall;
-    mode.UpdateSensors(hall,fxe::Millis());hall.occupied=0ULL;mode.UpdateSensors(hall,fxe::Millis());edge(10U,true);edge(10U,false);
+    mode.UpdateSensors(hall,fxc::Millis());hall.occupied=0ULL;mode.UpdateSensors(hall,fxc::Millis());edge(10U,true);edge(10U,false);
     Check(mode.GetStep()==firmware::HardwareTestMode::Step::Buttons,"shipping GPIO navigation reaches actual factory Buttons renderer");
     constexpr uint8_t footprints[12][2]={{35U,36U},{59U,60U},{50U,42U},{53U,45U},{57U,255U},{62U,255U},
         {27U,28U},{3U,4U},{13U,21U},{10U,18U},{6U,255U},{1U,255U}};
@@ -222,9 +222,9 @@ void CheckFactoryContacts(const hardware::BoardRevision revision) {
         const auto& pins=bank?p2:p1;const O owner=bank?O::P2:O::P1;
         const std::array<B,6U> names{B::Up,B::Down,B::Left,B::Right,bank?B::P2X:B::P1X,bank?B::P2O:B::P1O};
         for(unsigned c=0U;c<6U;++c){
-            modules::ButtonEvent e;rawDown[pins[c]]=true;fxe::ManualMillis::AdvanceMs(1U);(void)input.TryReadButtonEvent(e);fxe::ManualMillis::AdvanceMs(20U);
-            const bool press=input.TryReadButtonEvent(e);Check(press&&e.button==names[c]&&e.owner==owner&&e.event==fxe::Button::Event::Press,"independent GPIO pad/net expectation reaches exact factory button and end");
-            if(press)mode.OnButtonEvent(e,fxe::Millis());
+            modules::ButtonEvent e;rawDown[pins[c]]=true;fxc::ManualMillis::AdvanceMs(1U);(void)input.TryReadButtonEvent(e);fxc::ManualMillis::AdvanceMs(20U);
+            const bool press=input.TryReadButtonEvent(e);Check(press&&e.button==names[c]&&e.owner==owner&&e.event==fxc::Button::Event::Press,"independent GPIO pad/net expectation reaches exact factory button and end");
+            if(press)mode.OnButtonEvent(e,fxc::Millis());
             firmware::ManufacturingTestFrameInputs frameInput;frameInput.revision=revision;frameInput.step=mode.GetStep();frameInput.progress=mode.GetProgress();
             const auto frame=firmware::ComposeManufacturingTestLedFrame(frameInput);const auto topology=hardware::BoardLedTopologyFor(revision);
             bool correct=true;for(uint8_t square:footprints[bank*6U+c])if(square<64U){
@@ -234,9 +234,9 @@ void CheckFactoryContacts(const hardware::BoardRevision revision) {
             }
             Check(correct,"actual independently named GPIO contact lights both outward square LEDs in its player-facing factory footprint");
             std::printf("[GPIO_FACTORY_FOOTPRINT] revision=%u bank=%u gpio=%u control=%u squares=%u/%u side_slots=0/2 pair=%u pieces_dark=%u\n",unsigned(revision),bank+1U,pins[c],unsigned(names[c]),footprints[bank*6U+c][0],footprints[bank*6U+c][1],correct,correct);
-            rawDown[pins[c]]=false;fxe::ManualMillis::AdvanceMs(1U);(void)input.TryReadButtonEvent(e);fxe::ManualMillis::AdvanceMs(20U);
-            const bool release=input.TryReadButtonEvent(e);Check(release&&e.owner==owner&&e.event==fxe::Button::Event::Release,"actual factory contact release retains independent physical end");
-            if(release)mode.OnButtonEvent(e,fxe::Millis());
+            rawDown[pins[c]]=false;fxc::ManualMillis::AdvanceMs(1U);(void)input.TryReadButtonEvent(e);fxc::ManualMillis::AdvanceMs(20U);
+            const bool release=input.TryReadButtonEvent(e);Check(release&&e.owner==owner&&e.event==fxc::Button::Event::Release,"actual factory contact release retains independent physical end");
+            if(release)mode.OnButtonEvent(e,fxc::Millis());
             frameInput.step=mode.GetStep();frameInput.progress=mode.GetProgress();const auto releasedFrame=firmware::ComposeManufacturingTestLedFrame(frameInput);
             bool off=true;for(uint8_t square:footprints[bank*6U+c])if(square<64U)for(uint8_t side:{0U,2U}){
                 const auto pixel=releasedFrame[square*topology.physicalLedsPerSquare+side];off&=c<4U||mode.GetStep()!=firmware::HardwareTestMode::Step::Buttons?!pixel.r&&!pixel.g&&!pixel.b:pixel.r==0U&&pixel.g>0U&&pixel.b==0U;
@@ -251,7 +251,7 @@ void CheckFactoryContacts(const hardware::BoardRevision revision) {
 }
 
 int main() {
-    fxe::ScopedMillisProviderOverride clock{&fxe::ManualMillisProvider};
+    fxc::ScopedMillisProviderOverride clock{&fxc::ManualMillisProvider};
     for (const auto revision:{hardware::BoardRevision::V2S3,hardware::BoardRevision::V3S3,hardware::BoardRevision::V3_3S3})
         CheckUnusedContacts(revision);
     for (const auto revision : {hardware::BoardRevision::V2S3,

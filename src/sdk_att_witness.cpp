@@ -154,7 +154,7 @@ extern "C" void LitchSdkAclRead(LitchSdkAclSnapshot* output) {
 
 #if defined(LITCH_ESP32S3)
 namespace modules {
-void PrintSdkAttDiagnostics(fxe::Console& console) {
+void PrintSdkAttDiagnostics(fxc::Console& console) {
     LitchSdkAttSnapshot snapshot{};
     LitchSdkAttRead(&snapshot);
     console.PrintLn(

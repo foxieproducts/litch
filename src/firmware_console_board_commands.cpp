@@ -7,7 +7,7 @@
 #include "firmware/firmware_internal.hpp"
 #include "firmware/power_runtime_health.hpp"
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 #include "hardware/gpio_diagnostics.hpp"
 #include "modules/led_power_envelope.hpp"
@@ -110,7 +110,7 @@ bool LedPowerCommand(Console& console, const Console::Args& args) {
         console.PrintLn("ledpower: stop comptest before changing protection"); return false;
     }
     if (sub == "clear") {
-        if (!ClearLedPowerProtectionLatch(sys, fxe::Millis())) {
+        if (!ClearLedPowerProtectionLatch(sys, fxc::Millis())) {
             console.PrintLn(
                 "ledpower: protection remains latched; fresh S3 CC sample unavailable");
             return false;
@@ -122,14 +122,14 @@ bool LedPowerCommand(Console& console, const Console::Args& args) {
         runtime::RuntimeHealthFact fact;
         if (firmware::MakeBrownoutRuntimeHealthFact(
                 IsLedBrownoutLimitLatched(sys.settings),
-                fxe::Millis(),
+                fxc::Millis(),
                 fact)) {
             (void)ApplyRuntimeHealthFactAndForward(sys, fact);
         }
     }
 
     if (sub != "clear") {
-        RefreshLedPowerSourceStatus(sys, fxe::Millis(), true);
+        RefreshLedPowerSourceStatus(sys, fxc::Millis(), true);
     }
     sys.ledPowerLimitMa = GetActiveLedCurrentLimitMa(sys);
     const uint16_t fixedSystemMa = GetFixedSystemCurrentMa();
@@ -326,7 +326,7 @@ bool BoardCommand(Console& console, const Console::Args& args) {
         const bool includeAmbient = hardware::HW_HAS_LIGHT_SENSORS && (ambientFlag != 0U);
         const uint32_t durationMs = static_cast<uint32_t>(durationSeconds) * 1000U;
         const uint32_t startI2cErrors = sys.boardInput.GetI2cErrorCount();
-        const uint32_t startMs = fxe::Millis();
+        const uint32_t startMs = fxc::Millis();
         uint32_t nextProgressMs = startMs + 1000U;
 
         uint32_t iterations = 0;
@@ -348,9 +348,9 @@ bool BoardCommand(Console& console, const Console::Args& args) {
         // above-default LED load before normal CC monitoring pauses.
         ResetUsbCcSourceAuthorization(sys);
 
-        while ((fxe::Millis() - startMs) < durationMs) {
+        while ((fxc::Millis() - startMs) < durationMs) {
             runtime::RunDiagnosticIteration([&]() {
-                const uint32_t nowMs = fxe::Millis();
+                const uint32_t nowMs = fxc::Millis();
                 uint64_t occ64 = 0;
                 if (sys.boardInput.TryReadSnapshot(occ64)) {
                     ++snapshotOkCount;

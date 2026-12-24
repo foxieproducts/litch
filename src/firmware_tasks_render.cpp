@@ -24,7 +24,7 @@ void WakeArtwork(void* context, const bool playing, const uint32_t session,
 }
 void CaptureTest(FirmwareSystem& sys, firmware::ManufacturingLedPresentation& test) {
     auto& in = test.inputs;
-    const uint32_t now = fxe::Millis();
+    const uint32_t now = fxc::Millis();
     in.revision = sys.runtimeHardware.resolved.revision;
     in.step = sys.hardwareTest.GetStep();
     in.stepElapsedMs = sys.hardwareTest.GetStepElapsedMs(now);
@@ -90,7 +90,7 @@ void ConsumeLedPresentation(FirmwareSystem& sys) {
         sys.bootDisplay.SynchronizePresentation(shown.boot);
     sys.gamePersistence.Litchcraft().ApplyPresentationFeedback(shown.artwork);
     if (!sys.bootFirstNonzeroRenderLogged) RecordBootRenderReturn(sys,
-        fxe::ElapsedTime(shown.frameStartedMs), shown.brightnessScale256);
+        fxc::ElapsedTime(shown.frameStartedMs), shown.brightnessScale256);
 }
 
 bool StartupPresentationComplete(const FirmwareSystem& sys) {
@@ -102,7 +102,7 @@ bool StartupPresentationComplete(const FirmwareSystem& sys) {
 firmware::LedRenderAttemptResult RenderLeds(const bool waitForCompletion) {
     auto& sys = GetSystem();
     ConsumeLedPresentation(sys);
-    const uint32_t nowMs = fxe::Millis();
+    const uint32_t nowMs = fxc::Millis();
     auto& bootArtwork = sys.gamePersistence.Litchcraft();
     if (sys.stateMachine.IsGuidedSetupHold() && !bootArtwork.IsActive() &&
         (sys.bootDisplay.IsPending() || sys.bootDisplay.IsActive())) {
@@ -160,7 +160,7 @@ firmware::LedRenderAttemptResult RenderLeds(const bool waitForCompletion) {
     const uint32_t boardObservationSequence =
         sys.stateMachine.GetLastBoardObservationSequence();
     const bool setupCompletionActive =
-        sys.edgeCue.Current(fxe::Millis()).kind ==
+        sys.edgeCue.Current(fxc::Millis()).kind ==
         modules::EdgeLedCueKind::SetupComplete;
     if (((sys.menuOverlay.IsActive() &&
           sys.menuOverlay.PreservesTurnIndicator()) ||
@@ -188,7 +188,7 @@ firmware::LedRenderAttemptResult RenderLeds(const bool waitForCompletion) {
             if (event == modules::SetupPresentationEvent::Ready) {
                 sys.edgeCue.Show(modules::EdgeLedCueKind::SetupComplete,
                                  modules::UiOwner::None,
-                                 fxe::Millis());
+                                 fxc::Millis());
                 sys.setupPresentationObservationSequence =
                     boardObservationSequence;
                 sys.setupPresentationObservationValid = true;
@@ -286,6 +286,7 @@ firmware::LedRenderAttemptResult RenderLeds(const bool waitForCompletion) {
     inputs.beginnerModeP2Enabled = sys.beginnerModeController.IsEffective(modules::UiOwner::P2);
     if (sys.sleep.GetState() != firmware::SleepState::Awake) sys.boardStylePreview.Cancel();
     game.stylePreview = sys.boardStylePreview.Capture(inputs);
+    game.newGameCueStart = sys.gamePersistence.NewGameCueStart();
     presentation.settings = modules::led_frame_composer::CaptureComposeSettings(sys.settings);
     presentation.positionRevision = sys.stateMachine.GetChessInteractionModel().acknowledged.revision;
     presentation.physicalOccupiedMask = interactionSnapshot.board.physicalOccupiedMask;

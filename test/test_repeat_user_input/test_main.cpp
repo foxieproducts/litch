@@ -1,8 +1,8 @@
 #include <array>
 #include <cstdio>
 
-#include "foxie_embedded/button.hpp"
-#include "foxie_embedded/millis.hpp"
+#include "fxc/button.hpp"
+#include "fxc/millis.hpp"
 #include "hardware/user_input_timing.hpp"
 
 namespace {
@@ -28,10 +28,10 @@ void CheckEqInt(const int got, const int want, const char* msg) {
 }
 
 struct CaptureSink {
-    std::array<fxe::Button::Event, 16> events{};
+    std::array<fxc::Button::Event, 16> events{};
     size_t count = 0;
 
-    void Push(const fxe::Button::Event evt) {
+    void Push(const fxc::Button::Event evt) {
         if (count >= events.size()) {
             return;
         }
@@ -43,52 +43,52 @@ struct CaptureSink {
 
 int main() {
     std::puts("[REPEAT_USER_INPUT] start");
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
 
     // Case 1: Held button produces Repeat events after delay.
     {
         CaptureSink sink;
-        fxe::Button btn;
+        fxc::Button btn;
         bool rawDown = false;
 
-        fxe::Button::Config cfg;
+        fxc::Button::Config cfg;
         cfg.debounceMs = 0;
         cfg.canRepeat = true;
         cfg.beforeRepeatMs = hardware::user_input_timing::DPAD_BEFORE_REPEAT_MS;
         cfg.repeatRateMs = hardware::user_input_timing::DPAD_VALUE_REPEAT_RATE_MS;
         cfg.longHoldMs = 0;
-        cfg.onEvent = [&sink](const fxe::Button::Event evt) { sink.Push(evt); };
+        cfg.onEvent = [&sink](const fxc::Button::Event evt) { sink.Push(evt); };
 
         btn.SetConfig(cfg);
         btn.SetDetectionFn([&rawDown]() { return rawDown; });
-        fxe::ManualMillis::SetNowMs(0);
+        fxc::ManualMillis::SetNowMs(0);
         btn.Reset();
 
-        fxe::ManualMillis::SetNowMs(0);
+        fxc::ManualMillis::SetNowMs(0);
         rawDown = true;
         btn.Update(); // Press
-        fxe::ManualMillis::SetNowMs(100);
+        fxc::ManualMillis::SetNowMs(100);
         rawDown = true;
         btn.Update(); // nothing
-        fxe::ManualMillis::SetNowMs(250);
+        fxc::ManualMillis::SetNowMs(250);
         rawDown = true;
         btn.Update(); // Repeat
-        fxe::ManualMillis::SetNowMs(274);
+        fxc::ManualMillis::SetNowMs(274);
         rawDown = true;
         btn.Update(); // nothing
-        fxe::ManualMillis::SetNowMs(275);
+        fxc::ManualMillis::SetNowMs(275);
         rawDown = true;
         btn.Update(); // Repeat
-        fxe::ManualMillis::SetNowMs(500);
+        fxc::ManualMillis::SetNowMs(500);
         rawDown = false;
         btn.Update(); // Release
 
         CheckEqInt(static_cast<int>(sink.count), 4, "event count");
         if (sink.count >= 4) {
-            CheckEqInt(static_cast<int>(sink.events[0]), static_cast<int>(fxe::Button::Event::Press), "evt0 press");
-            CheckEqInt(static_cast<int>(sink.events[1]), static_cast<int>(fxe::Button::Event::Repeat), "evt1 repeat");
-            CheckEqInt(static_cast<int>(sink.events[2]), static_cast<int>(fxe::Button::Event::Repeat), "evt2 repeat");
-            CheckEqInt(static_cast<int>(sink.events[3]), static_cast<int>(fxe::Button::Event::Release), "evt3 release");
+            CheckEqInt(static_cast<int>(sink.events[0]), static_cast<int>(fxc::Button::Event::Press), "evt0 press");
+            CheckEqInt(static_cast<int>(sink.events[1]), static_cast<int>(fxc::Button::Event::Repeat), "evt1 repeat");
+            CheckEqInt(static_cast<int>(sink.events[2]), static_cast<int>(fxc::Button::Event::Repeat), "evt2 repeat");
+            CheckEqInt(static_cast<int>(sink.events[3]), static_cast<int>(fxc::Button::Event::Release), "evt3 release");
         }
 
         CheckEqInt(
@@ -104,36 +104,36 @@ int main() {
     // Case 2: canRepeat=false suppresses repeats.
     {
         CaptureSink sink;
-        fxe::Button btn;
+        fxc::Button btn;
         bool rawDown = false;
 
-        fxe::Button::Config cfg;
+        fxc::Button::Config cfg;
         cfg.debounceMs = 0;
         cfg.canRepeat = false;
         cfg.beforeRepeatMs = 10;
         cfg.repeatRateMs = 1;
         cfg.longHoldMs = 0;
-        cfg.onEvent = [&sink](const fxe::Button::Event evt) { sink.Push(evt); };
+        cfg.onEvent = [&sink](const fxc::Button::Event evt) { sink.Push(evt); };
 
         btn.SetConfig(cfg);
         btn.SetDetectionFn([&rawDown]() { return rawDown; });
-        fxe::ManualMillis::SetNowMs(0);
+        fxc::ManualMillis::SetNowMs(0);
         btn.Reset();
 
-        fxe::ManualMillis::SetNowMs(0);
+        fxc::ManualMillis::SetNowMs(0);
         rawDown = true;
         btn.Update(); // Press
-        fxe::ManualMillis::SetNowMs(1000);
+        fxc::ManualMillis::SetNowMs(1000);
         rawDown = true;
         btn.Update(); // no repeats
-        fxe::ManualMillis::SetNowMs(1100);
+        fxc::ManualMillis::SetNowMs(1100);
         rawDown = false;
         btn.Update(); // Release
 
         CheckEqInt(static_cast<int>(sink.count), 2, "no repeats when disabled");
         if (sink.count >= 2) {
-            CheckEqInt(static_cast<int>(sink.events[0]), static_cast<int>(fxe::Button::Event::Press), "press emitted");
-            CheckEqInt(static_cast<int>(sink.events[1]), static_cast<int>(fxe::Button::Event::Release), "release emitted");
+            CheckEqInt(static_cast<int>(sink.events[0]), static_cast<int>(fxc::Button::Event::Press), "press emitted");
+            CheckEqInt(static_cast<int>(sink.events[1]), static_cast<int>(fxc::Button::Event::Release), "release emitted");
         }
     }
 

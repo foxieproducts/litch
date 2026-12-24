@@ -25,7 +25,7 @@ void WaterSloshSession::ObserveControl(const ButtonEvent& event,
     const uint8_t id = static_cast<uint8_t>(event.button) +
                       (event.owner == UiOwner::P2 ? 16U : 0U);
     if (id < 32U) {
-        if (event.event == fxe::Button::Event::Release) {
+        if (event.event == fxc::Button::Event::Release) {
             m_heldControls &= ~(1UL << id);
         } else {
             m_heldControls |= 1UL << id;

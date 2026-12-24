@@ -62,6 +62,46 @@ python tools/idf6/build.py --work "$BUILD_DIR" --cache "$SDK_CACHE" --online
 
 The command downloads the pinned archives, verifies their hashes and applies the tracked patches inside `$BUILD_DIR`. Your installed ESP-IDF supplies the host tools. Each build uses its own extracted SDK source. After populating `$SDK_CACHE`, you can build offline in another new work directory by omitting `--online`. Use `--prepare-only` to inspect the prepared source. If your tools are outside the activated environment, pass `--idf-python` and `--xtensa-bin` explicitly.
 
+### Incremental development builds
+
+In the activated ESP-IDF environment, repeat `./litch build s3` after each
+edit. The first build prepares a private directory under the system temporary
+directory for this checkout. Later invocations verify its contents and reuse
+eligible objects. Every build runs the shipping checks before replacing the
+local image shown by `./litch bin s3`. If a build fails, the last qualified
+image remains available.
+
+Use `./litch build s3 --clean` for a single fresh build. CI, flash, factory
+and release commands retain their independent build paths. The temporary
+cache is disposable. If the system removes it, the next build starts fresh.
+
+For a separate interactive session that leaves the local installable image
+untouched, run the following from the repository root.
+
+```sh
+python3 -m tools.dev.firmware_iteration --cache "$SDK_CACHE" --jobs 2
+```
+
+The first build uses the normal offline builder in a new temporary directory.
+After it passes, edit a source or header and press Enter to rebuild. Each
+iteration checks the engine pin, USB configuration, image, shipping partition
+table, Bluetooth address policy and size. The summary shows elapsed seconds
+and the image SHA-256. Enter `q` to remove the session's build directory.
+Build or validation failures also end the session. The tool never flashes a
+board or updates the local installable image.
+
+Ninja tracks existing sources and headers. A branch or commit change, new
+source, changed build recipe, toolchain, configuration, or modified generated
+file starts a fresh build. Corrupt archives fail verification. Keep the
+checkout stable during a build and finish editing before pressing Enter.
+
+Without `--cache`, the command uses the archive directory shown by
+`./litch doctor --scope firmware`. `LITCH_RELEASE_CACHE` takes precedence.
+Existing per-checkout caches remain usable. New checkouts with identical
+dependency manifests share only the verified downloads.
+
+### Release checks
+
 For the complete release image and its corresponding source bundle, run
 `./litch release check --firmware` from a clean recursive checkout. This uses
 the same pinned Docker build and portable relink as the official candidate
@@ -93,3 +133,23 @@ fresh-serial configuration. The native IDF whole-device flash command writes
 the partition table and can replace the installed layout. The full-product
 build uses scalar inference. PIE SDK ownership and target compilation have
 separate diagnostic coverage with physical verification pending.
+
+## Compare image size with linked memory use
+
+The update file size and the linker’s RAM and flash totals measure different
+things. To import a matching map and binary into the size tool, run these
+commands from the repository root in the ESP-IDF environment. Set `build_dir`
+to the directory containing the S3 map and image and `revision` to the Git
+commit used to build them.
+
+```sh
+scratch=$(mktemp -d)
+python3 -m esp_idf_size --format=json2 "$build_dir/litch_esp32s3.map" > "$scratch/size.json"
+python3 tools/code_health/code_health.py size-snapshot --role current --revision "$revision" \
+  --s3-artifact "$build_dir/litch_esp32s3.bin" --s3-size-report "$scratch/size.json" \
+  --require-artifacts
+```
+
+The command prints the snapshot path under the ignored build directory.
+Use the binary and map from the same build. Without a size report, imported
+images have an exact file size and unavailable linked usage.

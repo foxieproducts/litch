@@ -1,7 +1,7 @@
 #include "bounded_hint_engine.hpp"
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -56,8 +56,8 @@ void DispatchBoardObservation(runtime::GameStateMachine& sm,
 int main() {
     std::puts("[CASTLING_SUITE] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000);
 
     runtime::ManualClock clock(1000);
     runtime::GameStateMachineConfig smCfg;
@@ -247,7 +247,7 @@ int main() {
               "reducer-owned castle avoids pre-acknowledgement expected-state drift");
 
         clock.AdvanceMs(20);
-        fxe::ManualMillis::SetNowMs(clock.NowMs());
+        fxc::ManualMillis::SetNowMs(clock.NowMs());
         sm.Tick();
         coord.Update();
 
@@ -336,7 +336,7 @@ int main() {
             smAfterReboot.HandleSensorChange(restoredRookTo, true);
 
             clock.AdvanceMs(20);
-            fxe::ManualMillis::SetNowMs(clock.NowMs());
+            fxc::ManualMillis::SetNowMs(clock.NowMs());
             smAfterReboot.Tick();
             coordAfterReboot.Update();
 

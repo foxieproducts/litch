@@ -1,7 +1,7 @@
 #include "bounded_hint_engine.hpp"
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/settings_store.hpp"
 #include "runtime/game_state_machine.hpp"
@@ -24,7 +24,7 @@ bool WaitForHintReady(modules::GamePersistenceCoordinator& coord,
                       runtime::GameStateMachine& sm,
                       const int maxTicks) {
     for (int i = 0; i < maxTicks; ++i) {
-        fxe::ManualMillis::AdvanceMs(100U);
+        fxc::ManualMillis::AdvanceMs(100U);
         coord.Update();
     }
     // Finish the finite refinement ladder before testing that taps only
@@ -39,7 +39,7 @@ bool WaitForHintReady(modules::GamePersistenceCoordinator& coord,
 int main() {
     std::puts("[HINT_TAP_TOGGLE] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
 
     modules::SettingsStoreConfig revealCfg;
     revealCfg.path = "build/test_hint_tap_toggle_reveal.json";
@@ -67,7 +67,7 @@ int main() {
         Check(coord.LoadOrInitialize(), "LoadOrInitialize (reveal)");
         runtime::InteractionDispatcher dispatcher(sm, coord);
         const uint64_t occupied = sm.GetExpectedOccupancyMask();
-        (void)dispatcher.DispatchBoardObservation({fxe::Millis(), 1U, occupied, occupied});
+        (void)dispatcher.DispatchBoardObservation({fxc::Millis(), 1U, occupied, occupied});
         Check(WaitForHintReady(coord, sm, 24), "hint becomes ready without button demand");
         Check(!sm.IsHintDisplayRequested(), "hint starts hidden");
 
@@ -120,7 +120,7 @@ int main() {
         Check(coord.LoadOrInitialize(), "LoadOrInitialize (cancel)");
         runtime::InteractionDispatcher dispatcher(sm, coord);
         const uint64_t occupied = sm.GetExpectedOccupancyMask();
-        (void)dispatcher.DispatchBoardObservation({fxe::Millis(), 1U, occupied, occupied});
+        (void)dispatcher.DispatchBoardObservation({fxc::Millis(), 1U, occupied, occupied});
 
         sm.HandleHintButtonTap();
         coord.Update();

@@ -6,8 +6,8 @@ namespace {
 // Run the two firmware owners separately. Only the physical RGB strip and
 // time are simulated. Confirmed frames feed the next control capture.
 void IndependentBootRenderer(bool craft, bool hasArtwork, bool delayed, bool firstPageFails = false) {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     Medium medium;
     store::FrameStore frames(medium.Ops());
     stream::FrameStream pager;
@@ -38,7 +38,7 @@ void IndependentBootRenderer(bool craft, bool hasArtwork, bool delayed, bool fir
     std::vector<unsigned> shown;
     bool sawCrossfade = false;
     for (uint32_t now = 0U; now <= 1200U; now += 20U) {
-        fxe::ManualMillis::SetNowMs(now);
+        fxc::ManualMillis::SetNowMs(now);
         if (delayed && now == 100U) recover();
         Service(pager, frames);
         art.Update();

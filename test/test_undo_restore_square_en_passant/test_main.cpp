@@ -1,8 +1,8 @@
 #include "bounded_hint_engine.hpp"
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/test_assert.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/test_assert.hpp"
 
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -25,17 +25,17 @@ void Tick(runtime::ManualClock& clock, runtime::GameStateMachine& sm, const uint
 
 void PressUndo(runtime::ManualClock& clock, runtime::GameStateMachine& sm) {
     runtime::DispatchAppEventToStateMachine(
-        sm, runtime::AppEvent::MakeButton(clock.NowMs(), modules::UserButton::P1X, fxe::Button::Event::Press));
+        sm, runtime::AppEvent::MakeButton(clock.NowMs(), modules::UserButton::P1X, fxc::Button::Event::Press));
 }
 
 } // namespace
 
 int main() {
-    fxe::test_support::TestResults results("UNDO_RESTORE_SQUARE_EN_PASSANT");
+    fxc::test_support::TestResults results("UNDO_RESTORE_SQUARE_EN_PASSANT");
     results.Start();
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0);
 
     modules::SettingsStoreConfig settingsCfg;
     settingsCfg.path = "build/test_undo_restore_square_en_passant.json";

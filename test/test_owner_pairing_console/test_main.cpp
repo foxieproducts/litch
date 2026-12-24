@@ -1,14 +1,14 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/settings_store.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/settings_store.hpp"
 #include "modules/board_identity_persistence.hpp"
 #include "modules/board_owner_pairing_feature.hpp"
 #include "modules/owner_pairing_console_commands.hpp"
 #include "owner_pairing_console_test_transport.hpp"
 
 namespace {
-using Source = fxe::ConsoleInputSource;
+using Source = fxc::ConsoleInputSource;
 using Runtime = modules::BoardOwnerPairingRuntime;
 using Controller = Runtime::Controller;
 using Record = modules::BoardOwnerRecord;
@@ -19,7 +19,7 @@ void Check(bool value, const char* message) {
     if (!value) { ++failures; std::printf("[OWNERPAIR_CONSOLE_FAIL] %s\n", message); }
 }
 struct Persistence final : modules::BoardOwnerPersistence {
-    fxe::SettingsStore settings{{}};
+    fxc::SettingsStore settings{{}};
     unsigned saves = 0U;
     Receipt active = 0U, next = 0U;
     Record requested = Record::Invalid;
@@ -45,7 +45,7 @@ struct Fixture {
     test_support::OwnerPairingConsoleTransport transport;
     Console console{transport.hybrid, {false}};
     Fixture(Record record = Record::Absent, uint8_t saved = 3U) {
-        fxe::ManualMillis::SetNowMs(100U);
+        fxc::ManualMillis::SetNowMs(100U);
         auto& doc = persistence.settings.Doc();
         doc["GAME_FEN"] = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
         doc["BRIGHTNESS"] = 7U;
@@ -88,7 +88,7 @@ void TestPrivateUsbPairingsOnlyClear() {
           "fresh USB clear admits only the Clearing receipt, never premature native work or Absent");
     if (f.persistence.saves != 1U) return;
     f.Usb("ownerpair clear\n");
-    fxe::ManualMillis::AdvanceMs(2000U); f.runtime.Poll();
+    fxc::ManualMillis::AdvanceMs(2000U); f.runtime.Poll();
     Check(f.persistence.saves == 1U && f.runtime.Presentation().cue == Runtime::PhysicalCue::Waiting,
           "duplicate clear cannot repeat work; blue/amber expires while persistence remains pending");
     f.persistence.releaseAllowed = false; f.Save();
@@ -275,7 +275,7 @@ void TestConsentRegistrationAndBoundaries() {
         modules::RegisterOwnerPairingConsoleCommands(retired.console, retired.runtime);
         retired.Arm();
         if (disconnect) retired.runtime.Disconnected(LINK);
-        else fxe::ManualMillis::AdvanceMs(Runtime::CLAIM_WINDOW_MS);
+        else fxc::ManualMillis::AdvanceMs(Runtime::CLAIM_WINDOW_MS);
         retired.Usb("ownerpair consent 31 1 4 5 6 1\n");
         Check(retired.runtime.Custody().Pairable() && retired.persistence.saves == 0U,
               "expired or disconnected prompt cannot consent");
@@ -285,7 +285,7 @@ void TestConsentRegistrationAndBoundaries() {
 void TestProgrammaticCommandIsUnknown() {
     test_support::OwnerPairingConsoleTransport transport;
     Console console(transport.hybrid);
-    fxe::SettingsStore settings({});
+    fxc::SettingsStore settings({});
     console.SetSettingsStore(&settings);
     Source observed = Source::Local;
     unsigned calls = 0U;
@@ -298,7 +298,7 @@ void TestProgrammaticCommandIsUnknown() {
     console.Update();
     transport.usb.input += "TEST_LOCAL_INPUT=1\n\x04";
     console.Update();
-    fxe::ManualMillis::AdvanceMs(10000U);
+    fxc::ManualMillis::AdvanceMs(10000U);
     console.Update();
     Check(calls == 1U && observed == Source::Unknown,
           "deferred programmatic dispatch cannot inherit prior USB source");
@@ -356,7 +356,7 @@ void TestRemoteEditorGenerationAndLocalContinuity() {
 } // namespace
 
 int main() {
-    fxe::ScopedMillisProviderOverride clock{&fxe::ManualMillisProvider};
+    fxc::ScopedMillisProviderOverride clock{&fxc::ManualMillisProvider};
     TestPrivateUsbPairingsOnlyClear();
     TestPrivateClearSourceAndBusyBoundaries();
     TestRemoteEditorGenerationAndLocalContinuity();

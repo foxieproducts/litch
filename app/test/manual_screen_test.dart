@@ -1369,6 +1369,24 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('manual-topic-index')), findsOneWidget);
     expect(tester.widget<TextField>(search).controller?.text, isEmpty);
+    await tester.enterText(search, 'standby power');
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey<String>('manual-search-controls')),
+      findsOneWidget,
+    );
+    await _tapTopic(
+      tester,
+      find.byKey(const PageStorageKey<String>('manual-controls')),
+    );
+    expect(
+      find.textContaining('Wake on piece movement is on by default.'),
+      findsOneWidget,
+    );
+    expect(
+      strings.manualControlsBody,
+      contains('Wake on piece movement is on by default.'),
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -1710,6 +1728,16 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(strings.manualControlsBody, contains('quick palette'));
+        expect(
+          strings.manualControlsBody,
+          contains(
+            'On supported boards, open Setup > Advanced Settings > Hardware.',
+          ),
+        );
+        expect(
+          strings.manualControlsBody,
+          contains('Wake on piece movement is on by default.'),
+        );
         expect(strings.manualControlsBody, contains('fine-adjusts'));
         expect(
           strings.manualControlsBody,

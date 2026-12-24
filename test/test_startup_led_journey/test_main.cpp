@@ -9,9 +9,9 @@
 #include "modules/boot_fox_asset.hpp"
 #include "modules/litchcraft_frame_stream.hpp"
 #include "firmware/startup_console_policy.hpp"
-#include "foxie_embedded/console_transport_memory.hpp"
-#include "foxie_embedded/millis.hpp"
-#include "foxie_embedded/test_support/console_test_helpers.hpp"
+#include "fxc/console_transport_memory.hpp"
+#include "fxc/millis.hpp"
+#include "fxc/test_support/console_test_helpers.hpp"
 #include "hardware/led_layout.hpp"
 #include "hardware/board_led_output_mapping.hpp"
 #include "modules/brightness_scale_policy.hpp"
@@ -459,36 +459,36 @@ void BootFoxTypedControlV33() {
 }
 
 void AccentPolicyJourney() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     modules::StartupPieceAccent accent;
     accent.Begin();
     Check(accent.Update(false, 0ULL, true, true) == 256U,
           "services alone never invent occupied pieces");
-    Check(accent.Update(true, 1ULL, false, true) == 256U &&
-              accent.PieceScale256(0U) == 0U,
-          "ordinary pieces await the first ambient sample without dimming other layers");
-    Check(accent.Update(true, 1ULL, true, false, true) == 256U && accent.IsArmed(),
-          "hidden boot frames cannot cancel or start the piece introduction");
-    fxe::ManualMillis::SetNowMs(1000U);
-    Check(accent.Update(true, 1ULL, false, true) == 256U &&
-              accent.PieceScale256(0U) == 0U,
-          "missing sensor starts the bounded common fade from zero");
-    fxe::ManualMillis::SetNowMs(1125U);
     Check(accent.Update(true, 1ULL, true, true) == 256U &&
+              accent.PieceScale256(0U) == 0U,
+          "occupied pieces stay at normal output while boot presentation is pending");
+    Check(accent.Update(true, 1ULL, true, true) == 256U && accent.IsArmed(),
+          "hidden boot frames cannot cancel or start the piece introduction");
+    fxc::ManualMillis::SetNowMs(1000U);
+    Check(accent.Update(true, 1ULL, true, false) == 256U &&
+              accent.PieceScale256(0U) == 0U,
+          "clearing boot presentation starts the bounded fade without ambient readiness");
+    fxc::ManualMillis::SetNowMs(1125U);
+    Check(accent.Update(true, 1ULL, true, false) == 256U &&
               accent.PieceScale256(0U) == 128U && accent.PieceScale256(63U) == 128U,
           "all pieces share the eased 125ms midpoint");
-    fxe::ManualMillis::SetNowMs(1250U);
-    Check(accent.Update(true, 1ULL, false, true) == 256U &&
+    fxc::ManualMillis::SetNowMs(1250U);
+    Check(accent.Update(true, 1ULL, true, false) == 256U &&
               accent.PieceScale256(0U) == 256U && !accent.IsArmed(),
           "piece reaches its normal level and the introduction ends without an over-bright pulse");
     accent.Begin();
-    Check(accent.Update(true, 1ULL, true, true) == 256U &&
+    Check(accent.Update(true, 1ULL, true, false) == 256U &&
               accent.PieceScale256(0U) == 0U,
-          "fresh usable sample admits the common fade without delay");
-    Check(accent.Update(true, 0ULL, true, true) == 256U && !accent.IsArmed(), "piece handling cancels immediately");
+          "first observed occupied board admits fade before sensor startup completes");
+    Check(accent.Update(true, 0ULL, true, false) == 256U && !accent.IsArmed(), "piece handling cancels immediately");
     accent.Begin();
-    Check(accent.Update(true, 1ULL, true, false) == 256U && !accent.IsArmed(), "required recovery cues cancel instead of dimming");
+    Check(accent.Update(true, 1ULL, false, false) == 256U && !accent.IsArmed(), "required recovery cues cancel instead of dimming");
 }
 
 void OccupiedAccentJourney(const uint16_t brightnessScale, const bool cancelPickup,
@@ -620,8 +620,8 @@ void SleepInterruptAccentJourney(const uint8_t hardwareProfile = VIRTUAL_LITCH_H
 }
 
 void DisabledGridJourney() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(100U);
     firmware::StartupLedSequence startup;
     startup.Begin(false);
     uint32_t services = 0U;
@@ -635,7 +635,7 @@ void DisabledGridJourney() {
     const auto initialize = [&]() { ++services; };
     startup.Update(render, initialize);
     Check(services == 0U, "disabled grid still requires accepted LED output");
-    fxe::ManualMillis::SetNowMs(125U);
+    fxc::ManualMillis::SetNowMs(125U);
     outputAccepted = true;
     startup.Update(render, initialize);
     Check(startup.IsReady() && services == 1U && attempts == 2U,
@@ -656,13 +656,13 @@ void V3_3StartupOutputJourney(const bool rotate) {
     board.SettingsForPersistenceTest().Doc()["BRIGHTNESS"] = 8U;
     board.SettingsForPersistenceTest().Doc()["AUTO_BRIGHTNESS"] = false;
     board.SettingsForPersistenceTest().Doc()["WHITE_SQUARES_ON"] = true;
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(100U);
     firmware::StartupLedSequence startup;
     startup.Begin(firmware::StartupLedSequence::UsesPreServiceGrid(hardware::BoardRevision::V3_3S3));
     unsigned services=0U;
     startup.Update([&](uint16_t progress) {
-        board.CaptureStartupFrame(fxe::Millis(),progress);
+        board.CaptureStartupFrame(fxc::Millis(),progress);
         const auto& physical=board.PhysicalFrame();
         Check(physical.led_count==300U && physical.channels_per_led==3U,
               "V3.3 accepted black uses the real board/status RGB topology");
@@ -694,8 +694,8 @@ void HealthyJourney(const bool squaresOn, const uint8_t brightness,
     board.SettingsForPersistenceTest().Doc()["WHITE_SQUARES_ON"] = squaresOn;
     board.SettingsForPersistenceTest().Doc()["BRIGHTNESS"] = brightness;
     board.SettingsForPersistenceTest().Doc()["MINIMAL_ANIMATIONS"] = minimalAnimations;
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(100U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(100U);
     firmware::StartupLedSequence startup;
     const bool gridEnabled = squaresOn && brightness != 0U;
     startup.Begin(gridEnabled);
@@ -709,7 +709,7 @@ void HealthyJourney(const bool squaresOn, const uint8_t brightness,
     uint64_t plateauHash = 0U;
     const bool oldOrderFault = std::getenv("LITCH_STARTUP_REPRO_OLD") != nullptr;
     const auto render = [&](uint16_t scale) {
-        const uint32_t now = fxe::Millis();
+        const uint32_t now = fxc::Millis();
         board.CaptureStartupFrame(now, scale);
         const auto& semantic = board.SemanticFrame();
         const auto& physical = board.PhysicalFrame();
@@ -756,7 +756,7 @@ void HealthyJourney(const bool squaresOn, const uint8_t brightness,
                 minimalAnimations ? 1U : 0U, static_cast<unsigned long>(now), scale, static_cast<unsigned long>(sum), physical.applied_led_current_ma);
         }
         // Controlled production-equivalent transfer duration, NOT optical proof.
-        fxe::ManualMillis::SetNowMs(now + 11U);
+        fxc::ManualMillis::SetNowMs(now + 11U);
         if (oldOrderFault && services == 0U) {
             ++services; // Old boot began services after its first returned frame.
         }
@@ -764,12 +764,12 @@ void HealthyJourney(const bool squaresOn, const uint8_t brightness,
     };
     const auto initialize = [&]() {
         ++services;
-        serviceStartedMs = fxe::Millis();
+        serviceStartedMs = fxc::Millis();
         Check(serviceStartedMs == fadeEndMs + 11U, "services start only after final enabled-grid or dark transfer settles");
         plateauHash = board.PhysicalFrame().frame_hash;
         // Model blocking service cost while the completed static grid is latched.
-        fxe::ManualMillis::SetNowMs(serviceStartedMs + 250U);
-        serviceCompletedMs = fxe::Millis();
+        fxc::ManualMillis::SetNowMs(serviceStartedMs + 250U);
+        serviceCompletedMs = fxc::Millis();
         // Recapture the held output at the handoff time, without advancing any
         // gameplay owner during services or inventing another accepted transfer.
         board.CaptureStartupFrame(serviceCompletedMs, 256U);
@@ -778,9 +778,9 @@ void HealthyJourney(const bool squaresOn, const uint8_t brightness,
     };
     for (uint32_t i = 0U; i < 1000U && !startup.IsReady(); ++i) {
         startup.Update(render, initialize);
-        if (fxe::Millis() < fadeEndMs) { Check(services == 0U, "no service before completed fade"); }
+        if (fxc::Millis() < fadeEndMs) { Check(services == 0U, "no service before completed fade"); }
         if (!startup.IsReady()) {
-            fxe::ManualMillis::SetNowMs(fxe::Millis() + 1U);
+            fxc::ManualMillis::SetNowMs(fxc::Millis() + 1U);
         }
     }
     Check(startup.IsReady(), "healthy startup reaches service-ready boundary");
@@ -794,7 +794,7 @@ void HealthyJourney(const bool squaresOn, const uint8_t brightness,
     Check(startup.RejectedFrames() == 0U, "healthy output has no rejected transfers");
     startup.Update(render, initialize);
     Check(services == 1U, "later loop cannot restart initialization");
-    Check(serviceCompletedMs == fadeEndMs + 261U && fxe::Millis() == serviceCompletedMs &&
+    Check(serviceCompletedMs == fadeEndMs + 261U && fxc::Millis() == serviceCompletedMs &&
               board.PhysicalFrame().now_ms == serviceCompletedMs,
           "startup output and playback clock reach the actual service completion together");
     // Existing production-equivalent Hall ingress establishes the actual board
@@ -803,7 +803,7 @@ void HealthyJourney(const bool squaresOn, const uint8_t brightness,
     Check(board.ObserveHallMask(OPENING) == VIRTUAL_LITCH_OK,
           "authoritative opening scan accepted at handoff");
     Check(board.State().now_ms == serviceCompletedMs &&
-              fxe::Millis() == serviceCompletedMs,
+              fxc::Millis() == serviceCompletedMs,
           "first authoritative Hall input cannot run at the pre-service fade timestamp");
     Check(board.Advance(200U) == VIRTUAL_LITCH_OK,
           "opening reaches the production setup stability boundary");
@@ -823,7 +823,7 @@ void HealthyJourney(const bool squaresOn, const uint8_t brightness,
     Check(playReady, "authoritative Home and board action agree that White can play");
     Check(readyState.now_ms == serviceCompletedMs + 200U &&
               board.PhysicalFrame().now_ms == readyState.now_ms &&
-              fxe::Millis() == readyState.now_ms,
+              fxc::Millis() == readyState.now_ms,
           "post-service state, output and production timers share the same time");
     std::printf("[STARTUP] services_at=%lu completed_at=%lu ready_at=%lu ready=%u occupancy=%016llx text=%.*s next=%s home=%s\n",
         static_cast<unsigned long>(serviceStartedMs),
@@ -840,7 +840,7 @@ void HealthyJourney(const bool squaresOn, const uint8_t brightness,
     const auto pickup = board.State();
     const auto pickupHome = board.HomeStateLine();
     Check(pickup.now_ms == serviceCompletedMs + 200U &&
-              board.PhysicalFrame().now_ms == pickup.now_ms && fxe::Millis() == pickup.now_ms,
+              board.PhysicalFrame().now_ms == pickup.now_ms && fxc::Millis() == pickup.now_ms,
           "legal pickup is published immediately on the post-service clock");
     const auto isBlue = [](const auto& pixel) {
         return pixel.b > pixel.r && pixel.b > pixel.g && pixel.w == 0U;
@@ -881,8 +881,8 @@ void HealthyJourney(const bool squaresOn, const uint8_t brightness,
         pickupActionable ? "place-pawn-on-e4" : "inspect-pickup", pickupHome.CStr());
 }
 void RejectedOutputJourney() {
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(UINT32_MAX - 249U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(UINT32_MAX - 249U);
     firmware::StartupLedSequence startup;
     startup.Begin();
     uint32_t services = 0U;
@@ -892,7 +892,7 @@ void RejectedOutputJourney() {
     auto initialize = [&]() { ++services; };
     for (uint32_t ms = 0U; ms <= 1000U; ++ms) {
         startup.Update(render, initialize);
-        fxe::ManualMillis::SetNowMs(fxe::Millis() + 1U);
+        fxc::ManualMillis::SetNowMs(fxc::Millis() + 1U);
     }
     Check(services == 0U && !startup.IsReady(), "timer wrap and permanent denied output cannot admit services");
     Check(attempts == 41U, "failed outputs retry at bounded cadence");
@@ -903,12 +903,12 @@ void RejectedOutputJourney() {
         Check(!firmware::IsStartupConsoleLineAllowed(command), "partial startup rejects mutations and unsafe command composition");
     }
     allow = true;
-    fxe::ManualMillis::SetNowMs(fxe::Millis() + 25U);
+    fxc::ManualMillis::SetNowMs(fxc::Millis() + 25U);
     startup.Update(render, initialize);
     Check(services == 0U && !startup.IsReady(), "first recovered output still must complete its fade");
     Check(!startup.NeedsOutputRecovery(), "recovered fade defers diagnostic work again");
     for (uint32_t ms = 0U; ms < 500U; ++ms) {
-        fxe::ManualMillis::SetNowMs(fxe::Millis() + 1U);
+        fxc::ManualMillis::SetNowMs(fxc::Millis() + 1U);
         startup.Update(render, initialize);
     }
     Check(services == 1U && startup.IsReady(), "fresh accepted fade recovers without reboot");
@@ -929,18 +929,18 @@ void BrownoutConsoleJourney(const StartupLatchState latchState) {
         return;
     }
     const std::string path = std::string(directory) + "/settings.json";
-    fxe::SettingsStoreConfig settingsConfig;
+    fxc::SettingsStoreConfig settingsConfig;
     settingsConfig.path = path.c_str();
     settingsConfig.allowSynchronousDeferredSaves = false;
-    fxe::ScopedMillisProviderOverride clock(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride clock(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     if (latchState == StartupLatchState::Persisted) {
-        fxe::SettingsStore fixture(settingsConfig);
+        fxc::SettingsStore fixture(settingsConfig);
         Check(fixture.Load(), "load persisted-protection fixture");
         fixture.Doc()[LATCH_KEY] = true;
         Check(fixture.SaveNowBlocking(), "persist protection before the tested boot");
     }
-    fxe::SettingsStore settings(settingsConfig);
+    fxc::SettingsStore settings(settingsConfig);
     Check(settings.Load(), "boot loads actual settings file");
     if (latchState != StartupLatchState::Persisted) {
         if (latchState == StartupLatchState::Fresh) {
@@ -962,12 +962,12 @@ void BrownoutConsoleJourney(const StartupLatchState latchState) {
     bool outputAccepted = false;
     auto render = [&](uint16_t) { return outputAccepted; };
     auto initialize = [&]() { ++services; };
-    fxe::MemoryConsoleTransport transport;
-    fxe::test_support::ConsoleOutputCapture output;
+    fxc::MemoryConsoleTransport transport;
+    fxc::test_support::ConsoleOutputCapture output;
     output.Attach(transport);
-    fxe::Console::Config consoleConfig;
+    fxc::Console::Config consoleConfig;
     consoleConfig.installBuiltins = false;
-    fxe::Console console(transport, consoleConfig);
+    fxc::Console console(transport, consoleConfig);
     console.SetSettingsStore(&settings);
     console.SetEnteredLineCallback([&](const char* line) {
         return !startup.IsReady() && firmware::HandleStartupConsoleLine(
@@ -976,23 +976,23 @@ void BrownoutConsoleJourney(const StartupLatchState latchState) {
                 settings.IsPersistenceGuardArmed());
     });
     Check(console.RegisterCommand("reboot", "capture restart dispatch",
-        [&](const fxe::Console::Args& args) {
+        [&](const fxc::Console::Args& args) {
             Check(args.argc == 2U && args.Equals(1U, "nosave"),
                   "only the exact diagnostic restart reaches its handler");
             ++restartDispatches;
             return true;
         }), "register observable reboot effect");
     Check(console.RegisterCommand("support", "capture diagnostics",
-        [&](const fxe::Console::Args&) {
+        [&](const fxc::Console::Args&) {
             ++supportDispatches;
             return true;
         }), "register support diagnostics");
     for (const uint32_t nowMs : {1500U, 61000U}) {
-        fxe::ManualMillis::SetNowMs(nowMs);
+        fxc::ManualMillis::SetNowMs(nowMs);
         startup.Update(render, initialize);
         Check(startup.NeedsOutputRecovery(), "blocked output admits diagnostic input");
         output.Clear();
-        fxe::test_support::RunCommand(console, transport, " reboot nosave ");
+        fxc::test_support::RunCommand(console, transport, " reboot nosave ");
         if (latchState == StartupLatchState::Fresh) {
             Check(restartDispatches == 0U,
                   "fresh unsaved brownout rejects actual restart dispatch even after time");
@@ -1003,28 +1003,28 @@ void BrownoutConsoleJourney(const StartupLatchState latchState) {
             Check(restartDispatches == (nowMs == 1500U ? 1U : 2U),
                   "persisted protection or unrelated pending work permits restart");
         }
-        fxe::test_support::RunCommand(console, transport, "support");
+        fxc::test_support::RunCommand(console, transport, "support");
     }
     Check(supportDispatches == 2U, "unsaved-protection guard preserves diagnostic dispatch");
     Check(services == 0U, "console input never admits startup services on failed output");
     Check(settings.GetSaveCount() == savesBefore, "console updates never persist the fresh latch");
-    fxe::SettingsStore durable(settingsConfig);
+    fxc::SettingsStore durable(settingsConfig);
     Check(durable.Load(), "independently read the durable fixture");
     Check(durable.ReadValue(LATCH_KEY, false) == (latchState == StartupLatchState::Persisted),
           "fresh protection is demonstrably absent from storage while persisted protection survives");
 
     outputAccepted = true;
-    fxe::ManualMillis::SetNowMs(61025U);
+    fxc::ManualMillis::SetNowMs(61025U);
     startup.Update(render, initialize);
     Check(services == 0U, "diagnostic rejection preserves the recovered fade gate");
     for (uint32_t elapsedMs = 25U; elapsedMs <= 500U; elapsedMs += 25U) {
-        fxe::ManualMillis::SetNowMs(61025U + elapsedMs);
+        fxc::ManualMillis::SetNowMs(61025U + elapsedMs);
         startup.Update(render, initialize);
     }
     Check(startup.IsReady() && services == 1U,
           "live output recovery completes startup without clearing protection or rebooting");
     const uint32_t restartsBeforeReadyCommand = restartDispatches;
-    fxe::test_support::RunCommand(console, transport, "reboot nosave");
+    fxc::test_support::RunCommand(console, transport, "reboot nosave");
     Check(restartDispatches == restartsBeforeReadyCommand + 1U,
           "this pre-worker restriction does not become a general durability policy");
     std::printf("[STARTUP_CONSOLE] latch=%s before_ready_restarts=%lu diagnostics=%lu services=1 recovery=fresh-fade\n",

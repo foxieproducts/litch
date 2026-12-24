@@ -2,7 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -28,8 +28,8 @@ void Check(const bool cond, const char* msg) {
 int main() {
     std::puts("[VS_CPU_SETTING] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000);
 
     modules::SettingsStoreConfig cfg;
     cfg.path = "build/test_vs_cpu_legacy_key.json";
@@ -74,7 +74,7 @@ int main() {
 
     // Settle timer expects monotonic time.
     clock.SetNowMs(1216);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     Check(sm.GetChessInteractionModel().phase.tag ==
               runtime::ChessInteractionPhase::AwaitingAction,
@@ -88,7 +88,7 @@ int main() {
 
     // After idle delay, coordinator should queue a CPU move.
     clock.SetNowMs(1237);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     coord.Update();
 

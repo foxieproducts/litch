@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 #include "runtime/clock.hpp"
 #include "runtime/game_state_machine.hpp"
 
@@ -22,8 +22,8 @@ void Check(const bool cond, const char* msg) {
 int main() {
     std::puts("[CAPTURE_SUITE] start");
 
-    fxe::ScopedMillisProviderOverride millisGuard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride millisGuard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(0U);
     runtime::ManualClock clock(0);
     runtime::GameStateMachineConfig cfg;
     cfg.settleDurationMs = 100;
@@ -64,7 +64,7 @@ int main() {
     Check(sm.IsMoveSettlingActive(), "target-first: placement settles");
 
     clock.SetNowMs(200);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     Check(sm.GetChessInteractionModel().phase.tag ==
               runtime::ChessInteractionPhase::AwaitingAction,
@@ -150,7 +150,7 @@ int main() {
           "move completes after correction");
 
     clock.SetNowMs(400);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     Check(sm.GetChessInteractionModel().phase.tag ==
               runtime::ChessInteractionPhase::AwaitingAction,
@@ -178,7 +178,7 @@ int main() {
     Check(sm.IsMoveSettlingActive(), "target-first ep: settles");
 
     clock.SetNowMs(600);
-    fxe::ManualMillis::SetNowMs(clock.NowMs());
+    fxc::ManualMillis::SetNowMs(clock.NowMs());
     sm.Tick();
     Check(sm.GetChessInteractionModel().phase.tag ==
               runtime::ChessInteractionPhase::AwaitingAction,

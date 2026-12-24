@@ -3,7 +3,7 @@
 #include <cstring>
 #include <string>
 #include "bounded_hint_engine.hpp"
-#include "foxie_embedded/byte_order.hpp"
+#include "fxc/byte_order.hpp"
 #include "modules/game_history_snapshot_reader.hpp"
 #include "modules/game_persistence_coordinator.hpp"
 #include "virtual_litch_session.hpp"
@@ -87,7 +87,7 @@ int RunGuidedRealEngineTests() {
                 std::array<uint8_t, 85> wire{};
                 wire[0] = 1;
                 wire[1] = 1;
-                fxe::WriteU32LE(900, wire.data() + 3);
+                fxc::WriteU32LE(900, wire.data() + 3);
                 std::copy(current.gameId.bytes.begin(), current.gameId.bytes.end(),
                           wire.begin() + 7);
                 for (unsigned i = 0; i < 8; ++i)

@@ -129,7 +129,7 @@ void RenderPhysicalFrameWithPowerBudget(FirmwareSystem& sys,const hardware::Phys
     sys.ledPowerLimitMa=std::min<uint16_t>(config.maxLedCurrentMa,config.maxTotalCurrentMa-config.fixedSystemCurrentMa);
 }
 }
-void ComplianceFixtureDelay(unsigned long ms){fxe::ManualMillis::AdvanceMs(ms);}
+void ComplianceFixtureDelay(unsigned long ms){fxc::ManualMillis::AdvanceMs(ms);}
 namespace hardware { constexpr bool COMPLIANCE_FIXTURE_IS_S3=true, COMPLIANCE_FIXTURE_HAS_5V=true; }
 #define ARDUINO 1
 #define firmware_internal compliance_fixture
@@ -149,7 +149,7 @@ namespace hardware { constexpr bool COMPLIANCE_FIXTURE_IS_S3=true, COMPLIANCE_FI
 
 int ComplianceProductionJourney(){
     using namespace compliance_fixture;
-    fxe::ScopedMillisProviderOverride clock{&fxe::ManualMillisProvider};fxe::ManualMillis::SetNowMs(0U);
+    fxc::ScopedMillisProviderOverride clock{&fxc::ManualMillisProvider};fxc::ManualMillis::SetNowMs(0U);
     FirmwareSystem sys;compliance_fixture::system=&sys;
     test_support::OwnerPairingConsoleTransport transport;
     Console console(transport.hybrid);std::string out;
@@ -185,9 +185,9 @@ int ComplianceProductionJourney(){
               out.find("OK") != std::string::npos,
           "real Console history replays On without clearing live output or recovery cache");
     modules::HintButtonAction hintAction; modules::ResetHoldAction resetAction;
-    sys.hintButtonController.HandleButtonEvent({modules::UserButton::P1O,fxe::Button::Event::Press,modules::UiOwner::P1},hintAction,0U);
-    sys.resetHoldController.HandleButtonEvent({modules::UserButton::P2X,fxe::Button::Event::Press,modules::UiOwner::P2},resetAction,0U);
-    sys.resetHoldController.HandleButtonEvent({modules::UserButton::P2O,fxe::Button::Event::Press,modules::UiOwner::P2},resetAction,0U);
+    sys.hintButtonController.HandleButtonEvent({modules::UserButton::P1O,fxc::Button::Event::Press,modules::UiOwner::P1},hintAction,0U);
+    sys.resetHoldController.HandleButtonEvent({modules::UserButton::P2X,fxc::Button::Event::Press,modules::UiOwner::P2},resetAction,0U);
+    sys.resetHoldController.HandleButtonEvent({modules::UserButton::P2O,fxc::Button::Event::Press,modules::UiOwner::P2},resetAction,0U);
     sys.leds.transferCompletes = false;
     send("5ven off");
     Check(sys.powerRail.on && out.find("LED clear incomplete") != std::string::npos &&
@@ -207,7 +207,7 @@ int ComplianceProductionJourney(){
     Check(sys.powerRail.on && !sys.ledAnimation.IsQuiescent(),
           "real Console rail enable resumes the output owner");
     send("comptest combined");
-    fxe::ManualMillis::AdvanceMs(2500U);
+    fxc::ManualMillis::AdvanceMs(2500U);
     Check(!sys.hintButtonController.Tick(hintAction) && !sys.resetHoldController.Tick(resetAction),
           "actual Console entry cancels armed gameplay holds before no-edge deadline expiry");
     Check(sys.comptest.IsActive()&&sys.powerRail.on&&!sys.ambientLights.on&&sys.ble.enabled,"Console preset takes one temporary production owner");
@@ -233,9 +233,9 @@ int ComplianceProductionJourney(){
           "combined diagnostic render retains its separate unknown-source ceiling");
     send("comptest status");
     Check(out.find("detected_usb=unknown")!=std::string::npos,"status reports unknown source truthfully");
-    send("comptest ble traffic");fxe::ManualMillis::AdvanceMs(50U);sys.comptest.Update();
+    send("comptest ble traffic");fxc::ManualMillis::AdvanceMs(50U);sys.comptest.Update();
     Check(sys.ble.notify==1U,"traffic uses the existing shared physical-input state adapter");
-    sys.ble.session=false;fxe::ManualMillis::AdvanceMs(50U);sys.comptest.Update();
+    sys.ble.session=false;fxc::ManualMillis::AdvanceMs(50U);sys.comptest.Update();
     send("comptest status");Check(out.find("traffic_skipped=1")!=std::string::npos,"disconnected/inactive session does not claim transmitted traffic");
     send("comptest level 0");Check(sys.ledPowerStats.appliedLedCurrentMa==0U,"diagnostic zero removes LED load");
     send("comptest level 5");Check(sys.comptest.CurrentLoad().level==5U,"diagnostic five is accepted");
@@ -247,8 +247,8 @@ int ComplianceProductionJourney(){
     Check(!sys.ble.enabled&&!sys.powerRail.on,"core preset shuts down optional LED/radio load");
     send("comptest stop");Check(!sys.comptest.IsActive()&&sys.powerRail.on&&sys.ambientLights.on&&sys.ble.enabled,"stop restores captured rail/ambient and runtime BLE policy");
     Check(sys.reseeds == priorReseeds + 1U && sys.ble.buttonResets == priorButtonResets + 1U, "comptest stop requests the production held-control reseed boundary");
-    sys.hintButtonController.HandleButtonEvent({modules::UserButton::P1O,fxe::Button::Event::Press,modules::UiOwner::P1},hintAction,fxe::Millis());
-    fxe::ManualMillis::AdvanceMs(1000U);
+    sys.hintButtonController.HandleButtonEvent({modules::UserButton::P1O,fxc::Button::Event::Press,modules::UiOwner::P1},hintAction,fxc::Millis());
+    fxc::ManualMillis::AdvanceMs(1000U);
     Check(sys.hintButtonController.Tick(hintAction) && hintAction.type==modules::HintButtonActionType::BeginnerModeHold,
           "a fresh normal gesture works after diagnostic ownership is released");
     sys.hintButtonController.Reset();

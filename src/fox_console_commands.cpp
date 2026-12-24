@@ -15,7 +15,7 @@ constexpr std::array<const char*, 6U> FORTUNES = {
     "Every master was once surprised by a knight.",
 };
 
-size_t CompleteFox(const fxe::Console::Args&, size_t argument,
+size_t CompleteFox(const fxc::Console::Args&, size_t argument,
                    const char* prefix, const char** matches, size_t capacity) {
     if (argument != 1U || prefix == nullptr || matches == nullptr) return 0U;
     size_t count = 0U;
@@ -30,10 +30,10 @@ size_t CompleteFox(const fxe::Console::Args&, size_t argument,
 
 } // namespace
 
-bool RegisterFoxConsoleCommand(fxe::Console& console) {
+bool RegisterFoxConsoleCommand(fxc::Console& console) {
     return console.RegisterCommand(
         "fox", "Small curiosities: fox [hello|fortune|quack]",
-        [&console, fortune = uint8_t{0U}](const fxe::Console::Args& args) mutable {
+        [&console, fortune = uint8_t{0U}](const fxc::Console::Args& args) mutable {
             const auto action = args.Has(1U) ? args.Get(1U) : std::string_view("hello");
             if (args.argc > 2U ||
                 (action != "hello" && action != "fortune" && action != "quack")) {

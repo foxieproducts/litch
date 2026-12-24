@@ -1,11 +1,18 @@
 # Release information
 
-- Read the [firmware 1.0.7 update notes](firmware_notes.md#107) for changes players will see. The [companion app release catalog](../../app/assets/releases/app_store_notes.json) supplies the text for the app and its store listings.
+- Read the [firmware 1.0.8 update notes](firmware_notes.md#108) for changes players will see. The [companion app release catalog](../../app/assets/releases/app_store_notes.json) supplies the text for the app and its store listings.
 - The [1.0.6 engineering brief](litch_firmware_1.0.6.md) records the board measurements, engine comparisons and qualification results.
 - [Firmware downloads and corresponding source](ci_foundation.md) lists the update channels and explains how to obtain the source, toolchain instructions and relinking materials for a firmware image.
 - The [dependency inventory](generated/dependency_inventory.md), [software bill of materials](generated/release_sbom.json) and [third-party notices](../../THIRD_PARTY_NOTICES.md) cover mobile dependencies and the ESP-IDF 6.1.1 S3 firmware. IDF 6 candidate images use the matching `firmware_compliance_<sha256>.tar.gz` native source/relink bundle and its `notices/NOTICE.md`. Mobile notices are available in **About → Licenses**.
 - To check the inventory and notices locally, follow the [reproducibility guide](reproducibility_and_sbom.md).
 - For editable V3.31 hardware and manufacturing exports, see the [PCB](../../pcb/README.md) and [mechanical assembly](../../manufacturing_models/README.md).
+
+## Cortex source
+
+For 1.0.8 development, see the [Cortex migration](../spec/cortex_migration.md).
+The [source pin](../../lib/cortex/SOURCE.json) identifies the exact upstream
+commit and files in the firmware. The native source bundle supplies those
+files, the license and provenance alongside the product sources.
 
 ## Companion app source
 

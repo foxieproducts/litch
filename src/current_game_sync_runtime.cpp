@@ -13,7 +13,7 @@ CurrentGameSyncRuntime::CurrentGameSyncRuntime(
     SettingsPersistenceWorker& worker,
     CurrentGameLogService& log,
     const modules::current_game_log::StorageOps storage,
-    fxe::SettingsStore& settings)
+    fxc::SettingsStore& settings)
     : m_worker(worker),
       m_log(log),
       m_settings(settings),
@@ -176,7 +176,7 @@ modules::ControlCoordinatorResult CurrentGameSyncRuntime::CheckReplacementAdmiss
         if (current.lineRevision == 1U && current.currentPly == 0U) {
             return Result::Applied;
         }
-        return m_worker.GetLastError() == fxe::SettingsStoreError::None
+        return m_worker.GetLastError() == fxc::SettingsStoreError::None
             ? Result::Busy : Result::StorageUnavailable;
     }
     if (authority.gameId != current.gameId) {
@@ -186,7 +186,7 @@ modules::ControlCoordinatorResult CurrentGameSyncRuntime::CheckReplacementAdmiss
     if (current.captureIncomplete) return Result::Unsupported;
     if (authority.lineRevision != current.lineRevision ||
         authority.currentPly != current.currentPly) {
-        return m_worker.GetLastError() == fxe::SettingsStoreError::None
+        return m_worker.GetLastError() == fxc::SettingsStoreError::None
             ? Result::Busy : Result::StorageUnavailable;
     }
     if (authority.archiveRequired) return Result::ArchiveRequired;

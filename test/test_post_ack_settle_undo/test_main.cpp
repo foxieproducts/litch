@@ -1,7 +1,7 @@
 #include "bounded_hint_engine.hpp"
 #include <cstdio>
 
-#include "foxie_embedded/millis.hpp"
+#include "fxc/millis.hpp"
 
 #include "modules/game_persistence_coordinator.hpp"
 #include "modules/litch_max_engine.hpp"
@@ -110,8 +110,8 @@ void TestCpuSettleDoesNotConsumeUndo() {
 
 int main() {
     std::puts("[POST_ACK_SETTLE_UNDO] start");
-    fxe::ScopedMillisProviderOverride guard(&fxe::ManualMillisProvider);
-    fxe::ManualMillis::SetNowMs(1000U);
+    fxc::ScopedMillisProviderOverride guard(&fxc::ManualMillisProvider);
+    fxc::ManualMillis::SetNowMs(1000U);
     TestCastleSettleDoesNotConsumeUndo();
     TestCpuSettleDoesNotConsumeUndo();
     if (g_failures == 0) {

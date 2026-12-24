@@ -76,7 +76,7 @@ class DeviceInventoryParserTests(unittest.TestCase):
         self.assertEqual(compact, hyphen)
         self.assertEqual(compact.serial, "00005e0053ab")
 
-    def test_parses_pio_fixture_and_normalizes_tty_cu_aliases(self) -> None:
+    def test_parses_serial_inventory_fixture_and_normalizes_tty_cu_aliases(self) -> None:
         payload = json.dumps(
             [
                 {
@@ -178,7 +178,7 @@ class DeviceInventoryParserTests(unittest.TestCase):
         with self.assertRaises(devices.DeviceInventoryError):
             devices.normalize_usb_parents((endpoint,))
 
-    def test_pio_inventory_is_injected_and_errors_are_actionable(self) -> None:
+    def test_serial_inventory_is_injected_and_errors_are_actionable(self) -> None:
         payload = json.dumps(
             [
                 {
@@ -265,6 +265,17 @@ class UsbTransitionTests(unittest.TestCase):
     def test_directly_sampled_transition_is_accepted(self) -> None:
         result = self.wait(((self.rom,), (self.app,), (self.app,)))
         self.assertEqual(result, self.app)
+
+    def test_application_to_rom_allows_transient_application_return(self) -> None:
+        clock = FakeClock()
+        result = devices.wait_for_exact_usb_transition(
+            FakeInventory(((self.app,), (), (self.app,), (), (self.rom,), (self.rom,))),
+            identity=self.identity, initial_source=self.app,
+            from_pid=devices.LITCH_APP_PID, to_pid=devices.ESP32S3_ROM_PID,
+            timeout_seconds=1.0, poll_interval_seconds=0.1,
+            monotonic=clock.monotonic, sleep=clock.sleep,
+        )
+        self.assertEqual(result, self.rom)
 
     def test_pre_reset_capture_allows_app_on_first_post_reset_poll(self) -> None:
         capture_inventory = FakeInventory(((self.rom,),))

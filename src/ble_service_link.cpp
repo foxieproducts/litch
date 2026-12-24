@@ -4,7 +4,7 @@
 #include <NimBLEDevice.h>
 #endif
 
-#include "foxie_embedded/elapsed_time.hpp"
+#include "fxc/elapsed_time.hpp"
 #include "logger.hpp"
 #include "modules/ble_service.hpp"
 #include "modules/ble_service_internal.hpp"
@@ -157,7 +157,7 @@ bool BleService::RunConsoleNotifyTest(const uint16_t packetSize,
 
     const uint32_t connectionEpoch = m_bleSettings.CurrentConnectionEpoch();
     const uint16_t connectionHandle = m_connectionHandle;
-    const auto elapsed = fxe::ElapsedTime::StartNow();
+    const auto elapsed = fxc::ElapsedTime::StartNow();
     const auto connectionIsCurrent = [&]() {
         return IsConnected() &&
                m_connectionHandle == connectionHandle &&

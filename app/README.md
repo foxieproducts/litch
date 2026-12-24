@@ -50,6 +50,14 @@ cd app
 flutter pub get --enforce-lockfile
 ```
 
+After editing app or firmware release notes, refresh both offline Manual histories from the repository root:
+
+```sh
+python3 app/tool/sync_manual_release_history.py
+```
+
+Commit the generated `app/lib/src/models/manual_release_history_data.dart` with the source notes. The Manual history tests check parity.
+
 The native version and build number come from [pubspec.yaml](pubspec.yaml). The app also records them in [AppReleaseIdentity](lib/src/models/app_release_identity.dart). To release a build you have already uploaded, select it in the store. For a changed binary, check the highest uploaded number in **both** stores, choose an unused higher number and commit the matching source values before packaging. Keep the source version and build number throughout export.
 
 Use `release_identity.py prepare-app` to set the app version and build independently. Record the full Git commit from the packaging step with each submission. When a store confirms its production release or rollout has started, tag that platform using the version and build displayed by the store. Each store can go live on its own date.

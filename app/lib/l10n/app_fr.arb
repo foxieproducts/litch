@@ -1,4 +1,8 @@
 {
+  "manualAppReleaseNotesTitle": "Notes de version de l’application",
+  "manualFirmwareReleaseNotesTitle": "Notes de version du micrologiciel",
+  "manualReleaseNotesEnglish": "Notes publiées en anglais",
+  "manualReleaseBuildLabel": "Compilation",
   "moveCalculatedOnDevice": "Calculé sur cet appareil",
   "craftSurpriseTitle": "Lancer une surprise ?",
   "craftSurpriseBody": "Votre création est conservée. Vous pouvez y revenir à tout moment.",

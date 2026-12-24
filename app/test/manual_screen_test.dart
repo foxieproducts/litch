@@ -39,6 +39,8 @@ const _readerIds = <String>[
   'clock',
   'lights',
   'recovery',
+  'app-release-notes',
+  'firmware-release-notes',
   'factory-reset',
 ];
 
@@ -403,7 +405,7 @@ void main() {
   });
 
   for (final rtl in [false, true]) {
-    testWidgets('all twelve sections swipe with stable controls ($rtl RTL)', (
+    testWidgets('all fourteen sections swipe with stable controls ($rtl RTL)', (
       tester,
     ) async {
       await loadHealthReviewFonts(tester, useSdkFonts: true);
@@ -1479,7 +1481,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('quiet index has twelve accessible rows in reading order', (
+  testWidgets('quiet index has fourteen accessible rows in reading order', (
     WidgetTester tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(800, 600));
@@ -1508,6 +1510,8 @@ void main() {
         'clock',
         'lights',
         'recovery',
+        'app-release-notes',
+        'firmware-release-notes',
         'factory-reset',
       ];
       Rect? firstInRow;

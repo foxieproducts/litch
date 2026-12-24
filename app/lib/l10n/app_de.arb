@@ -1,4 +1,8 @@
 {
+  "manualAppReleaseNotesTitle": "Versionshinweise der App",
+  "manualFirmwareReleaseNotesTitle": "Versionshinweise der Firmware",
+  "manualReleaseNotesEnglish": "Veröffentlichte Hinweise auf Englisch",
+  "manualReleaseBuildLabel": "Build",
   "moveCalculatedOnDevice": "Auf diesem Gerät berechnet",
   "craftSurpriseTitle": "Überraschung abspielen?",
   "craftSurpriseBody": "Dein Kunstwerk bleibt erhalten. Du kannst jederzeit zurückkehren.",

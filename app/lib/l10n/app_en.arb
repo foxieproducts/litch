@@ -1,4 +1,8 @@
 {
+  "manualAppReleaseNotesTitle": "App release notes",
+  "manualFirmwareReleaseNotesTitle": "Firmware release notes",
+  "manualReleaseNotesEnglish": "Published notes in English",
+  "manualReleaseBuildLabel": "Build",
   "moveCalculatedOnDevice": "Calculated on this device",
   "@moveCalculatedOnDevice": {
     "description": "Screen reader description of the phone icon beside a move calculated by the companion app."

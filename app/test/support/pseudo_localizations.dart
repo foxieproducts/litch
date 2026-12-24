@@ -11,6 +11,14 @@ String _expand(String value) => '[[$value${'.' * (value.length * .4).ceil()}]]';
 class PseudoLocalizations extends AppLocalizationsEn {
   PseudoLocalizations() : super('en_XA');
   @override
+  String get manualAppReleaseNotesTitle => _expand(super.manualAppReleaseNotesTitle);
+  @override
+  String get manualFirmwareReleaseNotesTitle => _expand(super.manualFirmwareReleaseNotesTitle);
+  @override
+  String get manualReleaseNotesEnglish => _expand(super.manualReleaseNotesEnglish);
+  @override
+  String get manualReleaseBuildLabel => _expand(super.manualReleaseBuildLabel);
+  @override
   String get moveCalculatedOnDevice => _expand(super.moveCalculatedOnDevice);
   @override
   String get craftSurpriseTitle => _expand(super.craftSurpriseTitle);
@@ -1067,6 +1075,10 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String get motionWakeEnabled => _expand(super.motionWakeEnabled);
   @override
+  String get pieceWakeEnabled => _expand(super.pieceWakeEnabled);
+  @override
+  String get wakeEnabledHelp => _expand(super.wakeEnabledHelp);
+  @override
   String get motionWakeMode => _expand(super.motionWakeMode);
   @override
   String get motionThreshold => _expand(super.motionThreshold);
@@ -1186,6 +1198,12 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String get originalNotes => _expand(super.originalNotes);
   @override
   String originalDiagnostic(String detail) => _expand(super.originalDiagnostic(detail));
+  @override
+  String get firmwareReconnectingToRetry => _expand(super.firmwareReconnectingToRetry);
+  @override
+  String firmwareUpdateAttempt(int attempt, int total) => _expand(super.firmwareUpdateAttempt(attempt, total));
+  @override
+  String get firmwareUpdateAttemptsExhausted => _expand(super.firmwareUpdateAttemptsExhausted);
   @override
   String get updateFailedRecovery => _expand(super.updateFailedRecovery);
   @override
@@ -1575,6 +1593,14 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String get craftGameEntryBody => _expand(super.craftGameEntryBody);
   @override
+  String get craftContinue => _expand(super.craftContinue);
+  @override
+  String get craftHeldGameChoice => _expand(super.craftHeldGameChoice);
+  @override
+  String get craftHeldGameKeep => _expand(super.craftHeldGameKeep);
+  @override
+  String get craftCheckGameStatus => _expand(super.craftCheckGameStatus);
+  @override
   String get craftDiscardGameUseBoard => _expand(super.craftDiscardGameUseBoard);
   @override
   String get craftKeepGameUseApp => _expand(super.craftKeepGameUseApp);
@@ -1783,6 +1809,26 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String get craftActionFailed => _expand(super.craftActionFailed);
   @override
+  String get newGameSetupMismatch => _expand(super.newGameSetupMismatch);
+  @override
+  String get craftOccupiedSetupTitle => _expand(super.craftOccupiedSetupTitle);
+  @override
+  String get craftOccupiedSetupBody => _expand(super.craftOccupiedSetupBody);
+  @override
+  String get craftClockChecking => _expand(super.craftClockChecking);
+  @override
+  String get craftClockPausing => _expand(super.craftClockPausing);
+  @override
+  String get craftClockPaused => _expand(super.craftClockPaused);
+  @override
+  String get craftClockPausedByBoard => _expand(super.craftClockPausedByBoard);
+  @override
+  String get craftClockPauseFailed => _expand(super.craftClockPauseFailed);
+  @override
+  String get craftHeldGamePending => _expand(super.craftHeldGamePending);
+  @override
+  String get craftUseAppOnly => _expand(super.craftUseAppOnly);
+  @override
   String get craftLiftBrush => _expand(super.craftLiftBrush);
   @override
   String get craftExitFailed => _expand(super.craftExitFailed);
@@ -1988,6 +2034,8 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String get reviewPieceRook => _expand(super.reviewPieceRook);
   @override
   String get reviewPieceQueen => _expand(super.reviewPieceQueen);
+  @override
+  String get reviewPieceKing => _expand(super.reviewPieceKing);
   @override
   String reviewMateInOne(String side) => _expand(super.reviewMateInOne(side));
   @override
@@ -2445,6 +2493,10 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String firmwareEstimatedRemaining(String remaining) => _expand(super.firmwareEstimatedRemaining(remaining));
   @override
+  String firmwareElapsedTime(String time) => _expand(super.firmwareElapsedTime(time));
+  @override
+  String firmwareEta(String time) => _expand(super.firmwareEta(time));
+  @override
   String get keepAppOpenWhileUpdating => _expand(super.keepAppOpenWhileUpdating);
   @override
   String get boardRecoveryTitle => _expand(super.boardRecoveryTitle);
@@ -2493,6 +2545,10 @@ class PseudoLocalizations extends AppLocalizationsEn {
   @override
   String get resumePosition => _expand(super.resumePosition);
   @override
+  String get resumeGamePaused => _expand(super.resumeGamePaused);
+  @override
+  String get resumeCheckPieces => _expand(super.resumeCheckPieces);
+  @override
   String get resumeSetupTitle => _expand(super.resumeSetupTitle);
   @override
   String get resumeIntro => _expand(super.resumeIntro);
@@ -2508,6 +2564,8 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String get resumeReplaceBody => _expand(super.resumeReplaceBody);
   @override
   String get resumeArrange => _expand(super.resumeArrange);
+  @override
+  String get resumeArrangeAuto => _expand(super.resumeArrangeAuto);
   @override
   String get resumeIdentityCheck => _expand(super.resumeIdentityCheck);
   @override
@@ -2554,6 +2612,50 @@ class PseudoLocalizations extends AppLocalizationsEn {
   String get resumeFenIntro => _expand(super.resumeFenIntro);
   @override
   String get resumeReviewOriginal => _expand(super.resumeReviewOriginal);
+  @override
+  String get otaDiagnosticsTitle => _expand(super.otaDiagnosticsTitle);
+  @override
+  String get otaDiagnosticsUnavailable => _expand(super.otaDiagnosticsUnavailable);
+  @override
+  String get otaDiagnosticsEmpty => _expand(super.otaDiagnosticsEmpty);
+  @override
+  String get otaDiagnosticsLastUpload => _expand(super.otaDiagnosticsLastUpload);
+  @override
+  String get otaDiagnosticsConfirmed => _expand(super.otaDiagnosticsConfirmed);
+  @override
+  String get otaDiagnosticsTransferRate => _expand(super.otaDiagnosticsTransferRate);
+  @override
+  String get otaDiagnosticsUploadTime => _expand(super.otaDiagnosticsUploadTime);
+  @override
+  String get otaDiagnosticsStreamTime => _expand(super.otaDiagnosticsStreamTime);
+  @override
+  String get otaDiagnosticsNegotiatedTransfer => _expand(super.otaDiagnosticsNegotiatedTransfer);
+  @override
+  String get otaDiagnosticsAvailableCredit => _expand(super.otaDiagnosticsAvailableCredit);
+  @override
+  String get otaDiagnosticsCreditWaits => _expand(super.otaDiagnosticsCreditWaits);
+  @override
+  String get otaDiagnosticsProgressGap => _expand(super.otaDiagnosticsProgressGap);
+  @override
+  String get otaDiagnosticsBoardWrite => _expand(super.otaDiagnosticsBoardWrite);
+  @override
+  String get otaDiagnosticsRetryReason => _expand(super.otaDiagnosticsRetryReason);
+  @override
+  String get otaDiagnosticsPacketCeiling => _expand(super.otaDiagnosticsPacketCeiling);
+  @override
+  String get otaDiagnosticsObjectSubmissions => _expand(super.otaDiagnosticsObjectSubmissions);
+  @override
+  String get otaDiagnosticsNativeTransport => _expand(super.otaDiagnosticsNativeTransport);
+  @override
+  String get otaDiagnosticsGrantWait => _expand(super.otaDiagnosticsGrantWait);
+  @override
+  String get otaDiagnosticsAdmissionTail => _expand(super.otaDiagnosticsAdmissionTail);
+  @override
+  String get otaDiagnosticsPreparation => _expand(super.otaDiagnosticsPreparation);
+  @override
+  String get otaDiagnosticsRetries => _expand(super.otaDiagnosticsRetries);
+  @override
+  String get otaDiagnosticsLastVerification => _expand(super.otaDiagnosticsLastVerification);
 }
 
 class PseudoLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

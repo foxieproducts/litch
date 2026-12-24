@@ -5,6 +5,7 @@ import '../widgets/compact_controls.dart';
 
 import '../../l10n/generated/app_localizations.dart';
 import '../localization/litch_strings.dart';
+import '../models/manual_release_history.dart';
 import '../services/external_link_launcher.dart';
 import '../widgets/board_controls_glyph.dart';
 import '../widgets/home_chessboard.dart';
@@ -290,6 +291,18 @@ List<_ManualTopicData> _buildTopics(AppLocalizations strings) =>
         body: strings.manualRecoveryBody,
       ),
       _ManualTopicData(
+        id: 'app-release-notes',
+        title: strings.manualAppReleaseNotesTitle,
+        body: ManualReleaseHistory.searchText(ManualReleaseHistory.apps),
+        releaseEntries: ManualReleaseHistory.apps,
+      ),
+      _ManualTopicData(
+        id: 'firmware-release-notes',
+        title: strings.manualFirmwareReleaseNotesTitle,
+        body: ManualReleaseHistory.searchText(ManualReleaseHistory.firmware),
+        releaseEntries: ManualReleaseHistory.firmware,
+      ),
+      _ManualTopicData(
         id: 'factory-reset',
         title: strings.manualFactoryResetTitle,
         body: strings.manualFactoryResetBody,
@@ -303,6 +316,7 @@ class _ManualTopicData {
     required this.body,
     this.recovery,
     this.attribution,
+    this.releaseEntries,
   });
 
   final String id;
@@ -310,6 +324,7 @@ class _ManualTopicData {
   final String body;
   final String? recovery;
   final String? attribution;
+  final List<ManualReleaseEntry>? releaseEntries;
 }
 
 // Keep the navigation identities intact while Vex alone retains full color.
@@ -366,6 +381,8 @@ Widget _topicIcon(String id, Color color) {
   }
   return Icon(
     switch (id) {
+      'app-release-notes' => Icons.phone_iphone,
+      'firmware-release-notes' => Icons.memory,
       'clock' => Icons.timer_outlined,
       'moves' => Icons.touch_app_outlined,
       'computer' => Icons.smart_toy_outlined,
@@ -594,13 +611,23 @@ class _ManualArticleScreenState extends State<_ManualArticleScreen> {
                 ),
               ),
               const SizedBox(height: 16),
-              Text(
-                overviewEnd < 0
-                    ? data.body
-                    : data.body.substring(0, overviewEnd),
-                key: ValueKey<String>('manual-${data.id}-body'),
-                style: bodyStyle,
-              ),
+              if (data.releaseEntries case final entries?)
+                _ReleaseHistoryContent(
+                  key: ValueKey<String>('manual-${data.id}-body'),
+                  entries: entries,
+                  buildLabel: strings.manualReleaseBuildLabel,
+                  englishLabel: strings.localeName.startsWith('en')
+                      ? null
+                      : strings.manualReleaseNotesEnglish,
+                )
+              else
+                Text(
+                  overviewEnd < 0
+                      ? data.body
+                      : data.body.substring(0, overviewEnd),
+                  key: ValueKey<String>('manual-${data.id}-body'),
+                  style: bodyStyle,
+                ),
               if (overviewEnd >= 0) ...[
                 const SizedBox(height: 20),
                 ManualQuickSetupReference(strings: strings),
@@ -699,6 +726,63 @@ class _ManualArticleScreenState extends State<_ManualArticleScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+class _ReleaseHistoryContent extends StatelessWidget {
+  const _ReleaseHistoryContent({
+    super.key,
+    required this.entries,
+    required this.buildLabel,
+    this.englishLabel,
+  });
+
+  final List<ManualReleaseEntry> entries;
+  final String buildLabel;
+  final String? englishLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final body = theme.textTheme.bodyLarge?.copyWith(height: 1.5);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (englishLabel case final label?) ...[
+          Text(label, style: theme.textTheme.labelLarge),
+          const SizedBox(height: 16),
+        ],
+        for (final entry in entries) ...[
+          Semantics(
+            header: true,
+            child: Text(
+              entry.build == null
+                  ? entry.version
+                  : '${entry.version} ($buildLabel ${entry.build})',
+              style: theme.textTheme.titleLarge,
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (final (index, line) in entry.lines.indexed)
+            Padding(
+              padding: EdgeInsets.only(
+                bottom: 8,
+                left: entry.continuations.contains(index) ? 18 : 0,
+              ),
+              child: entry.bullets.contains(index)
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('•  ', style: body),
+                        Expanded(child: Text(line, style: body)),
+                      ],
+                    )
+                  : Text(line, style: body),
+            ),
+          const SizedBox(height: 16),
+        ],
+      ],
     );
   }
 }

@@ -1,4 +1,8 @@
 {
+  "manualAppReleaseNotesTitle": "Note di rilascio dell’app",
+  "manualFirmwareReleaseNotesTitle": "Note di rilascio del firmware",
+  "manualReleaseNotesEnglish": "Note pubblicate in inglese",
+  "manualReleaseBuildLabel": "Build",
   "moveCalculatedOnDevice": "Calcolato su questo dispositivo",
   "craftSurpriseTitle": "Riprodurre una sorpresa?",
   "craftSurpriseBody": "La tua creazione rimane al sicuro. Puoi tornarci in qualsiasi momento.",

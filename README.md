@@ -2,6 +2,10 @@
 
 Foxie Litch is an electronic chessboard. Move real pieces, follow the lights on the board, and use the iPhone, iPad or Android app to review games, change settings or paint your own light animations in Litchcraft. This repository contains the app, ESP32 firmware and V3.31 manufacturing files. The launch boards use the V3.3 electrical profile.
 
+**[OSHWA-certified open source hardware · US002895](https://certification.oshwa.org/us002895.html)**
+
+Foxie Litch v3.31 was certified through the Open Source Hardware Association on December 28, 2026. Want to see how the pieces light up without any electronics inside them? Start with the [manufacturing files](manufacturing_models/README.md) and [hardware maps](docs/hardware/hardware_overview.md). The original hardware designs are licensed under [CERN-OHL-S-2.0](LICENSE-HARDWARE).
+
 [Choose your Litch and trim finish at Foxie Products](https://foxieproducts.com/#buy). Explore [board and assembly photos](https://foxieproducts.com/#build), [Play and Game Review screenshots](https://foxieproducts.com/#features), and [Litchcraft on phones and tablets](https://foxieproducts.com/#litchcraft-screenshots).
 
 ![Foxie Litch with translucent chess pieces lit purple](docs/images/litch-v3.31/foxie_planet.jpeg)

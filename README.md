@@ -25,11 +25,29 @@ Read [how Litch and Litch-Max correctness is verified](docs/testing/historical/R
 
 ## Classic CPU difficulty
 
-Firmware 1.0.6 brings **Litch-Max 1.1.0** to the ESP32-S3 board. Its Classic engine looks ahead through legal moves and scores the resulting positions with an **efficiently updatable neural network (NNUE)**. As a piece moves or is captured, the engine updates the affected inputs. The trained weights live in flash, so computer play and hints work offline. Duck chess uses its own evaluator. [How the engine works](lib/litch-max/README.md#search-on-the-esp32-s3)
+Firmware 1.0.6 brought **Litch-Max 1.1.0** to the ESP32-S3 board. Its Classic engine looks ahead through legal moves and scores the resulting positions with an **efficiently updatable neural network (NNUE)**. As a piece moves or is captured, the engine updates the affected inputs. The trained weights live in flash, so computer play and hints work offline. Duck chess uses its own evaluator. [How the engine works](lib/litch-max/README.md#search-on-the-esp32-s3)
 
 **Classic Level 11 thinks for up to 11 seconds on the board.** LITCH can finish sooner. With the app connected, your phone can finish the same search faster. You can still play offline.
 
-In 36 desktop games using a search budget calibrated to the board, Litch-Max scored 19 wins, 5 draws and 12 losses against strength-limited Stockfish 19. That puts it around **2,480 on Stockfish’s scale**. The sample is small, with a 95% interval of 2,365–2,614. [Match conditions and earlier one-minute results](docs/release/litch_firmware_1.0.6.md#what-the-stockfish-ratings-mean)
+**Litch-Max 1.1.0 vs. Stockfish 19**
+
+In **550 desktop games**, we tested each Classic level over 25 openings, playing both colors from each position. Level 11 used a search limit of 67,759 nodes per move, calibrated to the board’s 11-second setting. It scored **33 wins, 5 draws and 12 losses** for an estimated **2,580 on Stockfish 19’s nominal Elo scale**.
+
+| Level | Stockfish 19 settings | Litch wins–draws–losses | Stockfish-scale estimate or upper limit |
+|---|---|---:|---|
+| 1 | 1320 | 0–0–50 | ≤1,150 |
+| 2 | 1320 | 0–1–49 | ≤1,160 |
+| 3 | 1320–1700 | 0–0–50 | ≤1,310 |
+| 4 | 1400–1800 | 0–0–50 | ≤1,410 |
+| 5 | 1400–1800 | 1–0–49 | ≤1,430 |
+| 6 | 1400–1800 | 0–0–50 | ≤1,410 |
+| 7 | 1500–1900 | 0–0–50 | ≤1,510 |
+| 8 | 1500–1900 | 1–0–49 | ≤1,530 |
+| 9 | 1700–2100 | 0–0–50 | ≤1,710 |
+| 10 | 1700–2100 | 0–0–50 | ≤1,710 |
+| 11 | 2200–2600 | 33–5–12 | **2,580 (2,480–2,690)** |
+
+**How to read the table.** A ≤ marks a conservative 95% upper limit. Stockfish 19’s lowest setting is 1320. The first ten levels scored too few points to rank them reliably in this test. Level 11’s 95% interval comes from resampling paired openings within each opponent setting. The estimates describe this engine match and don’t establish a human tournament rating. [Match conditions, opponents and earlier results](https://github.com/foxieproducts/litch-max#classic-playing-strength)
 
 In a separate 72-game match at the earlier one-minute board budgets, Litch-Max 1.1.0 scored **51 wins, 21 draws and no losses** against the shipped 1.0.0 engine.
 
@@ -42,7 +60,7 @@ Jan Blaha’s ESP32 Rust Chess project supplied the trained network, search and 
 
 - **Two variants, two evaluators.** The portable, open-source C++17 library runs Classic and Duck chess. Its Classic search and trained NNUE evaluator come from Jan Blaha’s ESP32 Rust Chess. An offline opening book covers 408 positions. An exact bitbase handles supported king-and-pawn endings. [Engine features and credits](lib/litch-max/README.md#what-fits-on-the-board)
 - **A move before the clock runs out.** A background worker searches within its time, depth and stack limits. It can publish a legal hint first and refine it as time allows. The 1.0.6 S3 build uses scalar inference. Optional S3 vector kernels check their arithmetic against scalar results before use. [Search on the S3](lib/litch-max/docs/hardware_and_search.md)
-- **The same position on a bigger machine.** The UCI runner can reproduce an embedded decision at a fixed work budget. Hosts with two execution lanes can opt into parallel search. In the earlier one-minute study against Stockfish 17.1, Level 11 measured 2,651 on that opponent’s nominal scale. [UCI match runner](tools/uci/README.md) · [Parallel search](lib/litch-max/docs/parallel_classic_search.md) · [Both rating estimates](lib/litch-max/README.md#classic-playing-strength)
+- **The same position on a bigger machine.** The UCI runner can reproduce an embedded decision at a fixed work budget. Hosts with two execution lanes can opt into parallel search. In the earlier one-minute study against Stockfish 17.1, Level 11 measured 2,651 on that opponent’s nominal scale. [UCI match runner](tools/uci/README.md) · [Parallel search](lib/litch-max/docs/parallel_classic_search.md) · [Current and earlier ratings](https://github.com/foxieproducts/litch-max#classic-playing-strength)
 
 </details>
 

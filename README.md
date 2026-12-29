@@ -27,31 +27,28 @@ Read [how Litch and Litch-Max correctness is verified](docs/testing/historical/R
 
 Firmware 1.0.6 brought **Litch-Max 1.1.0** to the ESP32-S3 board. Its Classic engine looks ahead through legal moves and scores the resulting positions with an **efficiently updatable neural network (NNUE)**. As a piece moves or is captured, the engine updates the affected inputs. The trained weights live in flash, so computer play and hints work offline. Duck chess uses its own evaluator. [How the engine works](lib/litch-max/README.md#search-on-the-esp32-s3)
 
-**Classic Level 11 thinks for up to 11 seconds on the board.** LITCH can finish sooner. With the app connected, your phone can finish the same search faster. You can still play offline.
+**Where should I start?** Try Level 1 for a first game or Level 5 for a casual opponent. If you’re winning comfortably, go up a level or two. Level 10 gives you the toughest quick game. Pick Level 11 when you want the full engine.
 
-**Litch-Max 1.1.0 vs. Stockfish 19**
+| Level | Suggested practice | Lucas Chess estimate |
+|---:|---|---:|
+| 1 | Playing your first game | 340 |
+| 2 | Spotting undefended pieces | 480 |
+| 3 | Seeing what happens after a move | 520 |
+| 4 | Checking whether a capture is safe | 580 |
+| 5 | Playing a casual game | 700 |
+| 6 | Practicing short tactics | 860 |
+| 7 | Finding threats before they land | 940 |
+| 8 | Playing with fewer easy chances | 1,020 |
+| 9 | Preparing for the toughest quick game | 1,160 |
+| 10 | The strongest quick opponent | 1,310 |
 
-In **550 desktop games**, we tested each Classic level over 25 openings, playing both colors from each position. Level 11 used a search limit of 67,759 nodes per move, calibrated to the board’s 11-second setting. It scored **33 wins, 5 draws and 12 losses** for an estimated **2,580 on Stockfish 19’s nominal Elo scale**.
+We calibrated Levels 1–10 with **78 games per level** against two Lucas Chess novice opponents. These rounded estimates help you choose a game. Nearby levels overlap, and the numbers don’t translate directly to a human rating. [Novice results](https://github.com/foxieproducts/litch/blob/main/tools/elo/classic_strength_1_1.json) · [Match method](https://github.com/foxieproducts/litch/blob/main/tools/elo/README.md#novice-opposition)
 
-| Level | Stockfish 19 settings | Litch wins–draws–losses | Stockfish-scale estimate or upper limit |
-|---|---|---:|---|
-| 1 | 1320 | 0–0–50 | ≤1,150 |
-| 2 | 1320 | 0–1–49 | ≤1,160 |
-| 3 | 1320–1700 | 0–0–50 | ≤1,310 |
-| 4 | 1400–1800 | 0–0–50 | ≤1,410 |
-| 5 | 1400–1800 | 1–0–49 | ≤1,430 |
-| 6 | 1400–1800 | 0–0–50 | ≤1,410 |
-| 7 | 1500–1900 | 0–0–50 | ≤1,510 |
-| 8 | 1500–1900 | 1–0–49 | ≤1,530 |
-| 9 | 1700–2100 | 0–0–50 | ≤1,710 |
-| 10 | 1700–2100 | 0–0–50 | ≤1,710 |
-| 11 | 2200–2600 | 33–5–12 | **2,580 (2,480–2,690)** |
+Levels 1–2 look at LITCH’s next move. Starting at Level 3, LITCH also considers your reply. Within each group, higher levels are less likely to substitute a random legal move. Hints and Coaching use the best move the engine has found so far, independently of that substitution. Across Levels 1–10, median reply times ranged from **9 to 48 milliseconds** in a [six-position board test](https://github.com/foxieproducts/litch/blob/main/docs/release/litch_firmware_1.0.6.md#approachable-classic-levels).
 
-**How to read the table.** A ≤ marks a conservative 95% upper limit. Stockfish 19’s lowest setting is 1320. The first ten levels scored too few points to rank them reliably in this test. Level 11’s 95% interval comes from resampling paired openings within each opponent setting. The estimates describe this engine match and don’t establish a human tournament rating. [Match conditions, opponents and earlier results](https://github.com/foxieproducts/litch-max#classic-playing-strength)
+**Level 11 is a big jump.** It switches to full search and can think for up to 11 seconds per move on the board. A connected phone can finish sooner. With a desktop search budget calibrated to that setting, Litch-Max 1.1.0 scored **33 wins, 5 draws and 12 losses** against strength-limited Stockfish 19. That gives an estimate of **2,580 on Stockfish’s nominal scale** (95% paired bootstrap interval 2,480–2,690). This is a different scale from the one used for Levels 1–10. [All match results and confidence intervals](https://github.com/foxieproducts/litch-max#classic-playing-strength)
 
 In a separate 72-game match at the earlier one-minute board budgets, Litch-Max 1.1.0 scored **51 wins, 21 draws and no losses** against the shipped 1.0.0 engine.
-
-Levels 1–10 are tuned for more approachable play. Their median response times ranged from 9 to 48 ms on the six-position board test. Games against Lucas Chess novice opponents yielded estimates of 342 at Level 1 and 1,311 at Level 10 on that pool’s scale. [Novice levels and calibration](docs/release/litch_firmware_1.0.6.md#approachable-classic-levels)
 
 Jan Blaha’s ESP32 Rust Chess project supplied the trained network, search and S3 arithmetic. Its search lineage includes Timmy6942025’s tinychess and Folkert van Heusden’s Dog. Foxie ported the engine to C++, integrated it with the physical board and measured its play under the board’s limits. [Engine and contributor credits](ACKNOWLEDGEMENTS.md#the-chess-engines-behind-litch)
 

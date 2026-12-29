@@ -17,7 +17,7 @@
             }
         </style>
     </defs>
-    <rect id="wide-template" x="0" y="-0" width="589.565" height="164.511" style="fill:none;"/>
+    <rect id="wide-template" width="590" height="165" rx="18" fill="#fff"/>
     <g id="wide-template1" serif:id="wide-template">
         <g id="logo">
             <g>

@@ -129,7 +129,14 @@ Foxie Products, LLC licenses its original software under [MPL 2.0](LICENSE), its
 
 [Documentation](docs/README.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Release information](docs/release/README.md) · [Acknowledgements](ACKNOWLEDGEMENTS.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-[![EasyEDA Spark 2026](docs/images/brand/easyeda-spark.png)](https://oshwlab.com/activities/easyeda-spark-2026)  [![EasyEDA](docs/images/brand/easyeda.svg)](https://easyeda.com/)
+<p align="center">
+  <a href="https://easyeda.com/"><picture>
+    <source media="(max-width: 640px)" srcset="docs/images/brand/easyeda-stacked.png">
+    <img src="docs/images/brand/easyeda-horizontal.png" alt="EasyEDA" height="44" align="middle">
+  </picture></a>
+  <a href="https://oshwlab.com/foxieproducts/litch"><img src="docs/images/brand/oshwlab.png" alt="Litch on OSHWLab" width="196" align="middle"></a>
+  <a href="https://oshwlab.com/activities/easyeda-spark-2026"><img src="docs/images/brand/easyeda-spark.png" alt="EasyEDA Spark 2026" width="190" align="middle"></a>
+</p>
 
 Litch is an [EasyEDA Spark 2026 project](https://oshwlab.com/foxieproducts/litch) designed in [EasyEDA Pro](https://easyeda.com/).
 
